@@ -1312,6 +1312,43 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
 - The calibration numbers are recorded, the budgets updated, and every contingency trigger is evaluated.
 - Every module under `src/core` has a test that was seen failing before its implementation; the PR description lists the red runs.
 
+#### Phase 0 status and follow-ups (recorded 2026-11-16, after `/ce:work`)
+
+**Status.** The automatable Phase 0 code is complete on `feat/glyph-typesetter`:
+- tasks 0.1, 0.1b, 0.2, 0.4–0.9 and 0.12;
+- the tooling part of 0.3;
+- the documentation parts of 0.10 and 0.11.
+
+Typecheck, 569 tests, `gen:check`, the build, the dist check and the size gate all pass. The typeset library is 3.8 KB gzipped (limit 20 KB); the page is 27.3 KB gzipped. A headless Chrome (SwiftShader WebGL2) run renders the test level's start view as crisp, shaded ASCII.
+
+A three-area review with adversarial verification found two real bugs, both fixed test-first:
+- floor and ceiling spans merged across a `staticLight` boundary (`d5a81e7`);
+- lifts did not carry bodies (`9d4beae`).
+
+**Still needs the user** (devices, testers, accounts):
+- 0.3 font acceptance trials;
+- 0.10 Cloudflare Pages preview with an Access policy;
+- 0.11 floor-device calibration;
+- the Phase 0 exit criteria that run on real phones.
+
+**Follow-ups:**
+- **Allocations.** `alloc-check` runs in CI but does not block yet: the frame path still produces 2–4 minor GCs per 3,000 frames. The causes are `FrameMeta` replaced every frame, `RenderYaw` objects and boxed `uint32` yaws. Make the frame path allocation-free, then make the check blocking.
+- **Page size.** The page grew to 27.3 KB gzipped because the Session's golden, annotated and plane-hash methods are not tree-shaken. Split them out of the production entry.
+- **Phase 1 test infrastructure.** The `stress`, `warn-at-tick-100` and `crowd-alert` replays need actors. The browser Vitest projects (Playwright, with Chromium and WebKit) are not installed yet.
+- **Task 0.3 harness.** Build `?font=`, the 15-tick reveal key and per-trial glyph assignment before the font trials.
+- **Identity letters (task 1.1).** `letter-screen` shows that only `p r m` pass every provisional gate, and `t` fails against `|` and `?`. The reserved look-alikes `{ } ^ ~ @ &` sit near their thresholds.
+- **Low-severity review items, not fixed:**
+  - `tools/play.ts --record` keeps the wrong intents across branching restores.
+  - `Session.setLayout` should validate input, throw `SessionError` and regrid atomically.
+  - The renderer should handle context loss during its own initialization.
+  - Add a test that recomputes the CSP hashes from the stamped `dist/index.html`.
+  - Strengthen the "near lit room is brighter" golden test.
+- **Lift headroom.** A rising lift does not check the ceiling of a neighbouring cell that the body also overlaps.
+- **Input.**
+  - Decide whether input queued while paused should be dropped.
+  - On macOS, a key released while Cmd is held gets no keyup.
+- **CI.** Verify the pinned GitHub Action SHAs once a remote exists.
+
 #### Phase 1: Stage 1 "Readable at speed". Estimate 12–16 days, plus 1–2 days for the gate (revised in deepening).
 
 Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, crowds), R5, R5a, R6, R8 (including dynamic lights and the placeholder muzzle light), R10, R11, R12, R14 (default flash limits), R15–R17, R18 (desktop shortcut), R19, R20, R21.
