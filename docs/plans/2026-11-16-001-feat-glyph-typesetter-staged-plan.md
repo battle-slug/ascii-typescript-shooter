@@ -1273,7 +1273,7 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
   - The release rules (blur, hide, lock loss, `pointercancel`, `lostpointercapture`), with tests.
   - `touch-action: none` on html, body and canvas, plus a `{passive:false}` 20 px edge guard against the iOS back-swipe (checked in Safari).
   - No gamepad: the debug touch scheme is the R22 stand-in.
-- [ ] **0.9 Session, harness and tools.**
+- [x] **0.9 Session, harness and tools.**
   - `src/core/session.ts` lands **before** the golden writer. Frame goldens, flash-check and bench are written against it. (The 0.6 caster goldens and 0.7 pixel-mirror goldens are unit-level characterizations outside the Session.)
   - `replay/run.ts` (per-tick hashes), `tests/replays/` (stress, warn-at-tick-100, turn, crowd-alert), and the hash files.
   - `tools/play.ts` (replay and REPL), `tools/frame-diff.ts`, `tools/size.ts` (library build + whole page), `tools/alloc-check.ts` (standalone process), `tools/bench.ts` (local or nightly), `tools/perf-report.ts` and `tools/generated.ts`. Every tool gets `--json` and exit codes.

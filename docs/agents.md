@@ -1,0 +1,165 @@
+# Driving glyph as an agent
+
+Everything that plays the game goes through one DOM-free entry point,
+`src/core/session.ts`: the browser (`src/web/main.ts`), the frame goldens, the
+replay hashes, `tools/play.ts`, `tools/bench.ts`, `tools/alloc-check.ts`, the
+browser test harness (`src/web/harness.ts`) and `window.__glyph`. If you can
+drive a Session, you can drive every one of them, and a frame you see in Node is
+byte-for-byte the frame the browser shows in lockstep.
+
+## The Session
+
+```ts
+import { createSession, createLockstepClock } from './src/core/session.ts';
+
+const s = createSession({ level: levelText, seed: 42, layout: 'pixel4a-portrait', name: 'my-run' });
+s.step({ move: 1, strafe: 0, turnBam: 0, fire: 0, use: 0, weapon: 0 });   // one tick, then a typeset
+s.step(intents, { render: 'every' });  // 'last' (default) | 'every' | 'none'
+s.frame('text');       // copy text: the 3D view band, ASCII only
+s.frame('annotated');  // JSON: text rows, fg as family.shade, reverse cells, entities
+s.frame('golden');     // golden frame v1 (header, glyph, fg and semantic planes)
+s.frame('cells');      // the CellView (typed arrays)
+s.state();             // debug truth: player, doors and lifts (actors and warnings from Phase 1)
+s.setOptions({ mono: true, degradeStep: 1 });     // render only; never touches the sim
+s.setLayout('pixel4a-landscape');                 // or { devW, devH } in device pixels
+const snap = s.snapshot(); s.restore(snap);       // deterministic bytes: sim + render state
+s.simHash(); s.planeHashes();                     // what replay/run.ts records per tick
+```
+
+- **Lockstep.** Nothing happens between calls: a Session has no clock. `step()`
+  runs one sim tick per intent and typesets once (at the last tick by default).
+  `createLockstepClock(session, next, onFrame)` is the manual clock: `advance(n)`
+  runs n ticks with one typeset each, and does nothing while paused.
+- **Errors.** A bad level, layout, option, intent or snapshot throws
+  `SessionError` and changes nothing.
+- **Layouts** are the presets in `src/core/layout/presets.ts` (one per device row
+  of the plan's layout table), or a size the solver turns into a grid.
+- **Options** (`src/core/options.ts`) are `mono`, `reducedFlash` and
+  `reducedMotion`. The degrade step names levers in order: step 1 engages
+  `degrade.rangeCut`, step 2 also `degrade.cellLight`. The browser's latch is off
+  in a Session, so you set the step yourself.
+
+## TickIntent
+
+`{ move, strafe, turnBam, fire, use, weapon }` (`src/core/sim/input.ts`):
+
+| field | values | meaning |
+|---|---|---|
+| `move` | −1, 0, 1 | back, stop, forward (`PLAYER_WALK_PER_TICK` cells a tick) |
+| `strafe` | −1, 0, 1 | left, stop, right |
+| `turnBam` | Int32 | turn this tick in BAM, 2^32 per full turn; positive turns right (screen-right). The keyboard turns `KEY_TURN_BAM_PER_TICK` = 23,860,929 a tick (120°/s); a quarter turn is 1,073,741,824 |
+| `fire` | 0, 1 | fire (Phase 1) |
+| `use` | 0, 1 | use, edge-triggered: a tick with 1 after a tick with 0 uses the first door, lift or switch within `USE_REACH` ahead |
+| `weapon` | 0, 1, 2 | weapon select (0 = no change) |
+
+The sim runs at 60 ticks a second. Yaw 0 faces east (+x); y grows south.
+
+## Replays
+
+Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts`:
+
+```text
+#replay format=v1 intent=v1 level=typesetter-test seed=42 layout=pixel4a-portrait options=mono:0,reducedFlash:0,reducedMotion:0
+# move strafe turnBam fire use weapon  [xN repeats]
+1 0 0 0 0 0 x44
+# mark face south
+0 0 1073741824 0 0 0
+```
+
+- Six integers per line and an optional `xN` (N ≤ 216,000); `#` comments; a
+  `# mark <note>` line marks the current tick. At most 128 characters a line,
+  216,000 ticks in all. `format=` and `intent=` must match; `build=` is
+  informational. `options=` also takes `degradeStep:N`.
+- Committed replays: `turn-sweep` (turning in place), `walk-route` (lit room to
+  the corridor), `door-use` (the mech-room door). Their per-tick hashes are in
+  `tests/golden/hashes/<replay>.json`, one tick per line:
+  `[tick, sim, glyph, fg, semantic, entity, depth]`. On a mismatch the test names
+  the first divergence (tick and layer) and writes the frames there to `tests/.out/`.
+- `src/core/replay/run.ts` runs a replay: `runReplay(replay, levelText, { to, onTick })`.
+
+## tools/play.ts
+
+```sh
+# A replay's frame at a tick (text by default; annotated or golden; --json wraps it).
+node tools/play.ts --replay tests/replays/door-use.replay.txt --to 200
+node tools/play.ts --replay tests/replays/door-use.replay.txt --to 200 --frame annotated --json
+
+# A JSON-lines REPL: one command per line in, one answer per line out.
+node tools/play.ts --repl --level typesetter-test --seed 42 --layout pixel4a-portrait --record me.replay.txt
+```
+
+REPL commands (an optional `"id"` is echoed back; missing intent fields are 0):
+
+```json
+{"id":1,"cmd":"step","intent":{"move":1},"repeat":30}
+{"id":2,"cmd":"step","intents":[{"turnBam":1073741824},{"use":1}],"render":"every"}
+{"id":3,"cmd":"frame","format":"text"}
+{"id":4,"cmd":"state"}
+{"id":5,"cmd":"options","options":{"mono":true}}
+{"id":6,"cmd":"layout","layout":"pixel4a-landscape"}
+{"id":7,"cmd":"snapshot"}
+{"id":8,"cmd":"restore","snapshot":"<base64 from snapshot>"}
+```
+
+Answers are `{"ok":true,"tick":N,...}` or `{"ok":false,"error":"..."}`; a bad
+command never ends the REPL. `--replay <file> --to <tick>` starts the REPL from a
+replay. `--record` writes every tick taken (from tick 0) as a replay when stdin
+closes; a `restore` truncates the recording to the restored tick.
+
+## The --json tools
+
+Every tool prints one JSON object with `--json` (`{"ok":false,"reason":...}` on
+a usage or input error) and has distinct exit codes. 2 always means usage or
+unreadable input.
+
+| tool | npm script | exit codes |
+|---|---|---|
+| `tools/play.ts` | `play` | 0 ok; 1 bad replay or level; 2 usage, or a bad REPL command |
+| `tools/frame-diff.ts a b` | `frame-diff` | 0 equal; 1 different (side by side, `^` under changed cells); 2 |
+| `tools/size.ts` | `size` | 0 within budget; 1 over budget or a node_modules module; 2 |
+| `tools/dist-check.ts` | `dist-check` | 0 clean; 1 a dev-only string or a missing font notice; 2 |
+| `tools/alloc-check.ts` | `alloc-check` | 0 pass; 1 a minor GC or heap growth over 64 KB; 2 (needs `--expose-gc`) |
+| `tools/bench.ts` | `bench` | 0 (advisory); 1 only with `--strict` and a regression; 2 |
+| `tools/perf-report.ts run.json` | `perf-report` | 0 valid PASS; 1 FAIL; 4 INVALID; 2 |
+| `tools/generated.ts check` | `gen:check` | 0 up to date; 1 drift; 2 |
+
+`flash-check` and `gate:stageN` still print "not yet implemented" (exit 3).
+
+## In the browser: window.__glyph
+
+Dev (`npm run dev`) and preview (`npm run build:preview`) builds only; the
+production build compiles it out (`tests/dist/dist.test.ts` checks).
+
+- `?agent=1` installs `window.__glyph`: `session`, `clock` (`pause`, `resume`,
+  `advance(ticks, intent?)`), `frameText()`, `copy()`, `loseContext()`,
+  `restoreContext()`, `layout()`, `perf()`.
+- `?agent=1&lockstep=1&layout=<preset>`: the rAF loop runs no ticks; only
+  `__glyph.clock.advance()` does, one typeset per tick, and the frames are
+  byte-equal to a Node Session with the same level, seed (0 in the browser),
+  layout and intents. `advance` returns 0 while the page is paused (hidden, or
+  the WebGL context is lost).
+- `?perf=1` records every frame (delta, work, sim, cast, typeset, upload, submit,
+  ticks, dropped ticks, tier) into preallocated rings, with copy and save buttons
+  for the JSON. `tools/perf-report.ts` gives the same verdict as the page. Perf
+  runs use preview builds; a dev-server run is INVALID.
+- Dev keys: Shift+L loses or restores the WebGL context; F6, F7 and F8 toggle
+  `mono`, `reducedFlash` and `reducedMotion`.
+- `src/web/harness.ts` is the same lockstep loop for browser tests
+  (`createHarness(canvas, { level, seed, layout })`, then `stepTicks(n)`).
+
+## Allocation check
+
+`npm run alloc-check` drives the Session at one tick and one typeset per frame
+(walk-route, looped): 300 warm-up frames, `gc()`, then 3,000 frames with no minor
+GC and at most 64 KB of heap growth allowed. It is not blocking in CI yet: the
+frame path still allocates a few hundred bytes a frame (the FrameMeta the
+typesetter replaces whole each frame, the RenderYaw, and boxed uint32 yaws in
+`detSinCos` and `stepPlayer`), which is enough for a minor GC or two per 3,000
+frames.
+
+## What is not here yet
+
+Creatures, projectiles, warnings and pickups (`state().actors`, `warnings`,
+`frame('annotated').entities`) arrive with Phase 1, and so do the stress,
+warn-at-tick-100 and crowd-alert replays, `tools/flash-check.ts` and the
+`gate:stageN` scripts.
