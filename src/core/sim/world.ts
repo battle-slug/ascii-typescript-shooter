@@ -8,7 +8,8 @@
 //   authored ceiling. A lift moves its floor between its authored floor (the
 //   top, the rest state) and the lowest neighbouring floor. Both run
 //   rest → active → wait → returning → rest; a door reopens rather than close on
-//   a body, and a lift lowers again rather than rise into one.
+//   a body, and a lift lowers again rather than rise into one. A moving lift
+//   carries the bodies over it: their z follows the highest floor under them.
 // - Collision moves a circle in substeps of at most half its radius. Each
 //   substep tries the full move, then each axis alone, binary-searching an
 //   axis to contact. A cell can be entered when it is open, its floor is at
@@ -213,7 +214,24 @@ function returnBlocked(g: WorldGrid, m: Mover, bodies: readonly Body[], nextTrav
   return false;
 }
 
-/** Advances every door and lift by one tick. `bodies` are the circles they must not close on. */
+/** Sets the standing height of every body over a lift's cells to the floor now under it. */
+function carryBodies(world: World, m: Mover, bodies: readonly Body[]): void {
+  const g = world.grid;
+  for (let bi = 0; bi < bodies.length; bi++) {
+    const b = bodies[bi] as Body;
+    for (let k = 0; k < m.cells.length; k++) {
+      if (!bodyOverlapsCell(b, g.w, m.cells[k] ?? 0)) continue;
+      b.z = floorUnder(world, b.x, b.y, b.radius);
+      break;
+    }
+  }
+}
+
+/**
+ * Advances every door and lift by one tick. `bodies` are the circles they must
+ * not close on; a moving lift also carries the bodies over it (their z follows
+ * its floor).
+ */
 export function tickWorld(world: World, bodies: readonly Body[]): void {
   const g = world.grid;
   // Indexed loops: the per-tick path allocates no iterators.
@@ -226,6 +244,7 @@ export function tickWorld(world: World, bodies: readonly Body[]): void {
       case MoverPhase.active:
         m.travel = Math.min(m.span, m.travel + speed);
         applyMover(g, m);
+        if (m.kind === 'lift') carryBodies(world, m, bodies);
         if (m.travel === m.span) {
           m.phase = MoverPhase.wait;
           m.timer = m.kind === 'door' ? DOOR_WAIT_TICKS : LIFT_WAIT_TICKS;
@@ -243,6 +262,7 @@ export function tickWorld(world: World, bodies: readonly Body[]): void {
         }
         m.travel = next;
         applyMover(g, m);
+        if (m.kind === 'lift') carryBodies(world, m, bodies);
         if (m.travel === 0) m.phase = MoverPhase.rest;
         break;
       }

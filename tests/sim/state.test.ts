@@ -9,9 +9,9 @@ import { BAM_QUARTER, BAM_TURN, simYaw } from '../../src/core/math/angle.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createPlayer, stepPlayer } from '../../src/core/sim/player.ts';
 import { createSim, decodeSimInto, encodeSim, simHash, stepSim, type Sim } from '../../src/core/sim/state.ts';
-import { createWorld, MoverPhase, tickWorld } from '../../src/core/sim/world.ts';
+import { createWorld, floorUnder, MoverPhase, tickWorld, useCell } from '../../src/core/sim/world.ts';
 import { level } from '../render/scene.ts';
-import { DOOR_SPEED, DOOR_WAIT_TICKS, KEY_TURN_BAM_PER_TICK } from '../../src/core/tuning.ts';
+import { DOOR_SPEED, DOOR_WAIT_TICKS, KEY_TURN_BAM_PER_TICK, LIFT_SPEED, LIFT_WAIT_TICKS } from '../../src/core/tuning.ts';
 
 const PATH = fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url));
 function load(): Level {
@@ -107,6 +107,50 @@ describe('stepSim', () => {
     stepSim(s, IDLE_INTENT); // release use: only useHeld differed
     stepSim(s2, IDLE_INTENT);
     expect(simHash(s)).toBe(simHash(s2));
+  });
+});
+
+describe('stepSim: lifts carry the player', () => {
+  // A platform (floor digit 2) east of a lift cell (3, 1), both under ceiling 8+.
+  const LIFT = {
+    plan: ['#######', '#.....#', '#.....#', '#######'],
+    floor: ['0000000', '0002220', '0000000', '0000000'],
+    ceil: ['0000000', '0888cc0', '0888880', '0000000'],
+    tags: ['.......', '...~...', '.......', '.......'],
+    things: ['player 2.5 1.5'],
+  };
+  const lift = 1 * 7 + 3;
+  const travel = Math.ceil(8 / LIFT_SPEED);
+
+  it('rides a rising lift up and can then walk onto the platform', () => {
+    const s = createSim(level(LIFT), 1);
+    const b = s.player.body;
+    useCell(s.world, lift, 0);
+    for (let t = 0; t < travel; t++) stepSim(s, IDLE_INTENT);
+    expect(s.world.grid.floorH[lift]).toBe(0);
+    // Walk east onto the lowered lift, up to the platform's edge.
+    for (let t = 0; t < 20; t++) stepSim(s, intent({ move: 1 }));
+    expect(b.x).toBeGreaterThan(3 + b.radius);
+    expect(b.z).toBe(0);
+    for (let t = 0; t < LIFT_WAIT_TICKS + travel + 10; t++) stepSim(s, IDLE_INTENT);
+    expect(s.world.grid.floorH[lift]).toBe(8);
+    expect(b.z).toBe(floorUnder(s.world, b.x, b.y, b.radius));
+    expect(b.z).toBe(8);
+    const x0 = b.x;
+    for (let t = 0; t < 20; t++) stepSim(s, intent({ move: 1 }));
+    expect(b.x).toBeGreaterThan(Math.max(x0, 4 + b.radius));
+  });
+
+  it('follows a lowering lift down while standing still', () => {
+    const s = createSim(level({ ...LIFT, things: ['player 3.5 1.5'] }), 1);
+    const b = s.player.body;
+    expect(b.z).toBe(8);
+    useCell(s.world, lift, 0);
+    for (let t = 0; t < travel; t++) {
+      stepSim(s, IDLE_INTENT);
+      expect(b.z).toBe(s.world.grid.floorH[lift]);
+    }
+    expect(b.z).toBe(0);
   });
 });
 

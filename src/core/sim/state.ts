@@ -6,7 +6,8 @@
 //   1. stepPlayer: turn by intent.turnBam, then walk and strafe;
 //   2. use, edge-triggered (a tick with use = 1 after one with use = 0): the
 //      first switch, door or lift within USE_REACH along the new yaw;
-//   3. tickWorld: doors and lifts advance, never closing on the player.
+//   3. tickWorld: doors and lifts advance, never closing on the player; a lift
+//      carries the player standing on it.
 //
 // encodeSim writes the whole state as deterministic little-endian bytes (the
 // Session snapshot and simHash read them); decodeSimInto validates and restores

@@ -212,10 +212,9 @@ describe('switches and lifts', () => {
     const b = body(2.5, 1.5);
     moveBody(w, b, 1, 0);
     expect(b.x).toBeCloseTo(3.5, 9);
-    for (let i = 0; i < LIFT_WAIT_TICKS + 2 * Math.ceil(top / LIFT_SPEED); i++) {
-      tickWorld(w, [b]);
-      b.z = floorUnder(w, b.x, b.y, b.radius);
-    }
+    expect(b.z).toBe(0);
+    // tickWorld itself carries the body: no manual z sync.
+    ticks(w, LIFT_WAIT_TICKS + 2 * Math.ceil(top / LIFT_SPEED), [b]);
     expect(b.z).toBe(top);
     moveBody(w, b, 1, 0);
     expect(b.x).toBeCloseTo(4.5, 9);
