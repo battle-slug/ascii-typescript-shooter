@@ -1,7 +1,10 @@
 {
   "files": [],
   "references": [
-    { "path": "./tsconfig.core.json" },
+    { "path": "./tsconfig.core-base.json" },
+    { "path": "./tsconfig.core-sim.json" },
+    { "path": "./tsconfig.core-render.json" },
+    { "path": "./tsconfig.core-session.json" },
     { "path": "./tsconfig.web.json" },
     { "path": "./tsconfig.tools.json" },
     { "path": "./tsconfig.tests.json" }

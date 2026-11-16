@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": [],
+    "outDir": ".tsbuild/core-sim"
+  },
+  "include": ["src/core/sim/**/*.ts", "src/core/level/**/*.ts", "src/core/input/**/*.ts"],
+  "references": [{ "path": "./tsconfig.core-base.json" }]
+}

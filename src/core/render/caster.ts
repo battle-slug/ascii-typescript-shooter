@@ -20,10 +20,13 @@
 // - Samples: each covers the span containing its centre, half-open.
 // No allocation per ray or per frame: the walk state lives on the caster.
 
-import { BEYOND, createSampleBuffer, createSpanTable, Face, isClosed, MAX_SPANS, SpanKind, type SampleBuffer, type SpanTable, type WorldGrid } from './contracts.ts';
+import { BEYOND, createSampleBuffer, createSpanTable, Face, isClosed, MAX_SPANS, SpanKind, type Pose, type SampleBuffer, type SpanTable, type WorldGrid } from './contracts.ts';
 import { bearingOf, type Projection } from './projection.ts';
 import type { RenderYaw } from '../math/angle.ts';
 import { NEAR } from '../tuning.ts';
+
+export type { Pose } from './contracts.ts';
+export { depthAt } from './depth.ts';
 
 /** WorldGrid heights are in 1/16 cell. */
 const HEIGHT_UNITS = 16;
@@ -309,13 +312,6 @@ export function castRay(c: Caster, g: WorldGrid, ray: number, px: number, py: nu
   rasterRay(c, ray);
 }
 
-/** The eye: position in cells and eye height in cells. */
-export interface Pose {
-  readonly x: number;
-  readonly y: number;
-  readonly eyeZ: number;
-}
-
 /**
  * Casts a frame: ray r = 2·(j + 1) + s for screen columns j = −1..N (the spares
  * included) and sub-rays s = 0, 1, at global ray g = 2·((col0 + j) mod M) + s.
@@ -330,20 +326,4 @@ export function castFrame(c: Caster, g: WorldGrid, pose: Pose, ry: RenderYaw, ma
     const gi = 2 * bearingOf(p, ry.col0, (r >> 1) - 1) + (r & 1);
     castRay(c, g, r, pose.x, pose.y, pose.eyeZ, dir[2 * gi] ?? 0, dir[2 * gi + 1] ?? 0, maxRange);
   }
-}
-
-/**
- * Per-sample depth in cells, on demand (only under actor footprints): a wall's
- * hit depth, a floor's or ceiling's (eye − planeZ)·K[sr], or for a sample
- * beyond range the ray's farOccluderDepth (+Infinity when no wall is hit).
- */
-export function depthAt(c: Caster, ray: number, sr: number): number {
-  const { SR, K } = c.proj;
-  const si = c.samples.spanIdx[ray * SR + sr] ?? BEYOND;
-  if (si === BEYOND) return c.samples.farOccluderDepth[ray] ?? Infinity;
-  const t = c.spans;
-  const k = ray * t.maxSpans + si;
-  const kind = t.kind[k];
-  if (kind === SpanKind.floor || kind === SpanKind.ceil) return Math.fround(Math.max(NEAR, Math.abs((c.eyeZ - (t.planeZ[k] ?? 0)) * (K[sr] ?? 0))));
-  return t.depth[k] ?? Infinity;
 }

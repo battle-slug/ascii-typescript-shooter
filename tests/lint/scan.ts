@@ -292,3 +292,32 @@ export function scanBoundary(root: string): Violation[] {
   }
   return sortViolations(out);
 }
+
+// ---------------------------------------------------------------------------
+// typeset/* may not import sim/* or render/caster.ts (the R21 library build
+// must not pull them in). `import type` / `export type` are erased and allowed;
+// `import { type X }` is not, since it still emits a side-effect import.
+
+const RE_TYPE_ONLY = /^(?:import|export)\s+type\b/;
+
+/** Scans a `src/core`-shaped tree for value imports of sim/* or render/caster.ts in typeset/*. */
+export function scanTypesetImports(root: string): Violation[] {
+  const out: Violation[] = [];
+  const absRoot = resolve(root);
+  const sim = resolve(absRoot, 'sim');
+  const caster = resolve(absRoot, 'render', 'caster.ts');
+  for (const ctx of load(absRoot)) {
+    if (!inDir(ctx.rel, ['typeset'])) continue;
+    const withStrings = mask(ctx.src, true);
+    for (const m of withStrings.matchAll(RE_STATIC_IMPORT)) {
+      if (ctx.code[m.index] === ' ') continue;
+      if (RE_TYPE_ONLY.test(m[0])) continue;
+      const spec = m[2] ?? '';
+      if (!spec.startsWith('./') && !spec.startsWith('../')) continue;
+      const target = resolve(dirname(ctx.abs), spec);
+      const rule = target === caster ? 'typeset-imports-caster' : inside(target, sim) ? 'typeset-imports-sim' : null;
+      if (rule !== null) out.push({ file: ctx.rel, line: ctx.lineOf(m.index), rule });
+    }
+  }
+  return sortViolations(out);
+}

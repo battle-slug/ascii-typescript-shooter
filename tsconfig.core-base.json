@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": [],
+    "outDir": ".tsbuild/core-base"
+  },
+  "include": ["src/core/math/**/*.ts", "src/core/tuning.ts", "src/core/render/contracts.ts"]
+}

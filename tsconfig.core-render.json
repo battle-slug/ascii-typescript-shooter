@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": [],
+    "outDir": ".tsbuild/core-render"
+  },
+  "include": [
+    "src/core/render/**/*.ts",
+    "src/core/typeset/**/*.ts",
+    "src/core/cells/**/*.ts",
+    "src/core/font/**/*.ts",
+    "src/core/art/**/*.ts",
+    "src/core/layout/**/*.ts",
+    "src/core/perf/**/*.ts",
+    "src/core/options.ts"
+  ],
+  "exclude": ["src/core/render/contracts.ts"],
+  "references": [{ "path": "./tsconfig.core-base.json" }, { "path": "./tsconfig.core-sim.json" }]
+}

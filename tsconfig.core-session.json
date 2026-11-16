@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": [],
+    "outDir": ".tsbuild/core-session"
+  },
+  "include": ["src/core/session.ts", "src/core/replay/**/*.ts"],
+  "references": [
+    { "path": "./tsconfig.core-base.json" },
+    { "path": "./tsconfig.core-sim.json" },
+    { "path": "./tsconfig.core-render.json" }
+  ]
+}

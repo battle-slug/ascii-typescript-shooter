@@ -51,6 +51,13 @@ export const Mat = Object.freeze({
   tone: 2,
 } as const);
 
+/** The eye: position in cells and eye height in cells (the caster's input, the sim's output). */
+export interface Pose {
+  readonly x: number;
+  readonly y: number;
+  readonly eyeZ: number;
+}
+
 /** A cell is solid when its ceiling is at or below its floor. */
 export const isClosed = (g: WorldGrid, i: number): boolean => (g.ceilH[i] ?? 0) <= (g.floorH[i] ?? 0);
 

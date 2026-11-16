@@ -10,7 +10,7 @@
 
 import { addYaw, BAM_TURN, type SimYaw } from '../math/angle.ts';
 import { detSinCos } from '../math/detrig.ts';
-import type { Pose } from '../render/caster.ts';
+import type { Pose } from '../render/contracts.ts';
 import { EYE_HEIGHT, PLAYER_HEIGHT, PLAYER_RADIUS, PLAYER_WALK_PER_TICK } from '../tuning.ts';
 import type { TickIntent } from './input.ts';
 import { floorUnder, moveBody, type Body, type World } from './world.ts';

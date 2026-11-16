@@ -8,7 +8,10 @@
   "include": ["tests/**/*.ts"],
   "exclude": ["tests/fixtures/**"],
   "references": [
-    { "path": "./tsconfig.core.json" },
+    { "path": "./tsconfig.core-base.json" },
+    { "path": "./tsconfig.core-sim.json" },
+    { "path": "./tsconfig.core-render.json" },
+    { "path": "./tsconfig.core-session.json" },
     { "path": "./tsconfig.tools.json" }
   ]
 }
