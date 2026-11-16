@@ -112,6 +112,15 @@ describe('serializeFrame', () => {
     expect(Array.from(parsed.semantic)).toEqual([Role.architecture, Role.weapon, Role.architecture]);
     expect(toClipboardText(buf, overlay)).toBe('.#.');
   });
+
+  it('an actor scene cell (R5a priority 1-7, the actor flag) shows through the overlay', () => {
+    const buf = createCellBuffer({ cols: 3, rows: 1 });
+    fill(buf, (i) => (i === 1 ? [37, 7, Role.creatureLetter, Flag.actor] : [14, 5, Role.architecture, 0])); // 'E' in the middle
+    const overlay = createOverlayBuffer(3, 1);
+    for (let c = 0; c < 3; c++) writeOverlayCell(overlay, c, 0, 3, 9, Role.weapon, Flag.overlay); // '#'
+    expect(toClipboardText(buf, overlay)).toBe('#E#');
+    expect(Array.from(parseFrame(serializeFrame(buf, { overlay })).semantic)).toEqual([Role.weapon, Role.creatureLetter, Role.weapon]);
+  });
 });
 
 describe('parseFrame', () => {

@@ -1,0 +1,89 @@
+// GLSL ES 3.00 sources for the WebGL2 sink (plan: "WebGL2 sink").
+//
+// The fragment shader is written line by line from src/core/render/pixel-map.ts
+// and mirrors src/core/render/frag-mirror.ts shadePixel(); each block below is
+// labelled with the TS function it transcribes. Constants come from
+// render/gpu-layout.ts as #defines, injected once at program creation.
+
+import { glslDefines } from '../../core/render/gpu-layout.ts';
+
+/** A fullscreen triangle from gl_VertexID: no attributes, no buffers. */
+export const VERTEX_SOURCE = `#version 300 es
+precision highp float;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+`;
+
+export function fragmentSource(): string {
+  return `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler2D;
+precision highp sampler2D;
+${glslDefines()}
+
+uniform usampler2D uScene;    // RGBA8UI, (cols + 2) x rows
+uniform usampler2D uOverlay;  // RGBA8UI, cols x rows
+uniform sampler2D uAtlas;     // R8, ATLAS_W x ATLAS_H
+uniform sampler2D uPalette;   // RGBA8, PAL_W x PAL_ROWS
+uniform ivec2 uCanvas;        // backing size, device px
+uniform ivec2 uGrid;          // cols, rows
+uniform ivec2 uCell;          // cellW, cellH, device px
+uniform ivec2 uMargin;        // marginX, marginY
+uniform int uPanPx;           // panPxFor(frac, cellW), computed on the CPU
+uniform ivec2 uShakePx;       // shake and head-bob (Stage 3), 0 for now
+uniform int uPalRow;
+
+out vec4 outColor;
+
+void main() {
+  // Top-down device pixel.
+  int x = int(gl_FragCoord.x);
+  int y = uCanvas.y - 1 - int(gl_FragCoord.y);
+  outColor = vec4(0.0, 0.0, 0.0, 1.0);
+
+  // sceneOffsetX, sceneOffsetY
+  int offX = clamp(uPanPx + uShakePx.x, 1 - uCell.x, uCell.x - 1);
+  int offY = clamp(uShakePx.y, -uCell.y, uCell.y);
+
+  // inGrid: the letterbox is black.
+  int px = x - uMargin.x;
+  int py = y - uMargin.y;
+  if (px < 0 || py < 0 || px >= uGrid.x * uCell.x || py >= uGrid.y * uCell.y) return;
+  int s = uCell.x / CELL_W;
+
+  // mapScenePixel: non-negative ints, biased by the spare column.
+  int qx = px + uCell.x + offX;
+  int qy = py + uCell.y + offY;
+  int sCol = qx / uCell.x;
+  int sRow = qy / uCell.y - 1;
+  int sPx = qx % uCell.x;
+  int sPy = qy % uCell.y;
+  bool exposed = sRow < 0 || sRow >= uGrid.y;
+
+  // mapOverlayPixel: unpanned, unshaken.
+  int oCol = px / uCell.x;
+  int oRow = py / uCell.y;
+  int oPx = px % uCell.x;
+  int oPy = py % uCell.y;
+
+  uvec4 st = exposed ? uvec4(0u) : texelFetch(uScene, ivec2(sCol, sRow), 0);
+  uvec4 ot = texelFetch(uOverlay, ivec2(oCol, oRow), 0);
+
+  // overlayWins (R5a)
+  bool useOverlay = ot[T_ROLE] != uint(ROLE_EMPTY) && (st[T_FLAGS] & uint(FLAG_ACTOR)) == 0u;
+  if (!useOverlay && exposed) return;
+  uvec4 t = useOverlay ? ot : st;
+  int gx = (useOverlay ? oPx : sPx) / s;
+  int gy = (useOverlay ? oPy : sPy) / s;
+
+  int glyph = min(int(t[T_GLYPH]), FONT_GLYPHS - 1);
+  bool ink = texelFetch(uAtlas, ivec2(glyph * CELL_W + gx, gy), 0).r > 0.5;
+  if ((t[T_FLAGS] & uint(FLAG_REVERSE)) != 0u) ink = !ink;
+  if (!ink) return;
+  outColor = vec4(texelFetch(uPalette, ivec2(int(t[T_FG]) % PAL_W, uPalRow), 0).rgb, 1.0);
+}
+`;
+}

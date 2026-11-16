@@ -81,6 +81,25 @@ export const MAX_RANGE_CUT = 28;
 /** The near plane, in cells: hit depths and row projections clamp here. */
 export const NEAR = 0.2;
 
+// ---------------------------------------------------------------------------
+// Layout (layout/solve.ts, task 0.7). Cells are 6×12 font px at an integer scale s.
+
+/** Column bounds in portrait (width < height). */
+export const LAYOUT_MIN_COLS_PORTRAIT = 50;
+export const LAYOUT_MAX_COLS_PORTRAIT = 75;
+/** Column bounds in landscape and on desktop. */
+export const LAYOUT_MIN_COLS_LANDSCAPE = 100;
+export const LAYOUT_MAX_COLS_LANDSCAPE = 160;
+/** Below this many columns the page shows a "rotate or enlarge the window" hint. */
+export const LAYOUT_HINT_COLS = 40;
+/** A row grow applies once the same target has held this long (ms of rAF time). */
+export const LAYOUT_GROW_HOLD_MS = 1000;
+/** Provisional field of view (plan P7): about 70° in portrait, 85° in landscape and on desktop. */
+export const FOV_PORTRAIT_DEG = 70;
+export const FOV_LANDSCAPE_DEG = 85;
+/** Eye height above the floor, in 1/16 cell (Doom's 41/64 ≈ 10/16). */
+export const EYE_HEIGHT = 10;
+
 export const TUNING = Object.freeze({
   TICK_HZ,
   DT_MS,
@@ -109,4 +128,13 @@ export const TUNING = Object.freeze({
   MAX_RANGE,
   MAX_RANGE_CUT,
   NEAR,
+  LAYOUT_MIN_COLS_PORTRAIT,
+  LAYOUT_MAX_COLS_PORTRAIT,
+  LAYOUT_MIN_COLS_LANDSCAPE,
+  LAYOUT_MAX_COLS_LANDSCAPE,
+  LAYOUT_HINT_COLS,
+  LAYOUT_GROW_HOLD_MS,
+  FOV_PORTRAIT_DEG,
+  FOV_LANDSCAPE_DEG,
+  EYE_HEIGHT,
 });

@@ -10,7 +10,7 @@
 // OverlayBuffer has the same texel layout with stride cols (no spare columns; it
 // does not pan). A texel whose role is empty (0) is transparent.
 
-import { Flag, ROLE_COUNT } from './roles.ts';
+import { Flag, Role, ROLE_COUNT } from './roles.ts';
 
 export { Flag };
 
@@ -176,3 +176,11 @@ export function writeOverlayCell(ov: OverlayBuffer, c: number, r: number, glyph:
   gpu[o + ROLE] = role;
   gpu[o + FLAGS] = flags;
 }
+
+/**
+ * The layer composite (R5a): the overlay texel wins unless the scene cell carries
+ * the actor flag (priority 1-7: warnings, projectiles, creatures, the marker and
+ * pickups show through weapon art). An empty overlay texel is transparent. The
+ * shader, its mirror, copy-as-text and goldens all use this one rule.
+ */
+export const overlayWins = (sceneFlags: number, overlayRole: number): boolean => overlayRole !== Role.empty && (sceneFlags & Flag.actor) === 0;

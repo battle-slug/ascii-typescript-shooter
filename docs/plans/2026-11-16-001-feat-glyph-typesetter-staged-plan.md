@@ -1252,7 +1252,7 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
   9. `colLeft256` centring: at yaw 0, screen column N/2 faces the sim yaw (bearing increases to screen-right), and `bamForCol256` round-trips on `colLeft256`.
 
   Then: `render/contracts.ts`, `render/projection.ts` and `render/caster.ts`. Then the span and sample goldens for the step, ledge, window, lift mid-travel and pillar (unit-level characterizations, outside the Session). Then the property tests: a turn by k bearings shifts `col0` by exactly k in both orientations and across the wrap seam, and `simHash` is identical across layouts.
-- [ ] **0.7 GPU sink and layout.**
+- [x] **0.7 GPU sink and layout.**
   - RED, then GREEN: `tests/layout/solve.test.ts`, a `test.each` over the expected-grids table, plus the fallback (`s = 1`, `belowMin`), maxCols clamping and asymmetric row hysteresis. Then `src/core/layout/solve.ts` and `presets.ts`.
   - RED, then GREEN: `pixel-map.test.ts`:
     - `panPxFor(frac, cellWpx)` gives 0 at `frac = 0` and at most `cellWpx − 1`, and is the only pan formula (`src/web` calls it);

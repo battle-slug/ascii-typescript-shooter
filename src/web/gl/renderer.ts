@@ -1,0 +1,258 @@
+// The WebGL2 sink (plan: "WebGL2 sink"): program, textures, uploads, context loss.
+//
+// - Two cell layers: uScene (RGBA8UI, (cols + 2) × rows, panned) and uOverlay
+//   (RGBA8UI, cols × rows, unpanned), an R8 glyph atlas and an RGBA8 palette
+//   (PAL_W × PAL_ROWS). NEAREST filtering everywhere: an integer texture with
+//   any other filter samples as black.
+// - Cell textures: texStorage2D once per layout, then one texSubImage2D per
+//   layer when a new tick frame exists. A present without a new frame only draws.
+// - Never in the loop: getError, getParameter, readPixels or finish.
+// - Context loss: `webglcontextlost` calls preventDefault() and reports; on
+//   `webglcontextrestored` every GL object is rebuilt from CPU state (the last
+//   layout and uploaded buffers). RenderState is not ours and is never touched.
+//   A compile or link failure checks isContextLost() first: a lost context is
+//   not an error, it waits for the restore.
+
+import { createOverlayBuffer, type ReadonlyU8 } from '../../core/cells/buffer.ts';
+import type { Layout } from '../../core/layout/solve.ts';
+import { ATLAS_H, ATLAS_W, buildAtlas, PAL_ROWS, PAL_W, PaletteRow } from '../../core/render/gpu-layout.ts';
+import { panPxFor } from '../../core/render/pixel-map.ts';
+import { fragmentSource, VERTEX_SOURCE } from './shader.ts';
+
+/** The plan's context attributes. */
+export const CONTEXT_ATTRIBUTES: WebGLContextAttributes = Object.freeze({
+  alpha: false,
+  antialias: false,
+  depth: false,
+  stencil: false,
+  preserveDrawingBuffer: false,
+  powerPreference: 'default',
+});
+
+export interface RendererEvents {
+  /** The context was lost (set PAUSE_CTX_LOST). */
+  lost(): void;
+  /** GL objects are rebuilt; draw once, then clear PAUSE_CTX_LOST. */
+  restored(): void;
+  /** A non-loss failure after a restore (compile error): show the text screen. */
+  failed(reason: string): void;
+}
+
+export interface Renderer {
+  readonly canvas: HTMLCanvasElement;
+  /** Sizes the backing store to the layout and reallocates the cell textures. */
+  setLayout(L: Layout): void;
+  /** Uploads a new tick frame: scene (stride cols + 2) and overlay (stride cols). */
+  upload(scene: ReadonlyU8, overlay: ReadonlyU8): void;
+  /** Presents the last uploaded frame with its sub-cell pan. */
+  draw(frac: number): void;
+  isLost(): boolean;
+  /** Dev and preview only: WEBGL_lose_context, to exercise loss and restore. */
+  debugLoseContext(): void;
+  dispose(): void;
+}
+
+export type RendererResult = { readonly ok: true; readonly renderer: Renderer } | { readonly ok: false; readonly reason: string };
+
+interface Gpu {
+  program: WebGLProgram;
+  vao: WebGLVertexArrayObject;
+  atlas: WebGLTexture;
+  palette: WebGLTexture;
+  scene: WebGLTexture | null;
+  overlay: WebGLTexture | null;
+  u: Uniforms;
+}
+
+interface Uniforms {
+  canvas: WebGLUniformLocation | null;
+  grid: WebGLUniformLocation | null;
+  cell: WebGLUniformLocation | null;
+  margin: WebGLUniformLocation | null;
+  panPx: WebGLUniformLocation | null;
+  shakePx: WebGLUniformLocation | null;
+  palRow: WebGLUniformLocation | null;
+}
+
+/** Texture units. */
+const UNIT_SCENE = 0;
+const UNIT_OVERLAY = 1;
+const UNIT_ATLAS = 2;
+const UNIT_PALETTE = 3;
+
+function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader | string {
+  const sh = gl.createShader(type);
+  if (sh === null) return 'createShader failed';
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (gl.getShaderParameter(sh, gl.COMPILE_STATUS) !== true) {
+    const log = gl.getShaderInfoLog(sh) ?? '';
+    gl.deleteShader(sh);
+    return `shader compile failed: ${log}`;
+  }
+  return sh;
+}
+
+function texture(gl: WebGL2RenderingContext, unit: number): WebGLTexture {
+  const t = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+
+/** Builds every GL object. Returns a reason string on failure. */
+function build(gl: WebGL2RenderingContext, atlasBytes: Uint8Array<ArrayBuffer>, paletteBytes: ReadonlyU8): Gpu | string {
+  const vs = compile(gl, gl.VERTEX_SHADER, VERTEX_SOURCE);
+  if (typeof vs === 'string') return vs;
+  const fs = compile(gl, gl.FRAGMENT_SHADER, fragmentSource());
+  if (typeof fs === 'string') return fs;
+  const program = gl.createProgram();
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (gl.getProgramParameter(program, gl.LINK_STATUS) !== true) return `program link failed: ${gl.getProgramInfoLog(program) ?? ''}`;
+  gl.useProgram(program);
+  gl.uniform1i(gl.getUniformLocation(program, 'uScene'), UNIT_SCENE);
+  gl.uniform1i(gl.getUniformLocation(program, 'uOverlay'), UNIT_OVERLAY);
+  gl.uniform1i(gl.getUniformLocation(program, 'uAtlas'), UNIT_ATLAS);
+  gl.uniform1i(gl.getUniformLocation(program, 'uPalette'), UNIT_PALETTE);
+  const u: Uniforms = {
+    canvas: gl.getUniformLocation(program, 'uCanvas'),
+    grid: gl.getUniformLocation(program, 'uGrid'),
+    cell: gl.getUniformLocation(program, 'uCell'),
+    margin: gl.getUniformLocation(program, 'uMargin'),
+    panPx: gl.getUniformLocation(program, 'uPanPx'),
+    shakePx: gl.getUniformLocation(program, 'uShakePx'),
+    palRow: gl.getUniformLocation(program, 'uPalRow'),
+  };
+  gl.uniform2i(u.shakePx, 0, 0);
+  gl.uniform1i(u.palRow, PaletteRow.color);
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  const atlas = texture(gl, UNIT_ATLAS);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8, ATLAS_W, ATLAS_H);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, ATLAS_W, ATLAS_H, gl.RED, gl.UNSIGNED_BYTE, atlasBytes);
+  const palette = texture(gl, UNIT_PALETTE);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, PAL_W, PAL_ROWS);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PAL_W, PAL_ROWS, gl.RGBA, gl.UNSIGNED_BYTE, paletteBytes as Uint8Array<ArrayBuffer>);
+  gl.disable(gl.DITHER);
+  return { program, vao, atlas, palette, scene: null, overlay: null, u };
+}
+
+/**
+ * Creates the sink on `canvas` with an RGBA8 palette of PAL_W × PAL_ROWS.
+ * Fails (no WebGL2, or a compile error on a live context) with a reason the
+ * caller shows as the text screen.
+ */
+export function createRenderer(canvas: HTMLCanvasElement, paletteBytes: ReadonlyU8, events: RendererEvents): RendererResult {
+  const gl = canvas.getContext('webgl2', CONTEXT_ATTRIBUTES);
+  if (gl === null) return { ok: false, reason: 'WebGL2 is not available in this browser.' };
+  const atlasBytes = buildAtlas();
+  const first = build(gl, atlasBytes, paletteBytes);
+  if (typeof first === 'string') {
+    // A context lost during creation is not a compile error; report it as unavailable.
+    return { ok: false, reason: gl.isContextLost() ? 'The WebGL2 context was lost during start-up.' : first };
+  }
+  let gpu: Gpu | null = first;
+  let lost = false;
+  let layout: Layout | null = null;
+  // CPU copies of the last upload, for a rebuild after a restore.
+  let lastScene: ReadonlyU8 | null = null;
+  let lastOverlay: ReadonlyU8 | null = null;
+
+  const allocateCells = (g: Gpu, L: Layout): void => {
+    if (g.scene !== null) gl.deleteTexture(g.scene);
+    if (g.overlay !== null) gl.deleteTexture(g.overlay);
+    g.scene = texture(gl, UNIT_SCENE);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8UI, L.cols + 2, L.rows);
+    g.overlay = texture(gl, UNIT_OVERLAY);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8UI, L.cols, L.rows);
+    // Until the first upload, the overlay must be transparent, not undefined.
+    const empty = createOverlayBuffer(L.cols, L.rows).gpu;
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, L.cols, L.rows, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, empty);
+    gl.useProgram(g.program);
+    gl.uniform2i(g.u.canvas, L.devW, L.devH);
+    gl.uniform2i(g.u.grid, L.cols, L.rows);
+    gl.uniform2i(g.u.cell, L.cellW, L.cellH);
+    gl.uniform2i(g.u.margin, L.marginX, L.marginY);
+  };
+
+  const uploadTo = (g: Gpu, L: Layout, scene: ReadonlyU8, overlay: ReadonlyU8): void => {
+    gl.activeTexture(gl.TEXTURE0 + UNIT_SCENE);
+    gl.bindTexture(gl.TEXTURE_2D, g.scene);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, L.cols + 2, L.rows, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, scene as Uint8Array<ArrayBuffer>);
+    gl.activeTexture(gl.TEXTURE0 + UNIT_OVERLAY);
+    gl.bindTexture(gl.TEXTURE_2D, g.overlay);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, L.cols, L.rows, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, overlay as Uint8Array<ArrayBuffer>);
+  };
+
+  const onLost = (e: Event): void => {
+    e.preventDefault();
+    lost = true;
+    gpu = null; // every object died with the context
+    events.lost();
+  };
+  const onRestored = (): void => {
+    const g = build(gl, atlasBytes, paletteBytes);
+    if (typeof g === 'string') {
+      if (!gl.isContextLost()) events.failed(g);
+      return; // lost again: wait for the next restore
+    }
+    gpu = g;
+    lost = false;
+    if (layout !== null) {
+      allocateCells(g, layout);
+      if (lastScene !== null && lastOverlay !== null) uploadTo(g, layout, lastScene, lastOverlay);
+    }
+    events.restored();
+  };
+  canvas.addEventListener('webglcontextlost', onLost);
+  canvas.addEventListener('webglcontextrestored', onRestored);
+
+  const renderer: Renderer = {
+    canvas,
+    setLayout(L) {
+      layout = L;
+      lastScene = null;
+      lastOverlay = null;
+      // The backing store is set from the layout, never derived from CSS.
+      if (canvas.width !== L.devW) canvas.width = L.devW;
+      if (canvas.height !== L.devH) canvas.height = L.devH;
+      if (gpu !== null && !lost) allocateCells(gpu, L);
+    },
+    upload(scene, overlay) {
+      lastScene = scene;
+      lastOverlay = overlay;
+      if (gpu !== null && !lost && layout !== null) uploadTo(gpu, layout, scene, overlay);
+    },
+    draw(frac) {
+      if (gpu === null || lost || layout === null) return;
+      gl.viewport(0, 0, layout.devW, layout.devH);
+      gl.useProgram(gpu.program);
+      gl.uniform1i(gpu.u.panPx, panPxFor(frac, layout.cellW));
+      gl.bindVertexArray(gpu.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    },
+    isLost: () => lost,
+    debugLoseContext() {
+      const ext = gl.getExtension('WEBGL_lose_context');
+      if (ext === null) return;
+      if (lost) ext.restoreContext();
+      else ext.loseContext();
+    },
+    dispose() {
+      canvas.removeEventListener('webglcontextlost', onLost);
+      canvas.removeEventListener('webglcontextrestored', onRestored);
+      gpu = null;
+    },
+  };
+  return { ok: true, renderer };
+}

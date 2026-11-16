@@ -1,6 +1,7 @@
 // Text forms of a cell buffer: golden frames (serializeFrame / parseFrame) and
 // copy-as-text (toClipboardText). Both read the scene and overlay composite of
-// the logical window only: an overlay texel wins wherever its role is not empty.
+// the logical window only, by the R5a rule (buffer.ts overlayWins): an overlay
+// texel wins where its role is not empty, unless the scene cell is an actor.
 //
 // Golden frame format v1 (`tests/golden/<name>.frame.txt`), LF line endings and a
 // final newline:
@@ -31,6 +32,7 @@ import {
   GLYPH,
   GLYPH_COUNT,
   overlayIndex,
+  overlayWins,
   ROLE,
   ROLE_LIMIT,
   TEXEL_BYTES,
@@ -118,10 +120,10 @@ function forEachTexel(
     for (let c = 0; c < cols; c++) {
       if (overlay !== undefined) {
         const oo = overlayIndex(cols, c, r) * TEXEL_BYTES;
-        if ((overlay.gpu[oo + ROLE] ?? 0) !== 0) {
-          visit(overlay.gpu, oo, c, r);
-          continue;
-        }
+        const so = cellIndex(stride, c, r) * TEXEL_BYTES;
+        if (overlayWins(cells.gpu[so + FLAGS] ?? 0, overlay.gpu[oo + ROLE] ?? 0)) visit(overlay.gpu, oo, c, r);
+        else visit(cells.gpu, so, c, r);
+        continue;
       }
       visit(cells.gpu, cellIndex(stride, c, r) * TEXEL_BYTES, c, r);
     }
