@@ -1170,7 +1170,7 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
 #### Phase 0: Foundations (#3, #5 and #6 slices, tooling). Estimate 10–13 days (revised in deepening).
 
 **Tasks**
-- [ ] **0.1 Scaffold.**
+- [x] **0.1 Scaffold.**
   - `git init`, then Vite 8 + TS 7 + Vitest 5 + Node 24, exact pins, `.npmrc` (`save-exact`, `ignore-scripts`), Renovate config.
   - The tsconfig solution (`tsc -b`), `.editorconfig` (no whitespace trimming in `tests/golden`), and `index.html` with `viewport-fit=cover`.
   - `package.json` scripts: `dev`, `build`, `build:preview`, `preview`, `typecheck`, `test`, `golden:accept`, `gen`, `gen:check`, `size`, `bench`, `flash`, `play`, `gate:stage1..3`.

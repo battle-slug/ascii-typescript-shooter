@@ -1,0 +1,10 @@
+import { WEB } from '../web/main.ts';
+import { readFileSync } from 'node:fs';
+import { defineConfig } from 'vite';
+import type { UserConfig } from 'vite/client';
+import lodash from 'lodash';
+export * from './sim/ok';
+export { OK } from './sim/ok.ts';
+export const env = import.meta.env.DEV;
+export const lazy = () => import('./sim/ok.ts');
+export const outside = [WEB, readFileSync, defineConfig, lodash] as unknown as UserConfig;

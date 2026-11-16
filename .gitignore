@@ -7,3 +7,5 @@ coverage/
 /perf-exports/
 /test-results/
 /playwright-report/
+.tsbuild/
+dist-size/

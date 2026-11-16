@@ -1,0 +1,35 @@
+{
+  "name": "glyph",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "An original Doom-style ASCII shooter for the browser.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && node tools/csp.ts dist/index.html",
+    "build:preview": "vite build --mode preview && node tools/csp.ts dist/index.html",
+    "preview": "vite preview",
+    "typecheck": "tsc -b",
+    "test": "CI=1 vitest run",
+    "golden:accept": "vitest run --update",
+    "gen": "node tools/not-yet.ts gen",
+    "gen:check": "node tools/not-yet.ts gen:check",
+    "size": "node tools/not-yet.ts size",
+    "bench": "node tools/not-yet.ts bench",
+    "flash": "node tools/not-yet.ts flash",
+    "play": "node tools/not-yet.ts play",
+    "gate:stage1": "node tools/not-yet.ts gate:stage1",
+    "gate:stage2": "node tools/not-yet.ts gate:stage2",
+    "gate:stage3": "node tools/not-yet.ts gate:stage3"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vite-plugin-singlefile": "2.3.4",
+    "vitest": "5.1.0"
+  }
+}
