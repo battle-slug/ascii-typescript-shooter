@@ -14,8 +14,9 @@
 //   no spans are made; an occlusion-only DDA finds farOccluderDepth instead,
 //   which depthAt() returns for samples beyond range, so actors behind far walls
 //   stay clipped (R5) and alerted ones in line of sight stay visible (R8).
-// - Spans: floors and ceilings merge across cells with the same plane height
-//   and material; on MAX_SPANS overflow a fog span closes the window and
+// - Spans: floors and ceilings merge across cells with the same plane height,
+//   material and staticLight (a merged span keeps its first cell in `surf`, and
+//   the light pass reads per-cell attributes through it); on MAX_SPANS overflow a fog span closes the window and
 //   stats.spanOverflow counts it.
 // - Samples: each covers the span containing its centre, half-open.
 // No allocation per ray or per frame: the walk state lives on the caster.
@@ -143,7 +144,8 @@ function setSpan(w: Walk, a: number, b: number, depth: number, planeZ: number): 
  * Cell A's floor seen out to the boundary (step 1): [max(top, y), bot), then
  * bot = that top. Empty when the floor is above the eye, by the clamping alone.
  * It merges into the previous floor span when that span continues it (same
- * plane height and floor material, touching edges).
+ * plane height, floor material and staticLight, touching edges: the merged
+ * span keeps the first cell in `surf`, and the light pass reads through it).
  */
 function floorStep(c: Caster, w: Walk, g: WorldGrid, a: number, z: number, y: number, depth: number): boolean {
   const lo = Math.max(w.top, y);
@@ -151,7 +153,8 @@ function floorStep(c: Caster, w: Walk, g: WorldGrid, a: number, z: number, y: nu
   if (!(lo < hi)) return true;
   const t = c.spans;
   const k = w.ray * t.maxSpans + w.lastFloor;
-  if (w.lastFloor >= 0 && t.planeZ[k] === z && t.top[k] === hi && g.floorMat[(t.surf[k] ?? 0) >>> 3] === g.floorMat[a]) t.top[k] = lo;
+  const prev = (t.surf[k] ?? 0) >>> 3;
+  if (w.lastFloor >= 0 && t.planeZ[k] === z && t.top[k] === hi && g.floorMat[prev] === g.floorMat[a] && g.staticLight[prev] === g.staticLight[a]) t.top[k] = lo;
   else {
     setSpan(w, lo, hi, depth, z);
     if (!emit(c, w, SpanKind.floor, a * 8 + Face.floor, Face.floor, 0)) return false;
@@ -167,7 +170,8 @@ function ceilStep(c: Caster, w: Walk, g: WorldGrid, a: number, z: number, y: num
   if (!(lo < hi)) return true;
   const t = c.spans;
   const k = w.ray * t.maxSpans + w.lastCeil;
-  if (w.lastCeil >= 0 && t.planeZ[k] === z && t.bot[k] === lo && g.ceilMat[(t.surf[k] ?? 0) >>> 3] === g.ceilMat[a]) t.bot[k] = hi;
+  const prev = (t.surf[k] ?? 0) >>> 3;
+  if (w.lastCeil >= 0 && t.planeZ[k] === z && t.bot[k] === lo && g.ceilMat[prev] === g.ceilMat[a] && g.staticLight[prev] === g.staticLight[a]) t.bot[k] = hi;
   else {
     setSpan(w, lo, hi, depth, z);
     if (!emit(c, w, SpanKind.ceil, a * 8 + Face.ceil, Face.ceil, 0)) return false;

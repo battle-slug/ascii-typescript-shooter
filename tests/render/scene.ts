@@ -8,6 +8,7 @@ export interface Spec {
   plan: string[];
   floor?: string[];
   ceil?: string[];
+  light?: string[];
   tags?: string[];
   things?: string[];
   links?: string[];
@@ -25,6 +26,7 @@ export function level(s: Spec): Level {
     ...(s.floor ?? fill('0')),
     '[ceil]',
     ...(s.ceil ?? fill('8')),
+    ...(s.light === undefined ? [] : ['[light]', ...s.light]),
     ...(s.tags === undefined ? [] : ['[tags]', ...s.tags]),
     '[things]',
     ...(s.things ?? ['player 1.5 1.5']),

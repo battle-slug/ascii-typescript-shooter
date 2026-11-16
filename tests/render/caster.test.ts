@@ -231,6 +231,33 @@ describe('span merging and overflow', () => {
     expect(spansOf(c, 0)[0]!.cell).toBe(1 * g.w + 2);
   });
 
+  it('floors and ceilings never merge across a staticLight boundary (the light pass reads it through surf)', () => {
+    // A flat corridor: x = 1..3 lit 255 (z), x = 4..8 dark (0). Same heights and materials throughout.
+    const spec = corridor('........');
+    spec.light = ['0'.repeat(10), '0zzz000000', '0'.repeat(10)];
+    const g = grid(spec);
+    expect([g.staticLight[1 * g.w + 3], g.staticLight[1 * g.w + 4]]).toEqual([255, 0]);
+    const c = createCaster(proj);
+    castRay(c, g, 0, 1.5, 1.5, EYE, 1, 0, MAX_RANGE);
+    const sp = spansOf(c, 0);
+    let checked = 0;
+    for (let sr = 0; sr < proj.SR; sr++) {
+      const si = c.samples.spanIdx[sr]!;
+      if (si === BEYOND) continue;
+      const s = sp[si]!;
+      if (s.kind !== SpanKind.floor && s.kind !== SpanKind.ceil) continue;
+      // The cell the sample actually hits on its plane.
+      const hx = 1.5 + depthAt(c, 0, sr);
+      if (Math.abs(hx - Math.round(hx)) < 1e-3) continue;
+      const hit = 1 * g.w + Math.floor(hx);
+      expect(g.staticLight[s.cell], `row ${sr}: span cell ${s.cell}, hit cell ${hit}`).toBe(g.staticLight[hit]);
+      checked += 1;
+    }
+    expect(checked).toBeGreaterThan(0);
+    // Both lit and dark floor cells are visible, so the floor needs at least two spans.
+    expect(sp.filter((s) => s.kind === SpanKind.floor).length).toBeGreaterThanOrEqual(2);
+  });
+
   it('on overflow the window closes with a fog span and stats.spanOverflow counts it', () => {
     // A staircase rising a digit per cell under a ceiling alternating between two
     // heights: a riser, an unmergeable ceiling and every other cell an upper wall.
