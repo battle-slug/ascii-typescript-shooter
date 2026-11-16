@@ -1,0 +1,43 @@
+Reference still 01: Lit room
+
+View: the lit room (scene `lit`) from its west end, facing east (yaw 0), eye height.
+Frame: a 60x22 crop of the 3D view (glyph plane only, no HUD). Coordinates are
+(col,row) from the top-left, 0-based. Colors are not shown; see the README.
+
+Elements, by the stage they arrive in:
+Stage 1  tone: back wall `+`; side walls `% + ;` (near to far); floor `. : ;` (far to near);
+          ceiling `.`. Full static light, little fog.
+Stage 1  `t` (30,13): species t, lowercase = unalerted, mid distance, 1-cell dark outline.
+Stage 1  `Y` (20,15): species y, uppercase = alerted, nearer and lower on screen, outline.
+Stage 1  `{+}` (37-39,18): a pickup, the reserved `{` `}` delimiters (health).
+Stage 2  edges: `|` at the two back corners, `_` along the back wall's top and bottom,
+          `\ / _ -` along the side walls' ceiling and floor lines.
+Stage 3  brick `[__|__]` on the near 5 columns of each side wall (texture up close);
+          farther wall cells stay tone (texture-to-tone switch by texel size).
+
+Stage 1 look of this frame: every edge and brick cell shows its surface's tone instead.
+
+=== frame 60x22 ===
+\\........................................................//
+_]\__..................................................__/[_
+[__|_\__............................................__/][__|
+_][__%++\_........................................_/++%__][_
+[__|_%++++\__..______________________________..__/++++%][__|
+_][__%++++;;;\|++++++++++++++++++++++++++++++|/;;;++++%__][_
+[__|_%++++;;;;|++++++++++++++++++++++++++++++|;;;;++++%][__|
+_][__%++++;;;;|++++++++++++++++++++++++++++++|;;;;++++%__][_
+[__|_%++++;;;;|++++++++++++++++++++++++++++++|;;;;++++%][__|
+_][__%++++;;;;|++++++++++++++++++++++++++++++|;;;;++++%__][_
+[__|_%++++;;;;|++++++++++++++++++++++++++++++|;;;;++++%][__|
+_][__%++++;;;;|++++++++++++++++++++++++++++++|;;;;++++%__][_
+[__|_%++++;;;;|++++++++++++++   +++++++++++++|;;;;++++%][__|
+_][__%++++;;;;|++++++++++++++ t +++++++++++++|;;;;++++%__][_
+[__|_%++++;;;;|++++   +++++++   +++++++++++++|;;;;++++%][__|
+_][__%++++;;;/|____ Y _______________________|\;;;++++%__][_
+[__|_%++++;/-......   .........................-\;++++%][__|
+_][__%+++/-::::::::::::::::::::::::::::::::::::::-\+++%__][_
+[__|_%/--::::::::::::::::::::::::::::{+}:::::::::::--\%][__|
+_][_/-::::::::::::::::::::::::::::::::::::::::::::::::-\_][_
+[_/-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;-\_|
+--;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;--
+=== end ===

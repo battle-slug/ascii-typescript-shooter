@@ -1,0 +1,43 @@
+Reference still 08: Close combat
+
+View: the lit room, up close to its back wall, an alerted creature in front of it, firing.
+Frame: a 60x22 crop of the 3D view (glyph plane only, no HUD). Coordinates are
+(col,row) from the top-left, 0-based. Colors are not shown; see the README.
+
+Elements, by the stage they arrive in:
+Stage 1  `Y` (31,11): species y, alerted, close, with its 1-cell dark outline cutting the
+          texture so the letter stays readable against brick.
+Stage 1  muzzle light: a dynamic light brightens the floor one tone step (`;` to `+`) and
+          never changes the creature, projectiles, pickups or warnings (R8).
+Stage 2  splatter on the wall and floor: `'` (27,9), `"` (35,8), `,` (36,12), `;` (26,13),
+          `'` (38,18), `;` (33,19), `.` (24,20). Splatter ranks with surfaces (R5a).
+Stage 2  weapon art (rows 18-21) on the overlay, shared glyphs only; the muzzle frame uses no `*`.
+Stage 3  brick `[__|__]` on the whole back wall and the near side-wall columns: every
+          surface here is close enough for texture.
+
+Stage 1 look of this frame: every edge and brick cell shows its surface's tone instead.
+
+=== frame 60x22 ===
+\\........................................................//
+_]\__..______________________________________________..__/[_
+[__|_\|[__|__][__|__][__|__][__|__][__|__][__|__][__||/][__|
+_][__||_][__|__][__|__][__|__][__|__][__|__][__|__][_||__][_
+[__|__|[__|__][__|__][__|__][__|__][__|__][__|__][__||_][__|
+_][__||_][__|__][__|__][__|__][__|__][__|__][__|__][_||__][_
+[__|__|[__|__][__|__][__|__][__|__][__|__][__|__][__||_][__|
+_][__||_][__|__][__|__][__|__][__|__][__|__][__|__][_||__][_
+[__|__|[__|__][__|__][__|__][__|__]"__|__][__|__][__||_][__|
+_][__||_][__|__][__|__][__|'_][__|__][__|__][__|__][_||__][_
+[__|__|[__|__][__|__][__|__][_   _][__|__][__|__][__||_][__|
+_][__||_][__|__][__|__][__|__] Y |__][__|__][__|__][_||__][_
+[__|__|[__|__][__|__][__|__][_   _][,_|__][__|__][__||_][__|
+_][__||_][__|__][__|__][__;__][__|__][__|__][__|__][_||__][_
+[__|__|[__|__][__|__][__|__][__|__][__|__][__|__][__||_][__|
+_][__||_][__|__][__|__][__|__][__|__][__|__][__|__][_||__][_
+[__|__|[__|__][__|__][__|__][__|__][__|__][__|__][__||_][__|
+_][__||______________________________________________||__][_
+[__|/-;;;;;;;;;;;;;;;;;;;;;;_||_;;;;;;';;;;;;;;;;;;;;;-\[__|
+_][/+++++++++++++++++++++++/[##]\;++++++++++++++++++++++\][_
+[/-+++++++++++++++++++++.+|[####]|+++++++++++++++++++++++-\|
+-+++++++++++++++++++++++++|[####]|+++++++++++++++++++++++++-
+=== end ===

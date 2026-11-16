@@ -1,0 +1,79 @@
+# Device matrix
+
+The reference devices, what each one is for, and the numbers task 0.11 must log. How to run on them is in [device-protocol.md](device-protocol.md). How to reach them over HTTPS is in [preview-deploy.md](preview-deploy.md).
+
+## Devices
+
+| Device | Role | Browser | DPR | Perf profile | Font acceptance distance | Playtests |
+|---|---|---|---|---|---|---|
+| iPhone 11 or SE 2020 | **Binding device** for legibility (portrait); mid tier | Safari (current iOS), Web Inspector from a Mac | 2 | `mid` (tier 60) | 40 cm, taped | yes, binding |
+| Pixel 4a, or Galaxy A51 | Mid tier, 3× scale | Chrome (current) | 2.75 / 2.625 (scale 3 by the solver) | `mid` (tier 60) | 30 cm | yes |
+| Moto G7 Play, or Galaxy A10 (used) | **Floor** performance device | Chrome (current) | 2 | `floor` (`?tier=30`) | 40 cm, taped | optional |
+| Desktop: 1366×768, 1920×1080, 2560×1440 | Desktop layouts, keyboard and mouse | Chrome, Firefox, Safari | 1–2 | none (no desktop gate) | none | yes (desktop block) |
+
+The exact floor device is chosen in task 0.11. Whichever is chosen, record its model and OS here.
+
+## Expected grids
+
+From `solveLayout` on the `LAYOUT_PRESETS` sizes (device px, before HUD, deck and browser chrome). `tests/layout/solve.test.ts` holds the same table. On a device, the solver's `(s, cols, rows)` for the **logged** size must equal the formula (Phase 0 exit criterion); the logged size is smaller than these because of browser chrome.
+
+| Preset | Device px | s | cols × rows |
+|---|---|---|---|
+| `iphone11-portrait` | 828×1792 | 2 | 69 × 74 |
+| `iphone11-landscape` | 1792×828 | 2 | 149 × 34 |
+| `iphone11-landscape-safe` | 1600×828 | 2 | 133 × 34 |
+| `iphonese2-portrait` | 750×1334 | 2 | 62 × 55 |
+| `iphonese2-landscape` | 1334×750 | 2 | 111 × 31 |
+| `pixel4a-portrait` | 1080×2340 | 3 | 60 × 65 |
+| `pixel4a-landscape` | 2340×1080 | 3 | 130 × 30 |
+| `a51-portrait` | 1080×2400 | 3 | 60 × 66 |
+| `a51-landscape` | 2400×1080 | 4 | 100 × 22 |
+| `a51-landscape-nav` | 2399×1080 | 3 | 133 × 30 |
+| `motog7play-portrait` | 720×1512 | 2 | 60 × 63 |
+| `motog7play-landscape` | 1512×720 | 2 | 126 × 30 |
+| `a10-portrait` | 720×1520 | 2 | 60 × 63 |
+| `a10-landscape` | 1520×720 | 2 | 126 × 30 |
+| `desktop-1366` | 1366×768 | 2 | 113 × 32 |
+| `desktop-1920` | 1920×1080 | 3 | 106 × 30 |
+| `desktop-2560` | 2560×1440 | 4 | 106 × 30 |
+
+## Legibility at the reference distances
+
+Spleen 6x12: cap height 8 px, x-height 6 px, 1-px stroke. From the plan's legibility budget:
+
+| Device (scale) | 1 font px | Cap @30/40 cm | x-height @30/40 cm |
+|---|---|---|---|
+| iPhone 11 / SE 2020 (2×, 326 ppi) | 0.156 mm | 14.3′ / 10.7′ | 10.7′ / 8.0′ |
+| Pixel 4a (3×, 443 ppi) | 0.172 mm | 15.8′ / 11.8′ | 11.8′ / 8.9′ |
+| Galaxy A51 (3×, ~405 ppi) | 0.188 mm | 17.2′ / 12.9′ | 12.9′ / 9.7′ |
+| Moto G7 Play (2×, ~294 ppi) | 0.173 mm | 15.8′ / 11.9′ | 11.9′ / 8.9′ |
+
+The iPhone in portrait at 40 cm has the smallest glyphs, which is why it binds.
+
+## Week-one log (task 0.11, to fill in on the devices)
+
+One row per device and orientation. "Solver" is `solveLayout` on the logged device-pixel size; it must match what the page shows.
+
+| Device | Orientation | OS / browser | DPR | `innerWidth` × `innerHeight` | device px (logged) | Solver `(s, cols, rows)` | Shown grid | Match |
+|---|---|---|---|---|---|---|---|---|
+| | portrait | | | | | | | |
+| | landscape | | | | | | | |
+
+Floor device calibration (plan: Performance, closure rule):
+
+| Measurement | Portrait | Landscape | Notes |
+|---|---|---|---|
+| Burst: ns/sample, 0 lights | | | 50 frames per task, 20 repeats |
+| Burst: ns/sample, 4 lights | | | > 1.5× the 0-light case → per-cell light becomes the floor default |
+| Burst: ns/cell, 0 lights | | | |
+| Burst: ns/cell, 4 lights | | | |
+| Floor total incl. reserve (worst-case counts) | | | > 22 ms → Stage 1 waits for a caster change |
+| `timerGranularityMs` | | | from the run header |
+| `crossOriginIsolated` | | | preview deploy vs `localhost` |
+| Upload p99, one texture per layer | | | contingency trigger |
+| Integer textures work | | | contingency trigger (else RGBA8 UNORM path) |
+| `MAX_TEXTURE_SIZE` | | | |
+| Fullscreen fill time | | | contingency trigger (half-resolution mode) |
+| `R_device` for `bench.ts` | | | device ns ÷ Node ns on the same replay |
+| WebKit: `keydown` grants clipboard activation | | | iPhone |
+| iOS Safari: the 20 px edge-swipe guard holds | | | iPhone |

@@ -1,0 +1,17 @@
+# Cloudflare Pages response headers (plan: "Security and supply chain").
+# These are the headers a <meta> CSP cannot set; the page's own CSP (script and
+# style hashes) is stamped into dist/index.html by tools/csp.ts. Vite copies
+# this file into dist/ unchanged. See docs/testing/preview-deploy.md.
+# X-Robots-Tag: every deploy is a test deploy until release; remove it for the public launch.
+/*
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  Content-Security-Policy: frame-ancestors 'none'
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-write=(self)
+  X-Robots-Tag: noindex
+
+/LICENSES.txt
+  Content-Type: text/plain; charset=utf-8

@@ -1,0 +1,42 @@
+Reference still 04: Crowd
+
+View: the crowd pen (scene `crowd`) from the corridor side, looking over the see-over sill.
+Frame: a 60x22 crop of the 3D view (glyph plane only, no HUD). Coordinates are
+(col,row) from the top-left, 0-based. Colors are not shown; see the README.
+
+Elements, by the stage they arrive in:
+Stage 1  7 creatures behind the sill, spread so that no two letters touch and every letter
+          keeps its 1-cell dark outline: `t` (15,11), `y` (20,12), `T` (25,11), `y` (30,12),
+          `t` (35,11), `Y` (40,12), `t` (44,11). Two species, alert state by case.
+Stage 1  `>` `<` (24,11), (26,11): the lock-on marker around the alerted `T` (glyphs reserved
+          in Stage 1; the behavior belongs to #4). The marker draws over the outline cells.
+Stage 1  the sill face `+` (rows 14-15) and floor and wall tones.
+Stage 2  the sill's top edge `_` (row 13) and bottom edge `-` (row 16); room edges.
+Stage 3  none: nothing here is near enough for texture.
+
+Stage 1 look of this frame: every edge and brick cell shows its surface's tone instead.
+
+=== frame 60x22 ===
+\\                                                        //
+%%\_                                                    _/%%
+%%++\__                                              __/++%%
+%%+++;;\_  ______________________________________  _/;;+++%%
+%%+++;;;:\|::::::::::::::::::::::::::::::::::::::|/:;;;+++%%
+%%+++;;;::|::::::::::::::::::::::::::::::::::::::|::;;;+++%%
+%%+++;;;::|::::::::::::::::::::::::::::::::::::::|::;;;+++%%
+%%+++;;;::|::::::::::::::::::::::::::::::::::::::|::;;;+++%%
+%%+++;;;::|::::::::::::::::::::::::::::::::::::::|::;;;+++%%
+%%+++;;;::|::::::::::::::::::::::::::::::::::::::|::;;;+++%%
+%%+++;;;::|:::   :::::::   :::::::   ::::::   :::|::;;;+++%%
+%%+++;;;::|::: t ::   ::>T<::   :: t ::   : t :::|::;;;+++%%
+%%+++;;;::|:::   :: y ::   :: y ::   :: Y :   :::|::;;;+++%%
+%%+++;;;::|________   _______   _______   _______|::;;;+++%%
+%%+++;;;:/.++++++++++++++++++++++++++++++++++++++.\:;;;+++%%
+%%+++;;/-::++++++++++++++++++++++++++++++++++++++::-\;;+++%%
+%%+++;/::::--------------------------------------::::\;+++%%
+%%+++/::::::::::::::::::::::::::::::::::::::::::::::::\+++%%
+%%++/::::::::::::::::::::::::::::::::::::::::::::::::::\++%%
+%%/-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;-\%%
+%/;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;\%
+-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;-
+=== end ===

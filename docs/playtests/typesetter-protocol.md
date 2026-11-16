@@ -1,0 +1,147 @@
+# Typesetter playtest protocol
+
+The playtest run at each stage gate. It measures the origin's Success Criteria the way the plan's Success Metrics define them. Device perf runs and the font acceptance trials are in [../testing/device-protocol.md](../testing/device-protocol.md). The target look is in [reference-stills/](reference-stills/).
+
+## Who and where
+
+- **Testers:** at least 3 per gate, at least 2 of them not the developer. Ideally one has a color-vision deficiency by Stage 2. They test remotely through the access-gated preview deploy ([../testing/preview-deploy.md](../testing/preview-deploy.md)), or in person.
+- **Blocks:** every tester plays every block. One block is the route list below, played once.
+  1. **Portrait phone:** the iPhone 11 or SE 2020 is the binding device. A tester without one uses the closest phone and notes it.
+  2. **Landscape phone:** the same device.
+  3. **Desktop:** keyboard and mouse, 1366×768 or larger.
+  4. **Monochrome:** the portrait block again with `?mono=1`.
+  5. **CVD simulation** (at least one tester per gate): `?cvd=d`, then `?cvd=t`, portrait.
+- **Build:** the preview build of the gate commit. Write the commit hash on the sheet.
+
+## Reproducible conditions
+
+- **Distance:** 30–40 cm, measured with a tape at the start and checked halfway through. If it is under 30 cm, repeat one block at 40 cm.
+- **Display:** brightness fixed at 50% on iOS (or the equivalent), auto-brightness, True Tone and Night Shift off, not in Low Power Mode or Battery Saver. Indoor light with no glare on the screen.
+- **Acuity:** note each tester's glasses or contacts, and the 1 M near-acuity line read at 40 cm before starting.
+- **Binding device:** the iPhone 11 or SE 2020 in portrait.
+- **Recording:** the screen and the tester's voice, for the whole session (the phone's screen recorder plus a microphone, or a video call recording). The game records the session with `?record=1`, so every failed trial can cite `replay + tick`. A failure that reproduces from its replay becomes a regression replay in `tests/replays/`.
+- **Controls:** the debug touch scheme on phones (drag the left half to move and strafe, drag the right half to turn, tap to fire); keyboard and mouse on desktop.
+
+## Harness status
+
+The test level, its scenes and the preview deploy exist (the deploy still has to be set up). The playtest needs these Stage 1 pieces before the first gate. None of them is built yet:
+- `?record=1` session recording (preview builds);
+- the `?cvd=d` and `?cvd=t` simulations (`?mono=1` already works);
+- creatures, alert states, warnings and projectiles (Stage 1 content);
+- for the hitscan trials, a preview-only trial trigger that starts the far gunner's warning at a set delay, with player damage off.
+
+## Scenes
+
+From `levels/typesetter-test.txt` (`[scenes]`, in cells; x grows east, y grows south; yaw 0 faces east, 90 south).
+
+| Scene | Cells (x0 y0 x1 y1) | What it checks | From stage |
+|---|---|---|---|
+| `lit` | 2 2 13 11 | species and alert state in full light; a creature pair | 1 |
+| `dim` | 16 2 25 11 | the same in dim light | 1 |
+| `dark` | 28 2 37 11 | the visibility rule: alerted shown, unalerted only inside the darkness floor range | 1 |
+| `lamp` | 40 2 45 7 | a flickering lamp changes surfaces only, never creatures, projectiles, pickups or warnings | 1 |
+| `corridor` | 2 14 77 15 | maximum range; the far hitscan gunner at (76.5, 14.5); fog; strafing | 1 |
+| `door`, `switch`, `lift` | 6 16 8 17; 3 28; 10 21 11 21 | the interactive glyphs, a door opening, a lift moving | 1 (edges 2) |
+| `stairs`, `ledge`, `window` | 17 24 24 26; 22 18 25 23; 31 19 33 21 | height steps, a ledge, seeing through a window | 1 (edges 2) |
+| `keys`, `pickups` | 33 18 49 28; 36 29 46 31 | the three key doors `! ? &`, key pickups, pickup forms | 1 |
+| `crowd` | 55 20 62 25 | 7 creatures behind a see-over sill | 1 |
+| `stress` | 50 32 77 57 | 12 enemies, 20 projectile spawners, 4 dynamic lights | 1 |
+| `bakeoff` | 2 32 30 53 | font acceptance only (device protocol), not played here | — |
+
+## Scripted routes
+
+Every tester plays the same routes in the same order, so the recordings compare. The waypoints are cell centres. "Look" means stop and turn slowly across the room for about 2 s.
+
+| Route | Path | Notes |
+|---|---|---|
+| **R1 Three rooms** | Start (3.5, 6.5), yaw 0. Walk east along y = 6.5 through `lit`, `dim` and `dark` to (36.5, 6.5). Look at the centre of each room: (8, 6.5), (21, 6.5), (33, 6.5). | 2 creatures per room. Call each one as it becomes visible. |
+| **R2 Lamp** | From (36.5, 6.5) north-east through the gap at (38.5, 4.5) into `lamp`; stand at (42.5, 4.5) for 5 s; return. | Say whether anything other than walls and floor flickers. |
+| **R3 Corridor** | Back west to (6.5, 6.5), south through (6.5, 12.5) to the corridor at (6.5, 14.5); face east; strafe side to side while walking east to (40.5, 14.5); turn around; return to (6.5, 14.5). | The far gunner is visible when alerted. |
+| **R4 Mech** | From (7.5, 15) south through the door (7, 16–17) into the mech room; use the switch at (3, 28); ride the lift at (10.5, 21). | Name the door, switch and lift glyphs when first seen. |
+| **R5 Heights** | From the corridor south through (19.5, 16.5); climb the stairs (17–24, 24–26) to the ledge (23.5, 20.5); look east through the window (32, 20). | |
+| **R6 Keys** | From the corridor south through (40.5, 16.5); take the keys at (35.5, 20.5), (39.5, 20.5) and (43.5, 20.5); open the key doors on the south wall (row 28, x = 37, 41, 45); walk over the pickups (36–46, 29–31). | Name each key's door before opening it. |
+| **R7 Crowd** | From the corridor south through (58.5, 16.5) to (58.5, 18.5), facing south (yaw 90) over the sill. Look for 5 s, then fire once to alert the pen and look for 5 s more. | Scored separately (below). |
+| **R8 Stress** | From the crowd room south through (60.5, 29.5) into `stress`; circle-strafe around (63.5, 44.5) with continuous turning for 60 s. | Threat calls continue; also the perf route. |
+
+**Perf route** (used by the device protocol's 10-minute run): R3 to (40.5, 14.5), then R7 and R8, looping R8 for the rest of the run.
+
+## Tasks and scoring
+
+### Threat readability (R1, R3, R7, R8, every block)
+
+- **Task:** the tester names the species and alert state of every *visible* enemy ("small t", "big Y") while moving, including while circle-strafing in R8, without losing track. A visible enemy is one that is alerted, lit, or inside the darkness floor range (origin definition).
+- **Scoring from the recording:** for each enemy, the time from its first visible tick to the first correct call. Record ω (the turn rate in °/s at that moment, from the replay) as a diagnostic.
+- **Pass:** every visible enemy is called correctly within about 1 s (≤ 1.2 s) by every tester, in every block, monochrome included.
+- If failures cluster above the 20°/s motion-legibility limit, escalate to the user as a criterion question; do not retune glyphs.
+
+### Crowd (R7)
+
+Scored separately: the tester names all 7 creatures (species and alert state), first unalerted, then after the shot. Record accuracy (calls correct out of 7) and the total time. If only the time fails, escalate to the user as a criterion question.
+
+### Hitscan warning: 10 trials (portrait phone)
+
+- **Setup:** the far hitscan gunner in the corridor, at (76.5, 14.5), facing west. That is the farthest point in the test level from which a hitscan enemy can attack. The tester stands at the farthest distance from which it can still hit them: the corridor's west end at (3.5, 14.5), 73 cells away, or closer if the Stage 1 hitscan range is shorter. The tester faces east and strafes side to side across the corridor for the whole trial. Player damage is off.
+- **Trial:** the developer starts a trial and says "go". The warning (15 ticks, 250 ms, a single reverse-video letter cell) begins after a fixed delay. Use this delay list, in order, for every tester: 4.2, 6.8, 3.5, 7.4, 5.1, 3.9, 6.2, 7.9, 4.6, 5.7 s. The tester says "now" as soon as they notice a warning.
+- **Scoring:** *noticed* = "now" within 1.0 s of the warning's first frame. A "now" with no warning in the previous 1.0 s is a false alarm, recorded but not counted as a notice.
+- **Pass:** at least 9 of 10 noticed, for each tester.
+
+### Turning and strafing (all blocks)
+
+After each block, ask: "Did anything make you uncomfortable, dizzy or tired? Did the walls seem to crawl or shimmer while you strafed?" Pass: no tester reports discomfort, and nobody reports crawling walls.
+
+### Look check (once per gate)
+
+The developer and one tester compare the game with each still in `reference-stills/`, at the same scene and pose, covering only the elements tagged with stages delivered so far. Each still is approved or gets a note on what differs.
+
+## Recording sheet
+
+One sheet per tester per gate.
+
+Gate: ____  Commit: ______  Date: ______  Tester: ______  (developer? y / n)
+Device and OS: ______  Distance start / mid: ____ / ____ cm  Correction: ______  1 M line at 40 cm: ______  Self-reported CVD: ______
+Display set (50%, auto-brightness off, True Tone and Night Shift off, no Low Power Mode): ☐  Screen and voice recording on: ☐  `?record=1`: ☐
+
+**Threat calls** (one row per enemy per block; failed rows cite the replay and tick)
+
+| Block | Route | Enemy (species, alert) | First visible tick | Called as | Correct | Latency (s) | ω (°/s) | Replay + tick (if failed) |
+|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | |
+
+**Crowd (R7)**
+
+| Block | Phase | Correct / 7 | Total time (s) | Confusions |
+|---|---|---|---|---|
+| | unalerted | | | |
+| | alerted | | | |
+
+**Hitscan warning** (portrait)
+
+| Trial | Delay (s) | Noticed (≤ 1.0 s) | Reaction (s) | False alarms before it |
+|---|---|---|---|---|
+| 1 | 4.2 | | | |
+| 2 | 6.8 | | | |
+| 3 | 3.5 | | | |
+| 4 | 7.4 | | | |
+| 5 | 5.1 | | | |
+| 6 | 3.9 | | | |
+| 7 | 6.2 | | | |
+| 8 | 7.9 | | | |
+| 9 | 4.6 | | | |
+| 10 | 5.7 | | | |
+
+Total noticed: ___ / 10 (pass ≥ 9).
+
+**Comfort** (per block): discomfort? ______  crawling or shimmering walls? ______
+
+**Look check** (gate reviewer only): still → approved / note.
+
+| Still | Approved | Note |
+|---|---|---|
+| 01-lit-room | | |
+| 02-dim-room | | |
+| 03-dark-room | | |
+| 04-crowd | | |
+| 05-corridor | | |
+| 06-door | | |
+| 07-key-doors-pickups | | |
+| 08-close-combat | | |

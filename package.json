@@ -22,6 +22,7 @@
     "bench": "node tools/bench.ts",
     "alloc-check": "node --expose-gc tools/alloc-check.ts",
     "perf-report": "node tools/perf-report.ts",
+    "letter-screen": "node tools/letter-screen.ts",
     "flash": "node tools/not-yet.ts flash",
     "play": "node tools/play.ts",
     "frame-diff": "node tools/frame-diff.ts",

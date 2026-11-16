@@ -249,9 +249,9 @@ src/web/                          # DOM (lib ES2023 + DOM, types: [])
   agent-hook.ts                   # window.__glyph (dev/preview only; compiled out of production)
   harness.ts                      # lockstep test harness for browser tests (never in the shipped loop)
 public/                           # LICENSES.txt, _headers (host headers)
-vendor/fonts/spleen-2.2.0/        # spleen-6x12.bdf + LICENSE verbatim; vendor/fonts/SHA256SUMS
+vendor/spleen/                    # spleen-6x12.bdf + LICENSE verbatim, SHA256SUMS, SOURCE.md (Spleen 2.2.0)
 levels/typesetter-test.txt        # hand-written test level (R22 stand-in, R24 content, playtest scenes)
-tools/                            # Node 24 with type stripping; every tool has --json and distinct exit codes:
+tools/                            # Node 22.21.1 with type stripping; every tool has --json and distinct exit codes:
                                   # font-import.ts, gen-trig.ts, gen-tone-ramp.ts, gen-palette.ts, generated.ts (gen, gen:check),
                                   # seed-edge-lut.ts (one-shot), letter-screen.ts, csp.ts, size.ts, flash-check.ts,
                                   # bench.ts, alloc-check.ts, perf-report.ts, play.ts, frame-diff.ts
@@ -1040,22 +1040,26 @@ export function claim(i: number, prio: number, dq: number,
 
 #### Size (origin R21) and build (revised in deepening)
 
-- **Toolchain** (versions per the 2026-11 research, pinned **exactly**): Vite 8.3.x, Vitest 5.1.x with `@vitest/browser-playwright` and `playwright`, TypeScript 7.0.x (the native port), vite-plugin-singlefile 2.3.4+, Node 24 LTS (`.nvmrc`, `engines`).
+- **Toolchain** (versions per the 2026-11 research, pinned **exactly**): Vite 8.3.x, Vitest 5.1.x with `@vitest/browser-playwright` and `playwright`, TypeScript 7.0.x (the native port), vite-plugin-singlefile 2.3.4+, Node 22.21.1 (`.nvmrc`; `engines` `>=22.18`, where type stripping is on by default). *As built: Node 22.21.1 replaces the planned Node 24.*
 - **tsconfig solution** (revised in deepening). `tsc -b` runs in CI and is a Phase 0 exit criterion; Vitest does not type-check.
   ```text
   tsconfig.json         files: [], references: core-base, core-sim, core-render, core-session, web, tools, tests
   tsconfig.base.json    strict, noUncheckedIndexedAccess, exactOptionalPropertyTypes, noImplicitOverride,
                         noFallthroughCasesInSwitch, noPropertyAccessFromIndexSignature, useUnknownInCatchVariables,
-                        target ES2023, module preserve, moduleResolution bundler, verbatimModuleSyntax,
-                        erasableSyntaxOnly, isolatedModules, allowImportingTsExtensions, composite,
-                        emitDeclarationOnly, outDir .tsbuild/<name>, types: []; no paths, no baseUrl
-  core-base     src/core/math, tuning.ts                         lib [ES2023]   refs: none
-  core-sim      src/core/sim, level                              lib [ES2023]   refs: core-base
-  core-render   render, typeset, cells, font, art, layout, perf, options.ts   refs: core-base, core-sim (types only)
-  core-session  session.ts, replay                               refs: core-*
+                        target ES2023, module preserve, moduleResolution bundler, moduleDetection force,
+                        verbatimModuleSyntax, erasableSyntaxOnly, isolatedModules, allowImportingTsExtensions,
+                        composite, emitDeclarationOnly, rootDir ".", skipLibCheck, types: []; no paths, no baseUrl;
+                        each project sets outDir .tsbuild/<name>
+  core-base     src/core/math, tuning.ts, render/contracts.ts    lib [ES2023]   refs: none
+  core-sim      src/core/sim, level, input                       lib [ES2023]   refs: core-base
+  core-render   render (minus contracts.ts), typeset, cells, font, art, layout, perf, options.ts
+                                                                 lib [ES2023]   refs: core-base, core-sim (types only)
+  core-session  session.ts, replay                               refs: core-base, core-sim, core-render
   web           src/web     lib [ES2023, DOM, DOM.Iterable], types: [] (+ src/web/env.d.ts for __DEV_TOOLS__)   refs: core-*
-  tools, tests              types [node]                         refs: core-*
+  tools         tools/**, vite.config.ts, vitest.config.ts       types [node]   refs: core-*
+  tests         tests/** (minus tests/fixtures)                  types [node]   refs: core-*, tools
   ```
+  *As built (with task 0.9):* `render/contracts.ts` (the caster contracts and `Pose`) sits in core-base, so sim and typeset share it without importing render; `depthAt` lives in `render/depth.ts`, so `typeset/*` never imports `render/caster.ts` (`tests/lint/typeset-imports.test.ts`); `input/` is in core-sim; tests also reference tools.
   As a result, `core-sim` cannot import render, typeset or cells (TS6307), and nothing in core can import `src/web`. Explicit `.ts` import specifiers; `as const` instead of `enum`.
 - **Boundary and forbidden-API tests** (`tests/lint/core-forbidden.test.ts`, `tests/lint/boundary.test.ts`):
   - `src/core/**` (excluding `*.gen.ts`) may not use `Math.sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `expm1`, `log`, `log1p`, `log2`, `log10`, `pow`, `hypot`, `cbrt`, the hyperbolic functions, or the `**` operator.
@@ -1098,7 +1102,7 @@ export function claim(i: number, prio: number, dq: number,
   /LICENSES.txt
     Content-Type: text/plain; charset=utf-8
   ```
-  - Preview deploys sit behind a Cloudflare Access policy that admits only the testers, and they send `X-Robots-Tag: noindex`.
+  - Preview deploys sit behind a Cloudflare Access policy that admits only the testers, and they send `X-Robots-Tag: noindex`. *As built: `public/_headers` sends it on every path, since every deploy is a test deploy until release; drop it at launch (`docs/testing/preview-deploy.md`).*
   - The Pages project uses a neutral codename, never the working name (origin, Problem Frame).
 - **One allowlisted URL reader** (`src/web/url.ts`). It reads at most 256 characters and ignores unknown keys, and values never reach the DOM. URL parameters can only turn safety and accessibility options *on* (`reducedFlash=1`, `reducedMotion=1`, `mono=1`), never off. Nothing outside the game can disable the governor or override `prefers-reduced-motion`. The checker fixtures that need ungoverned flashes call `flash-check.ts` directly and never pass through the option parser.
 - **Dependencies.**
@@ -1107,7 +1111,7 @@ export function claim(i: number, prio: number, dq: number,
   - Renovate with `minimumReleaseAge: "7 days"`.
   - `npm audit signatures` in CI.
   - GitHub Actions pinned by commit SHA, with `permissions: contents: read` by default.
-- **Vendored font.** `vendor/fonts/spleen-2.2.0/` holds the BDF and the upstream `LICENSE`, verbatim. `font-import.ts` checks the BDF against `vendor/fonts/SHA256SUMS` and never fetches from the network. A fallback font's license is verified before it can be swapped in.
+- **Vendored font.** `vendor/spleen/` holds the Spleen 2.2.0 BDF and the upstream `LICENSE`, verbatim, with `SOURCE.md`. `font-import.ts` checks the BDF against `vendor/spleen/SHA256SUMS` and never fetches from the network. A fallback font's license is verified before it can be swapped in.
 - **Untrusted inputs: levels and replays.**
   - Levels are capped at 256 KiB of text, a 256×256 grid, 1,024 things and heights in [0, 35]. Unknown tags are rejected.
   - Replays are capped at 216,000 ticks, use a fixed grammar (6 integer fields, an optional `xN` ≤ 216,000, `#` comment/mark lines, max 128 chars per line), and are rejected on a `format=`/`intent=` version mismatch. `build=` is informational only (fixed in verification).
@@ -1171,7 +1175,7 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
 
 **Tasks**
 - [x] **0.1 Scaffold.**
-  - `git init`, then Vite 8 + TS 7 + Vitest 5 + Node 24, exact pins, `.npmrc` (`save-exact`, `ignore-scripts`), Renovate config.
+  - `git init`, then Vite 8 + TS 7 + Vitest 5 + Node 22.21.1 (planned as Node 24), exact pins, `.npmrc` (`save-exact`, `ignore-scripts`), Renovate config.
   - The tsconfig solution (`tsc -b`), `.editorconfig` (no whitespace trimming in `tests/golden`), and `index.html` with `viewport-fit=cover`.
   - `package.json` scripts: `dev`, `build`, `build:preview`, `preview`, `typecheck`, `test`, `golden:accept`, `gen`, `gen:check`, `size`, `bench`, `flash`, `play`, `gate:stage1..3`.
   - `tools/csp.ts` wired after `build`.
@@ -1186,7 +1190,7 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
   - GREEN: `cells/roles.ts` (frozen ids), `cells/buffer.ts` (CellBuffer v1, OverlayBuffer), `cells/text.ts` and `math/hash.ts`.
   - CI: `.github/workflows/ci.yml` (node job) runs `npm test` and `tsc -b` from this task on, so every later RED is visible in CI.
 - [x] **0.2 Font pipeline.**
-  - Vendor `spleen-6x12.bdf` and `LICENSE` with `SHA256SUMS`.
+  - Vendor `spleen-6x12.bdf` and `LICENSE` with `SHA256SUMS` in `vendor/spleen/`.
   - `tools/font-import.ts`: a roughly 60-line BDF parser that renders through BBX offsets into an explicit 6×12 cell. It verifies the hash, fails on any missing 0x20–0x7E glyph or out-of-cell pixel, and emits `src/core/font/glyphs.gen.ts` through the generated-artifact pattern.
   - **Import patches** (`tools/font-patches.ts`, recorded in `docs/architecture/typesetter.md`):
     - `| / \` centering, if `tests/font/strokes.test.ts` demands it. That font test asserts that the ink column of `|` lies in sample column 0 or 1 consistently with EDGE_LUT's vertical masks (x ∈ {2, 3}), and that `/` and `\` are mirror images (fixed in verification);
@@ -1198,7 +1202,7 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
   - `tools/gen-tone-ramp.ts` → `typeset/tone-ramp.gen.ts`, with a test that ink coverage strictly increases along the ramp.
   - A golden dump of all 95 glyphs.
   - Credits: `public/LICENSES.txt` plus `font/credits.ts`, which embeds the full BSD-2 text and says "glyphs modified".
-- [ ] **0.3 Font acceptance (scored).**
+- [ ] **0.3 Font acceptance (scored).** *Partially done: `tools/letter-screen.ts` is built and its Spleen results are recorded in `docs/architecture/typesetter.md`; the 40-trial protocol and sheet are in `docs/testing/device-protocol.md`. The gates stay at their provisional values until the trials score. Remaining, for the user: the harness pieces (`?font=`, the 15-tick reveal key, per-trial glyph assignment), the device trials and the gate recalibration.*
   - **Candidate:** Spleen 6x12 only. Tamzen 6x12, then misc-fixed 6x12, are imported only if Spleen fails, after their licenses are verified.
   - **Harness:** in dev builds, `?font=<id>` swaps the atlas; the R21 gate measures only the production font. A `bakeoff` scene in `levels/typesetter-test.txt` shows single creature letters at 0°, ±2° and ±4° from a fixed reticle, alone and inside brick or tone flankers with the 1-cell outline. A debug key reveals the view for 15 ticks, then blanks it.
   - **Task:** the tester calls the letter and its case. 40 trials per device, from the candidate identity set, plus the reserved glyphs against their shared look-alikes.
@@ -1280,12 +1284,12 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
   - `perf/recorder.ts` with the validity rules (`src/core/perf/stats.ts`) and the timer-granularity probe; JSON copy or download.
   - `src/web/agent-hook.ts` and `src/web/harness.ts` (dev and preview only), plus the `dist` check that they are compiled out.
   - `docs/agents.md`.
-- [ ] **0.10 Device testing over HTTPS.**
+- [ ] **0.10 Device testing over HTTPS.** *Partially done: `public/_headers` (tested by `tests/build/headers.test.ts`), `docs/testing/preview-deploy.md` and `docs/testing/device-matrix.md`. Remaining, for the user: the Cloudflare account, the Pages project, the Access policy and the first deploy.*
   - A Cloudflare Pages preview with `_headers`, an Access policy and a neutral codename.
   - `vite preview` for local device runs.
   - The device matrix doc, `docs/testing/device-matrix.md`.
   - No local TLS server and no `vite dev --host`.
-- [ ] **0.11 Week-one floor calibration** on a Moto G7 Play or Galaxy A10 (a used unit is cheap):
+- [ ] **0.11 Week-one floor calibration** *(partially done: the log and calibration tables to fill in are in `docs/testing/device-matrix.md`; the device steps remain for the user)* on a Moto G7 Play or Galaxy A10 (a used unit is cheap):
   - Burst calibration: ns per cell and ns per sample, with 0 and 4 lights, in both orientations. Apply the closure rule and update the budgets.
   - Record the timer granularity and `crossOriginIsolated`.
   - Measure the contingency triggers:
@@ -1295,7 +1299,7 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
   - Measure the device ratio `R_device` for `bench.ts`.
   - Check whether `keydown` grants clipboard activation on WebKit, and whether the edge-swipe guard works in iOS Safari.
   - Log DPR and `innerWidth` in both orientations, and confirm the solver against the logged sizes.
-- [ ] **0.12 Gate artifacts.**
+- [x] **0.12 Gate artifacts.**
   - `docs/testing/device-protocol.md`: the 10-minute thermal protocol, the pacing tier, the validity rules and what is collected.
   - `docs/playtests/typesetter-protocol.md`: the scene list, scripted routes, the 10-trial farthest-hitscan setup, the reproducible conditions (see Success Metrics) and the recording sheet.
   - `docs/playtests/reference-stills/`: 6–10 target frames as text (lit, dim and dark rooms, crowd, corridor, door), each annotated with the stage its elements arrive in.
@@ -1730,7 +1734,7 @@ These are carried from the origin's Success Criteria, with how each is measured.
 
 ## Documentation Plan
 
-- `README.md`: setup (Node 24; desktop dev at `localhost`; phones via `vite preview` or the preview deploy), scripts, test commands, build flavors.
+- `README.md`: setup (Node 22.21.1; desktop dev at `localhost`; phones via `vite preview` or the preview deploy), scripts, test commands, build flavors.
 - `docs/architecture/typesetter.md`:
   - the data flow, the render cadence, the cell buffer contract, the GPU layers, roles and `ROLE_RULES`;
   - the palette and its CVD rules, the projection math (BAM), the font patches and acceptance results;

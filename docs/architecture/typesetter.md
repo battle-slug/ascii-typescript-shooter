@@ -32,3 +32,63 @@ Whether these reserved glyphs read well enough at speed is decided by `letter-sc
 ### Tone ramp
 
 The tone ramp's glyphs are the plan's starting ramp `␠ . : ; + % #`, sorted by ink coverage. On the shipped font the ink is 0, 1, 2, 4, 9, 12 and 20 pixels out of 72, so it increases strictly. With a fixed fg/bg pair, coverage order is L* order. The generator fails on a tie. The (glyph, shade) ladder joins these steps with the palette shades in Stage 1.
+
+## letter-screen (task 0.3)
+
+`tools/letter-screen.ts` (`npm run letter-screen`, `--json`, `--letters <set>`) measures how close two glyph bitmaps of the shipped font are after a blur: `d(a, b) = ‖blur(a) − blur(b)‖₂ / sqrt(mean ink)`, each glyph padded by 4 px, a Gaussian of σ = 1 font px, mean ink = the two glyphs' average pixel count. Without blur two disjoint strokes of equal ink score √2; a glyph against itself scores 0. It measures bitmap similarity only. It does not say what reads at a glance; the font acceptance trials (`docs/testing/device-protocol.md`) decide that, and the gates below are the plan's provisional values until those trials recalibrate them.
+
+Screen mode reports every candidate identity letter (a–z without the excluded `c o s u v w x z l I`, so `a b d e f g h j k m n p q r t y`) and every reserved glyph. With `--letters`, it gates that chosen set and exits 1 on any failure; CI runs it on the chosen set from task 1.1.
+
+Provisional gates: `caseDist` 0.30, `speciesForms` 0.25, `vsShared` 0.25, `vsReserved` 0.25.
+
+### Results: Spleen 6x12 2.2.0 with the import patches (`spleen-6x12-2.2.0+p5`)
+
+Recorded 2026-11-16. The plan had already observed, from a seed run, that **`b h f k q` read poorly** as identity letters; this run reproduces those seed case distances exactly.
+
+**Case distance** d(l, L), and each letter's nearest shared and reserved glyph over both forms (`<` = under the provisional gate):
+
+| Letter | d(l, L) | Nearest shared | Nearest reserved |
+|---|---|---|---|
+| p | 0.42 | p vs `#` 0.35 | p vs `&` 0.33 |
+| j | 0.41 | J vs `\|` 0.18 < | J vs `?` 0.27 |
+| r | 0.40 | R vs `#` 0.35 | R vs `@` 0.25 |
+| y | 0.38 | Y vs `%` 0.27 | Y vs `&` 0.25 < (0.247) |
+| e | 0.36 | e vs `#` 0.22 < | e vs `&` 0.23 < |
+| t | 0.36 | T vs `\|` 0.22 < | T vs `?` 0.22 < |
+| a | 0.31 | a vs `#` 0.27 | a vs `&` 0.21 < |
+| m | 0.31 | m vs `#` 0.27 | m vs `*` 0.26 |
+| g | 0.31 | G vs `#` 0.31 | G vs `&` 0.20 < |
+| n | 0.29 < | N vs `#` 0.27 | N vs `@` 0.21 < |
+| d | 0.27 < | d vs `%` 0.30 | d vs `&` 0.21 < |
+| q | 0.25 < | q vs `#` 0.35 | Q vs `&` 0.26 |
+| k | 0.21 < | K vs `%` 0.31 | K vs `&` 0.27 |
+| f | 0.21 < | f vs `(` 0.28 | f vs `{` 0.26 |
+| b | 0.19 < | B vs `#` 0.29 | B vs `@` 0.23 < |
+| h | 0.19 < | H vs `%` 0.34 | H vs `@` 0.28 |
+
+**Species pairs** (min over the 4 form pairs). Closest: a+r 0.09 (A/R), h+n 0.14, b+d 0.14 (B/D), b+g 0.14 (B/G), g+q 0.14 (G/Q), h+k 0.15, d+q 0.15. These are the plan's "never pair" list. Farthest: j+m 0.46, h+j 0.45, j+n 0.45, a+t 0.43, j+q 0.43, t+y 0.43. Among the preferred letters: t+y 0.43, r+t 0.40, p+t 0.39, p+y 0.32, e+p 0.26, e+t 0.26, e+y 0.26, r+y 0.26, e+r 0.26, p+r 0.17 (P/R) <.
+
+**Reserved glyphs** against their named shared look-alikes (and the nearest shared glyph overall):
+
+| Reserved | Look-alikes | Nearest shared |
+|---|---|---|
+| `*` | `+` 0.25 (0.251), `#` 0.36 | `+` 0.25 |
+| `@` | `%` 0.39, `#` 0.23 < | `#` 0.23 < |
+| `{` `}` | `(` `)` 0.16 <, `[` `]` 0.27 | `(` `)` 0.16 < |
+| `<` `>` | `(` `)` 0.32, `/` `\` 0.34 | `%` 0.27 |
+| `$` | `%` 0.39 | `#` 0.28 |
+| `=` | `+` 0.27, `-` 0.37 | `%` 0.27 |
+| `^` | `"` 0.17 <, `'` 0.24 < | `"` 0.17 < |
+| `~` | `-` 0.11 < | `-` 0.11 < |
+| `!` | `\|` 0.25, `:` 0.42 | `\|` 0.25 |
+| `?` | `'` 0.43, `"` 0.31 | `%` 0.27 |
+| `&` | `%` 0.25 < (0.249) | `#` 0.23 < |
+
+**What this says, and only this.**
+- Under the provisional gates, only `p`, `r` and `m` pass every per-letter gate, and only p+m (0.30) passes as a 2-species set; p+r fails `speciesForms` (P/R 0.17). The plan's preferred `t`, `y` and `e` fail `vsShared` or `vsReserved` by small margins (`T` against `|` and `?`), not on case distance.
+- `{ }`, `^` and `~` sit close to their shared look-alikes even after the 0.2 patches; `@` and `&` sit close to `#`. The `{ }` nub and the `~` wave are small changes to a mostly shared silhouette, which a σ = 1 blur largely removes.
+- Whether any of this matters at reading distance is the 0.3 trials' question. The gates are recalibrated from those scores, and the identity set and any reserved reassignments (for example `=]`-style 2-cell patterns) are decided in task 1.1.
+
+### Font acceptance scores
+
+Pending: the 40-trial protocol in `docs/testing/device-protocol.md` needs the reference phones and a tester. Record the per-device scores here.

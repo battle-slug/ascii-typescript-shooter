@@ -1,0 +1,41 @@
+Reference still 03: Dark room
+
+View: the dark room (scene `dark`), same pose, two rooms east.
+Frame: a 60x22 crop of the 3D view (glyph plane only, no HUD). Coordinates are
+(col,row) from the top-left, 0-based. Colors are not shown; see the README.
+
+Elements, by the stage they arrive in:
+Stage 1  almost everything is black: only surfaces inside the darkness floor range keep a
+          tone (`: .` on the near side walls and floor rows).
+Stage 1  `T` (28,11): species t, alerted, far: shown at any light (R8), bright on black.
+Stage 1  `t` (44,17): species t, unalerted but inside the darkness floor range, so shown.
+Stage 1  absent: an unalerted `y` against the back wall is beyond the floor range and unlit,
+          so it is not drawn. A tester must not be able to see it.
+Stage 2  only the near floor lines `/ - \` survive as edges; far edges are below the light floor.
+
+Stage 1 look of this frame: every edge and brick cell shows its surface's tone instead.
+
+=== frame 60x22 ===
+\\                                                        //
+::\__                                                  __/::
+::...                                                  ...::
+::...                                                  ...::
+::...                                                  ...::
+::...                                                  ...::
+::...                                                  ...::
+::...                                                  ...::
+::...                                                  ...::
+::...                                                  ...::
+::...                                                  ...::
+::...                       T                          ...::
+::...                                                  ...::
+::...                                                  ...::
+::...                                                  ...::
+::...                                                  ...::
+::...                                                  ...::
+::...                                       t          ...::
+::...                                                  ...::
+::../-                                                -\..::
+::/-....................................................-\::
+--........................................................--
+=== end ===

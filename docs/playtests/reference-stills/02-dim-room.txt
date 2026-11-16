@@ -1,0 +1,40 @@
+Reference still 02: Dim room
+
+View: the dim room (scene `dim`), same pose as the lit room, one room east.
+Frame: a 60x22 crop of the 3D view (glyph plane only, no HUD). Coordinates are
+(col,row) from the top-left, 0-based. Colors are not shown; see the README.
+
+Elements, by the stage they arrive in:
+Stage 1  tone one to two steps darker than the lit room: back wall `:`; side walls `; : .`;
+          floor ` . :`; ceiling blank. Dim static light, more fog.
+Stage 1  `y` (24,13): species y, unalerted. Lit enough to show (within the visibility rule).
+Stage 1  `T` (37,14): species t, alerted. Alerted creatures are always shown.
+Stage 2  edges as in the lit room; they are dimmer (shade), not thinner.
+Stage 3  brick only on the nearest 3 columns of each side wall.
+
+Stage 1 look of this frame: every edge and brick cell shows its surface's tone instead.
+
+=== frame 60x22 ===
+\\                                                        //
+_]\__                                                  __/[_
+[__;;\__                                            __/;;__|
+_][;;;::\_                                        _/::;;;][_
+[__;;;::::\__  ______________________________  __/::::;;;__|
+_][;;;::::...\|::::::::::::::::::::::::::::::|/...::::;;;][_
+[__;;;::::....|::::::::::::::::::::::::::::::|....::::;;;__|
+_][;;;::::....|::::::::::::::::::::::::::::::|....::::;;;][_
+[__;;;::::....|::::::::::::::::::::::::::::::|....::::;;;__|
+_][;;;::::....|::::::::::::::::::::::::::::::|....::::;;;][_
+[__;;;::::....|::::::::::::::::::::::::::::::|....::::;;;__|
+_][;;;::::....|::::::::::::::::::::::::::::::|....::::;;;][_
+[__;;;::::....|::::::::   :::::::::::::::::::|....::::;;;__|
+_][;;;::::....|:::::::: y ::::::::::   ::::::|....::::;;;][_
+[__;;;::::....|::::::::   :::::::::: T ::::::|....::::;;;__|
+_][;;;::::.../|_____________________   ______|\...::::;;;][_
+[__;;;::::./-                                  -\.::::;;;__|
+_][;;;:::/-......................................-\:::;;;][_
+[__;;;/--..........................................--\;;;__|
+_][;/-................................................-\;][_
+[_/-::::::::::::::::::::::::::::::::::::::::::::::::::::-\_|
+--::::::::::::::::::::::::::::::::::::::::::::::::::::::::--
+=== end ===
