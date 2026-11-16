@@ -1176,7 +1176,7 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
   - `package.json` scripts: `dev`, `build`, `build:preview`, `preview`, `typecheck`, `test`, `golden:accept`, `gen`, `gen:check`, `size`, `bench`, `flash`, `play`, `gate:stage1..3`.
   - `tools/csp.ts` wired after `build`.
   - The forbidden-API and boundary lint tests (red against a planted `Math.sin` fixture).
-- [ ] **0.1b Cell buffer and golden harness (test-first).** Before any caster or sink code:
+- [x] **0.1b Cell buffer and golden harness (test-first).** Before any caster or sink code:
   - RED: `tests/cells/text.test.ts`:
     - `serializeFrame` of a 3×2 buffer with glyphs `[0, 1, 2, …]` produces rows `' !"¦'` and `'#$%¦'` plus the documented header;
     - every row has length `cols + 1`, even when it is all spaces;

@@ -1,0 +1,178 @@
+// CellBuffer v1: the typesetter's output and the contract shared with #3's sinks.
+//
+// `gpu` is interleaved texels [glyph, fg, role, flags], laid out exactly like the
+// RGBA8UI scene texture (one texSubImage2D per frame). Its stride is cols + 2:
+// logical column c in [0, cols) lives at index c + 1, and the spare columns -1 and
+// cols live at indices 0 and cols + 1 (for the sub-cell pan). `entity` and `depth`
+// share that cell indexing and are never uploaded. Copy, goldens and the flash
+// checker read only the logical window.
+//
+// OverlayBuffer has the same texel layout with stride cols (no spare columns; it
+// does not pan). A texel whose role is empty (0) is transparent.
+
+import { Flag, ROLE_COUNT } from './roles.ts';
+
+export { Flag };
+
+export const CELL_BUFFER_VERSION = 1;
+
+export type U8 = Uint8Array<ArrayBuffer>;
+export type U16 = Uint16Array<ArrayBuffer>;
+
+/** Bytes per texel, and the byte offsets inside one. */
+export const TEXEL_BYTES = 4;
+export const GLYPH = 0;
+export const FG = 1;
+export const ROLE = 2;
+export const FLAGS = 3;
+
+/** Glyph n means ASCII 0x20 + n (R2: printable ASCII only). */
+export const GLYPH_COUNT = 95;
+/** fg = family * 4 + shade: 16 families x 4 shades. */
+export const FG_COUNT = 64;
+/** Roles must fit the semantic golden plane's 5 bits. */
+export const ROLE_LIMIT = 32;
+/** cellDepthQ of a cell nothing has claimed. */
+export const DEPTH_FAR = 0xffff;
+
+if (ROLE_COUNT > ROLE_LIMIT) throw new Error('ROLE_COUNT exceeds the 5-bit semantic plane');
+
+/** Per-frame metadata. The typesetter replaces it whole and never mutates it. */
+export interface FrameMeta {
+  readonly version: typeof CELL_BUFFER_VERSION;
+  readonly cols: number;
+  readonly rows: number;
+  /** cols + 2 (spare columns at both ends). */
+  readonly stride: number;
+  /** Band metadata: the rows of the 3D view. #4's HUD band lies outside them. */
+  readonly viewRow0: number;
+  readonly viewRows: number;
+  /** The bearing (0..M-1) of logical screen column 0. */
+  readonly col0: number;
+  /** Sub-cell pan, 0-255 in 1/256 column. */
+  readonly frac: number;
+  /** Columns in a full turn (size of the direction table). */
+  readonly M: number;
+  readonly layoutId: number;
+  /** Render option bits. */
+  readonly options: number;
+  readonly tick: number;
+}
+
+export interface FrameMetaInit {
+  readonly cols: number;
+  readonly rows: number;
+  readonly viewRow0?: number;
+  readonly viewRows?: number;
+  readonly col0?: number;
+  readonly frac?: number;
+  readonly M?: number;
+  readonly layoutId?: number;
+  readonly options?: number;
+  readonly tick?: number;
+}
+
+const checkInt = (name: string, v: number, min: number, max: number): void => {
+  if (!Number.isInteger(v) || v < min || v > max) throw new RangeError(`FrameMeta.${name} = ${v} is not an integer in [${min}, ${max}]`);
+};
+
+/** Builds a validated FrameMeta (defaults: the whole buffer is the view, no pan). */
+export function createFrameMeta(init: FrameMetaInit): FrameMeta {
+  const { cols, rows } = init;
+  checkInt('cols', cols, 1, 0xffff);
+  checkInt('rows', rows, 1, 0xffff);
+  const viewRow0 = init.viewRow0 ?? 0;
+  checkInt('viewRow0', viewRow0, 0, rows);
+  const viewRows = init.viewRows ?? rows - viewRow0;
+  checkInt('viewRows', viewRows, 0, rows - viewRow0);
+  const M = init.M ?? cols;
+  checkInt('M', M, 1, 0xffff);
+  const col0 = init.col0 ?? 0;
+  checkInt('col0', col0, 0, M - 1);
+  const frac = init.frac ?? 0;
+  checkInt('frac', frac, 0, 255);
+  const layoutId = init.layoutId ?? 0;
+  checkInt('layoutId', layoutId, 0, 0xffff);
+  const options = init.options ?? 0;
+  checkInt('options', options, 0, 0xffffffff);
+  const tick = init.tick ?? 0;
+  checkInt('tick', tick, 0, Number.MAX_SAFE_INTEGER);
+  return Object.freeze({ version: CELL_BUFFER_VERSION, cols, rows, stride: cols + 2, viewRow0, viewRows, col0, frac, M, layoutId, options, tick });
+}
+
+export interface CellBuffer {
+  /** stride * rows * 4 bytes of interleaved texels. */
+  readonly gpu: U8;
+  /** Owning entity id per cell (0 = none). Never uploaded. */
+  readonly entity: U16;
+  /** cellDepthQ per cell: nearest depth in 1/256-cell units. Never uploaded. */
+  readonly depth: U16;
+  /** Replaced whole by the typesetter. */
+  meta: FrameMeta;
+}
+
+export interface OverlayBuffer {
+  /** cols * rows * 4 bytes of interleaved texels; role empty = transparent. */
+  readonly gpu: U8;
+  readonly cols: number;
+  readonly rows: number;
+}
+
+type Mutators = 'set' | 'fill' | 'copyWithin' | 'reverse' | 'sort';
+/** A typed array that cannot be written through (consumers' view). */
+export type ReadonlyU8 = Readonly<Omit<U8, Mutators>>;
+export type ReadonlyU16 = Readonly<Omit<U16, Mutators>>;
+
+/** What consumers (copy, goldens, flash checker, #3's sinks) receive. */
+export interface CellView {
+  readonly gpu: ReadonlyU8;
+  readonly entity: ReadonlyU16;
+  readonly depth: ReadonlyU16;
+  readonly meta: FrameMeta;
+}
+
+export interface OverlayView {
+  readonly gpu: ReadonlyU8;
+  readonly cols: number;
+  readonly rows: number;
+}
+
+export function createCellBuffer(init: FrameMetaInit): CellBuffer {
+  const meta = createFrameMeta(init);
+  const cells = meta.stride * meta.rows;
+  const depth = new Uint16Array(cells);
+  depth.fill(DEPTH_FAR);
+  return { gpu: new Uint8Array(cells * TEXEL_BYTES), entity: new Uint16Array(cells), depth, meta };
+}
+
+export function createOverlayBuffer(cols: number, rows: number): OverlayBuffer {
+  checkInt('cols', cols, 1, 0xffff);
+  checkInt('rows', rows, 1, 0xffff);
+  return { gpu: new Uint8Array(cols * rows * TEXEL_BYTES), cols, rows };
+}
+
+/** Cell index of logical column c (-1..cols) in row r of a CellBuffer. Multiply by TEXEL_BYTES for `gpu`. */
+export const cellIndex = (stride: number, c: number, r: number): number => r * stride + c + 1;
+
+/** Cell index of column c in row r of an OverlayBuffer. */
+export const overlayIndex = (cols: number, c: number, r: number): number => r * cols + c;
+
+/** Writes one scene texel at logical column c, row r. No validation: the serializers guard. */
+export function writeCell(buf: CellBuffer, c: number, r: number, glyph: number, fg: number, role: number, flags: number): void {
+  const o = cellIndex(buf.meta.stride, c, r) * TEXEL_BYTES;
+  const gpu = buf.gpu;
+  gpu[o + GLYPH] = glyph;
+  gpu[o + FG] = fg;
+  gpu[o + ROLE] = role;
+  gpu[o + FLAGS] = flags;
+}
+
+/** Writes one overlay texel at column c, row r. */
+export function writeOverlayCell(ov: OverlayBuffer, c: number, r: number, glyph: number, fg: number, role: number, flags: number): void {
+  const o = overlayIndex(ov.cols, c, r) * TEXEL_BYTES;
+  const gpu = ov.gpu;
+  gpu[o + GLYPH] = glyph;
+  gpu[o + FG] = fg;
+  gpu[o + ROLE] = role;
+  gpu[o + FLAGS] = flags;
+}
