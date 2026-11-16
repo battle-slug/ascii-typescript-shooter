@@ -51,6 +51,32 @@ export const FOG_STEPS_PER_CELL = 8;
 /** Visibility = exp(−FOG_DENSITY · depth in cells): about 10% at 32 cells. */
 export const FOG_DENSITY = 0.072;
 
+// ---------------------------------------------------------------------------
+// World (sim/world.ts). Heights are in 1/16-cell units, distances in cells.
+
+/** Body radius (Doom's 16/64). */
+export const PLAYER_RADIUS = 0.25;
+/** Body height: the headroom a cell needs to be entered (Doom's 56/64 ≈ 14/16). */
+export const PLAYER_HEIGHT = 14;
+/** The highest riser a body walks up (Doom's 24/64 = 6/16). One level height digit (4/16) is a stair; two are a ledge. */
+export const STEP_HEIGHT = 6;
+/** How far ahead `use` reaches, in cells. */
+export const USE_REACH = 1;
+/** Door travel per tick. */
+export const DOOR_SPEED = 2;
+/** Ticks a door stays open before it closes (2.5 s). */
+export const DOOR_WAIT_TICKS = 150;
+/** Lift travel per tick. */
+export const LIFT_SPEED = 1;
+/** Ticks a lift waits at the bottom before it rises (1.5 s). */
+export const LIFT_WAIT_TICKS = 90;
+
+// ---------------------------------------------------------------------------
+// Caster (render/caster.ts, task 0.6)
+
+/** Maximum ray range in cells (28 when the degrade.rangeCut lever is active). */
+export const MAX_RANGE = 40;
+
 export const TUNING = Object.freeze({
   TICK_HZ,
   DT_MS,
@@ -68,4 +94,13 @@ export const TUNING = Object.freeze({
   FOG_SIZE,
   FOG_STEPS_PER_CELL,
   FOG_DENSITY,
+  PLAYER_RADIUS,
+  PLAYER_HEIGHT,
+  STEP_HEIGHT,
+  USE_REACH,
+  DOOR_SPEED,
+  DOOR_WAIT_TICKS,
+  LIFT_SPEED,
+  LIFT_WAIT_TICKS,
+  MAX_RANGE,
 });

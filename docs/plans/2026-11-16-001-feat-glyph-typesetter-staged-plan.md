@@ -1226,7 +1226,7 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
   - `sim/loop.ts`, a pure accumulator plus `pace()`, with no rAF or DOM;
   - `sim/input.ts` (`TickIntent`);
   - `replay/format.ts`, with its fuzz test.
-- [ ] **0.5 World slice.**
+- [x] **0.5 World slice.**
   - `level/format.ts`: text layers for plan, base-36 heights, things and tags, with the size limits and a fixed grammar; fuzz test.
   - `sim/world.ts`: the `WorldGrid` model, simple collision, doors and lifts as animated heights.
   - `levels/typesetter-test.txt`, containing:
