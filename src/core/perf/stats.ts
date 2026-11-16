@@ -252,6 +252,7 @@ export function evaluateRun(run: PerfRun, profile: Profile): PerfVerdict {
   if (Math.abs(P - gate.P) > PACE_TIER_TOLERANCE * gate.P) fails.push(`P ${round3(P)} ms is not the ${profile} profile's ${round3(gate.P)} ms`);
   if (!(onTime >= gate.onTimeMin)) fails.push(`on-time frames ${round3(onTime * 100)}% < ${gate.onTimeMin * 100}%`);
   if (!(workP <= gate.workMaxMs)) fails.push(`work p${gate.workPct} ${round3(workP)} ms > ${gate.workMaxMs} ms`);
+  if (windows.length === 0) fails.push('no complete 1-minute window (gate runs last 10 minutes)');
   const badWindows = windows.filter((w) => !w.pass);
   if (badWindows.length > 0) fails.push(`${badWindows.length} 1-minute window(s) fail (first at ${badWindows[0]?.start} ms)`);
   if (profile === 'mid') {

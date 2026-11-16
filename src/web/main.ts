@@ -1,6 +1,9 @@
 // Boot, the single rAF owner, the pause mask and the no-WebGL2 screen
 // (plan: "Browser lifecycle and input", "Render cadence").
 //
+// - The game runs through core/session.ts, like the goldens and the tools:
+//   each tick takes one TickIntent and steps the Session; a typeset frame is
+//   uploaded to the GPU sink. The Session is created at the first layout.
 // - One rAF chain, owned here and gated by core/sim/pause.ts: only setPause()
 //   cancels or requests it, and every resume primes the pacing loop.
 // - Tick pacing is core/sim/loop.ts pace(); P is the median rAF delta over the
@@ -8,29 +11,33 @@
 // - Layout: layout/measure.ts reports device pixels; core/layout/solve.ts solves
 //   and settles (row hysteresis); a change is applied synchronously, re-rendering
 //   at the current tick pose with no sim tick, before that paint.
-// - Input (task 0.8): input/devices.ts feeds core/input/controls.ts; each tick
-//   takes one TickIntent (sim/input.ts) and steps the player stand-in
-//   (sim/player.ts). Pointer-lock loss sets PAUSE_LOCK_LOST; a lock clears it.
-// - Phase 0: the placeholder typesetter draws the player stand-in's view.
+// - Input (task 0.8): input/devices.ts feeds core/input/controls.ts. Pointer-lock
+//   loss sets PAUSE_LOCK_LOST; a lock clears it.
+// - Options (core/options.ts): the URL turns safety options on, as does
+//   prefers-reduced-motion; dev builds toggle them with debug keys.
+// - Dev and preview builds only (behind __DEV_TOOLS__, compiled out of
+//   production): `?agent=1` installs window.__glyph (agent-hook.ts), with
+//   `&lockstep=1` the rAF chain runs no ticks and the agent's clock advances
+//   the game; `?perf=1` records frames (perf/recorder.ts); Shift+L loses the
+//   WebGL context.
 
 import levelText from '../../levels/typesetter-test.txt?raw';
 import { createControls } from '../core/input/controls.ts';
-import { createOverlayBuffer, createCellBuffer, type CellBuffer, type OverlayBuffer } from '../core/cells/buffer.ts';
 import { presetLayout } from '../core/layout/presets.ts';
-import { createRowHysteresis, fovFor, placeLayout, settleLayout, solveLayout, type Layout } from '../core/layout/solve.ts';
-import { parseLevel } from '../core/level/format.ts';
-import { castFrame, createCaster, type Caster } from '../core/render/caster.ts';
-import { createProjection, renderYawFor } from '../core/render/projection.ts';
-import { takeIntent } from '../core/sim/input.ts';
+import { createRowHysteresis, placeLayout, settleLayout, solveLayout, type Layout } from '../core/layout/solve.ts';
+import { toggleForDebugKey, withOptions } from '../core/options.ts';
+import { createLockstepClock, createSession, PhaseIndex, SessionError, type Session } from '../core/session.ts';
+import { IDLE_INTENT, takeIntent, type TickIntent } from '../core/sim/input.ts';
 import { createLoopState, medianPeriod, pace, resume, selectTier, type PacingTier } from '../core/sim/loop.ts';
 import { createPauseMask, frameStarted, kick, Pause, setPause, type FrameScheduler, type PauseBit } from '../core/sim/pause.ts';
-import { createPlayer, playerPose, stepPlayer } from '../core/sim/player.ts';
-import { createWorld, tickWorld } from '../core/sim/world.ts';
-import { MAX_RANGE, PACE_MEASURE_MS } from '../core/tuning.ts';
-import { placeholderPalette, playerStart, typesetPlaceholder } from '../core/typeset/placeholder.ts';
+import { PACE_MEASURE_MS } from '../core/tuning.ts';
+import { placeholderPalette } from '../core/typeset/placeholder.ts';
+import { installAgentHook } from './agent-hook.ts';
+import { mountCredits } from './credits.ts';
 import { createRenderer, type Renderer } from './gl/renderer.ts';
 import { attachDevices } from './input/devices.ts';
 import { observeStage } from './layout/measure.ts';
+import { createRecorder, mountRecorderUi, type Recorder } from './perf/recorder.ts';
 import { readUrlOptions } from './url.ts';
 
 /** If the context stays lost this long while visible, replace the canvas. */
@@ -47,42 +54,32 @@ function textScreen(message: string): void {
   if (app !== null) app.textContent = `glyph needs WebGL2. ${message}`;
 }
 
+const tierNumber = (t: PacingTier): number => (t === 'acc' ? 0 : t);
+
 function boot(): void {
+  mountCredits(document);
   const canvas0 = stage?.querySelector('canvas');
   if (stage === null || !(canvas0 instanceof HTMLCanvasElement)) return;
-  const parsed = parseLevel(levelText);
-  if (!parsed.ok) {
-    if (app !== null) app.textContent = `level error at ${parsed.line}:${parsed.col}: ${parsed.reason}`;
-    return;
-  }
   const url = readUrlOptions();
   const preset = url.layout === null ? undefined : presetLayout(url.layout);
-  const world = createWorld(parsed.level);
-  const start = playerStart(parsed.level);
-  const player = createPlayer(world, start.pose.x, start.pose.y, start.yaw);
-  const bodies = [player.body];
+  let options = withOptions(url.options, matchMedia('(prefers-reduced-motion: reduce)').matches ? { reducedMotion: true } : {});
   const controls = createControls();
   const palette = placeholderPalette();
+  const lockstep = __DEV_TOOLS__ && url.lockstep;
   stage.removeAttribute('hidden');
 
   // ---------------------------------------------------------------------------
-  // Render state (rebuilt on a column or row change)
+  // The Session (created at the first layout) and the perf recorder
 
+  let session: Session | null = null;
+  let recorder: Recorder | null = null;
   let layout: Layout | null = null;
-  let layoutId = 0;
-  let caster: Caster | null = null;
-  let buf: CellBuffer | null = null;
-  let overlay: OverlayBuffer | null = null;
-  let tick = 0;
   const hysteresis = createRowHysteresis();
   let measured: [number, number] | null = null;
 
-  /** Casts and typesets the current tick pose into buf. */
-  function typesetNow(): void {
-    if (caster === null || buf === null) return;
-    const ry = renderYawFor(caster.proj, player.yaw);
-    castFrame(caster, world.grid, playerPose(player), ry, MAX_RANGE);
-    typesetPlaceholder(caster, world.grid, ry, tick, layoutId, buf);
+  /** Uploads the Session's current frame. */
+  function uploadCurrent(): void {
+    if (session !== null) renderer.upload(session.frame('cells').gpu, session.overlay.gpu);
   }
 
   // ---------------------------------------------------------------------------
@@ -115,7 +112,7 @@ function boot(): void {
   };
   /** Draws the last uploaded frame (after a restore or a replaced canvas). */
   function presentCurrent(): void {
-    if (buf !== null) renderer.draw(buf.meta.frac);
+    if (session !== null) renderer.draw(session.frame('cells').meta.frac);
   }
   function replaceCanvas(): void {
     watchdog = 0;
@@ -130,7 +127,7 @@ function boot(): void {
     }
     renderer = r.renderer;
     if (layout !== null) renderer.setLayout(layout);
-    if (buf !== null && overlay !== null) renderer.upload(buf.gpu, overlay.gpu);
+    uploadCurrent();
     presentCurrent();
     pause(Pause.ctxLost, false);
   }
@@ -145,15 +142,24 @@ function boot(): void {
   // Layout: synchronous apply
 
   function applyLayout(next: Layout): void {
-    const regrid = layout === null || layout.cols !== next.cols || layout.rows !== next.rows || fovFor(layout) !== fovFor(next);
+    const prev = layout;
     layout = next;
-    if (regrid) {
-      // A column change rebuilds M, the direction table and the column-keyed buffers.
-      layoutId = (layoutId + 1) & 0xffff;
-      const proj = createProjection(next.cols, next.rows, fovFor(next));
-      caster = createCaster(proj);
-      buf = createCellBuffer({ cols: next.cols, rows: next.rows, M: proj.M });
-      overlay = createOverlayBuffer(next.cols, next.rows);
+    if (session === null) {
+      try {
+        session = createSession({ level: levelText, seed: 0, layout: next, options, ...(url.perf ? { now: () => performance.now() } : {}) });
+      } catch (err) {
+        if (app !== null) app.textContent = err instanceof SessionError ? err.message : String(err);
+        return;
+      }
+      if (__DEV_TOOLS__ && url.perf) {
+        recorder = createRecorder({ requestedTier: url.forceTier30 ? 30 : 60, dpr: window.devicePixelRatio, devW: next.devW, devH: next.devH, layout: url.layout ?? 'measured' });
+        mountRecorderUi(recorder, () => (url.forceTier30 ? 'floor' : 'mid'));
+      }
+    } else {
+      // The layout re-render: a typeset at the current tick, no sim tick.
+      session.setLayout(next);
+      // Any layout change after the recorder started makes a perf run INVALID.
+      if (recorder !== null && prev !== null) recorder.event(performance.now(), 'resize', next.cols * 10000 + next.rows);
     }
     if (next.hint) hint?.removeAttribute('hidden');
     else hint?.setAttribute('hidden', '');
@@ -162,9 +168,7 @@ function boot(): void {
       // For agents and smoke tests: the applied layout, readable from the DOM.
       stage.dataset['layout'] = `dev=${next.devW}x${next.devH} s=${next.s} grid=${next.cols}x${next.rows} margin=${next.marginX},${next.marginY} dpr=${window.devicePixelRatio}`;
     }
-    // The layout re-render: a typeset with elapsedTicks = 0, then upload and draw before this paint.
-    typesetNow();
-    if (buf !== null && overlay !== null) renderer.upload(buf.gpu, overlay.gpu);
+    uploadCurrent();
     presentCurrent();
   }
 
@@ -176,8 +180,11 @@ function boot(): void {
     if (next !== layout) applyLayout(next);
   }
 
+  let lastDpr = window.devicePixelRatio;
   const measurer = observeStage(stage, (w, h) => {
     measured = [w, h];
+    if (recorder !== null && window.devicePixelRatio !== lastDpr) recorder.event(performance.now(), 'dpr', window.devicePixelRatio);
+    lastDpr = window.devicePixelRatio;
     settle(performance.now());
   });
 
@@ -194,6 +201,7 @@ function boot(): void {
   let measuredMs = 0;
   let pDone = false;
   let prevT = -1;
+  let lastDropped = 0;
 
   const sched: FrameScheduler = {
     request: () => {
@@ -215,38 +223,78 @@ function boot(): void {
   function frame(t: number): void {
     if (!frameStarted(pm)) return;
     if (hysteresis.pendingRows >= 0) settle(t);
+    if (lockstep || session === null) {
+      // Lockstep: only the agent's clock runs ticks; the rAF chain just presents.
+      presentCurrent();
+      kick(pm, sched);
+      return;
+    }
+    const s = session;
+    const w0 = recorder === null ? 0 : performance.now();
     if (!pDone) {
       if (prevT >= 0 && nDeltas < deltas.length) {
         deltas[nDeltas++] = t - prevT;
         measuredMs += t - prevT;
       }
       if (measuredMs >= PACE_MEASURE_MS || nDeltas === deltas.length) {
+        const before = tier;
         P = medianPeriod(deltas, nDeltas);
         tier = selectTier(tier, P, { latchExhausted: false, forceTier30: url.forceTier30 });
         pDone = true;
+        if (recorder !== null && tier !== before) recorder.event(t, 'tier', tierNumber(tier));
       }
     }
+    const delta = prevT >= 0 ? t - prevT : 0;
     prevT = t;
     const r = pace(loop, t, P, tier);
     // A frame's first tick takes the latched edges and mouse turn; 0 ticks consume nothing.
+    let simMs = 0;
     for (let i = 0; i < r.ticks; i++) {
-      stepPlayer(world, player, takeIntent(controls.pending, i === 0));
-      tickWorld(world, bodies);
-      tick += 1;
+      s.step(takeIntent(controls.pending, i === 0), { render: 'none' });
+      simMs += s.phaseMs[PhaseIndex.sim] ?? 0;
     }
+    let castMs = 0;
+    let typesetMs = 0;
+    let uploadMs = 0;
     if (r.typeset) {
-      typesetNow();
-      if (buf !== null && overlay !== null) renderer.upload(buf.gpu, overlay.gpu);
+      s.render();
+      castMs = s.phaseMs[PhaseIndex.cast] ?? 0;
+      typesetMs = s.phaseMs[PhaseIndex.typeset] ?? 0;
+      const u0 = recorder === null ? 0 : performance.now();
+      uploadCurrent();
+      uploadMs = recorder === null ? 0 : performance.now() - u0;
     }
+    const d0 = recorder === null ? 0 : performance.now();
     if (r.present) presentCurrent();
+    if (recorder !== null) {
+      const end = performance.now();
+      const smp = recorder.sample;
+      smp.t = t;
+      smp.delta = delta;
+      smp.work = end - w0;
+      smp.sim = simMs;
+      smp.cast = castMs;
+      smp.typeset = typesetMs;
+      smp.upload = uploadMs;
+      smp.submit = end - d0;
+      smp.ticks = r.ticks;
+      smp.dropped = loop.droppedTicks - lastDropped;
+      smp.tier = tierNumber(tier);
+      lastDropped = loop.droppedTicks;
+      recorder.commit();
+    }
     kick(pm, sched);
   }
 
   // ---------------------------------------------------------------------------
   // Lifecycle: visibility, bfcache (no unload handlers), debug context loss
 
+  let wasHidden = document.hidden;
   const onVisibility = (): void => {
     pause(Pause.hidden, document.hidden);
+    // pageshow calls this too: only a real change counts against a perf run.
+    if (document.hidden !== wasHidden) recorder?.event(performance.now(), 'visibility', document.hidden ? 0 : 1);
+    wasHidden = document.hidden;
     if (document.hidden) cancelWatchdog();
     else if (renderer.isLost()) armWatchdog();
   };
@@ -261,10 +309,54 @@ function boot(): void {
   });
   // Input. Release on blur and hide lives in devices.ts; lock loss pauses here.
   attachDevices(stage, controls, (change) => pause(Pause.lockLost, change === 'lost'));
+
   if (__DEV_TOOLS__) {
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'KeyL' && e.shiftKey && !e.repeat) renderer.debugLoseContext();
+      if (e.repeat) return;
+      if (e.code === 'KeyL' && e.shiftKey) renderer.debugContext('toggle');
+      const toggled = toggleForDebugKey(options, e.code);
+      if (toggled !== null) {
+        e.preventDefault();
+        options = toggled;
+        session?.setOptions(toggled);
+        uploadCurrent();
+        presentCurrent();
+      }
     });
+    if (url.agent) {
+      let next: TickIntent = IDLE_INTENT;
+      const onFrame = (): void => {
+        uploadCurrent();
+        presentCurrent();
+      };
+      // The lockstep clock needs the Session, which exists from the first layout.
+      let clock: ReturnType<typeof createLockstepClock> | null = null;
+      let paused = false;
+      const clockOf = (): ReturnType<typeof createLockstepClock> | null => {
+        if (clock === null && session !== null) clock = createLockstepClock(session, () => next, onFrame);
+        return clock;
+      };
+      installAgentHook({
+        session: () => session,
+        clock: {
+          get paused() {
+            return paused || pm.mask !== 0;
+          },
+          pause: () => (paused = true),
+          resume: () => (paused = false),
+          advance(ticks, intent = IDLE_INTENT) {
+            const c = clockOf();
+            if (c === null || paused || pm.mask !== 0 || !lockstep) return 0;
+            next = intent;
+            return c.advance(ticks);
+          },
+        },
+        loseContext: () => renderer.debugContext('lose'),
+        restoreContext: () => renderer.debugContext('restore'),
+        layout: () => layout,
+        perf: () => recorder?.toRun() ?? null,
+      });
+    }
   }
 
   if (document.hidden) pause(Pause.hidden, true);

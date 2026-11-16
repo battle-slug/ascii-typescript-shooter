@@ -1,0 +1,75 @@
+// window.__glyph (plan: "Session API and agent interfaces"): dev and preview
+// builds only, with `?agent=1`; compiled out of production (main.ts installs it
+// behind __DEV_TOOLS__, and tests/dist/dist.test.ts checks the built page).
+//
+//   session              the live Session (core/session.ts)
+//   clock                pause(), resume(), advance(ticks, intent?): in lockstep
+//                        (`&lockstep=1`) the only thing that runs ticks, one typeset each
+//   frameText()          the current frame as copy text
+//   copy()               copies the frame text to the clipboard
+//   loseContext()        WEBGL_lose_context; restoreContext() brings it back
+//   layout()             the applied layout
+//   perf()               the perf recorder's run (with `&perf=1`), or null
+// `?agent=1&lockstep=1&layout=<preset>` gives frames byte-equal to Node's
+// Session for the same replay and tick.
+
+import type { Layout } from '../core/layout/solve.ts';
+import type { PerfRun } from '../core/perf/stats.ts';
+import type { Session } from '../core/session.ts';
+import type { TickIntent } from '../core/sim/input.ts';
+
+export interface AgentClock {
+  readonly paused: boolean;
+  pause(): void;
+  resume(): void;
+  advance(ticks: number, intent?: TickIntent): number;
+}
+
+export interface AgentDeps {
+  readonly session: () => Session | null;
+  readonly clock: AgentClock;
+  readonly loseContext: () => void;
+  readonly restoreContext: () => void;
+  readonly layout: () => Layout | null;
+  readonly perf: () => PerfRun | null;
+}
+
+export interface GlyphHook {
+  readonly session: Session | null;
+  readonly clock: AgentClock;
+  frameText(): string;
+  copy(): Promise<string>;
+  loseContext(): void;
+  restoreContext(): void;
+  layout(): Layout | null;
+  perf(): PerfRun | null;
+}
+
+declare global {
+  interface Window {
+    __glyph?: GlyphHook;
+  }
+}
+
+export function installAgentHook(deps: AgentDeps): GlyphHook {
+  const text = (): string => deps.session()?.frame('text') ?? '';
+  const hook: GlyphHook = Object.freeze({
+    get session() {
+      return deps.session();
+    },
+    clock: deps.clock,
+    frameText: text,
+    async copy() {
+      // The copy-as-text UI (ui/copy.ts, R18) arrives in Phase 1; until then this is its path.
+      const t = text();
+      await navigator.clipboard.writeText(t);
+      return t;
+    },
+    loseContext: deps.loseContext,
+    restoreContext: deps.restoreContext,
+    layout: deps.layout,
+    perf: deps.perf,
+  });
+  window.__glyph = hook;
+  return hook;
+}

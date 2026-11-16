@@ -60,6 +60,14 @@ describe('createSession', () => {
     expect(s.frame('text')).toBe(toClipboardText(buf));
   });
 
+  it('exposes the overlay layer at the frame size (empty until weapon art)', () => {
+    const s = open();
+    expect(s.overlay).toMatchObject({ cols: s.layout.cols, rows: s.layout.rows });
+    expect(s.overlay.gpu.every((b) => b === 0)).toBe(true);
+    s.setLayout(LANDSCAPE);
+    expect(s.overlay.cols).toBe(s.layout.cols);
+  });
+
   it('rejects a bad level, layout, seed or degrade step with a SessionError', () => {
     expect(() => createSession({ level: 'nope', seed: 1, layout: PORTRAIT })).toThrow(SessionError);
     expect(() => createSession({ level: LEVEL, seed: 1, layout: 'no-such-phone' })).toThrow(/layout/);

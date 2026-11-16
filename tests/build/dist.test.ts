@@ -1,0 +1,59 @@
+// The dist checks (plan: "Size (origin R21) and build", "Security and supply
+// chain"): the production dist/index.html has the agent hook, the perf recorder
+// and the debug context loss compiled out, and carries the Spleen BSD-2 notice.
+// Builds production and preview into temporary directories; the preview build
+// is the control (it must contain what production must not).
+
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { FONT_CREDITS } from '../../src/core/font/credits.ts';
+import { checkDist, FORBIDDEN, REQUIRED } from '../../tools/dist-check.ts';
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const VITE = join(ROOT, 'node_modules/vite/bin/vite.js');
+
+function build(mode: 'production' | 'preview'): string {
+  const out = mkdtempSync(join(tmpdir(), `glyph-${mode}-`));
+  execFileSync(process.execPath, [VITE, 'build', '--mode', mode, '--outDir', out, '--emptyOutDir', '--logLevel', 'error'], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'] });
+  return readFileSync(join(out, 'index.html'), 'utf8');
+}
+
+describe('checkDist', () => {
+  it('forbids the dev-only strings and requires the font notice', () => {
+    expect(FORBIDDEN).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context']));
+    expect(REQUIRED).toEqual(expect.arrayContaining(['Frederic Cambus', 'THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS']));
+    for (const r of REQUIRED) expect(FONT_CREDITS.replace(/\s+/g, ' ')).toContain(r);
+  });
+
+  it('reports each forbidden string present and each required one missing', () => {
+    const notice = REQUIRED.join(' ');
+    expect(checkDist(`<script>${notice}</script>`)).toEqual({ ok: true, forbidden: [], missing: [] });
+    const r = checkDist('<script>window.__glyph = 1; gl.getExtension("WEBGL_lose_context")</script>');
+    expect(r.ok).toBe(false);
+    expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context']));
+    expect(r.missing).toEqual([...REQUIRED]);
+  });
+});
+
+describe('the built page', () => {
+  let production = '';
+  let preview = '';
+  beforeAll(() => {
+    production = build('production');
+    preview = build('preview');
+  }, 60_000);
+
+  it('production: no agent hook, perf recorder or debug context loss; the BSD-2 notice ships', () => {
+    expect(checkDist(production)).toEqual({ ok: true, forbidden: [], missing: [] });
+  });
+
+  it('preview (the control): the dev tools are in the bundle', () => {
+    const r = checkDist(preview);
+    expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context']));
+    expect(r.missing).toEqual([]);
+  });
+});

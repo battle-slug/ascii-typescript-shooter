@@ -18,7 +18,7 @@
 //   bytes) is validated; a bad one throws SessionError and changes nothing.
 
 import { annotateFrame, type FrameJSON } from './cells/annotate.ts';
-import { createCellBuffer, createOverlayBuffer, type CellBuffer, type CellView, type OverlayBuffer } from './cells/buffer.ts';
+import { createCellBuffer, createOverlayBuffer, type CellBuffer, type CellView, type OverlayBuffer, type OverlayView } from './cells/buffer.ts';
 import { planeHashes, type PlaneHashes } from './cells/planes.ts';
 import { serializeFrame, toClipboardText, type GoldenHeader } from './cells/text.ts';
 import { GEN_HASH as FONT_HASH } from './font/glyphs.gen.ts';
@@ -103,6 +103,8 @@ export interface Session {
   readonly typesets: number;
   /** [sim, cast, typeset] ms of the last step() or render(), by the injected clock (PhaseIndex). */
   readonly phaseMs: Float64Array;
+  /** The overlay layer of the current frame (the GPU sink uploads it with frame('cells')). */
+  readonly overlay: OverlayView;
   step(intents: readonly TickIntent[] | TickIntent, opts?: StepOptions): void;
   /** Typesets the current tick again (no sim tick). */
   render(): void;
@@ -280,6 +282,9 @@ export function createSession(cfg: SessionConfig): Session {
       return typesets;
     },
     phaseMs,
+    get overlay() {
+      return overlay;
+    },
     step(intents, opts) {
       const mode = opts?.render ?? 'last';
       if (mode !== 'every' && mode !== 'last' && mode !== 'none') throw new SessionError(`render must be 'every', 'last' or 'none'`);

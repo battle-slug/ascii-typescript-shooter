@@ -18,5 +18,5 @@ export default defineConfig({
       fileName: () => 'typeset.js',
     },
   },
-  plugins: [moduleList('dist-size/typeset.modules.json')],
+  plugins: [moduleList('dist-size/typeset.modules.json', 'dist-size')],
 });

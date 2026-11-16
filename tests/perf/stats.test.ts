@@ -63,6 +63,12 @@ describe('evaluateRun, mid tier (P = 16.7 ms)', () => {
     expect(v.windows).toHaveLength(3);
   });
 
+  it('fails a run too short for a 1-minute window', () => {
+    const v = evaluateRun(run({ minutes: 0.25 }), 'mid');
+    expect(v.verdict).toBe('FAIL');
+    expect(v.reasons.join(' ')).toMatch(/window/);
+  });
+
   it('fails below 95% on-time frames', () => {
     const v = evaluateRun(run({ delta: (i) => (i % 10 === 0 ? 2000 / 60 : 1000 / 60) }), 'mid');
     expect(v.verdict).toBe('FAIL');

@@ -47,8 +47,11 @@ export interface Renderer {
   /** Presents the last uploaded frame with its sub-cell pan. */
   draw(frac: number): void;
   isLost(): boolean;
-  /** Dev and preview only: WEBGL_lose_context, to exercise loss and restore. */
-  debugLoseContext(): void;
+  /**
+   * Dev and preview only (compiled out of production): WEBGL_lose_context, to
+   * exercise loss and restore. 'toggle' loses a live context and restores a lost one.
+   */
+  debugContext(op: 'lose' | 'restore' | 'toggle'): void;
   dispose(): void;
 }
 
@@ -167,6 +170,7 @@ export function createRenderer(canvas: HTMLCanvasElement, paletteBytes: Readonly
   // CPU copies of the last upload, for a rebuild after a restore.
   let lastScene: ReadonlyU8 | null = null;
   let lastOverlay: ReadonlyU8 | null = null;
+  let loseExt: WEBGL_lose_context | null = null;
 
   const allocateCells = (g: Gpu, L: Layout): void => {
     if (g.scene !== null) gl.deleteTexture(g.scene);
@@ -242,11 +246,15 @@ export function createRenderer(canvas: HTMLCanvasElement, paletteBytes: Readonly
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
     isLost: () => lost,
-    debugLoseContext() {
-      const ext = gl.getExtension('WEBGL_lose_context');
+    debugContext(op) {
+      if (!__DEV_TOOLS__) return;
+      // getExtension returns null once the context is lost: keep the one fetched before the loss.
+      loseExt ??= gl.getExtension('WEBGL_lose_context');
+      const ext = loseExt;
       if (ext === null) return;
-      if (lost) ext.restoreContext();
-      else ext.loseContext();
+      if (op === 'restore' || (op === 'toggle' && lost)) {
+        if (lost) ext.restoreContext();
+      } else if (!lost) ext.loseContext();
     },
     dispose() {
       canvas.removeEventListener('webglcontextlost', onLost);
