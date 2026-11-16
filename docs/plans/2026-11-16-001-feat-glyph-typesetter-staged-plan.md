@@ -1206,7 +1206,7 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
   - **Pass:** ≥ 95% correct at 0° on the iPhone at 40 cm.
   - **Tooling:** build `tools/letter-screen.ts` here, run it on Spleen, and recalibrate its gates.
   - **Record** the scores, the `letter-screen` distances and the font license in `docs/architecture/typesetter.md`.
-- [ ] **0.4 Deterministic core slice.** Tests first:
+- [x] **0.4 Deterministic core slice.** Tests first:
   - `rng.test.ts`: `sfc32(1,2,3,4)` reproduces the published reference sequence for its first 8 outputs; `hash128(seed, 'L1/ai')` reference vectors are stable and differ from `'L1/loot'`.
   - `angle.test.ts` and `detrig.test.ts`: BAM wrap; direction-table hashes for M ∈ {309, 563, 640}.
   - `loop.test.ts`, with an injected clock:

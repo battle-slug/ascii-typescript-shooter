@@ -13,6 +13,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateFont, OUT_PATH as FONT_OUT, type FontGeneration } from './font-import.ts';
 import { generateToneRamp, OUT_PATH as RAMP_OUT } from './gen-tone-ramp.ts';
+import { generateTrig, OUT_PATH as TRIG_OUT } from './gen-trig.ts';
 
 export type GenOutput = { readonly path: string; readonly content: string };
 export type Drift = { readonly path: string; readonly reason: 'missing' | 'differs' };
@@ -36,6 +37,11 @@ export const MANIFEST: readonly GenStep[] = [
       if (ctx.font === undefined) throw new Error('tone ramp needs the font step first');
       return generateToneRamp(ctx.font.rows, ctx.font.hash).content;
     },
+  },
+  {
+    out: TRIG_OUT,
+    tool: 'tools/gen-trig.ts',
+    run: () => generateTrig().content,
   },
 ];
 
