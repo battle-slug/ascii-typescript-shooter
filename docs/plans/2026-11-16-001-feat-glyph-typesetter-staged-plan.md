@@ -1267,7 +1267,7 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
   - `src/web/layout/measure.ts`, with the synchronous apply and the DPR re-arm.
   - The pause mask and rAF owner in `main.ts`, calling `sim/loop.ts` `pace()` for tick pacing.
   - A placeholder typesetter that maps mean light to the ramp, so a frame appears.
-- [ ] **0.8 Input stand-ins** (`input/devices.ts`):
+- [x] **0.8 Input stand-ins** (`input/devices.ts`):
   - Keyboard and mouse: WASD, arrow keys to turn, and the pointer-lock state machine.
   - Debug touch scheme: drag on the left half to move and strafe, drag on the right half to turn, tap to fire. Roles are assigned by `pointerId`.
   - The release rules (blur, hide, lock loss, `pointercancel`, `lostpointercapture`), with tests.

@@ -8,21 +8,28 @@
 // - Layout: layout/measure.ts reports device pixels; core/layout/solve.ts solves
 //   and settles (row hysteresis); a change is applied synchronously, re-rendering
 //   at the current tick pose with no sim tick, before that paint.
-// - Phase 0: the placeholder typesetter draws the test level's player-start view.
+// - Input (task 0.8): input/devices.ts feeds core/input/controls.ts; each tick
+//   takes one TickIntent (sim/input.ts) and steps the player stand-in
+//   (sim/player.ts). Pointer-lock loss sets PAUSE_LOCK_LOST; a lock clears it.
+// - Phase 0: the placeholder typesetter draws the player stand-in's view.
 
 import levelText from '../../levels/typesetter-test.txt?raw';
+import { createControls } from '../core/input/controls.ts';
 import { createOverlayBuffer, createCellBuffer, type CellBuffer, type OverlayBuffer } from '../core/cells/buffer.ts';
 import { presetLayout } from '../core/layout/presets.ts';
 import { createRowHysteresis, fovFor, placeLayout, settleLayout, solveLayout, type Layout } from '../core/layout/solve.ts';
 import { parseLevel } from '../core/level/format.ts';
 import { castFrame, createCaster, type Caster } from '../core/render/caster.ts';
 import { createProjection, renderYawFor } from '../core/render/projection.ts';
+import { takeIntent } from '../core/sim/input.ts';
 import { createLoopState, medianPeriod, pace, resume, selectTier, type PacingTier } from '../core/sim/loop.ts';
 import { createPauseMask, frameStarted, kick, Pause, setPause, type FrameScheduler, type PauseBit } from '../core/sim/pause.ts';
+import { createPlayer, playerPose, stepPlayer } from '../core/sim/player.ts';
 import { createWorld, tickWorld } from '../core/sim/world.ts';
 import { MAX_RANGE, PACE_MEASURE_MS } from '../core/tuning.ts';
 import { placeholderPalette, playerStart, typesetPlaceholder } from '../core/typeset/placeholder.ts';
 import { createRenderer, type Renderer } from './gl/renderer.ts';
+import { attachDevices } from './input/devices.ts';
 import { observeStage } from './layout/measure.ts';
 import { readUrlOptions } from './url.ts';
 
@@ -52,6 +59,9 @@ function boot(): void {
   const preset = url.layout === null ? undefined : presetLayout(url.layout);
   const world = createWorld(parsed.level);
   const start = playerStart(parsed.level);
+  const player = createPlayer(world, start.pose.x, start.pose.y, start.yaw);
+  const bodies = [player.body];
+  const controls = createControls();
   const palette = placeholderPalette();
   stage.removeAttribute('hidden');
 
@@ -70,8 +80,8 @@ function boot(): void {
   /** Casts and typesets the current tick pose into buf. */
   function typesetNow(): void {
     if (caster === null || buf === null) return;
-    const ry = renderYawFor(caster.proj, start.yaw);
-    castFrame(caster, world.grid, start.pose, ry, MAX_RANGE);
+    const ry = renderYawFor(caster.proj, player.yaw);
+    castFrame(caster, world.grid, playerPose(player), ry, MAX_RANGE);
     typesetPlaceholder(caster, world.grid, ry, tick, layoutId, buf);
   }
 
@@ -218,8 +228,10 @@ function boot(): void {
     }
     prevT = t;
     const r = pace(loop, t, P, tier);
+    // A frame's first tick takes the latched edges and mouse turn; 0 ticks consume nothing.
     for (let i = 0; i < r.ticks; i++) {
-      tickWorld(world, []);
+      stepPlayer(world, player, takeIntent(controls.pending, i === 0));
+      tickWorld(world, bodies);
       tick += 1;
     }
     if (r.typeset) {
@@ -247,6 +259,8 @@ function boot(): void {
     measurer.remeasure();
     onVisibility();
   });
+  // Input. Release on blur and hide lives in devices.ts; lock loss pauses here.
+  attachDevices(stage, controls, (change) => pause(Pause.lockLost, change === 'lost'));
   if (__DEV_TOOLS__) {
     window.addEventListener('keydown', (e) => {
       if (e.code === 'KeyL' && e.shiftKey && !e.repeat) renderer.debugLoseContext();
