@@ -1185,7 +1185,7 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
     - clipboard text matches `/^[\x20-\x7E\n]*$/`.
   - GREEN: `cells/roles.ts` (frozen ids), `cells/buffer.ts` (CellBuffer v1, OverlayBuffer), `cells/text.ts` and `math/hash.ts`.
   - CI: `.github/workflows/ci.yml` (node job) runs `npm test` and `tsc -b` from this task on, so every later RED is visible in CI.
-- [ ] **0.2 Font pipeline.**
+- [x] **0.2 Font pipeline.**
   - Vendor `spleen-6x12.bdf` and `LICENSE` with `SHA256SUMS`.
   - `tools/font-import.ts`: a roughly 60-line BDF parser that renders through BBX offsets into an explicit 6×12 cell. It verifies the hash, fails on any missing 0x20–0x7E glyph or out-of-cell pixel, and emits `src/core/font/glyphs.gen.ts` through the generated-artifact pattern.
   - **Import patches** (`tools/font-patches.ts`, recorded in `docs/architecture/typesetter.md`):

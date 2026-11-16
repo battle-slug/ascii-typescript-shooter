@@ -1,0 +1,2 @@
+# Vendored inputs are hashed byte for byte: never convert their line endings.
+vendor/** -text
