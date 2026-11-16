@@ -1,0 +1,19 @@
+#replay format=v1 intent=v1 level=typesetter-test seed=42 layout=pixel4a-portrait options=mono:0,reducedFlash:0,reducedMotion:0
+# move strafe turnBam fire use weapon  [xN repeats]
+# Turn in place at the start: the R12 turn property on the real sim.
+0 0 0 0 0 0 x10
+# mark keyboard turn right, 180 ticks (360 degrees less 76 BAM)
+0 0 23860929 0 0 0 x180
+0 0 0 0 0 0 x10
+# mark keyboard turn left, back to the start yaw
+0 0 -23860929 0 0 0 x180
+0 0 0 0 0 0 x10
+# mark four mouse quarter turns: exactly one turn
+0 0 1073741824 0 0 0
+0 0 0 0 0 0 x5
+0 0 1073741824 0 0 0
+0 0 0 0 0 0 x5
+0 0 1073741824 0 0 0
+0 0 0 0 0 0 x5
+0 0 1073741824 0 0 0
+0 0 0 0 0 0 x10

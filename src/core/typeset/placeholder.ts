@@ -66,9 +66,10 @@ function sampleLight(c: Caster, g: WorldGrid, ray: number, sr: number): number {
 
 /**
  * Typesets the cast frame in `c` into `buf` (cols = c.proj.N, rows = c.proj.rows),
- * spares included, and replaces buf.meta whole.
+ * spares included, and replaces buf.meta whole. `options` is FrameMeta.options
+ * (core/options.ts optionBits); the placeholder draws the same cells for all of them.
  */
-export function typesetPlaceholder(c: Caster, g: WorldGrid, ry: RenderYaw, tick: number, layoutId: number, buf: CellBuffer): void {
+export function typesetPlaceholder(c: Caster, g: WorldGrid, ry: RenderYaw, tick: number, layoutId: number, buf: CellBuffer, options = 0): void {
   const { N, rows, SR, M } = c.proj;
   const light = c.samples.light;
   for (let ray = 0; ray < c.samples.rays; ray++) for (let sr = 0; sr < SR; sr++) light[ray * SR + sr] = sampleLight(c, g, ray, sr);
@@ -86,7 +87,7 @@ export function typesetPlaceholder(c: Caster, g: WorldGrid, ry: RenderYaw, tick:
       writeCell(buf, col, row, meanLightGlyph(mean), meanLightFg(mean), any ? Role.architecture : Role.empty, 0);
     }
   }
-  buf.meta = createFrameMeta({ cols: N, rows, M, col0: ry.col0, frac: ry.frac, tick, layoutId });
+  buf.meta = createFrameMeta({ cols: N, rows, M, col0: ry.col0, frac: ry.frac, tick, layoutId, options });
 }
 
 export interface Start {

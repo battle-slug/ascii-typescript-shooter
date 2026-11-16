@@ -106,9 +106,10 @@ function checkOverlay(meta: FrameMeta, overlay: OverlayView | undefined): void {
 
 /**
  * Calls `visit` with the composite texel of each logical cell of rows [r0, r1),
- * row-major, as (bytes, byte offset, column, row).
+ * row-major, as (bytes, byte offset, column, row). The one composite traversal:
+ * goldens, copy, annotated frames and plane hashes all read through it.
  */
-function forEachTexel(
+export function forEachTexel(
   cells: CellView,
   overlay: OverlayView | undefined,
   r0: number,

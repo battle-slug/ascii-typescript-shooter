@@ -1,0 +1,20 @@
+#replay format=v1 intent=v1 level=typesetter-test seed=42 layout=pixel4a-portrait options=mono:0,reducedFlash:0,reducedMotion:0
+# move strafe turnBam fire use weapon  [xN repeats]
+# Walk from the start in the lit room, out through its south exit, then east down the corridor.
+0 0 0 0 0 0 x5
+# mark east to the exit column
+1 0 0 0 0 0 x44
+# mark face south (a mouse quarter turn), walk to the corridor
+0 0 1073741824 0 0 0
+1 0 0 0 0 0 x106
+# mark face east, walk the corridor with a strafe wiggle
+0 0 -1073741824 0 0 0
+1 0 0 0 0 0 x120
+1 1 0 0 0 0 x6
+1 -1 0 0 0 0 x6
+1 0 0 0 0 0 x120
+# mark keyboard turns while walking
+1 0 23860929 0 0 0 x8
+1 0 -23860929 0 0 0 x8
+1 0 0 0 0 0 x40
+0 0 0 0 0 0 x10

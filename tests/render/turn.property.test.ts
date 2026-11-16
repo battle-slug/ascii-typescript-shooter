@@ -5,20 +5,20 @@
 //   in a portrait and a landscape layout;
 // - layout independence: the sim keeps its yaw in BAM, so casting in any layout
 //   (or switching layout mid-run) never changes sim state.
-// The full replay version (replay/run.ts, the real sim) lands with Phase 1.
+// The sim is the real one (sim/state.ts through the Session, task 0.9).
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parseLevel, type Level } from '../../src/core/level/format.ts';
-import { addYaw, BAM_TURN, simYaw, type SimYaw } from '../../src/core/math/angle.ts';
-import { detSinCos } from '../../src/core/math/detrig.ts';
-import { fnv1a32 } from '../../src/core/math/hash.ts';
+import { BAM_TURN, simYaw } from '../../src/core/math/angle.ts';
 import { nextBelow, nextU32, stream } from '../../src/core/math/rng.ts';
 import { castFrame, createCaster, type Caster, type Pose } from '../../src/core/render/caster.ts';
 import { bamForCol256, createProjection, renderYawFor, type Projection } from '../../src/core/render/projection.ts';
-import { createWorld, floorUnder, moveBody, tickWorld, useCell, type Body, type World } from '../../src/core/sim/world.ts';
-import { MAX_RANGE, MAX_RANGE_CUT, PLAYER_HEIGHT, PLAYER_RADIUS } from '../../src/core/tuning.ts';
+import { createSession } from '../../src/core/session.ts';
+import type { TickIntent } from '../../src/core/sim/input.ts';
+import { createWorld, floorUnder } from '../../src/core/sim/world.ts';
+import { MAX_RANGE, MAX_RANGE_CUT, PLAYER_RADIUS } from '../../src/core/tuning.ts';
 
 const PATH = fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url));
 function load(): Level {
@@ -127,56 +127,30 @@ describe('the test level renders within MAX_SPANS', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Layout independence of sim state.
+// Layout independence of sim state: the real sim through the Session, hashed
+// per tick by sim/state.ts simHash.
 
-interface Sim {
-  world: World;
-  body: Body;
-  yaw: SimYaw;
-}
+const LEVEL_TEXT = readFileSync(PATH, 'utf8');
 
-/** A per-tick hash of sim state: yaw, body, live grid heights and mover state. */
-function simHash(s: Sim): number {
-  const nums = new Float64Array([s.yaw, s.body.x, s.body.y, s.body.z]);
-  let h = fnv1a32(new Uint8Array(nums.buffer));
-  h = fnv1a32(new Uint8Array(s.world.grid.floorH.buffer), h);
-  h = fnv1a32(new Uint8Array(s.world.grid.ceilH.buffer), h);
-  const m = new Float64Array(s.world.movers.flatMap((mv) => [mv.travel, mv.phase, mv.timer]));
-  return fnv1a32(new Uint8Array(m.buffer), h);
+/** A scripted walk: random turns, walking, `use` every 40 ticks. */
+function script(ticks: number): TickIntent[] {
+  const rng = stream(0x6c796870, 'test/layout-independence');
+  return Array.from({ length: ticks }, (_, t) => ({ move: 1, strafe: 0, turnBam: (nextU32(rng) | 0) >> 6, fire: 0, use: t % 40 === 0 ? 1 : 0, weapon: 0 }) as const);
 }
 
 /**
- * A scripted stand-in for the sim: turn by a BAM delta, walk along the yaw,
- * use the cell ahead now and then, tick doors and lifts. `layout(t)` picks the
- * layout cast after tick t (undefined: no render).
+ * Runs the script; `layout(t)` picks the preset rendered after tick t
+ * (undefined: no render). Every third tick runs with degrade.rangeCut.
  */
-function run(ticks: number, layout: (t: number) => Projection | undefined): number[] {
-  const world = createWorld(LV);
-  const s: Sim = {
-    world,
-    body: { x: start.x, y: start.y, z: floorUnder(world, start.x, start.y, PLAYER_RADIUS), radius: PLAYER_RADIUS, height: PLAYER_HEIGHT },
-    yaw: simYaw(Math.round((start.deg * BAM_TURN) / 360)),
-  };
-  const rng = stream(0x6c796870, 'test/layout-independence');
-  const casters = new Map<Projection, Caster>();
-  const sc = new Float64Array(2);
+function run(ticks: number, layout: (t: number) => string | undefined): number[] {
+  const s = createSession({ level: LEVEL_TEXT, seed: 42, layout: 'pixel4a-portrait' });
   const hashes: number[] = [];
-  for (let t = 0; t < ticks; t++) {
-    s.yaw = addYaw(s.yaw, (nextU32(rng) | 0) >> 6);
-    detSinCos(s.yaw, BAM_TURN, sc);
-    moveBody(world, s.body, sc[1]! * 0.08, sc[0]! * 0.08);
-    if (t % 40 === 0) {
-      const ahead = Math.floor(s.body.y + sc[0]!) * world.grid.w + Math.floor(s.body.x + sc[1]!);
-      useCell(world, ahead, 0b111000);
-    }
-    tickWorld(world, [s.body]);
-    const p = layout(t);
-    if (p !== undefined) {
-      let c = casters.get(p);
-      if (c === undefined) casters.set(p, (c = createCaster(p)));
-      castFrame(c, world.grid, { x: s.body.x, y: s.body.y, eyeZ: s.body.z / 16 + EYE }, renderYawFor(p, s.yaw), t % 3 === 0 ? MAX_RANGE_CUT : MAX_RANGE);
-    }
-    hashes.push(simHash(s));
+  for (const [t, intent] of script(ticks).entries()) {
+    const preset = layout(t);
+    if (preset !== undefined && preset !== s.layoutName) s.setLayout(preset);
+    if (preset !== undefined) s.setOptions({ degradeStep: t % 3 === 0 ? 1 : 0 });
+    s.step(intent, { render: preset === undefined ? 'none' : 'every' });
+    hashes.push(s.simHash());
   }
   return hashes;
 }
@@ -185,9 +159,9 @@ describe('layout independence', () => {
   it('per-tick simHash is identical in portrait, landscape, no render, and with a rotation every 25 ticks', () => {
     const T = 240;
     const none = run(T, () => undefined);
-    expect(new Set(none).size).toBeGreaterThan(T / 2); // the state actually moves
-    expect(run(T, () => LAYOUTS.portrait)).toEqual(none);
-    expect(run(T, () => LAYOUTS.landscape)).toEqual(none);
-    expect(run(T, (t) => (Math.floor(t / 25) % 2 === 0 ? LAYOUTS.portrait : LAYOUTS.landscape))).toEqual(none);
+    expect(new Set(none).size).toBe(T); // the state actually moves
+    expect(run(T, () => 'pixel4a-portrait')).toEqual(none);
+    expect(run(T, () => 'pixel4a-landscape')).toEqual(none);
+    expect(run(T, (t) => (Math.floor(t / 25) % 2 === 0 ? 'pixel4a-portrait' : 'pixel4a-landscape'))).toEqual(none);
   });
 });

@@ -1,0 +1,322 @@
+// The Session (task 0.9): the one DOM-free entry point. Behavior first; the
+// frame goldens recorded through it live in golden.test.ts.
+
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { cellIndex, createCellBuffer, GLYPH, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
+import { parseFrame, toClipboardText } from '../../src/core/cells/text.ts';
+import { GEN_HASH as FONT_HASH } from '../../src/core/font/glyphs.gen.ts';
+import { presetLayout } from '../../src/core/layout/presets.ts';
+import { fovFor, solveLayout } from '../../src/core/layout/solve.ts';
+import { parseLevel } from '../../src/core/level/format.ts';
+import { BAM_QUARTER } from '../../src/core/math/angle.ts';
+import { DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, OPTION_DEFS, optionBits, optionsFromQuery, toggleForDebugKey, withOptions } from '../../src/core/options.ts';
+import { castFrame, createCaster } from '../../src/core/render/caster.ts';
+import { createProjection, renderYawFor } from '../../src/core/render/projection.ts';
+import { createLockstepClock, createSession, SessionError, type Session } from '../../src/core/session.ts';
+import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
+import { GEN_HASH as RAMP_HASH } from '../../src/core/typeset/tone-ramp.gen.ts';
+import { playerStart, typesetPlaceholder } from '../../src/core/typeset/placeholder.ts';
+import { KEY_TURN_BAM_PER_TICK, MAX_RANGE } from '../../src/core/tuning.ts';
+import { createWorld } from '../../src/core/sim/world.ts';
+
+const LEVEL = readFileSync(fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url)), 'utf8');
+const PORTRAIT = 'pixel4a-portrait';
+const LANDSCAPE = 'pixel4a-landscape';
+
+const open = (layout: string = PORTRAIT, seed = 42): Session => createSession({ level: LEVEL, seed, layout, name: 'test' });
+const intent = (o: Partial<TickIntent>): TickIntent => ({ ...IDLE_INTENT, ...o });
+const TURN = intent({ turnBam: KEY_TURN_BAM_PER_TICK });
+const WALK = intent({ move: 1, turnBam: 3_000_000 });
+const walkTicks = (n: number): TickIntent[] => Array.from({ length: n }, (_, t) => intent({ move: t % 90 < 60 ? 1 : 0, strafe: t % 50 < 10 ? 1 : 0, turnBam: ((t * 37) % 11) * 2_000_000 - 9_000_000, use: t % 45 === 0 ? 1 : 0 }));
+
+describe('createSession', () => {
+  it('starts at tick 0 with the frame of the start view already typeset', () => {
+    const s = open();
+    const L = presetLayout(PORTRAIT)!;
+    expect(s.tick).toBe(0);
+    expect(s.layout).toEqual(L);
+    expect(s.layoutName).toBe(PORTRAIT);
+    expect(s.typesets).toBe(1);
+    const cells = s.frame('cells');
+    expect(cells.meta).toMatchObject({ cols: L.cols, rows: L.rows, tick: 0, M: createProjection(L.cols, L.rows, fovFor(L)).M });
+  });
+
+  it('the start frame is the placeholder typesetter on the cast of the player start', () => {
+    const s = open();
+    const L = s.layout;
+    const proj = createProjection(L.cols, L.rows, fovFor(L));
+    const c = createCaster(proj);
+    const lv = parseLevel(LEVEL);
+    if (!lv.ok) throw new Error(lv.reason);
+    const st = playerStart(lv.level);
+    const ry = renderYawFor(proj, st.yaw);
+    const world = createWorld(lv.level);
+    castFrame(c, world.grid, st.pose, ry, MAX_RANGE);
+    const buf = createCellBuffer({ cols: L.cols, rows: L.rows, M: proj.M });
+    typesetPlaceholder(c, world.grid, ry, 0, s.frame('cells').meta.layoutId, buf);
+    expect(s.frame('cells').gpu).toEqual(buf.gpu);
+    expect(s.frame('text')).toBe(toClipboardText(buf));
+  });
+
+  it('rejects a bad level, layout, seed or degrade step with a SessionError', () => {
+    expect(() => createSession({ level: 'nope', seed: 1, layout: PORTRAIT })).toThrow(SessionError);
+    expect(() => createSession({ level: LEVEL, seed: 1, layout: 'no-such-phone' })).toThrow(/layout/);
+    expect(() => createSession({ level: LEVEL, seed: -1, layout: PORTRAIT })).toThrow(/seed/);
+    expect(() => createSession({ level: LEVEL, seed: 1, layout: PORTRAIT, degradeStep: DEGRADE_MAX + 1 })).toThrow(/degrade/);
+  });
+});
+
+describe('step', () => {
+  it('runs one tick per intent and, by default, typesets once at the last tick', () => {
+    const s = open();
+    s.step(TURN);
+    expect(s.tick).toBe(1);
+    expect(s.typesets).toBe(2);
+    s.step([TURN, TURN, TURN]);
+    expect(s.tick).toBe(4);
+    expect(s.typesets).toBe(3);
+    expect(s.frame('cells').meta.tick).toBe(4);
+  });
+
+  it("render: 'every' typesets each tick, 'none' leaves the last frame in place", () => {
+    const s = open();
+    s.step([TURN, TURN, TURN], { render: 'every' });
+    expect(s.typesets).toBe(4);
+    const before = s.frame('text');
+    s.step([TURN, TURN], { render: 'none' });
+    expect(s.tick).toBe(5);
+    expect(s.typesets).toBe(4);
+    expect(s.frame('cells').meta.tick).toBe(3);
+    expect(s.frame('text')).toBe(before);
+    s.render();
+    expect(s.frame('cells').meta.tick).toBe(5);
+  });
+
+  it("'every' and 'last' end on the same frame and sim state", () => {
+    const a = open();
+    const b = open();
+    a.step(walkTicks(120), { render: 'every' });
+    b.step(walkTicks(120));
+    expect(a.simHash()).toBe(b.simHash());
+    expect(a.frame('golden')).toBe(b.frame('golden'));
+  });
+
+  it('a keyboard turn moves the view right: col0 grows', () => {
+    const s = open();
+    const c0 = s.frame('cells').meta.col0;
+    s.step(Array.from({ length: 30 }, () => TURN));
+    const { col0, M } = s.frame('cells').meta;
+    expect((col0 - c0 + M) % M).toBeGreaterThan(0);
+    expect((col0 - c0 + M) % M).toBeLessThan(M / 2);
+  });
+
+  it('rejects an invalid intent without running any tick', () => {
+    const s = open();
+    expect(() => s.step([TURN, { ...IDLE_INTENT, move: 2 } as unknown as TickIntent])).toThrow(SessionError);
+    expect(() => s.step({ ...IDLE_INTENT, turnBam: 2 ** 31 })).toThrow(/turnBam/);
+    expect(() => s.step({ ...IDLE_INTENT, weapon: 1.5 } as unknown as TickIntent)).toThrow(/weapon/);
+    expect(s.tick).toBe(0);
+  });
+});
+
+describe('setLayout', () => {
+  it('re-renders at the current tick without touching the sim', () => {
+    const s = open();
+    s.step(walkTicks(40));
+    const h = s.simHash();
+    const id = s.frame('cells').meta.layoutId;
+    s.setLayout(LANDSCAPE);
+    expect(s.tick).toBe(40);
+    expect(s.simHash()).toBe(h);
+    expect(s.layoutName).toBe(LANDSCAPE);
+    expect(s.frame('cells').meta).toMatchObject({ cols: presetLayout(LANDSCAPE)!.cols, tick: 40, layoutId: id + 1 });
+  });
+
+  it('accepts a measured size, solved like the browser', () => {
+    const s = open();
+    s.setLayout({ devW: 1000, devH: 700 });
+    expect(s.layout).toEqual(solveLayout({ devW: 1000, devH: 700 }));
+    expect(s.layoutName).toBe('custom');
+  });
+
+  it('rejects an unknown preset and keeps the current layout', () => {
+    const s = open();
+    expect(() => s.setLayout('pager')).toThrow(SessionError);
+    expect(s.layoutName).toBe(PORTRAIT);
+  });
+});
+
+describe('setOptions', () => {
+  it('sets FrameMeta.options and re-renders, and never changes the sim', () => {
+    const s = open();
+    s.step(walkTicks(30));
+    const h = s.simHash();
+    s.setOptions({ mono: true });
+    expect(s.options).toMatchObject({ mono: true, degradeStep: 0 });
+    expect(s.frame('cells').meta.options).toBe(optionBits(withOptions(DEFAULT_RENDER_OPTIONS, { mono: true })));
+    s.setOptions({ degradeStep: 1 });
+    expect(s.options).toMatchObject({ mono: true, degradeStep: 1 });
+    expect(s.simHash()).toBe(h);
+    expect(() => s.setOptions({ degradeStep: DEGRADE_MAX + 1 })).toThrow(SessionError);
+  });
+
+  it('the URL, debug-key and Session paths produce identical frames for each option', () => {
+    for (const d of OPTION_DEFS) {
+      const viaSession = open();
+      viaSession.setOptions({ [d.name]: true });
+      const viaUrl = createSession({ level: LEVEL, seed: 42, layout: PORTRAIT, name: 'test', options: optionsFromQuery(DEFAULT_RENDER_OPTIONS, (k) => (k === d.urlKey ? '1' : null)) });
+      const viaKey = open();
+      viaKey.setOptions(toggleForDebugKey(viaKey.options, d.debugKey)!);
+      expect(viaUrl.frame('golden'), d.name).toBe(viaSession.frame('golden'));
+      expect(viaKey.frame('golden'), d.name).toBe(viaSession.frame('golden'));
+    }
+  });
+
+  it('toggling every option at random ticks leaves the per-tick simHash unchanged', () => {
+    const plain = open();
+    const toggled = open();
+    const script = walkTicks(300);
+    for (let t = 0; t < script.length; t++) {
+      plain.step(script[t]!);
+      if ((t * 2654435761) % 7 === 0) {
+        const d = OPTION_DEFS[t % OPTION_DEFS.length]!;
+        toggled.setOptions({ [d.name]: !toggled.options[d.name], degradeStep: t % (DEGRADE_MAX + 1) });
+      }
+      toggled.step(script[t]!);
+      expect(toggled.simHash(), `tick ${t + 1}`).toBe(plain.simHash());
+    }
+  });
+
+  it('degrade.rangeCut shortens the cast: the far wall of the dark room drops out', () => {
+    // From the start, the view east runs through the lit, dim and dark rooms to a wall
+    // about 34 cells away: inside MAX_RANGE, beyond MAX_RANGE_CUT.
+    const full = open(LANDSCAPE);
+    const cut = open(LANDSCAPE);
+    cut.setOptions({ degradeStep: 1 });
+    expect(cut.frame('golden')).not.toBe(full.frame('golden'));
+    cut.setOptions({ degradeStep: 0 });
+    expect(cut.frame('golden')).toBe(full.frame('golden'));
+  });
+});
+
+describe('snapshot and restore', () => {
+  it('restore returns to the snapshot tick, and the run continues identically', () => {
+    const s = open();
+    s.step(walkTicks(60));
+    const snap = s.snapshot();
+    const frame60 = s.frame('golden');
+    const later = walkTicks(200).slice(60, 160);
+    s.step(later);
+    const h = s.simHash();
+    const f = s.frame('golden');
+    s.restore(snap);
+    expect(s.tick).toBe(60);
+    expect(s.frame('golden')).toBe(frame60);
+    s.step(later);
+    expect(s.simHash()).toBe(h);
+    expect(s.frame('golden')).toBe(f);
+  });
+
+  it('carries the render options; bytes are deterministic', () => {
+    const a = open();
+    const b = open();
+    a.setOptions({ reducedFlash: true, degradeStep: 2 });
+    b.setOptions({ reducedFlash: true, degradeStep: 2 });
+    a.step(walkTicks(20));
+    b.step(walkTicks(20));
+    expect(a.snapshot()).toEqual(b.snapshot());
+    const c = open();
+    c.restore(a.snapshot());
+    expect(c.options).toEqual(a.options);
+    expect(c.frame('golden')).toBe(a.frame('golden'));
+  });
+
+  it('rejects bytes from another seed or garbage, keeping the state', () => {
+    const s = open();
+    s.step(walkTicks(10));
+    const h = s.simHash();
+    expect(() => s.restore(open(PORTRAIT, 7).snapshot())).toThrow(/seed/);
+    expect(() => s.restore(new Uint8Array(12))).toThrow(SessionError);
+    expect(s.simHash()).toBe(h);
+    expect(s.tick).toBe(10);
+  });
+});
+
+describe('state', () => {
+  it('summarises the player, doors and lifts; no actors or warnings before Phase 1', () => {
+    const s = open();
+    s.step(intent({ turnBam: BAM_QUARTER }));
+    const st = s.state();
+    expect(st.tick).toBe(1);
+    expect(st.player.yawDeg).toBeCloseTo(90 + 0, 6);
+    expect(st.movers.length).toBeGreaterThan(0);
+    expect(st.movers.every((m) => m.phase === 'rest')).toBe(true);
+    expect(st.actors).toEqual([]);
+    expect(st.warnings).toEqual([]);
+    expect(JSON.parse(JSON.stringify(st))).toEqual(st);
+  });
+});
+
+describe('frame formats', () => {
+  it("'text' is the copy text, 'annotated' agrees with it", () => {
+    const s = open();
+    s.step(walkTicks(25));
+    const a = s.frame('annotated');
+    expect(a.text.join('\n')).toBe(s.frame('text'));
+    expect(a.tick).toBe(25);
+    expect(a.entities).toEqual([]);
+  });
+
+  it("'golden' is a v1 golden frame whose header names the replay, seed, layout, degrade step and hashes", () => {
+    const s = open(LANDSCAPE);
+    s.setOptions({ degradeStep: 1 });
+    s.step(walkTicks(5));
+    const p = parseFrame(s.frame('golden'));
+    expect(p.header).toMatchObject({ replay: 'test', seed: 42, layout: LANDSCAPE, degrade: 1, font: FONT_HASH, ramp: RAMP_HASH });
+    expect(p.header.tuning).toMatch(/^[0-9a-f]{8}$/);
+    expect(p.meta.tick).toBe(5);
+    const cells = s.frame('cells');
+    expect(p.glyph[0]).toBe(cells.gpu[cellIndex(cells.meta.stride, 0, 0) * TEXEL_BYTES + GLYPH]);
+  });
+});
+
+describe('createLockstepClock', () => {
+  it('advance(n) runs n ticks with one typeset and one onFrame per tick', () => {
+    const s = open();
+    let frames = 0;
+    let n = 0;
+    const clock = createLockstepClock(s, () => (n++ % 2 === 0 ? TURN : WALK), () => {
+      frames++;
+      expect(s.frame('cells').meta.tick).toBe(s.tick);
+    });
+    expect(clock.advance(5)).toBe(5);
+    expect(s.tick).toBe(5);
+    expect(s.typesets).toBe(6);
+    expect(frames).toBe(5);
+  });
+
+  it('is a no-op while paused, and resumes where it stopped', () => {
+    const s = open();
+    const clock = createLockstepClock(s, () => TURN);
+    clock.advance(3);
+    clock.pause();
+    expect(clock.paused).toBe(true);
+    expect(clock.advance(30)).toBe(0);
+    expect(s.tick).toBe(3);
+    clock.resume();
+    expect(clock.advance(2)).toBe(2);
+    expect(s.tick).toBe(5);
+  });
+
+  it('matches Session.step with render every', () => {
+    const a = open();
+    const b = open();
+    const script = walkTicks(50);
+    let i = 0;
+    createLockstepClock(a, () => script[i++]!).advance(50);
+    b.step(script, { render: 'every' });
+    expect(a.frame('golden')).toBe(b.frame('golden'));
+  });
+});

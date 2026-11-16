@@ -1,0 +1,381 @@
+// The Session (plan: "Session API and agent interfaces"): the one DOM-free
+// entry point. src/web/main.ts, the frame goldens, replay/run.ts, the tools
+// (play, bench, alloc-check), the browser harness and window.__glyph all drive
+// the game through it.
+//
+// - Lockstep: step() runs one sim tick per TickIntent and typesets once, at the
+//   last tick (render 'last'), at every tick ('every'), or not at all ('none').
+//   createLockstepClock is the manual clock: advance(n) runs n ticks with one
+//   typeset per tick, and is a no-op while paused.
+// - The frame is the last typeset tick's, read as copy text, annotated JSON, the
+//   cell view, or a golden frame whose header names the replay, seed, layout,
+//   degrade step and content hashes.
+// - setOptions and setLayout re-render at the current tick and never touch the
+//   sim. The degradation latch is off here: the degrade step is set explicitly.
+// - snapshot() is the sim state (sim/state.ts) plus the render state, as
+//   deterministic bytes; restore() validates before it changes anything.
+// - Every input from outside (level text, layout, options, intents, snapshot
+//   bytes) is validated; a bad one throws SessionError and changes nothing.
+
+import { annotateFrame, type FrameJSON } from './cells/annotate.ts';
+import { createCellBuffer, createOverlayBuffer, type CellBuffer, type CellView, type OverlayBuffer } from './cells/buffer.ts';
+import { planeHashes, type PlaneHashes } from './cells/planes.ts';
+import { serializeFrame, toClipboardText, type GoldenHeader } from './cells/text.ts';
+import { GEN_HASH as FONT_HASH } from './font/glyphs.gen.ts';
+import { presetLayout } from './layout/presets.ts';
+import { fovFor, solveLayout, type Layout, type LayoutRequest } from './layout/solve.ts';
+import { parseLevel } from './level/format.ts';
+import { BAM_TURN, INT32_MAX, INT32_MIN } from './math/angle.ts';
+import { fnv1a32, hex32 } from './math/hash.ts';
+import { DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, isDegradeStep, leverActive, optionBits, optionsFromBits, withOptions, type RenderOptions } from './options.ts';
+import { castFrame, createCaster, type Caster } from './render/caster.ts';
+import { createProjection, renderYawFor } from './render/projection.ts';
+import type { TickIntent } from './sim/input.ts';
+import { playerPose } from './sim/player.ts';
+import { createSim, decodeSimInto, encodeSim, simHash, stepSim, type Sim } from './sim/state.ts';
+import { MAX_RANGE, MAX_RANGE_CUT, TUNING } from './tuning.ts';
+import { GEN_HASH as RAMP_HASH } from './typeset/tone-ramp.gen.ts';
+import { placeholderPalette, typesetPlaceholder } from './typeset/placeholder.ts';
+
+/** A LAYOUT_PRESETS id (layout/presets.ts). */
+export type LayoutPresetId = string;
+/** A stage size in device pixels to solve, or an already solved (and settled) layout. */
+export type LayoutInput = LayoutRequest | Layout;
+
+export interface SessionConfig {
+  /** The level text (levels/*.txt). */
+  readonly level: string;
+  /** uint32. */
+  readonly seed: number;
+  readonly layout: LayoutPresetId | LayoutInput;
+  readonly options?: Partial<RenderOptions>;
+  readonly degradeStep?: number;
+  /** The replay name for golden headers ('-' when not from a replay). */
+  readonly name?: string;
+}
+
+export interface SessionOptions extends RenderOptions {
+  readonly degradeStep: number;
+}
+
+export type RenderMode = 'every' | 'last' | 'none';
+
+export interface StepOptions {
+  readonly render?: RenderMode;
+}
+
+export interface MoverSummary {
+  readonly kind: 'door' | 'lift';
+  readonly phase: 'rest' | 'active' | 'wait' | 'returning';
+  readonly travel: number;
+  readonly span: number;
+  /** The mover's first cell, as [x, y]. */
+  readonly at: readonly [number, number];
+}
+
+/** Debug truth for agents: what the sim knows, not what the frame shows. */
+export interface SimSummary {
+  readonly tick: number;
+  readonly seed: number;
+  readonly player: { readonly x: number; readonly y: number; readonly z: number; readonly yaw: number; readonly yawDeg: number };
+  readonly movers: readonly MoverSummary[];
+  /** Phase 1 (sim/actors.ts). */
+  readonly actors: readonly never[];
+  /** Phase 1 (hitscan warnings). */
+  readonly warnings: readonly never[];
+}
+
+export interface Session {
+  readonly tick: number;
+  readonly layout: Layout;
+  /** The preset id, or 'custom' for a measured size. */
+  readonly layoutName: string;
+  readonly options: SessionOptions;
+  /** Typesets since creation (a lockstep check: one per tick in 'every'). */
+  readonly typesets: number;
+  step(intents: readonly TickIntent[] | TickIntent, opts?: StepOptions): void;
+  /** Typesets the current tick again (no sim tick). */
+  render(): void;
+  frame(format: 'text'): string;
+  frame(format: 'annotated'): FrameJSON;
+  frame(format: 'cells'): CellView;
+  frame(format: 'golden'): string;
+  setOptions(o: Partial<RenderOptions> & { readonly degradeStep?: number }): void;
+  setLayout(l: LayoutPresetId | LayoutInput): void;
+  snapshot(): Uint8Array<ArrayBuffer>;
+  restore(bytes: Uint8Array): void;
+  state(): SimSummary;
+  /** fnv1a32 of the sim state (sim/state.ts simHash). */
+  simHash(): number;
+  /** Per-plane hashes of the current frame. */
+  planeHashes(): PlaneHashes;
+}
+
+export class SessionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SessionError';
+  }
+}
+
+const PHASES = ['rest', 'active', 'wait', 'returning'] as const;
+
+/** ASCII bytes of a string (core has no TextEncoder; the inputs are ASCII). */
+function ascii(s: string): Uint8Array {
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff;
+  return out;
+}
+
+/** Content hashes for golden headers; lut is '-' until typeset/edge-lut.ts exists (Stage 2). */
+export const CONTENT_HASHES = Object.freeze({
+  font: FONT_HASH,
+  ramp: RAMP_HASH,
+  palette: hex32(fnv1a32(placeholderPalette())),
+  tuning: hex32(fnv1a32(ascii(JSON.stringify(TUNING)))),
+  lut: '-',
+});
+
+const RE_NAME = /^[!-~]{1,64}$/;
+
+function resolveLayout(l: LayoutPresetId | LayoutInput): { layout: Layout; name: string } {
+  if (typeof l === 'string') {
+    const layout = presetLayout(l);
+    if (layout === undefined) throw new SessionError(`unknown layout preset '${l.slice(0, 64)}'`);
+    return { layout, name: l };
+  }
+  if (typeof l !== 'object' || l === null) throw new SessionError('layout must be a preset id or { devW, devH }');
+  if ('cols' in l) return { layout: l, name: 'custom' };
+  try {
+    return { layout: solveLayout(l), name: 'custom' };
+  } catch (err) {
+    throw new SessionError(`bad layout size: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+const isAxis = (v: unknown): boolean => v === -1 || v === 0 || v === 1;
+const isBit = (v: unknown): boolean => v === 0 || v === 1;
+
+function checkIntent(x: TickIntent, i: number): void {
+  if (typeof x !== 'object' || x === null) throw new SessionError(`intent ${i} is not an object`);
+  if (!isAxis(x.move)) throw new SessionError(`intent ${i}: move must be -1, 0 or 1`);
+  if (!isAxis(x.strafe)) throw new SessionError(`intent ${i}: strafe must be -1, 0 or 1`);
+  if (!Number.isInteger(x.turnBam) || x.turnBam < INT32_MIN || x.turnBam > INT32_MAX) throw new SessionError(`intent ${i}: turnBam must be an Int32`);
+  if (!isBit(x.fire)) throw new SessionError(`intent ${i}: fire must be 0 or 1`);
+  if (!isBit(x.use)) throw new SessionError(`intent ${i}: use must be 0 or 1`);
+  if (x.weapon !== 0 && x.weapon !== 1 && x.weapon !== 2) throw new SessionError(`intent ${i}: weapon must be 0, 1 or 2`);
+}
+
+/** Snapshot layout: "GSES", version, sim length, sim bytes, option bits, degrade step. */
+const SNAP_MAGIC = [0x47, 0x53, 0x45, 0x53] as const;
+const SNAP_VERSION = 1;
+const SNAP_HEAD = 12;
+const SNAP_TAIL = 5;
+
+export function createSession(cfg: SessionConfig): Session {
+  const parsed = parseLevel(cfg.level);
+  if (!parsed.ok) throw new SessionError(`level error at ${parsed.line}:${parsed.col}: ${parsed.reason}`);
+  if (!Number.isInteger(cfg.seed) || cfg.seed < 0 || cfg.seed > 0xffffffff) throw new SessionError('seed must be a uint32');
+  const name = cfg.name ?? '-';
+  if (!RE_NAME.test(name)) throw new SessionError('name must be 1-64 printable ASCII characters without spaces');
+  let degradeStep = cfg.degradeStep ?? 0;
+  if (!isDegradeStep(degradeStep)) throw new SessionError(`degradeStep must be an integer in 0..${DEGRADE_MAX}`);
+  let options = withOptions(DEFAULT_RENDER_OPTIONS, cfg.options ?? {});
+  let { layout, name: layoutName } = resolveLayout(cfg.layout);
+
+  const sim: Sim = createSim(parsed.level, cfg.seed);
+  let layoutId = 0;
+  let caster: Caster = createCaster(createProjection(1, 1, 90)); // replaced by regrid()
+  let buf: CellBuffer = createCellBuffer({ cols: 1, rows: 1 });
+  let overlay: OverlayBuffer = createOverlayBuffer(1, 1);
+  let typesets = 0;
+
+  /** A column, row or FOV change rebuilds M, the direction table and the column-keyed buffers. */
+  function regrid(next: Layout, force: boolean): void {
+    const same = !force && next.cols === layout.cols && next.rows === layout.rows && fovFor(next) === fovFor(layout);
+    layout = next;
+    if (same) return;
+    layoutId = (layoutId + 1) & 0xffff;
+    const proj = createProjection(next.cols, next.rows, fovFor(next));
+    caster = createCaster(proj);
+    buf = createCellBuffer({ cols: next.cols, rows: next.rows, M: proj.M });
+    overlay = createOverlayBuffer(next.cols, next.rows);
+  }
+
+  function render(): void {
+    const ry = renderYawFor(caster.proj, sim.player.yaw);
+    castFrame(caster, sim.world.grid, playerPose(sim.player), ry, leverActive(degradeStep, 'degrade.rangeCut') ? MAX_RANGE_CUT : MAX_RANGE);
+    typesetPlaceholder(caster, sim.world.grid, ry, sim.tick, layoutId, buf, optionBits(options));
+    typesets += 1;
+  }
+
+  function goldenHeader(): GoldenHeader {
+    return { replay: name, seed: sim.seed, layout: layoutName, degrade: degradeStep, ...CONTENT_HASHES };
+  }
+
+  regrid(layout, true);
+  render();
+
+  function frame(format: 'text'): string;
+  function frame(format: 'annotated'): FrameJSON;
+  function frame(format: 'cells'): CellView;
+  function frame(format: 'golden'): string;
+  function frame(format: 'text' | 'annotated' | 'cells' | 'golden'): string | FrameJSON | CellView {
+    switch (format) {
+      case 'text':
+        return toClipboardText(buf, overlay);
+      case 'annotated':
+        return annotateFrame(buf, overlay);
+      case 'cells':
+        return buf;
+      case 'golden':
+        return serializeFrame(buf, { overlay, header: goldenHeader() });
+      default:
+        throw new SessionError(`unknown frame format '${String(format).slice(0, 32)}'`);
+    }
+  }
+
+  const session: Session = {
+    get tick() {
+      return sim.tick;
+    },
+    get layout() {
+      return layout;
+    },
+    get layoutName() {
+      return layoutName;
+    },
+    get options() {
+      return { ...options, degradeStep };
+    },
+    get typesets() {
+      return typesets;
+    },
+    step(intents, opts) {
+      const mode = opts?.render ?? 'last';
+      if (mode !== 'every' && mode !== 'last' && mode !== 'none') throw new SessionError(`render must be 'every', 'last' or 'none'`);
+      if (!Array.isArray(intents)) {
+        const one = intents as TickIntent;
+        checkIntent(one, 0);
+        stepSim(sim, one);
+        if (mode !== 'none') render();
+        return;
+      }
+      const list = intents as readonly TickIntent[];
+      for (let i = 0; i < list.length; i++) checkIntent(list[i] as TickIntent, i);
+      for (let i = 0; i < list.length; i++) {
+        stepSim(sim, list[i] as TickIntent);
+        if (mode === 'every') render();
+      }
+      if (mode === 'last' && list.length > 0) render();
+    },
+    render,
+    frame,
+    setOptions(o) {
+      if (typeof o !== 'object' || o === null) throw new SessionError('options must be an object');
+      for (const k of Object.keys(o)) {
+        if (k !== 'degradeStep' && !Object.hasOwn(DEFAULT_RENDER_OPTIONS, k)) throw new SessionError(`unknown option '${k.slice(0, 32)}'`);
+        const v = (o as Record<string, unknown>)[k];
+        if (k !== 'degradeStep' && typeof v !== 'boolean') throw new SessionError(`option ${k} must be true or false`);
+      }
+      const step = o.degradeStep ?? degradeStep;
+      if (!isDegradeStep(step)) throw new SessionError(`degradeStep must be an integer in 0..${DEGRADE_MAX}`);
+      options = withOptions(options, o);
+      degradeStep = step;
+      render();
+    },
+    setLayout(l) {
+      const next = resolveLayout(l);
+      layoutName = next.name;
+      regrid(next.layout, false);
+      render();
+    },
+    snapshot() {
+      const s = encodeSim(sim);
+      const out = new Uint8Array(SNAP_HEAD + s.length + SNAP_TAIL);
+      const v = new DataView(out.buffer);
+      out.set(SNAP_MAGIC, 0);
+      v.setUint32(4, SNAP_VERSION, true);
+      v.setUint32(8, s.length, true);
+      out.set(s, SNAP_HEAD);
+      v.setUint32(SNAP_HEAD + s.length, optionBits(options), true);
+      v.setUint8(SNAP_HEAD + s.length + 4, degradeStep);
+      return out;
+    },
+    restore(bytes) {
+      if (!(bytes instanceof Uint8Array) || bytes.length < SNAP_HEAD + SNAP_TAIL) throw new SessionError('not a session snapshot (too short)');
+      const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let i = 0; i < SNAP_MAGIC.length; i++) if (bytes[i] !== SNAP_MAGIC[i]) throw new SessionError('not a session snapshot (bad magic)');
+      if (v.getUint32(4, true) !== SNAP_VERSION) throw new SessionError('unsupported snapshot version');
+      const n = v.getUint32(8, true);
+      if (bytes.length !== SNAP_HEAD + n + SNAP_TAIL) throw new SessionError('snapshot length does not match its header');
+      const bits = v.getUint32(SNAP_HEAD + n, true);
+      const step = v.getUint8(SNAP_HEAD + n + 4);
+      if (!isDegradeStep(step)) throw new SessionError('snapshot has a bad degrade step');
+      const restored = optionsFromBits(bits);
+      if (restored === null) throw new SessionError('snapshot has unknown option bits');
+      const r = decodeSimInto(sim, bytes.subarray(SNAP_HEAD, SNAP_HEAD + n));
+      if (!r.ok) throw new SessionError(`snapshot: ${r.reason}`);
+      options = restored;
+      degradeStep = step;
+      render();
+    },
+    state() {
+      const b = sim.player.body;
+      const w = sim.world.grid.w;
+      return {
+        tick: sim.tick,
+        seed: sim.seed,
+        player: { x: b.x, y: b.y, z: b.z, yaw: sim.player.yaw, yawDeg: (sim.player.yaw * 360) / BAM_TURN },
+        movers: sim.world.movers.map((m) => {
+          const c = m.cells[0] ?? 0;
+          return { kind: m.kind, phase: PHASES[m.phase], travel: m.travel, span: m.span, at: [c % w, Math.floor(c / w)] as const };
+        }),
+        actors: [],
+        warnings: [],
+      };
+    },
+    simHash: () => simHash(sim),
+    planeHashes: () => planeHashes(buf, overlay),
+  };
+  return session;
+}
+
+// ---------------------------------------------------------------------------
+// Lockstep: the manual clock
+
+export interface LockstepClock {
+  readonly paused: boolean;
+  pause(): void;
+  resume(): void;
+  /** Runs `ticks` ticks, one typeset each, unless paused. Returns the ticks run. */
+  advance(ticks: number): number;
+}
+
+/**
+ * A manual clock over a session: each tick takes `next()` as its intent, runs
+ * one sim tick, typesets, then calls `onFrame` (the browser uploads and draws there).
+ */
+export function createLockstepClock(session: Session, next: () => TickIntent, onFrame?: () => void): LockstepClock {
+  let paused = false;
+  return {
+    get paused() {
+      return paused;
+    },
+    pause() {
+      paused = true;
+    },
+    resume() {
+      paused = false;
+    },
+    advance(ticks) {
+      if (!Number.isInteger(ticks) || ticks < 0) throw new SessionError('advance(ticks) needs a non-negative integer');
+      if (paused) return 0;
+      for (let i = 0; i < ticks; i++) {
+        session.step(next(), { render: 'every' });
+        onFrame?.();
+      }
+      return ticks;
+    },
+  };
+}

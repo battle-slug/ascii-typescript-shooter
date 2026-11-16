@@ -1,0 +1,18 @@
+#replay format=v1 intent=v1 level=typesetter-test seed=42 layout=pixel4a-portrait options=mono:0,reducedFlash:0,reducedMotion:0
+# move strafe turnBam fire use weapon  [xN repeats]
+# Walk to the mech-room door, use it, walk through, and watch it close behind.
+0 0 0 0 0 0 x5
+# mark east to the door column
+1 0 0 0 0 0 x50
+# mark face south and walk into the closed door
+0 0 1073741824 0 0 0
+1 0 0 0 0 0 x130
+# mark use
+0 0 0 0 1 0
+0 0 0 0 0 0 x20
+# mark walk through
+1 0 0 0 0 0 x60
+# mark turn around and wait for the door to close
+0 0 1073741824 0 0 0
+0 0 1073741824 0 0 0
+0 0 0 0 0 0 x200
