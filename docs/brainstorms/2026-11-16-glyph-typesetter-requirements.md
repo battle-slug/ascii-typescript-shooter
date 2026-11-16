@@ -1,0 +1,324 @@
+---
+date: 2026-11-16
+topic: glyph-typesetter
+---
+
+# Glyph Typesetter: The 3D View's Visual Language
+
+## Problem Frame
+
+The game is an original Doom-style shooter for the browser. Its working name is private; the public name must not contain "doom". Its 3D view is drawn live, every frame, as a grid of printable ASCII characters. The **typesetter** decides which character and color each cell of that grid gets.
+
+The naive approach picks characters by brightness. That produces muddy frames, walls that "crawl" when the camera moves, and enemies that dissolve into the scenery. In a fast shooter, that means unreadable threats and motion discomfort, on a 6-inch phone as much as on desktop. The typesetter is what makes the game readable at speed and its still frames striking. It is also the project's biggest schedule risk.
+
+Source: idea #1 in `docs/ideation/2026-11-13-ascii-browser-shooter-ideation.md`. It absorbs the "letters are alive" glyph-meaning rules of idea #2, because the typesetter's rules *are* that visual language. Three reviewers (planner gaps, player experience, consistency) stress-tested this document before planning, and their fixes are built in.
+
+**Reference look** (the "Hybrid typeset" preview chosen during the brainstorm; real frames are larger and in color):
+
+```text
+\                                  /
+_|\                              /|_
+[__|\                          /|__]
+_|__|_\______________________/_|__|_
+[__|__|_|:::::::____:::::::|_|__|__]
+_|__|__||::::::|    |::::::||__|__|_
+[__|__|_|::::::| K  |::::::|_|__|__]
+_|__|__||______|    |______||__|__|_
+[__|__/  .   .   .   .   .   \__|__]
+_|__/ .  .  .  .  .  .  .  .  .\__|_
+[_/. , . , . , . , . , . , . , . \_]
+/. , . , . , . , . , . , . , . , . \
+```
+
+## Requirements
+
+### Look and visual language
+
+- **R1. Hybrid typeset look.** The reference above is the target.
+  - Structural edges (wall corners, floor and ceiling lines, door frames) are drawn with line-like glyphs.
+  - Nearby surfaces show character textures fixed to the surface, such as brick `[__|__]` or grate `#=#=`.
+  - Distant surfaces fall back to light-driven shading glyphs.
+  - Floors and ceilings use sparse textures that thin out with distance.
+- **R2. Pure printable ASCII.** The 3D view uses only the 95 printable ASCII characters, space through `~`. No box-drawing, block, braille or other Unicode glyphs.
+- **R3. Characters are reserved by meaning.**
+  - **Reserved glyphs.** The roles a player must *identify* own exclusive glyphs that nothing else uses: creature identity letters, projectile heads, pickups, the lock-on marker, doors, switches and lifts, and locked doors. Each can therefore be recognized by shape alone, without color (R11).
+  - **Shared glyphs.** Everything else (architecture, creature art bodies, weapon art, projectile trails, splatter and debris) shares the remaining punctuation and symbols. These are told apart by position, color and draw priority (R5a), and never use a reserved glyph.
+  - **Digits** are not used in the 3D view; they belong to the HUD.
+  - **Assignments are provisional.** Planning may reassign glyphs, but the reserved ones must stay exclusive and recognizable in monochrome.
+
+  | Role | Glyphs (provisional) | Color |
+  |---|---|---|
+  | Creatures | **Reserved:** letters (identity letters only). Creature art bodies add shared symbols, never reserved glyphs | Reserved threat color families |
+  | Projectiles | **Reserved:** head glyphs `*` and `@`. A short trail of shared stroke glyphs (`- / \| \`) behind the head shows direction | Reserved; always self-lit |
+  | Pickups | **Reserved:** a symbol inside `{ }`, e.g. `{+}`; at a single cell, the glyph `$` | Reserved |
+  | Lock-on marker (behavior owned by #4) | **Reserved:** `> <` around the target | Reserved |
+  | Doors, switches, lifts | **Reserved:** symbol patterns that plain walls never use | Muted; key colors only on locked doors |
+  | Locked doors | **Reserved:** their key's own glyph pattern as well as its key color | Key colors, never creature colors |
+  | Architecture (edges, textures, shading, floors, ceilings) | Shared punctuation and symbols; never reserved glyphs (`* @ { } < > $`, door patterns) or letters | Muted |
+  | Splatter and debris | Shared punctuation such as `, ; ' " !`; never reserved glyphs. Debris turns the dead creature's glyphs into punctuation | Splatter-red family (both) |
+  | First-person weapon art | Shared symbols only; never reserved glyphs, so muzzle-flash frames avoid `*` | Muted or weapon-specific |
+
+- **R4. Creatures.**
+  - **Identity letter.** Each species has one. Identity letters must have clearly different lowercase and uppercase shapes in the chosen font, and must not resemble a reserved non-letter glyph. At minimum, `c o s u v w x z l I` are excluded; planning removes any other ambiguous letters once the font is chosen.
+  - **Small creatures** (under about 3 rows tall on screen) are drawn as just the identity letter in the creature's threat color. Creature brightness follows scene light within the threat family, but never drops below R8's visibility floor.
+  - **Larger creatures** use hand-authored ASCII art at fixed size slots, defined in Stage 2. The art is never stretched or resampled, keeps the identity letter visible, and uses only that letter plus symbols.
+  - **Alert state.** Unaware creatures show lowercase; alerted ones show uppercase plus a brightness step that survives monochrome mode. The step is measured against the same creature's unaware level under the same light. Close-up art shows the alert state too.
+  - **Outline.** A one-cell blank (dark) outline separates every creature from the *scenery only*. An outline never overwrites another actor's cell, and no outline is drawn between creatures that touch.
+  - **Crowds.** In a crowd of 6 or more, every identity letter stays individually visible. When distant creatures would share one cell, the extra letters spread to the nearest free cells, at most one cell away. Only when no free cell exists does the nearer creature win.
+  - **Glitch look.** In the grim tone, creatures look jagged and glitched: menacing, not cute. The renderer applies the glitch effect to every creature; authored art may add more.
+- **R4a. What the identity work (#2) must supply per species.**
+  - An identity letter from the allowed set.
+  - A threat color family from the reserved set.
+  - Close-up art at the Stage 2 size slots, in unaware and alerted variants, with attack and pain frames.
+
+  Death debris needs no art: the renderer turns the creature's glyphs into punctuation debris (R9).
+- **R5. Actors always win their cells.**
+  - Any creature, projectile or pickup that is *not hidden by nearer architecture* claims the cells it covers, so nothing shows through walls. The only exceptions are an unaware creature or a distant pickup that R8's darkness rule hides.
+  - A creature's footprint is its letter cell when small, or its art cells when large.
+  - Anything smaller than a cell still claims at least one cell, so a distant enemy never blinks out between columns or dissolves into a wall texture.
+- **R5a. Draw priority.** When several things want the same cell, the earlier one in this list wins:
+  1. Hitscan warning cells
+  2. Projectile heads
+  3. Creature identity letters (nearer over farther)
+  4. Projectile trails
+  5. The lock-on marker
+  6. Creature art bodies
+  7. Pickups
+  8. First-person weapon art
+  9. Creature outlines
+  10. Debris
+  11. Splatter and surfaces
+
+  Projectiles, letters and pickups therefore always show through the weapon art.
+- **R6. Readable combat events.**
+  - **Hitscan warnings.** An instant-hit attacker warns about 250 ms before firing. Only its identity letter cell inverts (reverse video), never its whole close-up art, and that cell is the brightest on screen in both color and monochrome. Simultaneous warnings are capped in number and area to respect R14. No hitscan attack ever lands without its warning: an attacker that would exceed the cap waits to fire until a warning slot frees. Warnings from off-screen attackers belong to #4's bearing ring.
+  - **Projectiles** show their reserved head glyph and a direction trail (R3), always at full brightness, so they can be seen and dodged.
+- **R7. Interactive architecture stands out.** Doors, switches, lifts and locked doors can be told apart from plain walls by their reserved patterns. A locked door shows which key it needs by glyph pattern as well as by color. Key colors are never creature threat colors.
+- **R8. Light shapes the glyphs.**
+  - Darker areas use sparser, dimmer glyphs, and distance fades to darkness.
+  - Dynamic lights such as muzzle flashes and flickering lamps visibly change the glyphs and brightness of *surfaces*. They never change a creature's threat color, a projectile, a pickup or a warning cell.
+  - **Visibility rule (user decision):**
+    - A creature that is alerted or attacking is always visible in line of sight, at least as a dim letter, at any distance.
+    - An unaware creature in total darkness may be hidden beyond a close range tuned in playtests; that is the ambush tension.
+    - Projectiles are always self-lit.
+    - Pickups keep a dim floor within the same close range. Beyond it, in total darkness, they may be hidden.
+- **R9. Grim, visceral feedback.**
+  - Scenes are dark with harsh light.
+  - **Splatter.** Hits leave red glyph splatter on surfaces, in the dedicated splatter shade. It is capped at a few cells per hit and fades or is capped per surface.
+  - **Debris.** Kills burst the creature into punctuation debris that lasts well under a second.
+  - Debris and splatter never use a reserved class (R3), even in monochrome, and never overwrite actor cells (R5a).
+  - **Weapon art.** The first-person weapon is hand-authored ASCII art at the bottom of the view, with recoil and muzzle-flash frames.
+    - It takes at most about 20% of the 3D view's rows and about 40% of its columns in every orientation.
+    - It is authored in a portrait size and a landscape/desktop size, never stretched.
+    - It never covers the center of the view or the lock-on target.
+    - A setting lets players lower or hide it.
+  - Its muzzle flash lights the scene (R8) within the flash limits (R14).
+
+### Color
+
+- **R10. Meaning-coded palette on black.**
+  - About 16 hue families, each with a few brightness levels used by lighting (R8). There are muted families for architecture, hot reserved families for creatures, and distinct reserved families for pickups, projectiles, the lock-on marker, key colors and splatter.
+  - A dimmed creature stays in its threat family and never shares a level with an architecture color.
+  - Only the character is colored, always on black. The only background colors are the reverse-video warnings (R6).
+- **R11. Monochrome mode.**
+  - With color turned off, the game stays fully playable: one hue (light grey by default) with a few brightness levels.
+  - Meaning is carried by glyph class (R3), never by brightness alone.
+  - The typesetter exposes monochrome as a render option; the toggle lives in #4's settings menu.
+
+### Motion and comfort
+
+- **R12. Turning doesn't shimmer.**
+  - During a pure turn, the scenery scrolls sideways as whole, unchanged glyphs; only the columns entering at the edges are new.
+  - Cells whose inputs change for other reasons (dynamic light, animation, damping) may change, but turning itself never changes them.
+  - Between whole-column steps the view glides with sub-cell motion, so turning never looks steppy.
+  - There is no free vertical look; vertical aim is automatic, as is conventional in the genre. If vertical look is added later, it must shift whole rows the same way.
+- **R13. Moving and strafing keep shimmer low.**
+  - Surface textures move with their surfaces.
+  - Flicker damping applies only to surfaces and never delays creatures, projectiles or pickups.
+  - The game has head-bob, weapon sway and screen shake, arriving in Stage 3. They move the finished grid or the weapon art as a whole. They never re-sample the 3D scene and never shift actors relative to scenery.
+- **R14. Flash safety and comfort.**
+  - **Default flash limits.** In every mode, including the default, all flashes stay within the WCAG 2.3.1 general and red flash thresholds.
+    - Scene-lighting flashes are limited to at most 3 per second over large areas, whatever the weapon's fire rate.
+    - Hitscan warnings are capped in number and area (R6).
+  - **Reduced-flash** also removes the remaining full-view flashes, such as damage flashes, and dims muzzle lighting.
+  - **Reduced-motion** turns off head-bob and screen shake.
+  - The typesetter exposes these as render options; the toggles live in #4's settings menu.
+
+### Grid and display
+
+- **R15. Readable glyph size.**
+  - Characters stay legible as characters. The 3D view targets about 50–75 columns in phone portrait, and about 100–160 in landscape and on desktop. Larger screens get larger glyphs, not more columns.
+  - **When the rules collide:** glyph crispness (integer scaling) is never traded away. When no integer scale lands inside the target range, the view uses the scale that comes closest and centers the grid with black margins.
+  - Planning may choose the font cell size to hit the ranges on the reference devices.
+- **R16. Both orientations and resizes.** The look holds in portrait and landscape and through resizes, including iOS toolbars appearing and disappearing, without blurring or breaking the rules above. The phone-mode work (#4) owns the per-orientation layout and field of view.
+- **R17. GPU canvas display.** The live view is drawn on a canvas from the character grid, with crisp, pixel-exact glyphs at the device's pixel ratio.
+- **R18. Copy as text.**
+  - **Contents.** The current 3D view, including the weapon art but not the HUD or the touch deck, as plain ASCII.
+  - **Format.**
+    - Rows of equal width, separated by newlines, built from the whole logical columns (the sub-cell pan is ignored).
+    - Copied frames never rely on trailing spaces.
+    - Color and reverse video are dropped.
+  - **Trigger.** On every device, from the pause screen (the button belongs to #4's UI). On desktop, a keyboard shortcut also copies instantly, at any moment.
+- **R19. One embedded bitmap font.** Glyph shapes come from a single bundled bitmap font, identical on every device. It is original or under a verified public-domain or permissive license. No font downloads and no system fonts.
+
+### Performance and weight
+
+- **R20. Frame rate.**
+  - **Reference phones:** iPhone 11 or SE 2020, and a Pixel 4a or Galaxy A51-class Android, in both orientations. At least 95% of frames take 16.7 ms or less.
+  - **Floor device:** a ~2018–19 budget Android, such as a Moto G7 Play or Galaxy A10 class phone (the exact device is confirmed during planning). At least 99% of frames take 33.3 ms or less.
+  - **Test conditions:** 10 minutes, including once the phone heats up, with power-saving modes off. The stress scene is about 12 visible enemies, 20 projectiles and 4 dynamic lights; planning may adjust the counts.
+  - **Under load,** detail drops in this order:
+    1. Surface textures beyond a set distance.
+    2. The caster's view distance, cut from 40 to 28 cells. Far walls still block line of sight, and alerted creatures stay visible (R5, R8). *Added during planning on 2026-11-16 and confirmed by the user.*
+    3. Detail in dynamic-light glyph changes.
+
+    R3–R6, R12 and the column count never drop.
+- **R21. Weight.** The typesetter, its font, the glyph textures and the weapon art add no asset files. Together they add at most about 20 KB gzipped, enforced by #6's size gate. That figure is provisional; #6 sets the final budget.
+
+### Delivery
+
+- **R22. Staged delivery with a phone gate.** The three stages below each have their own scope and checks.
+
+  | Stage | Requirements | Stage-specific check |
+  |---|---|---|
+  | **1. Readable at speed** | R2, R3, R4 (identity letters, alert states, outline, crowds), R5, R5a, R6, R8 (lighting, the visibility rule, and dynamic lights: flickering lamps plus muzzle lighting from a placeholder weapon with no weapon art), R10, R11, R12, R14 (default flash limits), R15–R17, R18 (desktop shortcut), R19, R20, R21 | Turning, hitscan-warning and copy-as-text checks (Success Criteria) |
+  | **2. Structure and feedback** | R1 edges; R4 (size slots, glitch effect, with placeholder close-up art); R7; R9; R14 (reduced-flash setting) | Weapon art stays within its R9 row and column budget in both orientations and never covers the center or the lock-on target; Look check for edges |
+  | **3. Texture and calm** | R1 surface, floor and ceiling textures; R13 (including head-bob, sway and shake); R14 (reduced-motion setting) | Circle-strafe check; Look check for textures |
+
+  - **Exit gate:** a stage is done only when all of these hold.
+    - R20 holds on the reference phones and the floor device.
+    - R21 holds: #6's size gate passes.
+    - The threat-readability playtest passes in both color and monochrome.
+    - The flash-safety check passes.
+    - The stage-specific check in the table passes.
+    - Nothing regresses against earlier stages' checks.
+  - **Stand-ins until other work delivers:**
+    - Placeholder single-letter creatures, from the R24 inventory.
+    - One hand-written #5 test level.
+    - A provisional field of view per orientation, set by this work and replaced by #4's.
+    - A full-screen 3D view with no HUD or touch deck until #4 lands.
+    - A minimal debug touch scheme on phones (left-half drag to move and strafe, right-half drag to turn, tap to fire), or a paired gamepad, until #4's controls land.
+- **R23. Tuned by playing.**
+  - Look and shimmer are judged on real devices.
+  - The core's golden text frames (#3) are re-baselined when a stage lands, and guard against regressions from then on.
+  - No dedicated tuning tool is built.
+- **R24. Placeholder content inventory.** The typesetter is built and tested against:
+  - 2 creature species: one hitscan, one projectile.
+  - 2 weapons: one rapid-fire hitscan, one projectile.
+  - 3 pickup kinds: health, ammo, armor.
+  - Doors, switches and lifts.
+  - 3 key colors and their locked doors.
+
+  Later work adds more.
+
+## Success Criteria
+
+**Playtest protocol** (used for every stage gate):
+- **Level:** the same hand-written test level every time. It has mixed enemies at near, mid and far range, in lit, dim and dark areas, plus one crowd of 6 or more.
+- **Testers:** at least 3, at least 2 of whom are not the developer.
+- **Devices:** a 2020 reference phone at arm's length in portrait and in landscape, and desktop.
+
+**Criteria:**
+- **Threat readability:** while circle-strafing at full speed, every tester names the species and alert state (unaware or alerted) of every visible enemy within about 1 second. Visible means alerted, lit, or within the darkness floor range. No tester loses track of an alerted enemy against a wall. Monochrome mode passes the same check.
+- **Hitscan warnings:** on a portrait phone, each tester notices a single-cell warning in at least 9 of 10 trials while strafing. The warning comes from the farthest point in the test level from which a hitscan enemy can attack.
+- **Turning:** checked as a property over scripted replays.
+  - The test scene has no dynamic lights, animation or actors.
+  - A scripted turn of exactly k columns must give a 3D-view grid equal to the previous grid shifted by k columns, except for the k entering columns.
+  - Glyphs and colors are both compared, with the weapon overlay masked out.
+  - On device, testers see no stepping during slow turns.
+- **Moving and strafing:** a scripted circle-strafe around a target is reviewed on golden frames and on real phones. Provisional bound: no static wall cell changes glyph more than once per whole-column step (calibrated in Stage 3). No tester reports crawling walls.
+- **Performance:** R20's metrics hold.
+- **Flash safety:** with default settings, recorded replays of the stress scene under rapid fire stay within the WCAG 2.3.1 limits.
+- **Copy as text:** copied frames stay aligned in a desktop chat code block (Discord or Slack), VS Code, and macOS TextEdit with a monospace font. Wrapping in narrow mobile code blocks is accepted.
+- **Look:** the developer keeps a set of reference still frames. At each stage, the developer and one other tester confirm the frames read as the reference look for the elements that stage has delivered: letters and shading in Stage 1, then edges in Stage 2, then textures up close in Stage 3.
+
+## Scope Boundaries
+
+- **In scope:** the 3D view's visual language and typesetter. That covers walls, floors, ceilings, creature rendering rules, projectiles, pickups, interactive architecture, the lock-on marker's glyph class, lighting, hit and kill effects, the first-person weapon overlay, and the render options for monochrome, flash and motion.
+- **Out of scope, owned elsewhere:**
+  - **#4:** HUD, menus, the settings UI, the pause screen, touch controls, the bearing ring, lock-on behavior, and the layout and field of view per orientation. They share this font, palette and grid.
+  - **#2:** creature species and close-up art, within R4 and R4a.
+  - **#5 and #7:** level geometry and generation.
+  - Audio, plus story, setting and name.
+- **Explicitly excluded:**
+  - Unicode glyphs.
+  - Per-cell background colors, apart from the reverse-video warnings.
+  - A live display made of real page text.
+  - WebGPU.
+  - Free vertical look.
+  - A dedicated tuning tool (the "Glyph Lab").
+  - Packaging the typesetter as a reusable public library.
+
+## Key Decisions
+
+**User decisions:**
+- **Hybrid typeset look**, chosen over shaded density, wireframe and fully textured ANSI art: it is the most readable at speed and the most distinctive.
+- **Meaning-coded palette on black:** about 16 hue families, character color only, plus reverse-video warnings. Hue carries meaning, and a monochrome mode comes almost for free.
+- **Readable glyph size:** 50–75 columns in portrait, 100–160 in landscape and on desktop.
+- **Pure printable ASCII.**
+- **GPU canvas plus copy-as-text.**
+- **Performance bar:** 60 fps on ~2020 mid-range phones, with a 30 fps floor on ~2018 budget phones.
+- **Grim and visceral tone.**
+- **Approach A (staged, tuned by playing)**, chosen over a Glyph Lab tuning bench.
+- **Alerted enemies are always visible.** Only unaware enemies may hide in total darkness beyond close range, and projectiles always glow. This keeps ambush tension without unfair deaths.
+
+**Defaults set after the review (veto any):**
+- **Exclusive glyph classes** (R3): projectiles get unique head glyphs, with stroke trails shared with edges, instead of reserving stroke glyphs and taking them away from wall edges. Pickups use `{ }`, or `$` when they shrink to a single cell. The lock-on marker uses `> <`. Locked doors carry a per-key glyph pattern.
+- **Draw priority** (R5a): threats always win, and projectiles, letters and pickups show through the weapon art.
+- **No unwarned hitscan hits** (R6): an attacker past the warning cap waits to fire.
+- **Crowd letters spread** (R4): letters that would share a cell move to free neighbors, at most one cell away.
+- **Flash limits on by default** (R14): photosensitivity safety outranks harsher muzzle flashes.
+- **Crispness over column count** (R15): black margins are allowed.
+- **Copy-as-text contents** (R18): 3D view plus weapon art; no HUD and no touch deck; triggered from the pause screen, plus a desktop shortcut.
+- **Weapon art** (R9): at most about 20% of the rows, never over the center, and it can be lowered or hidden.
+- **Glitch effect** (R4): the renderer applies it to every creature.
+- **Identity-letter constraints** (R4): handed to #2 now, so letter choices can't silently break the alert state or the meaning reservation.
+
+**Technical direction (part of the decision):**
+- **Turning is fixed outright; moving and strafing are only reduced.** Turning uses equal-angle columns locked to compass bearings plus a sub-cell pan. Moving and strafing use surface-anchored textures, surface-only damping, and whole-grid head-bob and shake.
+- **Typesetting runs on the CPU,** into the shared semantic cell buffer from #3; the GPU only draws the finished grid. This keeps frames deterministic, copyable and testable in Node.
+
+## Dependencies / Assumptions
+
+- **#3** (text-native deterministic core): semantic cell buffer, fixed tick, golden text frames.
+- **#5** (heightfield world): its column caster supplies per-cell surface, depth, edge and light samples. One hand-written test level is needed for Stage 1.
+- **#4** (phone mode): the settings menu and pause screen (for the R11, R14 and R18 toggles and the copy button), the bearing ring for off-screen warnings, lock-on behavior, touch controls, and the final field of view per orientation. This work uses stand-ins until then (R22).
+- **#2** (identity): species that follow R4 and R4a. Placeholders (R24) are used until then.
+- **#6** (weight budget): the size gate that enforces R21.
+- **Playtesters:** at least 2 people other than the developer can test each stage.
+
+## Outstanding Questions
+
+### Resolve Before Planning
+
+(none)
+
+### Deferred to Planning
+
+- [Affects R20][User] Which ~2018–19 budget Android (Moto G7 Play or Galaxy A10 class) can the developer actually test on?
+- [Affects R15, R19][Technical] Choose the font cell size and integer scales so the reference devices land in or near the R15 ranges. Fractional-DPR devices need `devicePixelContentBoxSize`, which Safari lacks.
+- [Affects R1, R13][Technical] Where is the switch distance between surface textures and distance shading, and how do we avoid popping and aliasing near it?
+- [Affects R3][Technical/Art] Final glyph assignments within the exclusive classes. The provisional assignments are in R3's table.
+- [Affects R12, R16][Technical] Field of view and projection per orientation: wide cylindrical views bend horizontal lines, and a wide portrait field of view shrinks threats. Coordinate with #4.
+- [Affects R13][Technical] What are the surface-damping thresholds, and how does damping state follow the turning scroll?
+- [Affects R4][Technical/Art] Exact creature size slots, and how creatures switch between them without visible popping.
+- [Affects R10, R7, R9][Art] The exact palette and the monochrome brightness levels.
+- [Affects R19][Needs research] Draw an original font, or adopt base Unscii-8/16 (public domain) or Spleen (BSD-2)? Verify licenses and ASCII coverage.
+- [Affects R20][Needs research] Get a real-device baseline, including thermals, and set the typesetter's share of the frame budget.
+- [Affects R14][Needs research] How do we check WCAG 2.3.1 area and time thresholds over recorded replays at cell resolution?
+
+## Alternatives Considered
+
+- **Shaded density, wireframe, and fully textured ANSI looks:** rejected in favor of the hybrid look.
+- **Full color with per-cell backgrounds, or monochrome-only:** rejected in favor of the meaning-coded palette.
+- **Small "picture-first" glyphs, or player-adjustable zoom:** rejected in favor of readable characters.
+- **ASCII plus blocks and box-drawing, or ASCII plus braille/sextants:** rejected in favor of pure ASCII.
+- **A real page-text live view, or a switchable text mode:** rejected in favor of canvas plus copy-as-text.
+- **A GPU-side typesetter:** rejected during ideation because it breaks the CPU cell buffer, determinism, Node tests and copyable text.
+- **Approach B, the Glyph Lab tuning bench:** declined by the user in favor of less machinery. Revisit it if tuning by playing stalls.
+- **"Nothing in sight is ever hidden" and "darkness can hide anything":** the user chose "alerted always visible" instead.
+- **Reserving stroke glyphs for projectiles only:** rejected because it would starve wall edges. Unique projectile head glyphs solve monochrome identification instead.
+
+## Next Steps
+
+→ `/ce:plan` for structured implementation planning. Resolve Before Planning is empty.
