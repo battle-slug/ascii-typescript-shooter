@@ -3,8 +3,8 @@
 // frozen numbering below are shared by the level format, the sim, the caster
 // and later #7's level generator. Append, never renumber.
 //
-// This file holds the WorldGrid side; SampleBuffer and SpanTable join it with
-// the caster (task 0.6).
+// WorldGrid is the world side (level/format.ts, sim/world.ts); SampleBuffer and
+// SpanTable are the caster's output (render/caster.ts), read by the typesetter.
 
 /**
  * The heightfield world: one floor and one ceiling per cell, row-major
@@ -53,3 +53,109 @@ export const Mat = Object.freeze({
 
 /** A cell is solid when its ceiling is at or below its floor. */
 export const isClosed = (g: WorldGrid, i: number): boolean => (g.ceilH[i] ?? 0) <= (g.floorH[i] ?? 0);
+
+// ---------------------------------------------------------------------------
+// Caster output: SampleBuffer and the per-ray span table.
+//
+// Rays: 2 per screen column for columns −1..N (the spares), so
+//   rays = 2·(N + 2), ray r = 2·(j + 1) + s for screen column j and sub-ray s.
+// Samples are column-major: sample (ray, sr) is at ray·SR + sr, SR = 4·rows, so a
+// cell (c, r) reads rays 2(c+1) and 2(c+1)+1, rows 4r…4r+3: two runs of 4.
+// Capacities are fixed per layout; a layout change allocates new buffers.
+
+/** Spans per ray, the fog span included. */
+export const MAX_SPANS = 48;
+/** spanIdx of a sample beyond the caster's range (no span covers it). */
+export const BEYOND = 0xff;
+
+/** Span kinds. A fog span closes a ray's window on span overflow. */
+export const SpanKind = Object.freeze({
+  wall: 0,
+  floor: 1,
+  ceil: 2,
+  fog: 3,
+} as const);
+export type SpanKindId = (typeof SpanKind)[keyof typeof SpanKind];
+
+/**
+ * Faces, the low 3 bits of a span's surf (`surf = cellIndex·8 + face`), and the
+ * span's normal. west is a cell's −x side (hit by a ray moving +x), north its
+ * −y side. surf 0 is void: the grid edge or a fog span.
+ */
+export const Face = Object.freeze({
+  west: 1,
+  east: 2,
+  north: 3,
+  south: 4,
+  floor: 5,
+  ceil: 6,
+} as const);
+export type FaceId = (typeof Face)[keyof typeof Face];
+
+export interface SampleBuffer {
+  readonly rays: number;
+  readonly SR: number;
+  /** Index into this ray's span table; BEYOND (0xFF) = beyond range. */
+  readonly spanIdx: Uint8Array;
+  /** Wall samples: v in 1/256 of a texture period (1 cell), measured up from z = 0. 0 on floors and ceilings. */
+  readonly v8: Uint8Array;
+  /** Written by typeset/light.ts, never by the caster. */
+  readonly light: Uint8Array;
+  /**
+   * One per ray: the depth of the first solid wall past the range (occlusion-only
+   * DDA), or +Infinity if none. When a ray stops within range it holds the stop
+   * depth; no sample of that ray is BEYOND then.
+   */
+  readonly farOccluderDepth: Float32Array;
+}
+
+/** Per-ray span table, rays·MAX_SPANS entries; span i of ray r is at r·maxSpans + i. */
+export interface SpanTable {
+  readonly rays: number;
+  readonly maxSpans: number;
+  /** Spans in use per ray. */
+  readonly count: Uint8Array;
+  /** cellIndex·8 + face; 0 = void. Uint32 so large maps never overflow. */
+  readonly surf: Uint32Array;
+  /** SpanKind. */
+  readonly kind: Uint8Array;
+  /** Wall and fog: hit distance in cells, clamped at the near plane. */
+  readonly depth: Float32Array;
+  /** Floor and ceiling: plane height in cells. */
+  readonly planeZ: Float32Array;
+  /** The half-open window [top, bot) in fractional sample rows. */
+  readonly top: Float32Array;
+  readonly bot: Float32Array;
+  /** Wall: u along the face in 1/256 cell. */
+  readonly u8: Uint8Array;
+  /** Face of the span (Face). */
+  readonly normal: Uint8Array;
+}
+
+export function createSampleBuffer(rays: number, SR: number): SampleBuffer {
+  return {
+    rays,
+    SR,
+    spanIdx: new Uint8Array(rays * SR).fill(BEYOND),
+    v8: new Uint8Array(rays * SR),
+    light: new Uint8Array(rays * SR),
+    farOccluderDepth: new Float32Array(rays).fill(Infinity),
+  };
+}
+
+export function createSpanTable(rays: number, maxSpans: number = MAX_SPANS): SpanTable {
+  const n = rays * maxSpans;
+  return {
+    rays,
+    maxSpans,
+    count: new Uint8Array(rays),
+    surf: new Uint32Array(n),
+    kind: new Uint8Array(n),
+    depth: new Float32Array(n),
+    planeZ: new Float32Array(n),
+    top: new Float32Array(n),
+    bot: new Float32Array(n),
+    u8: new Uint8Array(n),
+    normal: new Uint8Array(n),
+  };
+}

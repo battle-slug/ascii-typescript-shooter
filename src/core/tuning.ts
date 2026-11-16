@@ -74,8 +74,12 @@ export const LIFT_WAIT_TICKS = 90;
 // ---------------------------------------------------------------------------
 // Caster (render/caster.ts, task 0.6)
 
-/** Maximum ray range in cells (28 when the degrade.rangeCut lever is active). */
+/** Maximum ray range in cells (MAX_RANGE_CUT when the degrade.rangeCut lever is active). */
 export const MAX_RANGE = 40;
+/** Maximum ray range in cells while the degrade.rangeCut lever is active. */
+export const MAX_RANGE_CUT = 28;
+/** The near plane, in cells: hit depths and row projections clamp here. */
+export const NEAR = 0.2;
 
 export const TUNING = Object.freeze({
   TICK_HZ,
@@ -103,4 +107,6 @@ export const TUNING = Object.freeze({
   LIFT_SPEED,
   LIFT_WAIT_TICKS,
   MAX_RANGE,
+  MAX_RANGE_CUT,
+  NEAR,
 });

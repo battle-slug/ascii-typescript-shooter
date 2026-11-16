@@ -1,0 +1,349 @@
+// Column caster (plan: "Column caster (#5 slice)", "Caster contracts").
+//
+// Geometry only: it reads the WorldGrid and the pose, never light, and writes a
+// per-ray span table and the SampleBuffer (render/contracts.ts).
+// - Traversal: a near-to-far grid DDA per ray with an open window [top, bot) in
+//   fractional sample rows, clipped like Build and Doom (the five-step boundary
+//   rule in traceRay). Distances are Euclidean along the unit ray, so rows are
+//   linear in height over distance (render/projection.ts).
+// - Fixed rules: DDA ties step x first (explicit `<`); depths and row
+//   projections clamp at NEAR; floors above the eye and ceilings below it come
+//   out empty through min/max clamping; window edges are stored as Float32 and
+//   the samples are assigned from those stored values, the same in game and tests.
+// - Range: past maxRange (MAX_RANGE, or MAX_RANGE_CUT under degrade.rangeCut)
+//   no spans are made; an occlusion-only DDA finds farOccluderDepth instead,
+//   which depthAt() returns for samples beyond range, so actors behind far walls
+//   stay clipped (R5) and alerted ones in line of sight stay visible (R8).
+// - Spans: floors and ceilings merge across cells with the same plane height
+//   and material; on MAX_SPANS overflow a fog span closes the window and
+//   stats.spanOverflow counts it.
+// - Samples: each covers the span containing its centre, half-open.
+// No allocation per ray or per frame: the walk state lives on the caster.
+
+import { BEYOND, createSampleBuffer, createSpanTable, Face, isClosed, MAX_SPANS, SpanKind, type SampleBuffer, type SpanTable, type WorldGrid } from './contracts.ts';
+import { bearingOf, type Projection } from './projection.ts';
+import type { RenderYaw } from '../math/angle.ts';
+import { NEAR } from '../tuning.ts';
+
+/** WorldGrid heights are in 1/16 cell. */
+const HEIGHT_UNITS = 16;
+
+export interface CasterStats {
+  spanOverflow: number;
+}
+
+export interface Caster {
+  readonly proj: Projection;
+  readonly samples: SampleBuffer;
+  readonly spans: SpanTable;
+  readonly stats: CasterStats;
+  /** The eye height (cells) of the last cast, for depthAt. */
+  eyeZ: number;
+  readonly walk: Walk;
+}
+
+export function createCaster(proj: Projection): Caster {
+  const rays = 2 * (proj.N + 2);
+  return { proj, samples: createSampleBuffer(rays, proj.SR), spans: createSpanTable(rays, MAX_SPANS), stats: { spanOverflow: 0 }, eyeZ: 0, walk: { ray: 0, top: 0, bot: 0, lastFloor: -1, lastCeil: -1 } };
+}
+
+/** Per-ray walk state, kept on the caster so a cast allocates nothing. */
+interface Walk {
+  ray: number;
+  /** The open window [top, bot) in fractional sample rows. */
+  top: number;
+  bot: number;
+  /** The table index of this ray's latest floor and ceiling spans (−1 if none), for merging. */
+  lastFloor: number;
+  lastCeil: number;
+}
+
+/**
+ * Appends a span to the walk's ray, unless it is empty. When only the fog slot
+ * is left, it instead closes the whole window with a fog span at `depth`,
+ * counts the overflow and returns false: the ray must stop.
+ */
+function emit(c: Caster, w: Walk, kind: number, surf: number, face: number, a: number, b: number, depth: number, planeZ: number, u: number): boolean {
+  if (!(a < b)) return true;
+  const t = c.spans;
+  const n = t.count[w.ray] ?? 0;
+  const k = w.ray * t.maxSpans + n;
+  if (n === t.maxSpans - 1) {
+    t.kind[k] = SpanKind.fog;
+    t.surf[k] = 0;
+    t.normal[k] = 0;
+    t.top[k] = w.top;
+    t.bot[k] = w.bot;
+    t.depth[k] = depth;
+    t.planeZ[k] = 0;
+    t.u8[k] = 0;
+    t.count[w.ray] = n + 1;
+    w.top = w.bot;
+    c.stats.spanOverflow += 1;
+    return false;
+  }
+  t.kind[k] = kind;
+  t.surf[k] = surf;
+  t.normal[k] = face;
+  t.top[k] = a;
+  t.bot[k] = b;
+  t.depth[k] = depth;
+  t.planeZ[k] = planeZ;
+  t.u8[k] = u;
+  t.count[w.ray] = n + 1;
+  if (kind === SpanKind.floor) w.lastFloor = n;
+  else if (kind === SpanKind.ceil) w.lastCeil = n;
+  return true;
+}
+
+/**
+ * Cell A's floor seen out to the boundary (step 1): [max(top, y), bot), then
+ * bot = that top. Empty when the floor is above the eye, by the clamping alone.
+ * It merges into the previous floor span when that span continues it (same
+ * plane height and floor material, touching edges).
+ */
+function floorStep(c: Caster, w: Walk, g: WorldGrid, a: number, z: number, y: number, depth: number): boolean {
+  const lo = Math.max(w.top, y);
+  const hi = w.bot;
+  if (!(lo < hi)) return true;
+  const t = c.spans;
+  const k = w.ray * t.maxSpans + w.lastFloor;
+  if (w.lastFloor >= 0 && t.planeZ[k] === z && t.top[k] === hi && g.floorMat[(t.surf[k] ?? 0) >>> 3] === g.floorMat[a]) t.top[k] = lo;
+  else if (!emit(c, w, SpanKind.floor, a * 8 + Face.floor, Face.floor, lo, hi, depth, z, 0)) return false;
+  w.bot = lo;
+  return true;
+}
+
+/** Cell A's ceiling seen out to the boundary (step 2): [top, min(bot, y)), merged like floors. */
+function ceilStep(c: Caster, w: Walk, g: WorldGrid, a: number, z: number, y: number, depth: number): boolean {
+  const lo = w.top;
+  const hi = Math.min(w.bot, y);
+  if (!(lo < hi)) return true;
+  const t = c.spans;
+  const k = w.ray * t.maxSpans + w.lastCeil;
+  if (w.lastCeil >= 0 && t.planeZ[k] === z && t.bot[k] === lo && g.ceilMat[(t.surf[k] ?? 0) >>> 3] === g.ceilMat[a]) t.bot[k] = hi;
+  else if (!emit(c, w, SpanKind.ceil, a * 8 + Face.ceil, Face.ceil, lo, hi, depth, z, 0)) return false;
+  w.top = hi;
+  return true;
+}
+
+/** The sample row of height z (cells) at distance r: horizon − F_s·(z − eye)/r, as Float32. */
+const rowAt = (c: Caster, z: number, r: number): number => Math.fround(c.proj.horizon - (c.proj.Fs * (z - c.eyeZ)) / r);
+
+/**
+ * The near-to-far grid DDA of one ray. At each boundary between cells A and B
+ * at distance d (r = max(d, NEAR)), in order:
+ *   1. A's floor, 2. A's ceiling, 3. B's riser if floor_B > floor_A,
+ *   4. B's upper wall if ceil_B < ceil_A, 5. if B is solid, a full wall: stop.
+ * It also stops when the window closes or on span overflow (fog). Past
+ * maxRange it draws A's floor and ceiling out to maxRange, then continues an
+ * occlusion-only DDA to the first solid cell for farOccluderDepth.
+ */
+function traceRay(c: Caster, g: WorldGrid, ray: number, px: number, py: number, eyeZ: number, dx: number, dy: number, maxRange: number): void {
+  const SR = c.proj.SR;
+  const far = c.samples.farOccluderDepth;
+  const w = c.walk;
+  w.ray = ray;
+  w.top = 0;
+  w.bot = SR;
+  w.lastFloor = -1;
+  w.lastCeil = -1;
+  c.eyeZ = eyeZ;
+  c.spans.count[ray] = 0;
+
+  let mapX = Math.floor(px);
+  let mapY = Math.floor(py);
+  const stepX = dx < 0 ? -1 : 1;
+  const stepY = dy < 0 ? -1 : 1;
+  const deltaX = dx === 0 ? Infinity : Math.abs(1 / dx);
+  const deltaY = dy === 0 ? Infinity : Math.abs(1 / dy);
+  let sideX = dx === 0 ? Infinity : (dx < 0 ? px - mapX : mapX + 1 - px) * deltaX;
+  let sideY = dy === 0 ? Infinity : (dy < 0 ? py - mapY : mapY + 1 - py) * deltaY;
+  let a = mapY * g.w + mapX;
+  if (mapX < 0 || mapY < 0 || mapX >= g.w || mapY >= g.h || isClosed(g, a)) {
+    // The eye is inside a solid cell or off the grid: a full wall at the near plane.
+    emit(c, w, SpanKind.wall, 0, 0, 0, SR, Math.fround(NEAR), 0, 0);
+    far[ray] = Math.fround(NEAR);
+    return;
+  }
+
+  for (;;) {
+    let dist: number;
+    let face: number;
+    // Ties step x first: the explicit `<` sends sideY === sideX to the x branch.
+    if (sideY < sideX) {
+      dist = sideY;
+      sideY += deltaY;
+      mapY += stepY;
+      face = stepY > 0 ? Face.north : Face.south;
+    } else {
+      dist = sideX;
+      sideX += deltaX;
+      mapX += stepX;
+      face = stepX > 0 ? Face.west : Face.east;
+    }
+    const beyond = dist > maxRange;
+    const r = Math.max(beyond ? maxRange : dist, NEAR);
+    const depth = Math.fround(r);
+    const fA = (g.floorH[a] ?? 0) / HEIGHT_UNITS;
+    const cA = (g.ceilH[a] ?? 0) / HEIGHT_UNITS;
+    if (!floorStep(c, w, g, a, fA, rowAt(c, fA, r), depth) || !ceilStep(c, w, g, a, cA, rowAt(c, cA, r), depth)) {
+      far[ray] = depth;
+      return;
+    }
+    if (beyond) {
+      far[ray] = occlusionDepth(g, mapX, mapY, stepX, stepY, sideX, sideY, deltaX, deltaY, dist);
+      return;
+    }
+    const inside = mapX >= 0 && mapY >= 0 && mapX < g.w && mapY < g.h;
+    const b = mapY * g.w + mapX;
+    const hit = face === Face.west || face === Face.east ? py + dist * dy : px + dist * dx;
+    const u = Math.floor((hit - Math.floor(hit)) * 256) & 255;
+    // 5. B solid: a full wall, then stop (steps 3 and 4 would lie under it).
+    if (!inside || isClosed(g, b)) {
+      emit(c, w, SpanKind.wall, inside ? b * 8 + face : 0, face, w.top, w.bot, depth, 0, u);
+      far[ray] = depth;
+      return;
+    }
+    // 3. B's riser.
+    const fB = (g.floorH[b] ?? 0) / HEIGHT_UNITS;
+    if (fB > fA) {
+      const y = rowAt(c, fB, r);
+      const lo = Math.max(w.top, y);
+      if (lo < w.bot) {
+        if (!emit(c, w, SpanKind.wall, b * 8 + face, face, lo, w.bot, depth, 0, u)) {
+          far[ray] = depth;
+          return;
+        }
+        w.bot = lo;
+      }
+    }
+    // 4. B's upper wall.
+    const cB = (g.ceilH[b] ?? 0) / HEIGHT_UNITS;
+    if (cB < cA) {
+      const y = rowAt(c, cB, r);
+      const hi = Math.min(w.bot, y);
+      if (w.top < hi) {
+        if (!emit(c, w, SpanKind.wall, b * 8 + face, face, w.top, hi, depth, 0, u)) {
+          far[ray] = depth;
+          return;
+        }
+        w.top = hi;
+      }
+    }
+    if (!(w.top < w.bot)) {
+      far[ray] = depth;
+      return;
+    }
+    a = b;
+  }
+}
+
+/**
+ * The occlusion-only DDA past the range: no spans or samples, just the distance
+ * to the first solid cell from the boundary already stepped (+Infinity when the
+ * ray leaves the grid first). Same tie rule as the main DDA.
+ */
+function occlusionDepth(
+  g: WorldGrid,
+  mapX: number,
+  mapY: number,
+  stepX: number,
+  stepY: number,
+  sideX: number,
+  sideY: number,
+  deltaX: number,
+  deltaY: number,
+  dist: number,
+): number {
+  for (;;) {
+    if (mapX < 0 || mapY < 0 || mapX >= g.w || mapY >= g.h) return Infinity;
+    if (isClosed(g, mapY * g.w + mapX)) return Math.fround(dist);
+    if (sideY < sideX) {
+      dist = sideY;
+      sideY += deltaY;
+      mapY += stepY;
+    } else {
+      dist = sideX;
+      sideX += deltaX;
+      mapX += stepX;
+    }
+  }
+}
+
+/**
+ * Assigns each sample of a ray to the span whose half-open window [top, bot)
+ * contains its centre sr + 0.5, so an edge exactly on a centre goes to the
+ * lower span. Samples no span covers are BEYOND. Also writes wall v.
+ */
+export function rasterRay(c: Caster, ray: number): void {
+  const t = c.spans;
+  const { SR, horizon, Fs } = c.proj;
+  const { spanIdx, v8 } = c.samples;
+  const s0 = ray * SR;
+  spanIdx.fill(BEYOND, s0, s0 + SR);
+  v8.fill(0, s0, s0 + SR);
+  const n = t.count[ray] ?? 0;
+  for (let i = 0; i < n; i++) {
+    const k = ray * t.maxSpans + i;
+    const from = Math.max(0, Math.ceil((t.top[k] ?? 0) - 0.5));
+    const to = Math.min(SR, Math.ceil((t.bot[k] ?? 0) - 0.5));
+    const isWall = t.kind[k] === SpanKind.wall;
+    const depth = t.depth[k] ?? 0;
+    for (let sr = from; sr < to; sr++) {
+      spanIdx[s0 + sr] = i;
+      if (isWall) {
+        const z = c.eyeZ + ((horizon - (sr + 0.5)) * depth) / Fs;
+        v8[s0 + sr] = Math.floor((z - Math.floor(z)) * 256) & 255;
+      }
+    }
+  }
+}
+
+/**
+ * Casts one ray from (px, py) at eye height eyeZ (cells) along the unit
+ * direction (dx, dy) into ray slot `ray`: its span table, then its samples.
+ */
+export function castRay(c: Caster, g: WorldGrid, ray: number, px: number, py: number, eyeZ: number, dx: number, dy: number, maxRange: number): void {
+  traceRay(c, g, ray, px, py, eyeZ, dx, dy, maxRange);
+  rasterRay(c, ray);
+}
+
+/** The eye: position in cells and eye height in cells. */
+export interface Pose {
+  readonly x: number;
+  readonly y: number;
+  readonly eyeZ: number;
+}
+
+/**
+ * Casts a frame: ray r = 2·(j + 1) + s for screen columns j = −1..N (the spares
+ * included) and sub-rays s = 0, 1, at global ray g = 2·((col0 + j) mod M) + s.
+ * maxRange is MAX_RANGE, or MAX_RANGE_CUT while degrade.rangeCut is active.
+ * Reads only the grid and the pose; writes only the caster's buffers.
+ */
+export function castFrame(c: Caster, g: WorldGrid, pose: Pose, ry: RenderYaw, maxRange: number): void {
+  const p = c.proj;
+  const dir = p.dir;
+  const rays = c.samples.rays;
+  for (let r = 0; r < rays; r++) {
+    const gi = 2 * bearingOf(p, ry.col0, (r >> 1) - 1) + (r & 1);
+    castRay(c, g, r, pose.x, pose.y, pose.eyeZ, dir[2 * gi] ?? 0, dir[2 * gi + 1] ?? 0, maxRange);
+  }
+}
+
+/**
+ * Per-sample depth in cells, on demand (only under actor footprints): a wall's
+ * hit depth, a floor's or ceiling's (eye − planeZ)·K[sr], or for a sample
+ * beyond range the ray's farOccluderDepth (+Infinity when no wall is hit).
+ */
+export function depthAt(c: Caster, ray: number, sr: number): number {
+  const { SR, K } = c.proj;
+  const si = c.samples.spanIdx[ray * SR + sr] ?? BEYOND;
+  if (si === BEYOND) return c.samples.farOccluderDepth[ray] ?? Infinity;
+  const t = c.spans;
+  const k = ray * t.maxSpans + si;
+  const kind = t.kind[k];
+  if (kind === SpanKind.floor || kind === SpanKind.ceil) return Math.fround(Math.max(NEAR, Math.abs((c.eyeZ - (t.planeZ[k] ?? 0)) * (K[sr] ?? 0))));
+  return t.depth[k] ?? Infinity;
+}

@@ -1240,7 +1240,7 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
     - a flickering lamp;
     - a stress arena: 12 enemies, 20 projectiles, 4 dynamic lights;
     - the `bakeoff` scene.
-- [ ] **0.6 Projection and caster.** Hand-computed span assertions first, each RED before its GREEN:
+- [x] **0.6 Projection and caster.** Hand-computed span assertions first, each RED before its GREEN:
   1. `projection.test.ts`: for N = 60 and FOV 70°, `M === round(60·360/70)`, and `rayDir(g + 2k)` equals `rayDir(g)` rotated by `k·dθ`, including `g + 2k ≥ 2M` (wrap).
   2. A single solid wall straight ahead at distance 4: the wall span rows equal `horizon − F_s·(ceil−eye)/4` and `horizon − F_s·(floor−eye)/4`, within 1e-4.
   3. A ray hitting a cell corner exactly: the x-side wins (explicit `<`).
