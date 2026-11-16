@@ -50,7 +50,10 @@ export function withOptions(base: RenderOptions, patch: Partial<RenderOptions>):
 /** FrameMeta.options for these options. */
 export function optionBits(o: RenderOptions): number {
   let bits = 0;
-  for (const d of OPTION_DEFS) if (o[d.name]) bits |= d.bit;
+  for (let i = 0; i < OPTION_DEFS.length; i++) {
+    const d = OPTION_DEFS[i] as OptionDef;
+    if (o[d.name]) bits |= d.bit;
+  }
   return bits;
 }
 

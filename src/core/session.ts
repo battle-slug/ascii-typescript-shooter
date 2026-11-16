@@ -31,7 +31,7 @@ import { DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, isDegradeStep, leverActive, option
 import { castFrame, createCaster, type Caster } from './render/caster.ts';
 import { createProjection, renderYawFor } from './render/projection.ts';
 import type { TickIntent } from './sim/input.ts';
-import { playerPose } from './sim/player.ts';
+import { poseInto } from './sim/player.ts';
 import { createSim, decodeSimInto, encodeSim, simHash, stepSim, type Sim } from './sim/state.ts';
 import { MAX_RANGE, MAX_RANGE_CUT, TUNING } from './tuning.ts';
 import { GEN_HASH as RAMP_HASH } from './typeset/tone-ramp.gen.ts';
@@ -52,7 +52,15 @@ export interface SessionConfig {
   readonly degradeStep?: number;
   /** The replay name for golden headers ('-' when not from a replay). */
   readonly name?: string;
+  /**
+   * A clock in ms (performance.now in the browser and the tools) for phaseMs.
+   * Never read by the sim; without it phaseMs stays 0.
+   */
+  readonly now?: () => number;
 }
+
+/** Indices into Session.phaseMs. */
+export const PhaseIndex = Object.freeze({ sim: 0, cast: 1, typeset: 2 } as const);
 
 export interface SessionOptions extends RenderOptions {
   readonly degradeStep: number;
@@ -93,6 +101,8 @@ export interface Session {
   readonly options: SessionOptions;
   /** Typesets since creation (a lockstep check: one per tick in 'every'). */
   readonly typesets: number;
+  /** [sim, cast, typeset] ms of the last step() or render(), by the injected clock (PhaseIndex). */
+  readonly phaseMs: Float64Array;
   step(intents: readonly TickIntent[] | TickIntent, opts?: StepOptions): void;
   /** Typesets the current tick again (no sim tick). */
   render(): void;
@@ -189,6 +199,8 @@ export function createSession(cfg: SessionConfig): Session {
   let buf: CellBuffer = createCellBuffer({ cols: 1, rows: 1 });
   let overlay: OverlayBuffer = createOverlayBuffer(1, 1);
   let typesets = 0;
+  const now = cfg.now;
+  const phaseMs = new Float64Array(3);
 
   /** A column, row or FOV change rebuilds M, the direction table and the column-keyed buffers. */
   function regrid(next: Layout, force: boolean): void {
@@ -202,11 +214,26 @@ export function createSession(cfg: SessionConfig): Session {
     overlay = createOverlayBuffer(next.cols, next.rows);
   }
 
+  const pose = { x: 0.5, y: 0.5, eyeZ: 0.5 };
+
   function render(): void {
+    const c0 = now === undefined ? 0 : now();
     const ry = renderYawFor(caster.proj, sim.player.yaw);
-    castFrame(caster, sim.world.grid, playerPose(sim.player), ry, leverActive(degradeStep, 'degrade.rangeCut') ? MAX_RANGE_CUT : MAX_RANGE);
+    castFrame(caster, sim.world.grid, poseInto(sim.player, pose), ry, leverActive(degradeStep, 'degrade.rangeCut') ? MAX_RANGE_CUT : MAX_RANGE);
+    const c1 = now === undefined ? 0 : now();
     typesetPlaceholder(caster, sim.world.grid, ry, sim.tick, layoutId, buf, optionBits(options));
+    const c2 = now === undefined ? 0 : now();
+    phaseMs[PhaseIndex.cast] = (phaseMs[PhaseIndex.cast] ?? 0) + (c1 - c0);
+    phaseMs[PhaseIndex.typeset] = (phaseMs[PhaseIndex.typeset] ?? 0) + (c2 - c1);
     typesets += 1;
+  }
+
+  /** Runs one tick, timing it. */
+  function tick(intent: TickIntent): void {
+    const s0 = now === undefined ? 0 : now();
+    stepSim(sim, intent);
+    const s1 = now === undefined ? 0 : now();
+    phaseMs[PhaseIndex.sim] = (phaseMs[PhaseIndex.sim] ?? 0) + (s1 - s0);
   }
 
   function goldenHeader(): GoldenHeader {
@@ -215,6 +242,7 @@ export function createSession(cfg: SessionConfig): Session {
 
   regrid(layout, true);
   render();
+  phaseMs.fill(0);
 
   function frame(format: 'text'): string;
   function frame(format: 'annotated'): FrameJSON;
@@ -251,25 +279,37 @@ export function createSession(cfg: SessionConfig): Session {
     get typesets() {
       return typesets;
     },
+    phaseMs,
     step(intents, opts) {
       const mode = opts?.render ?? 'last';
       if (mode !== 'every' && mode !== 'last' && mode !== 'none') throw new SessionError(`render must be 'every', 'last' or 'none'`);
+      phaseMs.fill(0);
       if (!Array.isArray(intents)) {
         const one = intents as TickIntent;
         checkIntent(one, 0);
-        stepSim(sim, one);
+        tick(one);
         if (mode !== 'none') render();
         return;
       }
       const list = intents as readonly TickIntent[];
       for (let i = 0; i < list.length; i++) checkIntent(list[i] as TickIntent, i);
-      for (let i = 0; i < list.length; i++) {
-        stepSim(sim, list[i] as TickIntent);
-        if (mode === 'every') render();
+      if (mode === 'every') {
+        for (let i = 0; i < list.length; i++) {
+          tick(list[i] as TickIntent);
+          render();
+        }
+        return;
       }
+      const s0 = now === undefined ? 0 : now();
+      for (let i = 0; i < list.length; i++) stepSim(sim, list[i] as TickIntent);
+      const s1 = now === undefined ? 0 : now();
+      phaseMs[PhaseIndex.sim] = s1 - s0;
       if (mode === 'last' && list.length > 0) render();
     },
-    render,
+    render() {
+      phaseMs.fill(0);
+      render();
+    },
     frame,
     setOptions(o) {
       if (typeof o !== 'object' || o === null) throw new SessionError('options must be an object');

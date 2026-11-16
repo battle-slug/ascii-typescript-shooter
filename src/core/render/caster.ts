@@ -47,7 +47,8 @@ export interface Caster {
 
 export function createCaster(proj: Projection): Caster {
   const rays = 2 * (proj.N + 2);
-  return { proj, samples: createSampleBuffer(rays, proj.SR), spans: createSpanTable(rays, MAX_SPANS), stats: { spanOverflow: 0 }, eyeZ: 0, walk: { ray: 0, top: 0, bot: 0, lastFloor: -1, lastCeil: -1 } };
+  const walk: Walk = { ray: 0, top: 0, bot: 0, lastFloor: -1, lastCeil: -1, f: new Float64Array(F_SLOTS) };
+  return { proj, samples: createSampleBuffer(rays, proj.SR), spans: createSpanTable(rays, MAX_SPANS), stats: { spanOverflow: 0 }, eyeZ: 0, walk };
 }
 
 /** Per-ray walk state, kept on the caster so a cast allocates nothing. */
@@ -59,14 +60,44 @@ interface Walk {
   /** The table index of this ray's latest floor and ceiling spans (−1 if none), for merging. */
   lastFloor: number;
   lastCeil: number;
+  /**
+   * Double arguments of the non-inlined helpers (emit, traceRay, occlusionDepth),
+   * passed through this array: an optimizing JIT boxes a double passed as a call
+   * argument (one heap allocation each), a Float64Array slot never.
+   */
+  readonly f: Float64Array;
 }
 
+// Slots of Walk.f.
+const F_A = 0;
+const F_B = 1;
+const F_DEPTH = 2;
+const F_PLANEZ = 3;
+const F_PX = 4;
+const F_PY = 5;
+const F_EYE = 6;
+const F_DX = 7;
+const F_DY = 8;
+const F_RANGE = 9;
+const F_SIDEX = 10;
+const F_SIDEY = 11;
+const F_DELTAX = 12;
+const F_DELTAY = 13;
+const F_DIST = 14;
+const F_SLOTS = 15;
+
 /**
- * Appends a span to the walk's ray, unless it is empty. When only the fog slot
- * is left, it instead closes the whole window with a fog span at `depth`,
- * counts the overflow and returns false: the ray must stop.
+ * Appends a span [a, b) at `depth` (and `planeZ`) to the walk's ray, unless it
+ * is empty. When only the fog slot is left, it instead closes the whole window
+ * with a fog span at `depth`, counts the overflow and returns false: the ray
+ * must stop. The four doubles come in w.f (setSpan).
  */
-function emit(c: Caster, w: Walk, kind: number, surf: number, face: number, a: number, b: number, depth: number, planeZ: number, u: number): boolean {
+function emit(c: Caster, w: Walk, kind: number, surf: number, face: number, u: number): boolean {
+  const f = w.f;
+  const a = f[F_A] ?? 0;
+  const b = f[F_B] ?? 0;
+  const depth = f[F_DEPTH] ?? 0;
+  const planeZ = f[F_PLANEZ] ?? 0;
   if (!(a < b)) return true;
   const t = c.spans;
   const n = t.count[w.ray] ?? 0;
@@ -99,6 +130,15 @@ function emit(c: Caster, w: Walk, kind: number, surf: number, face: number, a: n
   return true;
 }
 
+/** Writes emit's double arguments. */
+function setSpan(w: Walk, a: number, b: number, depth: number, planeZ: number): void {
+  const f = w.f;
+  f[F_A] = a;
+  f[F_B] = b;
+  f[F_DEPTH] = depth;
+  f[F_PLANEZ] = planeZ;
+}
+
 /**
  * Cell A's floor seen out to the boundary (step 1): [max(top, y), bot), then
  * bot = that top. Empty when the floor is above the eye, by the clamping alone.
@@ -112,7 +152,10 @@ function floorStep(c: Caster, w: Walk, g: WorldGrid, a: number, z: number, y: nu
   const t = c.spans;
   const k = w.ray * t.maxSpans + w.lastFloor;
   if (w.lastFloor >= 0 && t.planeZ[k] === z && t.top[k] === hi && g.floorMat[(t.surf[k] ?? 0) >>> 3] === g.floorMat[a]) t.top[k] = lo;
-  else if (!emit(c, w, SpanKind.floor, a * 8 + Face.floor, Face.floor, lo, hi, depth, z, 0)) return false;
+  else {
+    setSpan(w, lo, hi, depth, z);
+    if (!emit(c, w, SpanKind.floor, a * 8 + Face.floor, Face.floor, 0)) return false;
+  }
   w.bot = lo;
   return true;
 }
@@ -125,7 +168,10 @@ function ceilStep(c: Caster, w: Walk, g: WorldGrid, a: number, z: number, y: num
   const t = c.spans;
   const k = w.ray * t.maxSpans + w.lastCeil;
   if (w.lastCeil >= 0 && t.planeZ[k] === z && t.bot[k] === lo && g.ceilMat[(t.surf[k] ?? 0) >>> 3] === g.ceilMat[a]) t.bot[k] = hi;
-  else if (!emit(c, w, SpanKind.ceil, a * 8 + Face.ceil, Face.ceil, lo, hi, depth, z, 0)) return false;
+  else {
+    setSpan(w, lo, hi, depth, z);
+    if (!emit(c, w, SpanKind.ceil, a * 8 + Face.ceil, Face.ceil, 0)) return false;
+  }
   w.top = hi;
   return true;
 }
@@ -142,10 +188,17 @@ const rowAt = (c: Caster, z: number, r: number): number => Math.fround(c.proj.ho
  * maxRange it draws A's floor and ceiling out to maxRange, then continues an
  * occlusion-only DDA to the first solid cell for farOccluderDepth.
  */
-function traceRay(c: Caster, g: WorldGrid, ray: number, px: number, py: number, eyeZ: number, dx: number, dy: number, maxRange: number): void {
+function traceRay(c: Caster, g: WorldGrid, ray: number): void {
   const SR = c.proj.SR;
   const far = c.samples.farOccluderDepth;
   const w = c.walk;
+  const f = w.f;
+  const px = f[F_PX] ?? 0;
+  const py = f[F_PY] ?? 0;
+  const eyeZ = f[F_EYE] ?? 0;
+  const dx = f[F_DX] ?? 0;
+  const dy = f[F_DY] ?? 0;
+  const maxRange = f[F_RANGE] ?? 0;
   w.ray = ray;
   w.top = 0;
   w.bot = SR;
@@ -165,7 +218,8 @@ function traceRay(c: Caster, g: WorldGrid, ray: number, px: number, py: number, 
   let a = mapY * g.w + mapX;
   if (mapX < 0 || mapY < 0 || mapX >= g.w || mapY >= g.h || isClosed(g, a)) {
     // The eye is inside a solid cell or off the grid: a full wall at the near plane.
-    emit(c, w, SpanKind.wall, 0, 0, 0, SR, Math.fround(NEAR), 0, 0);
+    setSpan(w, 0, SR, Math.fround(NEAR), 0);
+    emit(c, w, SpanKind.wall, 0, 0, 0);
     far[ray] = Math.fround(NEAR);
     return;
   }
@@ -195,7 +249,12 @@ function traceRay(c: Caster, g: WorldGrid, ray: number, px: number, py: number, 
       return;
     }
     if (beyond) {
-      far[ray] = occlusionDepth(g, mapX, mapY, stepX, stepY, sideX, sideY, deltaX, deltaY, dist);
+      f[F_SIDEX] = sideX;
+      f[F_SIDEY] = sideY;
+      f[F_DELTAX] = deltaX;
+      f[F_DELTAY] = deltaY;
+      f[F_DIST] = dist;
+      occlusionDepth(g, mapX, mapY, stepX, stepY, f, far, ray);
       return;
     }
     const inside = mapX >= 0 && mapY >= 0 && mapX < g.w && mapY < g.h;
@@ -204,7 +263,8 @@ function traceRay(c: Caster, g: WorldGrid, ray: number, px: number, py: number, 
     const u = Math.floor((hit - Math.floor(hit)) * 256) & 255;
     // 5. B solid: a full wall, then stop (steps 3 and 4 would lie under it).
     if (!inside || isClosed(g, b)) {
-      emit(c, w, SpanKind.wall, inside ? b * 8 + face : 0, face, w.top, w.bot, depth, 0, u);
+      setSpan(w, w.top, w.bot, depth, 0);
+      emit(c, w, SpanKind.wall, inside ? b * 8 + face : 0, face, u);
       far[ray] = depth;
       return;
     }
@@ -214,7 +274,8 @@ function traceRay(c: Caster, g: WorldGrid, ray: number, px: number, py: number, 
       const y = rowAt(c, fB, r);
       const lo = Math.max(w.top, y);
       if (lo < w.bot) {
-        if (!emit(c, w, SpanKind.wall, b * 8 + face, face, lo, w.bot, depth, 0, u)) {
+        setSpan(w, lo, w.bot, depth, 0);
+        if (!emit(c, w, SpanKind.wall, b * 8 + face, face, u)) {
           far[ray] = depth;
           return;
         }
@@ -227,7 +288,8 @@ function traceRay(c: Caster, g: WorldGrid, ray: number, px: number, py: number, 
       const y = rowAt(c, cB, r);
       const hi = Math.min(w.bot, y);
       if (w.top < hi) {
-        if (!emit(c, w, SpanKind.wall, b * 8 + face, face, w.top, hi, depth, 0, u)) {
+        setSpan(w, w.top, hi, depth, 0);
+        if (!emit(c, w, SpanKind.wall, b * 8 + face, face, u)) {
           far[ray] = depth;
           return;
         }
@@ -245,23 +307,24 @@ function traceRay(c: Caster, g: WorldGrid, ray: number, px: number, py: number, 
 /**
  * The occlusion-only DDA past the range: no spans or samples, just the distance
  * to the first solid cell from the boundary already stepped (+Infinity when the
- * ray leaves the grid first). Same tie rule as the main DDA.
+ * ray leaves the grid first), written to far[ray]. Same tie rule as the main
+ * DDA. sideX, sideY, deltaX, deltaY and dist come in f.
  */
-function occlusionDepth(
-  g: WorldGrid,
-  mapX: number,
-  mapY: number,
-  stepX: number,
-  stepY: number,
-  sideX: number,
-  sideY: number,
-  deltaX: number,
-  deltaY: number,
-  dist: number,
-): number {
+function occlusionDepth(g: WorldGrid, mapX: number, mapY: number, stepX: number, stepY: number, f: Float64Array, far: Float32Array, ray: number): void {
+  let sideX = f[F_SIDEX] ?? 0;
+  let sideY = f[F_SIDEY] ?? 0;
+  const deltaX = f[F_DELTAX] ?? 0;
+  const deltaY = f[F_DELTAY] ?? 0;
+  let dist = f[F_DIST] ?? 0;
   for (;;) {
-    if (mapX < 0 || mapY < 0 || mapX >= g.w || mapY >= g.h) return Infinity;
-    if (isClosed(g, mapY * g.w + mapX)) return Math.fround(dist);
+    if (mapX < 0 || mapY < 0 || mapX >= g.w || mapY >= g.h) {
+      far[ray] = Infinity;
+      return;
+    }
+    if (isClosed(g, mapY * g.w + mapX)) {
+      far[ray] = Math.fround(dist);
+      return;
+    }
     if (sideY < sideX) {
       dist = sideY;
       sideY += deltaY;
@@ -308,7 +371,14 @@ export function rasterRay(c: Caster, ray: number): void {
  * direction (dx, dy) into ray slot `ray`: its span table, then its samples.
  */
 export function castRay(c: Caster, g: WorldGrid, ray: number, px: number, py: number, eyeZ: number, dx: number, dy: number, maxRange: number): void {
-  traceRay(c, g, ray, px, py, eyeZ, dx, dy, maxRange);
+  const f = c.walk.f;
+  f[F_PX] = px;
+  f[F_PY] = py;
+  f[F_EYE] = eyeZ;
+  f[F_DX] = dx;
+  f[F_DY] = dy;
+  f[F_RANGE] = maxRange;
+  traceRay(c, g, ray);
   rasterRay(c, ray);
 }
 

@@ -45,4 +45,12 @@ export function stepPlayer(world: World, pl: Player, intent: TickIntent): void {
 }
 
 /** The eye pose for the caster. */
-export const playerPose = (pl: Player): Pose => ({ x: pl.body.x, y: pl.body.y, eyeZ: (pl.body.z + EYE_HEIGHT) / HEIGHT_UNITS });
+export const playerPose = (pl: Player): Pose => poseInto(pl, { x: 0, y: 0, eyeZ: 0 });
+
+/** Writes the eye pose into `out` (the per-frame path reuses one object). */
+export function poseInto(pl: Player, out: { x: number; y: number; eyeZ: number }): Pose {
+  out.x = pl.body.x;
+  out.y = pl.body.y;
+  out.eyeZ = (pl.body.z + EYE_HEIGHT) / HEIGHT_UNITS;
+  return out;
+}

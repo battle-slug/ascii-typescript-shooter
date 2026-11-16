@@ -282,6 +282,25 @@ describe('frame formats', () => {
   });
 });
 
+describe('phase timings', () => {
+  it('with an injected clock, phaseMs holds the sim, cast and typeset time of the last step', () => {
+    let t = 0;
+    const s = createSession({ level: LEVEL, seed: 42, layout: PORTRAIT, now: () => (t += 1) });
+    s.step([TURN, TURN, TURN]);
+    expect([...s.phaseMs]).toEqual([1, 1, 1]); // [sim, cast, typeset], one clock tick between reads
+    s.step([TURN, TURN], { render: 'every' });
+    expect([...s.phaseMs]).toEqual([2, 2, 2]);
+    s.step(TURN, { render: 'none' });
+    expect([...s.phaseMs]).toEqual([1, 0, 0]);
+  });
+
+  it('without a clock, phaseMs stays zero', () => {
+    const s = open();
+    s.step(walkTicks(5));
+    expect([...s.phaseMs]).toEqual([0, 0, 0]);
+  });
+});
+
 describe('createLockstepClock', () => {
   it('advance(n) runs n ticks with one typeset and one onFrame per tick', () => {
     const s = open();

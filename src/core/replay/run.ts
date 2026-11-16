@@ -36,18 +36,27 @@ export interface RunOptions {
   readonly to?: number;
   /** Called after each tick's typeset. */
   readonly onTick?: (session: Session, tick: number) => void;
+  /** A clock for Session.phaseMs (tools/bench.ts). */
+  readonly now?: () => number;
 }
 
 /** A Session at tick 0 for the replay's header: level (checked by id), seed, layout and options. */
-export function sessionForReplay(replay: Replay, levelText: string, opts: Pick<RunOptions, 'name' | 'layout'> = {}): Session {
+export function sessionForReplay(replay: Replay, levelText: string, opts: Pick<RunOptions, 'name' | 'layout' | 'now'> = {}): Session {
   const h = replay.header;
   const lv = parseLevel(levelText);
   if (!lv.ok) throw new SessionError(`level error at ${lv.line}:${lv.col}: ${lv.reason}`);
   if (lv.level.id !== h.level) throw new SessionError(`replay is for level '${h.level}', got level '${lv.level.id}'`);
   const o = optionsFromPairs(h.options);
   if (!o.ok) throw new SessionError(`replay options: ${o.reason}`);
-  const cfg = { level: levelText, seed: h.seed, layout: opts.layout ?? h.layout, options: o.options, degradeStep: o.degradeStep };
-  return createSession(opts.name === undefined ? cfg : { ...cfg, name: opts.name });
+  return createSession({
+    level: levelText,
+    seed: h.seed,
+    layout: opts.layout ?? h.layout,
+    options: o.options,
+    degradeStep: o.degradeStep,
+    ...(opts.name === undefined ? {} : { name: opts.name }),
+    ...(opts.now === undefined ? {} : { now: opts.now }),
+  });
 }
 
 function record(s: Session): TickHashes {

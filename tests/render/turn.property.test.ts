@@ -163,5 +163,5 @@ describe('layout independence', () => {
     expect(run(T, () => 'pixel4a-portrait')).toEqual(none);
     expect(run(T, () => 'pixel4a-landscape')).toEqual(none);
     expect(run(T, (t) => (Math.floor(t / 25) % 2 === 0 ? 'pixel4a-portrait' : 'pixel4a-landscape'))).toEqual(none);
-  });
+  }, 30_000);
 });

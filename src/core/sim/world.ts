@@ -199,7 +199,8 @@ function bodyOverlapsCell(b: Body, w: number, i: number): boolean {
 
 /** Whether a returning mover's next step would close on, or crush, a body. */
 function returnBlocked(g: WorldGrid, m: Mover, bodies: readonly Body[], nextTravel: number): boolean {
-  for (const b of bodies) {
+  for (let bi = 0; bi < bodies.length; bi++) {
+    const b = bodies[bi] as Body;
     for (let k = 0; k < m.cells.length; k++) {
       const i = m.cells[k] ?? 0;
       if (!bodyOverlapsCell(b, g.w, i)) continue;
@@ -215,7 +216,9 @@ function returnBlocked(g: WorldGrid, m: Mover, bodies: readonly Body[], nextTrav
 /** Advances every door and lift by one tick. `bodies` are the circles they must not close on. */
 export function tickWorld(world: World, bodies: readonly Body[]): void {
   const g = world.grid;
-  for (const m of world.movers) {
+  // Indexed loops: the per-tick path allocates no iterators.
+  for (let mi = 0; mi < world.movers.length; mi++) {
+    const m = world.movers[mi] as Mover;
     const speed = m.kind === 'door' ? DOOR_SPEED : LIFT_SPEED;
     switch (m.phase) {
       case MoverPhase.rest:
