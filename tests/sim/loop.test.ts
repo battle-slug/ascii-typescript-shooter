@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createLoopState, measuredTier, pace, resume, selectTier, type LoopState, type PaceResult, type PacingTier } from '../../src/core/sim/loop.ts';
+import { createLoopState, measuredTier, medianPeriod, pace, resume, selectTier, type LoopState, type PaceResult, type PacingTier } from '../../src/core/sim/loop.ts';
 import * as T from '../../src/core/tuning.ts';
 
 const P60 = T.DT_MS;
@@ -90,6 +90,23 @@ describe('pace(): 30 Hz tier', () => {
     expect(sum(ticksOf(rs))).toBe(240); // 60 ticks per second, as at every tier
   });
 
+  it.each([
+    ['120 Hz', P120],
+    ['144 Hz', P144],
+    ['90 Hz', 1000 / 90],
+    ['75 Hz', 1000 / 75],
+  ])('on a %s display it still runs 60 ± 1 ticks/s over 10 s and presents at about 30 Hz', (_name, P) => {
+    const rs = drive(steady(Math.round(10_000 / P) + 1, P), P, 30).slice(1);
+    expect(Math.abs(sum(ticksOf(rs)) - 600)).toBeLessThanOrEqual(1);
+    const presents = rs.filter((r) => r.present).length;
+    expect(presents).toBeGreaterThanOrEqual(270);
+    expect(presents).toBeLessThanOrEqual(310);
+    for (const r of rs) {
+      expect(r.typeset).toBe(r.present);
+      expect(r.present ? r.ticks >= T.TIER30_MIN_TICKS : r.ticks === 0).toBe(true);
+    }
+  });
+
   it('a late present runs min(MAX_TICKS_PER_FRAME, max(2, round(Δ/P60))) ticks', () => {
     expect(ticksOf(drive([0, 3 * P60], P60, 30))).toEqual([0, 3]);
     expect(ticksOf(drive([0, 8 * P60], P60, 30))).toEqual([0, T.MAX_TICKS_PER_FRAME]);
@@ -168,5 +185,16 @@ describe('pacing tier selection', () => {
     expect(selectTier(120, P120, { latchExhausted: false, forceTier30: true })).toBe(30);
     expect(selectTier(30, P60, none)).toBe(30);
     expect(selectTier(30, P120, none)).toBe(30);
+  });
+});
+
+describe('medianPeriod', () => {
+  it('is the median of the first n rAF deltas (even n: the mean of the middle two)', () => {
+    expect(medianPeriod(Float64Array.of(16.6, 16.8, 100, 16.7, 0), 4)).toBeCloseTo(16.75, 12);
+    expect(medianPeriod(Float64Array.of(8.3, 8.4, 8.2), 3)).toBe(8.3);
+  });
+
+  it('falls back to DT_MS with no samples', () => {
+    expect(medianPeriod(new Float64Array(4), 0)).toBe(T.DT_MS);
   });
 });

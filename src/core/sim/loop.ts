@@ -9,8 +9,10 @@
 //   60    n = min(MAX, max(1, round(Δ/P))); typeset and present every rAF.
 //   120   1 tick every 2 vsyncs (missed vsyncs counted by round(Δ/P)); every rAF
 //         presents, and the one in between re-presents without a typeset.
-//   30    present when t − lastPresentT ≥ 1.5·P60, running
-//         n = min(MAX, max(2, round((t − lastPresentT)/P60))) ticks; other rAFs do nothing.
+//   30    acc += Δ; present when acc ≥ 1.5·P60, running n = min(MAX, max(2, round(acc/P60)))
+//         ticks and paying them out of acc; other rAFs do nothing. On a 60 Hz display
+//         this is every second vsync with 2 ticks; on any other it averages 60 ticks/s
+//         at about 30 presents/s (the old t − lastPresentT rule ran 80 ticks/s at 120 Hz).
 //   acc   the accumulator for any other display: n = floor(acc/DT), capped.
 // Elapsed time beyond MAX_TICKS_PER_FRAME is dropped, not owed, and counted in
 // droppedTicks. The first rAF after create or resume() is primed: it records the
@@ -37,7 +39,7 @@ export interface LoopState {
   primed: boolean;
   lastT: number;
   lastPresentT: number;
-  /** Accumulated ms (acc tier). */
+  /** Accumulated ms not yet turned into ticks (acc and 30 tiers). */
   acc: number;
   /** Vsyncs not yet turned into ticks (120 tier). */
   vsyncPhase: number;
@@ -106,10 +108,16 @@ export function pace(state: LoopState, rafT: number, P: number, tier: PacingTier
       return set(state, n, n > 0, true);
     }
     case 30: {
-      const since = rafT - state.lastPresentT;
-      if (since < TIER30_PRESENT_FACTOR * DT_MS) return set(state, 0, false, false);
+      // Timed on accumulated time, not on the gap since the last present, so the
+      // sim runs 60 ticks/s on any display. acc may go negative (by < DT/2): the
+      // ticks a present ran ahead of the clock are paid back before the next one.
+      state.acc += delta;
+      if (state.acc < TIER30_PRESENT_FACTOR * DT_MS) return set(state, 0, false, false);
       state.lastPresentT = rafT;
-      const n = capped(state, Math.max(TIER30_MIN_TICKS, Math.round(since / DT_MS)));
+      const due = Math.max(TIER30_MIN_TICKS, Math.round(state.acc / DT_MS));
+      const n = capped(state, due);
+      state.acc -= n * DT_MS;
+      if (due > n) state.acc = Math.min(state.acc, DT_MS);
       return set(state, n, true, true);
     }
     default: {
@@ -141,4 +149,15 @@ export interface TierSignals {
 export function selectTier(current: PacingTier, P: number, signals: TierSignals): PacingTier {
   if (current === 30 || signals.latchExhausted || signals.forceTier30) return 30;
   return measuredTier(P);
+}
+
+/**
+ * P: the median of the first n rAF deltas (ms), primed frames already excluded
+ * by the caller. Sorts a copy of the window. DT_MS with no samples.
+ */
+export function medianPeriod(deltas: Float64Array, n: number): number {
+  if (n <= 0) return DT_MS;
+  const s = deltas.slice(0, n).sort();
+  const mid = n >> 1;
+  return n % 2 === 1 ? (s[mid] ?? DT_MS) : ((s[mid - 1] ?? DT_MS) + (s[mid] ?? DT_MS)) / 2;
 }
