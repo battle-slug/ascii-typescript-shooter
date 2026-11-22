@@ -1389,7 +1389,7 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
   - The unwarned-hit detector, with its negative control: a replay with `WARN_TICKS = 0` must report ≥ 1 unwarned hit.
   - Projectile heads, trails from world history, and the approach cue with its band.
   - Pickups with the form hysteresis.
-- [ ] **1.5b Integration Scenario 2, automated** (new in verification): context loss during a hitscan warning, driven by the 1.11 browser harness in lockstep, in Chromium and WebKit.
+- [x] **1.5b Integration Scenario 2, automated** (new in verification): context loss during a hitscan warning, driven by the 1.11 browser harness in lockstep, in Chromium and WebKit.
 - [x] **1.6 Stand-in content and AI (R24):**
   - 2 species: one hitscan, one projectile thrower. Unaware until line of sight or a gunshot within noise range. AI paths through the shared flow field.
   - 2 placeholder weapons with no art: one rapid-fire hitscan, one projectile.

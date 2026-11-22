@@ -3,14 +3,25 @@
 // one upload and one draw, and nothing runs between calls. A committed replay
 // fed through it tick by tick reproduces the committed hash set, the frame on
 // the GPU is the Session's frame, and while the context is lost the clock does
-// not move. (Integration Scenario 2, loss during a hitscan warning, is 1.5b.)
+// not move.
+//
+// Integration Scenario 2 (task 1.5b): the context is lost in the middle of a
+// hitscan warning. The sim pauses (stepTicks returns 0) and the warning's tick
+// count freezes; after the restore the frame is the pre-loss frame, as text and
+// as re-uploaded pixels, and the shot still lands exactly WARN_TICKS sim ticks
+// after the warning began. Its negative controls: the same calls without the
+// loss let the shot land and change the frame, and a restore without the
+// re-upload presents different pixels.
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { createMirrorScratch, renderMirror } from '../../src/core/render/frag-mirror.ts';
 import { buildAtlas, PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { panPxFor } from '../../src/core/render/pixel-map.ts';
 import { firstDivergence, parseHashes, type TickHashes } from '../../src/core/replay/run.ts';
+import type { TickIntent } from '../../src/core/sim/input.ts';
+import { WARN_TICKS } from '../../src/core/tuning.ts';
 import { paletteTexture } from '../../src/core/typeset/palette.ts';
+import { createRenderer } from '../../src/web/gl/renderer.ts';
 import { createHarness, type Harness } from '../../src/web/harness.ts';
 import { HASHES, level, replay } from '../determinism/shared.ts';
 import { pixelMismatch } from './util.ts';
@@ -113,5 +124,171 @@ describe('the lockstep harness', () => {
     expect(await presentedMatchesMirror(h, 'harness-restored-t30')).toBeNull();
     expect(h.stepTicks(10)).toBe(10);
     expect(h.session.tick).toBe(40);
+  });
+});
+
+/** The presented frame read back at its own pan (top row first). */
+function readPresented(h: Harness): Uint8Array {
+  const L = h.layout;
+  const out = new Uint8Array(L.devW * L.devH * 4);
+  const panPx = panPxFor(h.session.frame('cells').meta.frac, L.cellW);
+  if (!h.renderer.renderAndRead({ panPx, shakeX: 0, shakeY: 0, palRow: PaletteRow.color }, out)) throw new Error('renderAndRead failed');
+  return out;
+}
+
+const samePixels = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
+
+/** Scenario 2's replay: the dim-room gunner's warning begins at tick 100 (tests/replays/warn-at-tick-100.replay.txt). */
+const WARN_REPLAY = 'warn-at-tick-100';
+const WARN_BEGINS = 100;
+/** Ticks into the warning when the context is lost: tick 105, as the plan's scenario has it. */
+const LOSS_INTO_WARNING = 5;
+/** stepTicks calls made while the context is lost. */
+const PAUSED_CALLS = 30;
+
+/** The replay's intents, one per tick (intents[t] takes tick t to t + 1). */
+function intentsOf(name: string): readonly TickIntent[] {
+  const out: TickIntent[] = [];
+  for (const run of replay(name).runs) for (let i = 0; i < run.count; i++) out.push(run.intent);
+  return out;
+}
+
+interface Warning {
+  readonly id: number;
+  readonly attacker: number;
+  /** The tick the warning began on (its tick count 0). */
+  readonly began: number;
+}
+
+/** Feeds the replay one tick at a time to the tick-WARN_BEGINS warning, then LOSS_INTO_WARNING ticks into it. */
+function driveIntoWarning(h: Harness, intents: readonly TickIntent[]): Warning {
+  while (h.session.tick < WARN_BEGINS) expect(h.stepTicks(1, intents[h.session.tick])).toBe(1);
+  const begun = h.session.state().warnings.find((x) => x.ticks === 0);
+  if (begun === undefined) throw new Error(`${WARN_REPLAY}: no hitscan warning began on tick ${WARN_BEGINS}`);
+  const w: Warning = { id: begun.id, attacker: begun.attacker, began: h.session.tick };
+  for (let k = 1; k <= LOSS_INTO_WARNING; k++) {
+    expect(h.stepTicks(1, intents[h.session.tick])).toBe(1);
+    expect(h.session.state().warnings.find((x) => x.id === w.id)?.ticks).toBe(k);
+    expect(h.session.state().hits).not.toContain(w.attacker);
+  }
+  expect(h.session.tick).toBe(WARN_BEGINS + LOSS_INTO_WARNING);
+  return w;
+}
+
+/**
+ * Steps on from the restore until every warning in `inProgress` has fired;
+ * returns, by attacker, the sim ticks from each warning's start to its shot.
+ */
+function ticksToShots(h: Harness, intents: readonly TickIntent[], inProgress: readonly { readonly attacker: number; readonly ticks: number }[]): Map<number, number> {
+  const began = new Map(inProgress.map((x) => [x.attacker, h.session.tick - x.ticks]));
+  const out = new Map<number, number>();
+  while (out.size < began.size && h.session.tick < intents.length) {
+    expect(h.stepTicks(1, intents[h.session.tick])).toBe(1);
+    for (const a of h.session.state().hits) {
+      const b = began.get(a);
+      if (b !== undefined && !out.has(a)) out.set(a, h.session.tick - b);
+    }
+  }
+  return out;
+}
+
+describe('Integration Scenario 2: context loss during a hitscan warning', () => {
+  it('the sim pauses mid-warning, the restore shows the pre-loss frame, and the shot lands WARN_TICKS sim ticks after the warning began', async () => {
+    expect(LOSS_INTO_WARNING).toBeLessThan(WARN_TICKS);
+    expect(LOSS_INTO_WARNING + PAUSED_CALLS).toBeGreaterThan(WARN_TICKS); // a running clock would fire the shot during the loss
+    const intents = intentsOf(WARN_REPLAY);
+    const { h, canvas } = start(replay(WARN_REPLAY).header.seed);
+    const w = driveIntoWarning(h, intents);
+
+    const tick = h.session.tick;
+    const text = h.frameText();
+    const annotated = h.session.frame('annotated');
+    const warnings = h.session.state().warnings;
+    const sim = h.session.simHash();
+    const planes = h.session.planeHashes();
+    expect(annotated.reverse.length, 'the warning cell is on screen').toBeGreaterThan(0);
+    const pixels = readPresented(h);
+    expect(await presentedMatchesMirror(h, 'scenario2-pre-loss')).toBeNull();
+
+    const lost = after(canvas, 'webglcontextlost');
+    h.loseContext();
+    await lost;
+    expect(h.renderer.isLost()).toBe(true);
+    for (let i = 0; i < PAUSED_CALLS; i++) {
+      expect(h.stepTicks(1, intents[h.session.tick])).toBe(0);
+      expect(h.session.tick).toBe(tick);
+      expect(h.session.state().warnings).toEqual(warnings); // the warning's tick count is frozen
+      expect(h.session.state().hits).toEqual([]);
+    }
+    expect(h.session.simHash()).toBe(sim);
+    expect(h.session.planeHashes()).toEqual(planes);
+
+    const restored = after(canvas, 'webglcontextrestored');
+    h.restoreContext();
+    await restored;
+    expect(h.renderer.isLost()).toBe(false);
+    expect(h.frameText()).toBe(text);
+    expect(h.session.frame('annotated').reverse).toEqual(annotated.reverse);
+    // The rebuilt context shows the pre-loss frame: it was re-uploaded from CPU state.
+    expect(await pixelMismatch('scenario2-restored-vs-pre-loss', h.layout.devW, h.layout.devH, pixels, readPresented(h))).toBeNull();
+    expect(await presentedMatchesMirror(h, 'scenario2-restored')).toBeNull();
+
+    // Every warning in progress at the loss (the tick-100 one, and one a tick from its shot) fires WARN_TICKS sim ticks after it began.
+    expect(warnings.map((x) => x.attacker)).toContain(w.attacker);
+    const shots = ticksToShots(h, intents, warnings);
+    expect(Object.fromEntries(shots)).toEqual(Object.fromEntries(warnings.map((x) => [x.attacker, WARN_TICKS])));
+  });
+
+  it('negative control: the same calls without the loss run, the shot lands during them and the frame changes', () => {
+    const intents = intentsOf(WARN_REPLAY);
+    const { h } = start(replay(WARN_REPLAY).header.seed);
+    const w = driveIntoWarning(h, intents);
+    const text = h.frameText();
+    const warnings = h.session.state().warnings;
+    let ran = 0;
+    let shot = -1;
+    for (let i = 0; i < PAUSED_CALLS; i++) {
+      ran += h.stepTicks(1, intents[h.session.tick]);
+      if (shot < 0 && h.session.state().hits.includes(w.attacker)) shot = h.session.tick;
+    }
+    expect(ran).toBe(PAUSED_CALLS);
+    expect(shot - w.began, 'the shot lands during the calls').toBe(WARN_TICKS);
+    expect(h.session.state().warnings).not.toEqual(warnings);
+    expect(h.frameText()).not.toBe(text);
+  });
+
+  it('negative control: a restore without the re-upload presents different pixels', async () => {
+    const intents = intentsOf(WARN_REPLAY);
+    const { h } = start(replay(WARN_REPLAY).header.seed);
+    driveIntoWarning(h, intents);
+    const pixels = readPresented(h);
+    // A bare sink holding the same frame, whose CPU copies are dropped while it is lost.
+    const canvas = document.createElement('canvas');
+    const r = createRenderer(canvas, paletteTexture(), { lost: () => {}, restored: () => {}, failed: () => {} });
+    if (!r.ok) throw new Error(r.reason);
+    const bare = r.renderer;
+    try {
+      const L = h.layout;
+      const cells = h.session.frame('cells');
+      bare.setLayout(L);
+      bare.upload(cells.gpu, h.session.overlay.gpu);
+      const read = (): Uint8Array => {
+        const out = new Uint8Array(L.devW * L.devH * 4);
+        if (!bare.renderAndRead({ panPx: panPxFor(cells.meta.frac, L.cellW), shakeX: 0, shakeY: 0, palRow: PaletteRow.color }, out)) throw new Error('renderAndRead failed');
+        return out;
+      };
+      expect(samePixels(read(), pixels), 'the bare sink shows the same frame before the loss').toBe(true);
+      const lost = after(canvas, 'webglcontextlost');
+      bare.debugContext('lose');
+      await lost;
+      bare.setLayout(L); // drops the CPU copies: the restore has nothing to re-upload
+      const restored = after(canvas, 'webglcontextrestored');
+      bare.debugContext('restore');
+      await restored;
+      expect(bare.isLost()).toBe(false);
+      expect(samePixels(read(), pixels)).toBe(false);
+    } finally {
+      bare.dispose();
+    }
   });
 });

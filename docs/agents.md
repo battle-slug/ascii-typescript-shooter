@@ -183,7 +183,10 @@ one; `npx playwright install chromium webkit` once):
   `render/frag-mirror.ts` at zero tolerance through `Renderer.renderAndRead`
   (a dev-only readPixels seam); a mismatch writes both buffers as PNGs to `tests/.out/`.
 - `tests/gl/layout.browser.test.ts` (the `devicePixels()` adapter per device row)
-  and `tests/gl/harness.browser.test.ts` (lockstep ticks, context loss).
+  and `tests/gl/harness.browser.test.ts` (lockstep ticks, context loss, and
+  Integration Scenario 2: `warn-at-tick-100` fed to tick 105, the context lost
+  for 30 no-op `stepTicks` calls with the warning frozen, the restored frame
+  equal to the pre-loss one as text and pixels, and the shot at `WARN_TICKS`).
 
 ## Allocation check
 
