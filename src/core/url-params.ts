@@ -9,8 +9,12 @@
 //   reducedMotion) only ever turn on, in every build.
 // - With `devTools` (the __DEV_TOOLS__ build flag: dev and preview builds) only:
 //   the dev views `?threatPreset=` and `?cvd=p|d|t`, `?layout=<preset>`,
-//   `?tier=30`, `?record=1`, `?agent=1`, `?lockstep=1` (with agent) and `?perf=1`.
+//   `?tier=30`, `?record=1`, `?agent=1`, `?lockstep=1` (with agent) and `?perf=1`;
+//   the font-trial harness (task 0.3): `?font=<id>` (a font/registry.ts id: the
+//   GPU atlas), `?bakeoff=1` (the bakeoff scene, levels/bakeoff.txt) and
+//   `?trials=<seed>` (the trial order's seed, a uint32 in plain decimal).
 
+import { FONT_IDS } from './font/registry.ts';
 import { isLayoutPreset } from './layout/presets.ts';
 import { DEFAULT_RENDER_OPTIONS, optionsFromQuery, type RenderOptions } from './options.ts';
 
@@ -29,6 +33,12 @@ export interface DevParams {
   readonly lockstep: boolean;
   /** `?perf=1`: the frame recorder. */
   readonly perf: boolean;
+  /** `?font=<id>`: the glyph atlas's font, a registered font id (font/registry.ts). */
+  readonly font: string | null;
+  /** `?bakeoff=1`: the font-trial bakeoff scene instead of the test level. */
+  readonly bakeoff: boolean;
+  /** `?trials=<seed>`: the trial order's seed (trial/trials.ts), a uint32. */
+  readonly trialSeed: number | null;
 }
 
 export interface UrlParams extends DevParams {
@@ -37,10 +47,23 @@ export interface UrlParams extends DevParams {
 }
 
 /** What a production build reads for every dev and preview param. */
-export const NO_DEV_PARAMS: DevParams = Object.freeze({ layout: null, forceTier30: false, record: false, agent: false, lockstep: false, perf: false });
+export const NO_DEV_PARAMS: DevParams = Object.freeze({ layout: null, forceTier30: false, record: false, agent: false, lockstep: false, perf: false, font: null, bakeoff: false, trialSeed: null });
 
-/** `search` (with or without its leading '?') → the allowlisted params. */
-export function parseUrlParams(search: string, devTools: boolean): UrlParams {
+/** A uint32 in plain decimal: no sign, exponent or leading zero. */
+const RE_UINT = /^(?:0|[1-9][0-9]{0,9})$/;
+const UINT32_MAX = 0xffffffff;
+
+function uint32(v: string | null): number | null {
+  if (v === null || !RE_UINT.test(v)) return null;
+  const n = Number(v);
+  return n <= UINT32_MAX ? n : null;
+}
+
+/**
+ * `search` (with or without its leading '?') → the allowlisted params.
+ * `fonts` is `?font=`'s allowlist (the registry's ids by default).
+ */
+export function parseUrlParams(search: string, devTools: boolean, fonts: readonly string[] = FONT_IDS): UrlParams {
   const text = search.slice(0, URL_MAX_CHARS);
   const pairs = (text.startsWith('?') ? text.slice(1) : text).split('&');
   const get = (key: string): string | null => {
@@ -53,6 +76,7 @@ export function parseUrlParams(search: string, devTools: boolean): UrlParams {
   const options = optionsFromQuery(DEFAULT_RENDER_OPTIONS, get, devTools);
   if (!devTools) return { options, ...NO_DEV_PARAMS };
   const layout = get('layout');
+  const font = get('font');
   const agent = get('agent') === '1';
   return {
     options,
@@ -62,5 +86,8 @@ export function parseUrlParams(search: string, devTools: boolean): UrlParams {
     agent,
     lockstep: agent && get('lockstep') === '1',
     perf: get('perf') === '1',
+    font: font !== null && fonts.includes(font) ? font : null,
+    bakeoff: get('bakeoff') === '1',
+    trialSeed: uint32(get('trials')),
   };
 }

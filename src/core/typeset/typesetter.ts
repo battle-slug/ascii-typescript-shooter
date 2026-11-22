@@ -13,7 +13,8 @@
 //      creatures (warnings in reverse video), the projectiles (heads and
 //      trails) and the pickups claim their cells through claim(), crowd
 //      letters spread, outlines are drawn, and the claimed texels replace the
-//      surface result.
+//      surface result. A dev-only ProbeView (the font-trial harness) claims
+//      its glyphs there too, and blanks the view outside its reveal.
 // The spare columns are written too. A cell no span covers is an empty space.
 // Allocation-free per frame except the FrameMeta, which is replaced whole.
 // typeset/* never imports sim/* or render/caster.ts values (the R21 library build).
@@ -23,9 +24,9 @@ import { Role } from '../cells/roles.ts';
 import type { RenderYaw } from '../math/angle.ts';
 import { leverActive } from '../options.ts';
 import type { Caster } from '../render/caster.ts';
-import { BEYOND, createPickupView, createProjectileView, SpanKind, type ActorView, type PickupView, type Pose, type ProjectileView, type WorldGrid } from '../render/contracts.ts';
+import { BEYOND, createPickupView, createProjectileView, SpanKind, type ActorView, type PickupView, type Pose, type ProbeView, type ProjectileView, type WorldGrid } from '../render/contracts.ts';
 import type { LightEvent } from '../sim/lights.ts';
-import { actorPass, createActorPass, type ActorPass } from './actor-pass.ts';
+import { actorPass, createActorPass, NO_PROBES, type ActorPass } from './actor-pass.ts';
 import { createLightPass, lightFrame, type LightPass } from './light.ts';
 import { Family } from './palette.gen.ts';
 import { TONE_FG, TONE_GLYPH } from './tone.ts';
@@ -52,7 +53,8 @@ const surfaceFamily = (walls: number, floors: number, ceils: number): number =>
  * Typesets the cast frame in `c` (cast from `pose` at `ry`) into `buf`
  * (cols = c.proj.N, rows = c.proj.rows), spares included, with the first
  * `count` of `events` as the frame's dynamic lights, `actors` as its
- * creatures and `projectiles` and `pickups`, and replaces buf.meta whole. `options` is FrameMeta.options
+ * creatures and `projectiles` and `pickups` (and the font-trial harness's
+ * `probes`, dev only), and replaces buf.meta whole. `options` is FrameMeta.options
  * (core/options.ts optionBits).
  */
 export function typesetFrame(
@@ -71,6 +73,7 @@ export function typesetFrame(
   actors: ActorView,
   projectiles: ProjectileView = NO_PROJECTILES,
   pickups: PickupView = NO_PICKUPS,
+  probes: ProbeView = NO_PROBES,
 ): void {
   const { N, rows, SR, M } = c.proj;
   lightFrame(ts.light, c, g, pose, ry, events, count, leverActive(degradeStep, 'degrade.cellLight'));
@@ -109,7 +112,7 @@ export function typesetFrame(
       writeCell(buf, col, row, TONE_GLYPH[i] ?? 0, TONE_FG[i] ?? 0, covered ? Role.architecture : Role.empty, 0);
     }
   }
-  actorPass(ts.actors, c, g, pose, ry, actors, projectiles, pickups, buf);
+  actorPass(ts.actors, c, g, pose, ry, actors, projectiles, pickups, buf, probes, tick);
   buf.meta = createFrameMeta({ cols: N, rows, M, col0: ry.col0, frac: ry.frac, tick, layoutId, options });
 }
 

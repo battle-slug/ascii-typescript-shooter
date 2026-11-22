@@ -18,6 +18,9 @@
 // - The flash governor (render/flash-governor.ts) scales the sim's LightEvents
 //   before every typeset, advanced by the ticks since the last one; it lives
 //   for the session, so a layout change keeps its envelope.
+// - A probe view (dev only: the font-trial harness, trial/bakeoff.ts) is a
+//   typesetter input the caller owns and changes between typesets; it never
+//   touches the sim and is not in the snapshot.
 // - Every input from outside (level text, layout, options, intents, snapshot
 //   bytes) is validated; a bad one throws SessionError and changes nothing.
 
@@ -33,7 +36,7 @@ import { BAM_TURN, INT32_MAX, INT32_MIN } from './math/angle.ts';
 import { fnv1a32, hex32 } from './math/hash.ts';
 import { checkOptionPatch, DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, isDegradeStep, leverActive, optionBits, optionsFromBits, withOptions, type RenderOptions } from './options.ts';
 import { castFrame, createCaster, type Caster } from './render/caster.ts';
-import { Species } from './render/contracts.ts';
+import { Species, type ProbeView } from './render/contracts.ts';
 import { createFlashGovernor, decodeGovernor, encodeGovernor, governLights, type FlashGovernor } from './render/flash-governor.ts';
 import { createProjection, renderYawFor } from './render/projection.ts';
 import { PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
@@ -73,6 +76,12 @@ export interface SessionConfig {
    * setOptions call can reach it.
    */
   readonly governor?: boolean;
+  /**
+   * Dev only: the font-trial harness's probe glyphs (trial/bakeoff.ts), drawn
+   * by the actor pass; outside their reveal ticks the view is blank. Render
+   * only: never in the sim, the snapshot or a replay.
+   */
+  readonly probe?: ProbeView;
 }
 
 /** Indices into Session.phaseMs. */
@@ -341,6 +350,7 @@ export function createSession(cfg: SessionConfig): Session {
   let overlay: OverlayBuffer = createOverlayBuffer(1, 1);
   let typesets = 0;
   const now = cfg.now;
+  const probe = cfg.probe;
   const phaseMs = new Float64Array(3);
 
   /** A column, row or FOV change rebuilds M, the direction table and the column-keyed buffers. */
@@ -375,7 +385,7 @@ export function createSession(cfg: SessionConfig): Session {
       count = governor.count;
     }
     untypeset = 0;
-    typesetFrame(typesetter, caster, sim.world.grid, pose, ry, events, count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors, sim.projectiles, sim.pickups);
+    typesetFrame(typesetter, caster, sim.world.grid, pose, ry, events, count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors, sim.projectiles, sim.pickups, probe);
     const c2 = now === undefined ? 0 : now();
     phaseMs[PhaseIndex.cast] = (phaseMs[PhaseIndex.cast] ?? 0) + (c1 - c0);
     phaseMs[PhaseIndex.typeset] = (phaseMs[PhaseIndex.typeset] ?? 0) + (c2 - c1);

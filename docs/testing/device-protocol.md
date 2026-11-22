@@ -70,11 +70,21 @@ The candidate font is Spleen 6x12 only. Tamzen 6x12, then misc-fixed 6x12, are i
 
 ### Setup
 
-- **Scene:** the `bakeoff` scene of `levels/typesetter-test.txt`. It has 3 fixed views, each with 5 letter slots 12 cells away at 0°, ±2° and ±4° from a fixed reticle: view 1 alone, view 2 inside brick flankers, view 3 inside tone flankers. Every creature letter has its 1-cell dark outline.
-- **Reveal:** a debug key shows the view for 15 ticks (250 ms), then blanks it. The tester fixates the reticle before each reveal. One glyph is shown per reveal, in the slot the trial names.
-- **Build:** a preview build in portrait, `?layout=` unset (the device's own grid).
-- **Font:** in preview builds `?font=<id>` swaps the atlas (Spleen is the default). The size gate measures only the production font.
-- **Harness status:** the scene and its views exist. The `?font=` swap, the reveal key and the per-trial glyph assignment are **not built yet**. They are the remaining tooling for this task and must exist before the first trial.
+- **Scene:** `levels/bakeoff.txt` (its own level, so the `typesetter-test` replays and hashes never churn; the older `bakeoff` rectangle in `levels/typesetter-test.txt` is inert and unused). It has 3 fixed views that share the player's start and differ only in facing: view 1 (east) **alone**, an unlit open floor behind the slots, so nothing flanks a letter; view 2 (south) **brick**, a brick wall 1.5 cells behind; view 3 (north) **tone**, a tone wall 1.5 cells behind. Each view has 5 letter slots 12 cells ahead at 0°, ±2° and ±4° from a fixed reticle (the level's `letter` things mark them; they draw nothing). The reticle is `>` `<` two rows above and two rows below the 0° slot. One glyph is shown per reveal, in the slot the trial names, at eye height. A letter has its 1-cell dark outline, as every creature letter does. Every glyph is drawn in one colour (a lit unaware creature's), so neither the case nor a reserved glyph against its look-alike can be told by colour.
+- **Harness:** `src/core/trial/bakeoff.ts` (the probe, the reveal, the trial log) and `src/core/trial/trials.ts` (the trial assignment), with the page side in `src/web/font-trial.ts`. All of it is dev and preview only; a production build ignores every parameter below and compiles the harness out (`tests/build/dist.test.ts`, `tools/dist-check.ts`).
+- **Reveal:** key **R** (or the **reveal** button) shows the view for 15 ticks (`BAKEOFF_REVEAL_TICKS`, 250 ms), then blanks it to the reticle alone. The window is in sim ticks, so a slow frame cannot stretch it. The tester fixates the reticle before each reveal. Key **T** (or **next trial**) selects the next trial and turns to its view while the screen stays blank. Repeat a reveal only if the tester blinked or looked away; every reveal is logged.
+- **Trial assignment:** each trial's glyph, case, eccentricity and flanker are drawn deterministically from a seed (`generateTrials`), under the quotas below. Every tester and device uses the default seed (`DEFAULT_TRIAL_SEED`), so the sheet below is printed once; `tests/trial/trials.test.ts` fails if the sheet and the generator disagree.
+- **Trial log:** **save log** (a `.json` download) or **copy log** exports `font-trial-v1` JSON: the seed, the font id, the layout, and per trial its number, the glyph shown, its eccentricity, flanker and slot position (`x`, `y` in cells), the font id and the tick of each reveal. The tester's answers go on the printed sheet, not in the page. Attach the log to the sheet.
+- **Font:** `?font=<id>` swaps the glyph atlas for a font in the registry (`src/core/font/registry.ts`). Only `spleen-6x12` (the default) is registered today; Tamzen 6x12 and misc-fixed 6x12 are added there only if Spleen fails. The size gate measures only the production font.
+- **Build and URL:** a preview build in portrait, `?layout=` unset (the device's own grid):
+
+  ```text
+  /?bakeoff=1                       Spleen, the default trial order
+  /?bakeoff=1&font=<id>             another registered font
+  /?bakeoff=1&trials=<seed>         another trial order (not for the scored trials)
+  ```
+
+  Locally: `npm run build:preview && npm run preview -- --host`, then open the printed LAN address on the phone. On the Pages preview, add the parameters to the preview URL.
 
 ### Conditions
 
@@ -90,11 +100,11 @@ The candidate font is Spleen 6x12 only. Tamzen 6x12, then misc-fixed 6x12, are i
 
 ### The 40 trials
 
-Per device, the 40 trials below, in this fixed order. The same order is used for every tester and device, so results compare directly.
+Per device, the 40 trials below, in this fixed order (seed 1, the default). The same order is used for every tester and device, so results compare directly.
 - **32 identity-letter trials:** each of the 16 candidates (`a b d e f g h j k m n p q r t y`) once in each case. One case of each letter is at 0°, the other off-centre. The tester says the letter **and its case** ("big P", "small p"). A trial is correct only when both are right.
-- **8 reserved-glyph trials:** a reserved glyph or its shared look-alike is shown (`{`/`(`, `!`/`|`, `=`/`+`, `^`/`"`, `~`/`-`, `@`/`#`, `&`/`%`, `*`/`+`). The tester says which of the two it is.
-- **Eccentricity:** 20 trials at 0° (16 letters, 4 reserved), 10 at ±2°, 10 at ±4°.
-- **Flankers:** 15 alone, 13 brick, 12 tone, balanced within each eccentricity.
+- **8 reserved-glyph trials:** a reserved glyph or its shared look-alike is shown (`{`/`(`, `!`/`|`, `=`/`+`, `^`/`"`, `~`/`-`, `@`/`#`, `&`/`%`, `*`/`+`), which of the two drawn from the seed. The tester says which of the two it is.
+- **Eccentricity:** 20 trials at 0° (16 letters, 4 reserved), 10 at ±2°, 10 at ±4° (5 at each of −4°, −2°, +2° and +4°).
+- **Flankers:** 15 alone, 13 brick, 12 tone, balanced within each eccentricity: 7/7/6 at 0°, 4/3/3 at ±2° and 4/3/3 at ±4°.
 
 **Pass bar:** ≥ 95% correct at 0° on the iPhone at 40 cm, which is at least 19 of the 20 trials at 0°. The ±2° and ±4° scores and the other devices are recorded and inform the identity set and the `letter-screen` gate recalibration in task 1.1; they do not gate the font.
 
@@ -104,46 +114,46 @@ Device: ______  Tester: ______  Distance (start / mid): ____ / ____ cm  Acuity (
 
 | # | Eccentricity | Flanker | Shown | Tester names | Answer | Correct |
 |---|---|---|---|---|---|---|
-| 1 | 0° | alone | `n` | letter + case | | |
-| 2 | +4° | tone | `E` | letter + case | | |
-| 3 | -2° | alone | `N` | letter + case | | |
-| 4 | 0° | alone | `B` | letter + case | | |
-| 5 | 0° | brick | `&` | which of `&` or `%` | | |
-| 6 | 0° | tone | `(` | which of `{` or `(` | | |
-| 7 | 0° | tone | `-` | which of `~` or `-` | | |
-| 8 | -2° | tone | `g` | letter + case | | |
-| 9 | 0° | tone | `d` | letter + case | | |
-| 10 | +4° | brick | `Y` | letter + case | | |
-| 11 | +4° | alone | `p` | letter + case | | |
-| 12 | 0° | brick | `k` | letter + case | | |
-| 13 | 0° | alone | `F` | letter + case | | |
-| 14 | 0° | alone | `M` | letter + case | | |
+| 1 | 0° | brick | `-` | which of `~` or `-` | | |
+| 2 | 0° | tone | `T` | letter + case | | |
+| 3 | 0° | alone | `r` | letter + case | | |
+| 4 | -4° | brick | `m` | letter + case | | |
+| 5 | 0° | alone | `K` | letter + case | | |
+| 6 | 0° | alone | `Y` | letter + case | | |
+| 7 | 0° | brick | `J` | letter + case | | |
+| 8 | 0° | brick | `=` | which of `=` or `+` | | |
+| 9 | -4° | alone | `P` | letter + case | | |
+| 10 | +2° | alone | `"` | which of `^` or `"` | | |
+| 11 | 0° | alone | `H` | letter + case | | |
+| 12 | 0° | tone | `*` | which of `*` or `+` | | |
+| 13 | -2° | alone | `\|` | which of `!` or `\|` | | |
+| 14 | 0° | tone | `A` | letter + case | | |
 | 15 | +2° | tone | `h` | letter + case | | |
-| 16 | 0° | brick | `+` | which of `*` or `+` | | |
-| 17 | -2° | alone | `a` | letter + case | | |
-| 18 | +2° | brick | `J` | letter + case | | |
-| 19 | 0° | brick | `A` | letter + case | | |
-| 20 | -4° | tone | `R` | letter + case | | |
-| 21 | +4° | brick | `D` | letter + case | | |
-| 22 | 0° | alone | `H` | letter + case | | |
-| 23 | 0° | alone | `y` | letter + case | | |
-| 24 | +2° | brick | `b` | letter + case | | |
-| 25 | 0° | brick | `j` | letter + case | | |
-| 26 | 0° | alone | `G` | letter + case | | |
-| 27 | -2° | tone | `Q` | letter + case | | |
-| 28 | -4° | brick | `K` | letter + case | | |
-| 29 | -4° | alone | `f` | letter + case | | |
-| 30 | 0° | brick | `q` | letter + case | | |
-| 31 | +2° | alone | `@` | which of `@` or `#` | | |
-| 32 | 0° | tone | `T` | letter + case | | |
-| 33 | -4° | tone | `m` | letter + case | | |
-| 34 | +4° | alone | `\|` | which of `!` or `\|` | | |
-| 35 | -4° | alone | `+` | which of `=` or `+` | | |
-| 36 | -2° | brick | `"` | which of `^` or `"` | | |
-| 37 | 0° | brick | `P` | letter + case | | |
-| 38 | +2° | alone | `t` | letter + case | | |
-| 39 | 0° | tone | `r` | letter + case | | |
-| 40 | 0° | tone | `e` | letter + case | | |
+| 16 | 0° | tone | `B` | letter + case | | |
+| 17 | +2° | tone | `j` | letter + case | | |
+| 18 | 0° | tone | `E` | letter + case | | |
+| 19 | +2° | brick | `y` | letter + case | | |
+| 20 | -4° | alone | `Q` | letter + case | | |
+| 21 | 0° | brick | `q` | letter + case | | |
+| 22 | -2° | alone | `d` | letter + case | | |
+| 23 | +4° | tone | `N` | letter + case | | |
+| 24 | -4° | alone | `k` | letter + case | | |
+| 25 | 0° | brick | `F` | letter + case | | |
+| 26 | 0° | alone | `g` | letter + case | | |
+| 27 | -2° | brick | `#` | which of `@` or `#` | | |
+| 28 | +4° | brick | `t` | letter + case | | |
+| 29 | +4° | brick | `&` | which of `&` or `%` | | |
+| 30 | -4° | tone | `e` | letter + case | | |
+| 31 | +2° | tone | `b` | letter + case | | |
+| 32 | 0° | tone | `D` | letter + case | | |
+| 33 | +4° | tone | `f` | letter + case | | |
+| 34 | -2° | brick | `G` | letter + case | | |
+| 35 | -2° | alone | `a` | letter + case | | |
+| 36 | 0° | brick | `n` | letter + case | | |
+| 37 | 0° | alone | `(` | which of `{` or `(` | | |
+| 38 | 0° | alone | `M` | letter + case | | |
+| 39 | +4° | alone | `R` | letter + case | | |
+| 40 | 0° | brick | `p` | letter + case | | |
 
 **Totals:** 0°: ___ / 20 (pass ≥ 19). ±2°: ___ / 10. ±4°: ___ / 10. Case errors (right letter, wrong case): ___. Confusions (shown → named): __________.
 

@@ -28,6 +28,13 @@
 //   is `?layout=`, or RECORD_LAYOUT for a measured one (the sim is
 //   layout-independent).
 // - `?tier=30` (dev and preview only): the 30 Hz pacing tier from the start.
+// - The font-trial harness (task 0.3; dev and preview only): `?font=<id>`
+//   draws with a registered font's atlas (core/font/registry.ts; the size gate
+//   measures only the shipped one); `?bakeoff=1` runs the bakeoff scene
+//   (levels/bakeoff.txt) through core/trial/bakeoff.ts instead of the test
+//   level: the harness turns the view, the controls do not move the player,
+//   key R reveals the view for 15 ticks and T selects the next trial
+//   (font-trial.ts); `?trials=<seed>` reseeds the trial order.
 // - Dev and preview builds only (behind __DEV_TOOLS__, compiled out of
 //   production): `?agent=1` installs window.__glyph (agent-hook.ts), with
 //   `&lockstep=1` the rAF chain runs no ticks and the agent's clock advances
@@ -41,6 +48,8 @@
 //   hitscan warning is active, a step change waits (the latch's hold input).
 
 import levelText from '../../levels/typesetter-test.txt?raw';
+import bakeoffText from '../../levels/bakeoff.txt?raw';
+import { fontFor } from '../core/font/registry.ts';
 import { createControls } from '../core/input/controls.ts';
 import { presetLayout } from '../core/layout/presets.ts';
 import { createRowHysteresis, placeLayout, settleLayout, solveLayout, type Layout } from '../core/layout/solve.ts';
@@ -52,10 +61,13 @@ import { createLockstepClock, createSession, PhaseIndex, SessionError, type Sess
 import { IDLE_INTENT, takeIntent, type TickIntent } from '../core/sim/input.ts';
 import { createLoopState, medianPeriod, pace, resume, selectTier, type PacingTier } from '../core/sim/loop.ts';
 import { createPauseMask, frameStarted, kick, Pause, setPause, type FrameScheduler, type PauseBit } from '../core/sim/pause.ts';
+import { createBakeoff, type Bakeoff } from '../core/trial/bakeoff.ts';
+import { DEFAULT_TRIAL_SEED } from '../core/trial/trials.ts';
 import { PACE_MEASURE_MS } from '../core/tuning.ts';
 import { installAgentHook } from './agent-hook.ts';
 import { mountDebugHud } from './debug-hud.ts';
 import { mountCredits } from './credits.ts';
+import { mountTrialUi } from './font-trial.ts';
 import { createRenderer, type Renderer } from './gl/renderer.ts';
 import { attachDevices } from './input/devices.ts';
 import { observeStage } from './layout/measure.ts';
@@ -97,6 +109,15 @@ function boot(): void {
   /** ?record=1: every tick's intent from tick 0, with the options at the start. */
   const rec: IntentRecorder | null = __DEV_TOOLS__ && url.record ? createIntentRecorder() : null;
   let recOptions = options;
+  /** ?font=<id>: a registered font's rows for the atlas (undefined: the shipped font). */
+  const fontRows = __DEV_TOOLS__ && url.font !== null ? fontFor(url.font).rows : undefined;
+  /** ?bakeoff=1: the font-trial harness over the bakeoff scene. */
+  const bakeoff: Bakeoff | null =
+    __DEV_TOOLS__ && url.bakeoff ? createBakeoff(bakeoffText, { seed: url.trialSeed ?? DEFAULT_TRIAL_SEED, font: fontFor(url.font).id, layout: url.layout ?? 'measured' }) : null;
+  bakeoff?.select(0);
+  const level = bakeoff !== null ? bakeoffText : levelText;
+  /** The font-trial keys (R, T), once the Session exists. */
+  let trialKeys: ((code: string) => boolean) | null = null;
   stage.removeAttribute('hidden');
 
   // ---------------------------------------------------------------------------
@@ -160,7 +181,7 @@ function boot(): void {
     renderer.dispose();
     const fresh = document.createElement('canvas');
     stage.replaceChildren(fresh);
-    const r = createRenderer(fresh, paletteFor(session?.options ?? options), events);
+    const r = createRenderer(fresh, paletteFor(session?.options ?? options), events, fontRows);
     if (!r.ok) {
       textScreen(r.reason);
       return;
@@ -171,7 +192,7 @@ function boot(): void {
     presentCurrent();
     pause(Pause.ctxLost, false);
   }
-  const created = createRenderer(canvas0, paletteFor(options), events);
+  const created = createRenderer(canvas0, paletteFor(options), events, fontRows);
   if (!created.ok) {
     textScreen(created.reason);
     return;
@@ -187,15 +208,16 @@ function boot(): void {
     disturbed = true;
     if (session === null) {
       try {
-        session = createSession({ level: levelText, seed: 0, layout: next, options, ...(url.perf ? { now: () => performance.now() } : {}) });
+        session = createSession({ level, seed: 0, layout: next, options, ...(url.perf ? { now: () => performance.now() } : {}), ...(bakeoff !== null ? { probe: bakeoff.probe } : {}) });
       } catch (err) {
         if (app !== null) app.textContent = err instanceof SessionError ? err.message : String(err);
         return;
       }
       if (__DEV_TOOLS__) hud = mountDebugHud(document);
+      if (__DEV_TOOLS__ && bakeoff !== null) trialKeys = mountTrialUi(bakeoff, () => session?.tick ?? 0);
       if (__DEV_TOOLS__ && rec !== null) {
         recOptions = options;
-        const parsed = parseLevel(levelText);
+        const parsed = parseLevel(level);
         const levelId = parsed.ok ? parsed.level.id : 'typesetter-test';
         mountReplayUi(rec, () => recordingHeader({ level: levelId, seed: 0, layout: url.layout ?? RECORD_LAYOUT, options: recOptions, degradeStep: 0, build: __BUILD_KIND__ }));
       }
@@ -299,7 +321,9 @@ function boot(): void {
     // A frame's first tick takes the latched edges and mouse turn; 0 ticks consume nothing.
     let simMs = 0;
     for (let i = 0; i < r.ticks; i++) {
-      const x = takeIntent(controls.pending, i === 0);
+      const taken = takeIntent(controls.pending, i === 0);
+      // The bakeoff scene's view is the harness's: it turns, the controls do not.
+      const x = __DEV_TOOLS__ && bakeoff !== null ? bakeoff.intent() : taken;
       if (__DEV_TOOLS__) rec?.record(x);
       s.step(x, { render: 'none' });
       simMs += s.phaseMs[PhaseIndex.sim] ?? 0;
@@ -395,6 +419,10 @@ function boot(): void {
       if (e.repeat) return;
       if (e.code === 'KeyL' && e.shiftKey) renderer.debugContext('toggle');
       if (e.code === 'KeyN' && rec !== null) rec.mark();
+      if (trialKeys?.(e.code) === true) {
+        e.preventDefault();
+        return;
+      }
       const toggled = toggleForDebugKey(current(), e.code);
       if (toggled !== null) {
         e.preventDefault();
@@ -415,8 +443,9 @@ function boot(): void {
           clock = createLockstepClock(
             session,
             () => {
-              rec?.record(next);
-              return next;
+              const x = bakeoff !== null ? bakeoff.intent() : next;
+              rec?.record(x);
+              return x;
             },
             onFrame,
           );

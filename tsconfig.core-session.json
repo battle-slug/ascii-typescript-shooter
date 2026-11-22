@@ -5,7 +5,7 @@
     "types": [],
     "outDir": ".tsbuild/core-session"
   },
-  "include": ["src/core/session.ts", "src/core/replay/**/*.ts"],
+  "include": ["src/core/session.ts", "src/core/replay/**/*.ts", "src/core/trial/**/*.ts"],
   "references": [
     { "path": "./tsconfig.core-base.json" },
     { "path": "./tsconfig.core-sim.json" },

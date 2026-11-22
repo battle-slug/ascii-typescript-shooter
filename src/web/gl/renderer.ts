@@ -2,7 +2,8 @@
 //
 // - Two cell layers: uScene (RGBA8UI, (cols + 2) × rows, panned) and uOverlay
 //   (RGBA8UI, cols × rows, unpanned), an R8 glyph atlas and an RGBA8 palette
-//   (PAL_W × PAL_ROWS). NEAREST filtering everywhere: an integer texture with
+//   (PAL_W × PAL_ROWS). The atlas is the production font's unless the caller
+//   passes another font's rows (`?font=`, dev and preview only: main.ts). NEAREST filtering everywhere: an integer texture with
 //   any other filter samples as black.
 // - Cell textures: texStorage2D once per layout, then one texSubImage2D per
 //   layer when a new tick frame exists. A present without a new frame only draws.
@@ -175,15 +176,16 @@ function build(gl: WebGL2RenderingContext, atlasBytes: Uint8Array<ArrayBuffer>, 
 }
 
 /**
- * Creates the sink on `canvas` with an RGBA8 palette of PAL_W × PAL_ROWS.
- * Fails (no WebGL2, or a compile error on a live context) with a reason the
- * caller shows as the text screen.
+ * Creates the sink on `canvas` with an RGBA8 palette of PAL_W × PAL_ROWS and
+ * the glyph atlas of `fontRows` (font/registry.ts FontSource rows; the
+ * production font by default). Fails (no WebGL2, or a compile error on a live
+ * context) with a reason the caller shows as the text screen.
  */
-export function createRenderer(canvas: HTMLCanvasElement, initialPalette: ReadonlyU8, events: RendererEvents): RendererResult {
+export function createRenderer(canvas: HTMLCanvasElement, initialPalette: ReadonlyU8, events: RendererEvents, fontRows?: Uint8Array): RendererResult {
   let paletteBytes = initialPalette;
   const gl = canvas.getContext('webgl2', CONTEXT_ATTRIBUTES);
   if (gl === null) return { ok: false, reason: 'WebGL2 is not available in this browser.' };
-  const atlasBytes = buildAtlas();
+  const atlasBytes = buildAtlas(fontRows);
   const first = build(gl, atlasBytes, paletteBytes);
   if (typeof first === 'string') {
     // A context lost during creation is not a compile error; report it as unavailable.

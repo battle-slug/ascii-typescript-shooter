@@ -46,7 +46,7 @@ From `levels/typesetter-test.txt` (`[scenes]`, in cells; x grows east, y grows s
 | `keys`, `pickups` | 33 18 49 28; 36 29 46 31 | the three key doors `! ? &`, key pickups, pickup forms | 1 |
 | `crowd` | 55 20 62 25 | 7 creatures behind a see-over sill | 1 |
 | `stress` | 50 32 77 57 | 12 enemies, 20 projectile spawners, 4 dynamic lights | 1 |
-| `bakeoff` | 2 32 30 53 | font acceptance only (device protocol), not played here | — |
+| `bakeoff` | 2 32 30 53 | unused: the font trials run on `levels/bakeoff.txt` (device protocol, section 2) | — |
 
 ## Scripted routes
 

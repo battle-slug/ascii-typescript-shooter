@@ -38,6 +38,10 @@
 //      below PICKUP_FORM_EXIT (BANDS.pickupForm, keyed by entity), at its
 //      projected centre, each cell depth-clipped. The visibility rule's pickup
 //      floor applies: in total darkness, dim within D_CLOSE and hidden beyond.
+//    Then claimProbes (task 0.3, dev only): the font-trial harness's glyphs
+//    (render/contracts.ts ProbeView), each at its world point's projection
+//    plus a cell offset, at its role's priority, depth-clipped unless
+//    ProbeFlag.noDepth. A probe letter is a creature letter, so it is outlined.
 //    Every cell goes through claim() (typeset/claim.ts), so the order of the
 //    actors never matters.
 // 2. spreadCrowd, the only ordered sub-pass: letters that lost their cell, in
@@ -55,18 +59,23 @@
 // 4. compositeClaims: the claimed texels replace the surface result; actor
 //    priorities (1–7) set Flag.actor, the entity and the depth planes (the
 //    overlay composite, cells/buffer.ts overlayWins, reads the flag).
+// 5. blankUnshown (only with probes): outside the probe view's [from, until)
+//    ticks the whole view is blank but for the ProbeFlag.keep cells (the
+//    reticle): the font trials' reveal.
 // Allocation-free per frame; the letter arrays grow only when an ActorView
 // holds more rows than ever before.
 
 import { cellIndex, DEPTH_FAR, Flag, FG, FLAGS, GLYPH, ROLE, TEXEL_BYTES, type CellBuffer } from '../cells/buffer.ts';
-import { ACTOR_PRIORITY_MAX, PRIORITY_NONE, Role, ROLE_RULES } from '../cells/roles.ts';
+import { ACTOR_PRIORITY_MAX, PRIORITY_NONE, Role, ROLE_PRIORITY, ROLE_RULES } from '../cells/roles.ts';
 import type { RenderYaw } from '../math/angle.ts';
 import type { Caster } from '../render/caster.ts';
 import {
   AlertState,
   BEYOND,
+  createProbeView,
   MAX_ACTORS,
   PickupKind,
+  ProbeFlag,
   Species,
   SPECIES_COUNT,
   SpanKind,
@@ -74,6 +83,7 @@ import {
   type ActorView,
   type PickupView,
   type Pose,
+  type ProbeView,
   type ProjectileView,
   type WorldGrid,
 } from '../render/contracts.ts';
@@ -879,12 +889,94 @@ export function compositeClaims(ap: ActorPass, buf: CellBuffer): void {
   }
 }
 
-/** The whole actor pass: claims (creatures, projectiles, pickups), crowd spread, outlines and the composite into buf. */
-export function actorPass(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, ry: RenderYaw, actors: ActorView, projectiles: ProjectileView, pickups: PickupView, buf: CellBuffer): void {
+// ---------------------------------------------------------------------------
+// Probes (task 0.3, dev only)
+
+/** No probes: every caller but the font-trial harness. */
+export const NO_PROBES: ProbeView = createProbeView(0);
+
+/** Claims every probe row (see the header). */
+export function claimProbes(ap: ActorPass, c: Caster, pose: Pose, ry: RenderYaw, pv: ProbeView): void {
+  const f = ap.f;
+  for (let k = 0; k < pv.count; k++) {
+    const ent = pv.entity[k] ?? 0;
+    const role = pv.role[k] ?? Role.empty;
+    if (ent === 0) continue;
+    f[F_PX] = pv.x[k] ?? 0;
+    f[F_PY] = pv.y[k] ?? 0;
+    f[F_PZ] = pv.z[k] ?? 0;
+    if (!projectPoint(ap, c, pose, ry.col0)) continue;
+    const col = (f[F_OCOL] ?? 0) + (pv.dCol[k] ?? 0);
+    const srf = (f[F_OSR] ?? 0) + 4 * (pv.dRow[k] ?? 0);
+    const d = f[F_OD] ?? 0;
+    const prio = ROLE_PRIORITY[role] ?? PRIORITY_NONE;
+    const glyph = pv.glyph[k] ?? SPACE;
+    const fg = pv.fg[k] ?? 0;
+    if (((pv.flags[k] ?? 0) & ProbeFlag.noDepth) === 0) {
+      claimPoint(ap, c, col, srf, d, prio, glyph, fg, role, ent);
+      continue;
+    }
+    const j = Math.floor(col);
+    const row = Math.floor(srf / 4);
+    if (j < -1 || j > ap.N || row < 0 || row >= ap.rows) continue;
+    claim(ap.claims, cellIndex(ap.stride, j, row), prio, Math.min(DEPTH_MAX, Math.round(d * DEPTH_UNITS)), glyph, fg, role, ent, 0);
+  }
+}
+
+/** Whether `ent` is a ProbeFlag.keep row's entity. */
+function keptProbe(pv: ProbeView, ent: number): boolean {
+  for (let k = 0; k < pv.count; k++) if (pv.entity[k] === ent && ((pv.flags[k] ?? 0) & ProbeFlag.keep) !== 0) return true;
+  return false;
+}
+
+/** Blanks the whole frame but for the cells the keep probes claimed (the view outside its reveal). */
+export function blankUnshown(ap: ActorPass, buf: CellBuffer, pv: ProbeView): void {
+  const cb = ap.claims;
+  const gpu = buf.gpu;
+  gpu.fill(0);
+  buf.entity.fill(0);
+  buf.depth.fill(DEPTH_FAR);
+  for (let q = 0; q < cb.n; q++) {
+    const i = cb.touched[q] ?? 0;
+    const ent = cb.ent[i] ?? 0;
+    if (ent === 0 || cb.role[i] === Role.outline || !keptProbe(pv, ent)) continue;
+    const actor = (cb.prio[i] ?? PRIORITY_NONE) <= ACTOR_PRIORITY_MAX;
+    const o = i * TEXEL_BYTES;
+    gpu[o + GLYPH] = cb.glyph[i] ?? 0;
+    gpu[o + FG] = cb.fg[i] ?? 0;
+    gpu[o + ROLE] = cb.role[i] ?? 0;
+    gpu[o + FLAGS] = (cb.flags[i] ?? 0) | (actor ? Flag.actor : 0);
+    if (actor) {
+      buf.entity[i] = ent;
+      buf.depth[i] = cb.depth[i] ?? DEPTH_FAR;
+    }
+  }
+}
+
+/**
+ * The whole actor pass: claims (creatures, projectiles, pickups, probes),
+ * crowd spread, outlines and the composite into buf; with probes, the blank
+ * outside their reveal at `tick`.
+ */
+export function actorPass(
+  ap: ActorPass,
+  c: Caster,
+  g: WorldGrid,
+  pose: Pose,
+  ry: RenderYaw,
+  actors: ActorView,
+  projectiles: ProjectileView,
+  pickups: PickupView,
+  buf: CellBuffer,
+  probes: ProbeView = NO_PROBES,
+  tick = 0,
+): void {
   claimActors(ap, c, g, pose, ry, actors);
   claimProjectiles(ap, c, pose, ry, projectiles);
   claimPickups(ap, c, g, pose, ry, pickups);
+  if (probes.count > 0) claimProbes(ap, c, pose, ry, probes);
   spreadCrowd(ap, c);
   drawOutlines(ap, c);
   compositeClaims(ap, buf);
+  if (probes.count > 0 && !(tick >= probes.from && tick < probes.until)) blankUnshown(ap, buf, probes);
 }

@@ -25,15 +25,15 @@ export interface GlRig {
   readonly events: string[];
 }
 
-/** A detached canvas with the real sink on it; context events are recorded. */
-export function createRig(palette: Uint8Array<ArrayBuffer> = testPalette()): GlRig {
+/** A detached canvas with the real sink on it (the production font, or `fontRows`); context events are recorded. */
+export function createRig(palette: Uint8Array<ArrayBuffer> = testPalette(), fontRows?: Uint8Array): GlRig {
   const canvas = document.createElement('canvas');
   const events: string[] = [];
   const r = createRenderer(canvas, palette, {
     lost: () => events.push('lost'),
     restored: () => events.push('restored'),
     failed: (reason) => events.push(`failed: ${reason}`),
-  });
+  }, fontRows);
   if (!r.ok) throw new Error(`${server.browser}: ${r.reason}`);
   return { canvas, renderer: r.renderer, events };
 }

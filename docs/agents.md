@@ -183,10 +183,35 @@ production build compiles it out (`tests/dist/dist.test.ts` checks).
   256 characters, raw text against fixed allowlists. In every build
   `?mono=1`, `?reducedFlash=1` and `?reducedMotion=1` turn an option on, and
   nothing turns one off. Every other param (`cvd`, `threatPreset`, `layout`,
-  `tier`, `record`, `agent`, `lockstep`, `perf`) is read only in dev and
-  preview builds. `prefers-reduced-motion: reduce` turns `reducedMotion` on, at
+  `tier`, `record`, `agent`, `lockstep`, `perf`, `font`, `bakeoff`, `trials`)
+  is read only in dev and preview builds. `prefers-reduced-motion: reduce` turns `reducedMotion` on, at
   boot and when the media query changes (off again without it, unless the URL
   turned it on).
+
+## The font-trial harness (task 0.3)
+
+Dev and preview builds only; production ignores the params and compiles it out
+(`tools/dist-check.ts` forbids `glyph-trial-ui`, `font-trial-v1` and the
+bakeoff level). How to run the trials is in `docs/testing/device-protocol.md`
+section 2.
+
+- `?font=<id>` draws with a font from `src/core/font/registry.ts` (only
+  `spleen-6x12` today): the GPU atlas only (`createRenderer(..., fontRows)`,
+  `buildAtlas(rows)`), never a frame, hash or the sim. A test-only second
+  font, `tests/font/fixture-font.ts`, proves the swap (`tests/gl/font.browser.test.ts`).
+- `?bakeoff=1` runs `levels/bakeoff.txt` through `src/core/trial/bakeoff.ts`:
+  3 views (alone, brick, tone) at the player start, 5 slots each, 12 cells
+  ahead at 0°, ±2°, ±4°. In Node: `const b = createBakeoff(text, { seed, font,
+  layout })`, `createSession({ level: text, seed: 0, layout, probe: b.probe })`,
+  then `b.select(i)` or `b.show({ glyph, ecc, flanker })`, step `b.intent()`
+  (it turns to the view), and `b.reveal(s.tick)` shows the view on the next
+  `BAKEOFF_REVEAL_TICKS` (15) ticks; otherwise the view is blank but for the
+  `>` `<` reticle. `b.log()` / `b.logText()` is the `font-trial-v1` log. In
+  the page, R reveals, T selects the next trial, and a bar copies or saves the log.
+- `?trials=<seed>` reseeds the trial order (`src/core/trial/trials.ts`
+  `generateTrials`); the sheet in the protocol is `DEFAULT_TRIAL_SEED`'s.
+- The probe (`render/contracts.ts ProbeView`, `SessionConfig.probe`) is a
+  render-only typesetter input; a Session without one is unchanged.
 
 ## The palette
 

@@ -4,6 +4,7 @@
 import { FG_COUNT, FLAGS, FG, GLYPH, ROLE, TEXEL_BYTES } from '../cells/buffer.ts';
 import { Flag, Role } from '../cells/roles.ts';
 import { FONT_CELL_H, FONT_CELL_W, FONT_GLYPHS, FONT_ROWS } from '../font/glyphs.gen.ts';
+import { checkFontRows } from '../font/registry.ts';
 import { SIGNAL_WHITE as PALETTE_SIGNAL_WHITE } from '../typeset/palette.gen.ts';
 
 /** Font cell in font pixels; a cell is CELL_W·s × CELL_H·s device pixels. */
@@ -61,13 +62,16 @@ export const ATLAS_INK = 255;
 /**
  * The R8 glyph atlas, ATLAS_W × ATLAS_H bytes, row-major, top row first:
  * glyph n's font pixel (gx, gy) is at gy·ATLAS_W + n·CELL_W + gx. Built once
- * from glyphs.gen.ts; uploaded with UNPACK_ALIGNMENT = 1.
+ * from a font's row bytes (glyphs.gen.ts FONT_ROWS by default; a dev build's
+ * `?font=` swap passes another, font/registry.ts); uploaded with UNPACK_ALIGNMENT = 1.
  */
-export function buildAtlas(): Uint8Array<ArrayBuffer> {
+export function buildAtlas(rows: Uint8Array = FONT_ROWS): Uint8Array<ArrayBuffer> {
+  const bad = checkFontRows(rows);
+  if (bad !== null) throw new RangeError(bad);
   const out = new Uint8Array(ATLAS_W * ATLAS_H);
   for (let n = 0; n < FONT_GLYPHS; n++) {
     for (let gy = 0; gy < CELL_H; gy++) {
-      const bits = FONT_ROWS[n * CELL_H + gy] ?? 0;
+      const bits = rows[n * CELL_H + gy] ?? 0;
       for (let gx = 0; gx < CELL_W; gx++) if ((bits >> (7 - gx)) & 1) out[gy * ATLAS_W + n * CELL_W + gx] = ATLAS_INK;
     }
   }

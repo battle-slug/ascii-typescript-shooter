@@ -310,3 +310,63 @@ export function createPickupView(capacity: number): PickupView {
   if (!Number.isInteger(capacity) || capacity < 0) throw new RangeError(`capacity must be a non-negative integer, got ${capacity}`);
   return { capacity, count: 0, x: new Float64Array(capacity), y: new Float64Array(capacity), z: new Float64Array(capacity), kind: new Uint8Array(capacity), entity: new Uint16Array(capacity) };
 }
+
+// ---------------------------------------------------------------------------
+// ProbeView (task 0.3, dev only): glyphs the font-trial harness
+// (trial/bakeoff.ts) places in the view, which the actor pass claims like an
+// actor's (typeset/actor-pass.ts claimProbes). A row is a world point, a cell
+// offset from its projection, and the texel to claim. Outside the ticks
+// [from, until) a frame with probes is blank but for the `keep` rows (the
+// reticle): the reveal. With count 0 (every Session but the harness's) it
+// changes nothing.
+
+/** ProbeView row flags. */
+export const ProbeFlag = Object.freeze({
+  /** Drawn while the view is blank (the reticle). */
+  keep: 1,
+  /** Claimed without the depth test (a mark over the floor or ceiling). */
+  noDepth: 2,
+} as const);
+
+export interface ProbeView {
+  readonly capacity: number;
+  count: number;
+  readonly x: Float64Array;
+  readonly y: Float64Array;
+  /** Height, in cells. */
+  readonly z: Float64Array;
+  /** The claimed cell's offset from the projected point, in cells. */
+  readonly dCol: Int8Array;
+  readonly dRow: Int8Array;
+  /** Glyph index (code − 0x20), palette fg and role (cells/roles.ts) of the claim. */
+  readonly glyph: Uint8Array;
+  readonly fg: Uint8Array;
+  readonly role: Uint8Array;
+  /** ProbeFlag bits. */
+  readonly flags: Uint8Array;
+  /** Unique, non-zero entity id. */
+  readonly entity: Uint16Array;
+  /** The view shows on ticks from ≤ tick < until; otherwise it is blank but for the keep rows. */
+  from: number;
+  until: number;
+}
+
+export function createProbeView(capacity: number): ProbeView {
+  if (!Number.isInteger(capacity) || capacity < 0) throw new RangeError(`capacity must be a non-negative integer, got ${capacity}`);
+  return {
+    capacity,
+    count: 0,
+    x: new Float64Array(capacity),
+    y: new Float64Array(capacity),
+    z: new Float64Array(capacity),
+    dCol: new Int8Array(capacity),
+    dRow: new Int8Array(capacity),
+    glyph: new Uint8Array(capacity),
+    fg: new Uint8Array(capacity),
+    role: new Uint8Array(capacity),
+    flags: new Uint8Array(capacity),
+    entity: new Uint16Array(capacity),
+    from: 0,
+    until: 0,
+  };
+}
