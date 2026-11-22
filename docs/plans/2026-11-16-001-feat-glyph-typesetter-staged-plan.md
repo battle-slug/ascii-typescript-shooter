@@ -1411,7 +1411,7 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
   4. GREEN: implement `render/flash-governor.ts` until the stress replay with the governor on PASSes in color, mono and reduced-flash, at every layout preset.
 
   Also add the `WARN_MAX × max CSS cell area` test and the degrade-step fixture.
-- [ ] **1.9 Render options:**
+- [x] **1.9 Render options:**
   - The `RenderOptions` schema and `LayoutPreset` registry, `src/web/url.ts` (safety options on-only), and the debug keys (dev and preview only).
   - `?cvd=`, `?record=1`, `?layout=` and `?tier=30` (dev and preview only).
   - `prefers-reduced-motion` sets the default.

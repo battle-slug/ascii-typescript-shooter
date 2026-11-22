@@ -13,7 +13,8 @@
     "src/core/art/**/*.ts",
     "src/core/layout/**/*.ts",
     "src/core/perf/**/*.ts",
-    "src/core/options.ts"
+    "src/core/options.ts",
+    "src/core/url-params.ts"
   ],
   "exclude": ["src/core/render/contracts.ts"],
   "references": [{ "path": "./tsconfig.core-base.json" }, { "path": "./tsconfig.core-sim.json" }]

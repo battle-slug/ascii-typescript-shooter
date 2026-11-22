@@ -18,7 +18,10 @@ import { FONT_CELL_H, FONT_CELL_W, FONT_ROWS } from '../../src/core/font/glyphs.
 import { LAYOUT_PRESETS, presetLayout } from '../../src/core/layout/presets.ts';
 import { flashArea, presetFlashArea, STRICT_FLASH_AREA, windowCellsFor, type FlashArea } from '../../src/core/layout/flash-area.ts';
 import { cellLuminance, createFlashCheck, flashReport, maxCssCellArea, N_THR_MIN, observeFlashFrame, runFlashCheck, windowCells, worseVerdict, type FlashReport } from '../../src/core/replay/flash-check.ts';
-import { COLOR_RGB, SIGNAL_WHITE } from '../../src/core/typeset/palette.gen.ts';
+import { DEFAULT_RENDER_OPTIONS, optionBits, withOptions } from '../../src/core/options.ts';
+import { PAL_W, PaletteRow } from '../../src/core/render/gpu-layout.ts';
+import { COLOR_RGB, CVD_KINDS, SIGNAL_WHITE, THREAT_FG0, THREAT_PRESETS } from '../../src/core/typeset/palette.gen.ts';
+import { cvdRow, paletteTexture } from '../../src/core/typeset/palette.ts';
 import { FLASH_AREA_CSS_PX2, FLASH_FAIL_TRANSITIONS, FLASH_WARN_TRANSITIONS, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, TICK_HZ, WARN_MAX, FLASH_CONCURRENT_TICKS } from '../../src/core/tuning.ts';
 import { level, replay } from '../determinism/shared.ts';
 
@@ -255,4 +258,49 @@ describe('the stress replay', () => {
     expect(r.real.frames).toBe(REPLAY.ticks + 3);
     expect(r.verdict, JSON.stringify(r)).not.toBe('FAIL');
   }, 60_000);
+});
+
+describe('the palette row each frame is drawn with (task 1.9)', () => {
+  // A frame-following check (palette 'frame', what runFlashCheck uses) reads the
+  // row from the frame's option bits, so toggling mono, the threat preset or
+  // the cvd view mid-run is judged with the colours actually shown.
+  const one = (bits: number, glyph: number, fg: number): number => {
+    const check = createFlashCheck({ palette: 'frame' });
+    const buf = createCellBuffer({ cols: 1, rows: 1 });
+    writeCell(buf, 0, 0, glyph, fg, Role.creatureLetter, 0);
+    buf.meta = createFrameMeta({ cols: 1, rows: 1, tick: 0, options: bits });
+    observeFlashFrame(check, buf);
+    return check.L[0]!;
+  };
+  const creature = THREAT_FG0;
+
+  it('mono bits: the mono row; no bits: the colour row', () => {
+    expect(one(0, HASH, creature)).toBe(cellLuminance(HASH, creature, 0, 'color'));
+    expect(one(optionBits(withOptions(DEFAULT_RENDER_OPTIONS, { mono: true })), HASH, creature)).toBe(cellLuminance(HASH, creature, 0, 'mono'));
+  });
+
+  it('a threat preset and a cvd view: their own rows (each differs from colour on a creature entry)', () => {
+    const colour = one(0, HASH, creature);
+    for (const preset of THREAT_PRESETS.slice(1)) {
+      const L = one(optionBits(withOptions(DEFAULT_RENDER_OPTIONS, { threatPreset: preset })), HASH, creature);
+      const tex = paletteTexture(preset);
+      const o = (PaletteRow.threat * PAL_W + creature) * 4;
+      expect(L, preset).toBeCloseTo(ink(HASH) * (0.2126 * lin(tex[o]!) + 0.7152 * lin(tex[o + 1]!) + 0.0722 * lin(tex[o + 2]!)), 9);
+      expect(L, preset).not.toBe(colour);
+    }
+    for (const kind of CVD_KINDS) {
+      const L = one(optionBits(withOptions(DEFAULT_RENDER_OPTIONS, { cvd: kind })), HASH, creature);
+      const row = cvdRow(kind);
+      expect(L, kind).toBeCloseTo(ink(HASH) * (0.2126 * lin(row[creature * 3]!) + 0.7152 * lin(row[creature * 3 + 1]!) + 0.0722 * lin(row[creature * 3 + 2]!)), 9);
+    }
+  });
+
+  it('a fixed-palette check ignores the bits (the synthetic fixtures above)', () => {
+    const check = createFlashCheck({ palette: 'color' });
+    const buf = createCellBuffer({ cols: 1, rows: 1 });
+    writeCell(buf, 0, 0, HASH, creature, Role.creatureLetter, 0);
+    buf.meta = createFrameMeta({ cols: 1, rows: 1, tick: 0, options: optionBits(withOptions(DEFAULT_RENDER_OPTIONS, { mono: true })) });
+    observeFlashFrame(check, buf);
+    expect(check.L[0]).toBe(cellLuminance(HASH, creature, 0, 'color'));
+  });
 });

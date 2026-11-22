@@ -1,0 +1,90 @@
+// ?record=1 (task 1.9; plan: "Session API and agent interfaces"): the browser
+// records each tick's TickIntent into preallocated arrays and offers the run
+// as .replay.txt text. The text parses, and replaying it gives the live run's
+// per-tick simHash; marks land at their tick; a full recorder keeps the start
+// (a replay always runs from tick 0) and counts what it dropped.
+
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_RENDER_OPTIONS, withOptions } from '../../src/core/options.ts';
+import { parseReplay, REPLAY_MAX_LINE, REPLAY_MAX_TICKS } from '../../src/core/replay/format.ts';
+import { createIntentRecorder, MARK_NOTE_MAX, recordingHeader } from '../../src/core/replay/recorder.ts';
+import { runReplay } from '../../src/core/replay/run.ts';
+import { createSession } from '../../src/core/session.ts';
+import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
+import { level, REPLAY_TIMEOUT_MS } from '../determinism/shared.ts';
+
+const LEVEL = level('typesetter-test');
+const intent = (t: number): TickIntent => ({
+  move: ((t >> 4) % 3) - 1 as -1 | 0 | 1,
+  strafe: ((t >> 5) % 3) - 1 as -1 | 0 | 1,
+  turnBam: t % 7 === 0 ? -(t * 1_000_003) | 0 : 4_000_000,
+  fire: (t >> 3) & 1 ? 1 : 0,
+  use: t % 40 === 0 ? 1 : 0,
+  weapon: t === 200 ? 2 : t === 260 ? 1 : 0,
+});
+const HEADER = recordingHeader({ level: 'typesetter-test', seed: 0, layout: 'pixel4a-portrait', options: withOptions(DEFAULT_RENDER_OPTIONS, { mono: true }), degradeStep: 0, build: 'dev' });
+
+describe('the intent recorder', () => {
+  it('records a live run whose replay text reproduces every tick of it', () => {
+    const live = createSession({ level: LEVEL, seed: 0, layout: 'pixel4a-portrait' });
+    const rec = createIntentRecorder();
+    const sims = [live.simHash()];
+    for (let t = 0; t < 400; t++) {
+      const x = intent(t);
+      rec.record(x);
+      live.step(x, { render: 'none' });
+      sims.push(live.simHash());
+    }
+    expect(rec.ticks).toBe(400);
+    const parsed = parseReplay(rec.text(HEADER));
+    if (!parsed.ok) throw new Error(`${parsed.line}: ${parsed.reason}`);
+    expect(parsed.replay.ticks).toBe(400);
+    expect(parsed.replay.header).toMatchObject({ level: 'typesetter-test', seed: 0, layout: 'pixel4a-portrait', build: 'dev' });
+    expect(parsed.replay.header.options).toContainEqual({ key: 'mono', value: 1 });
+    expect(runReplay(parsed.replay, LEVEL).hashes.ticks.map((h) => h.sim)).toEqual(sims);
+  }, REPLAY_TIMEOUT_MS);
+
+  it('negative control: a replay of different intents does not reproduce the live run', () => {
+    const rec = createIntentRecorder();
+    for (let t = 0; t < 100; t++) rec.record(t === 50 ? { ...intent(t), move: 1, turnBam: 1 << 26 } : intent(t));
+    const live = createSession({ level: LEVEL, seed: 0, layout: 'pixel4a-portrait' });
+    for (let t = 0; t < 100; t++) live.step(intent(t), { render: 'none' });
+    const parsed = parseReplay(rec.text(HEADER));
+    if (!parsed.ok) throw new Error(parsed.reason);
+    expect(runReplay(parsed.replay, LEVEL).session.simHash()).not.toBe(live.simHash());
+  }, REPLAY_TIMEOUT_MS);
+
+  it('marks land at the current tick, with a printable note of at most MARK_NOTE_MAX characters', () => {
+    const rec = createIntentRecorder();
+    rec.mark();
+    for (let t = 0; t < 10; t++) rec.record(IDLE_INTENT);
+    rec.mark('door\nopens é');
+    rec.mark('x'.repeat(500));
+    rec.record({ ...IDLE_INTENT, move: 1 });
+    const text = rec.text(HEADER);
+    for (const line of text.split('\n').slice(1)) expect(line.length).toBeLessThanOrEqual(REPLAY_MAX_LINE);
+    const parsed = parseReplay(text);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    expect(parsed.replay.marks).toEqual([
+      { tick: 0, note: 'n1' },
+      { tick: 10, note: 'door?opens ?' },
+      { tick: 10, note: 'x'.repeat(MARK_NOTE_MAX) },
+    ]);
+  });
+
+  it('a full recorder keeps the first `capacity` ticks and counts the rest as dropped', () => {
+    const rec = createIntentRecorder(5);
+    for (let t = 0; t < 8; t++) rec.record(intent(t));
+    expect(rec.ticks).toBe(5);
+    expect(rec.dropped).toBe(3);
+    const parsed = parseReplay(rec.text(HEADER));
+    if (!parsed.ok) throw new Error(parsed.reason);
+    expect(parsed.replay.ticks).toBe(5);
+    expect(createIntentRecorder().capacity).toBe(REPLAY_MAX_TICKS);
+  });
+
+  it('an empty recording is a valid replay of 0 ticks', () => {
+    const parsed = parseReplay(createIntentRecorder(4).text(HEADER));
+    expect(parsed.ok && parsed.replay.ticks).toBe(0);
+  });
+});

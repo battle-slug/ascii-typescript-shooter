@@ -49,6 +49,10 @@ export interface Renderer {
   draw(frac: number): void;
   /** The palette row draw() samples (PaletteRow; core/typeset/palette.ts paletteRowFor). Survives a context restore. */
   setPaletteRow(row: number): void;
+  /** The row draw() samples. */
+  readonly paletteRow: number;
+  /** Replaces the palette texture (PAL_W × PAL_ROWS RGBA8: a threat preset or ?cvd= change). Survives a context restore. */
+  setPalette(bytes: ReadonlyU8): void;
   isLost(): boolean;
   /**
    * Test seam, dev and preview only (a no-op returning false in production),
@@ -175,7 +179,8 @@ function build(gl: WebGL2RenderingContext, atlasBytes: Uint8Array<ArrayBuffer>, 
  * Fails (no WebGL2, or a compile error on a live context) with a reason the
  * caller shows as the text screen.
  */
-export function createRenderer(canvas: HTMLCanvasElement, paletteBytes: ReadonlyU8, events: RendererEvents): RendererResult {
+export function createRenderer(canvas: HTMLCanvasElement, initialPalette: ReadonlyU8, events: RendererEvents): RendererResult {
+  let paletteBytes = initialPalette;
   const gl = canvas.getContext('webgl2', CONTEXT_ATTRIBUTES);
   if (gl === null) return { ok: false, reason: 'WebGL2 is not available in this browser.' };
   const atlasBytes = buildAtlas();
@@ -269,6 +274,18 @@ export function createRenderer(canvas: HTMLCanvasElement, paletteBytes: Readonly
     },
     setPaletteRow(row) {
       palRow = row;
+    },
+    get paletteRow() {
+      return palRow;
+    },
+    setPalette(bytes) {
+      if (bytes.length !== PAL_W * PAL_ROWS * 4) throw new RangeError(`a palette has ${PAL_W * PAL_ROWS * 4} bytes`);
+      paletteBytes = bytes;
+      if (gpu === null || lost) return;
+      gl.activeTexture(gl.TEXTURE0 + UNIT_PALETTE);
+      gl.bindTexture(gl.TEXTURE_2D, gpu.palette);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PAL_W, PAL_ROWS, gl.RGBA, gl.UNSIGNED_BYTE, bytes as Uint8Array<ArrayBuffer>);
     },
     isLost: () => lost,
     renderAndRead(shot, out) {

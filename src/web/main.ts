@@ -13,11 +13,21 @@
 //   at the current tick pose with no sim tick, before that paint.
 // - Input (task 0.8): input/devices.ts feeds core/input/controls.ts. Pointer-lock
 //   loss sets PAUSE_LOCK_LOST; a lock clears it.
-// - Options (core/options.ts): the URL turns safety options on, as does
-//   prefers-reduced-motion; dev builds toggle them with debug keys. Each upload
-//   picks the palette row from the Session's options (core/typeset/palette.ts).
-// - `?cvd=p|d|t` (dev and preview only): palette row 3 holds the colour row
-//   under that simulation, and every frame draws with it.
+// - Options (core/options.ts, task 1.9): the URL turns the safety options on
+//   (core/url-params.ts), and prefers-reduced-motion sets reduced motion, at
+//   boot and on every change of the media query; dev and preview builds step
+//   each option with its debug key (F6 mono, F7 reducedFlash, F8 reducedMotion,
+//   F9 threatPreset, F10 cvd). Every change goes through applyOptions: the
+//   Session re-renders at the current tick and the palette row and texture
+//   follow (render-options.ts), so it shows on the next frame with no reload.
+// - `?cvd=p|d|t` and `?threatPreset=` (dev and preview only): the cvd view
+//   (palette row 3, the colour row under that simulation) and the threat preset row.
+// - `?record=1` (dev and preview only): every tick's intent is recorded from
+//   tick 0 (core/replay/recorder.ts) and offered as .replay.txt text by copy or
+//   download (replay-ui.ts); key N marks the current tick. The header's layout
+//   is `?layout=`, or RECORD_LAYOUT for a measured one (the sim is
+//   layout-independent).
+// - `?tier=30` (dev and preview only): the 30 Hz pacing tier from the start.
 // - Dev and preview builds only (behind __DEV_TOOLS__, compiled out of
 //   production): `?agent=1` installs window.__glyph (agent-hook.ts), with
 //   `&lockstep=1` the rAF chain runs no ticks and the agent's clock advances
@@ -34,14 +44,15 @@ import levelText from '../../levels/typesetter-test.txt?raw';
 import { createControls } from '../core/input/controls.ts';
 import { presetLayout } from '../core/layout/presets.ts';
 import { createRowHysteresis, placeLayout, settleLayout, solveLayout, type Layout } from '../core/layout/solve.ts';
-import { toggleForDebugKey, withOptions } from '../core/options.ts';
+import { parseLevel } from '../core/level/format.ts';
+import { toggleForDebugKey, withMotionPreference, type RenderOptions } from '../core/options.ts';
+import { createIntentRecorder, recordingHeader, type IntentRecorder } from '../core/replay/recorder.ts';
 import { createDegradeLatch, degradeBudgetMs, feedWork } from '../core/perf/degrade.ts';
 import { createLockstepClock, createSession, PhaseIndex, SessionError, type Session } from '../core/session.ts';
 import { IDLE_INTENT, takeIntent, type TickIntent } from '../core/sim/input.ts';
 import { createLoopState, medianPeriod, pace, resume, selectTier, type PacingTier } from '../core/sim/loop.ts';
 import { createPauseMask, frameStarted, kick, Pause, setPause, type FrameScheduler, type PauseBit } from '../core/sim/pause.ts';
 import { PACE_MEASURE_MS } from '../core/tuning.ts';
-import { cvdRow, paletteRowFor, paletteTexture } from '../core/typeset/palette.ts';
 import { installAgentHook } from './agent-hook.ts';
 import { mountDebugHud } from './debug-hud.ts';
 import { mountCredits } from './credits.ts';
@@ -49,7 +60,12 @@ import { createRenderer, type Renderer } from './gl/renderer.ts';
 import { attachDevices } from './input/devices.ts';
 import { observeStage } from './layout/measure.ts';
 import { createRecorder, mountRecorderUi, type Recorder } from './perf/recorder.ts';
+import { createPaletteSync, paletteFor } from './render-options.ts';
+import { mountReplayUi } from './replay-ui.ts';
 import { readUrlOptions } from './url.ts';
+
+/** The ?record=1 header's layout when the grid was measured, not a preset. */
+const RECORD_LAYOUT = 'pixel4a-portrait';
 
 /** If the context stays lost this long while visible, replace the canvas. */
 const RESTORE_WATCHDOG_MS = 5000;
@@ -73,11 +89,14 @@ function boot(): void {
   if (stage === null || !(canvas0 instanceof HTMLCanvasElement)) return;
   const url = readUrlOptions();
   const preset = url.layout === null ? undefined : presetLayout(url.layout);
-  let options = withOptions(url.options, matchMedia('(prefers-reduced-motion: reduce)').matches ? { reducedMotion: true } : {});
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let options: RenderOptions = withMotionPreference(url.options, reduceMotion.matches, url.options.reducedMotion);
   const controls = createControls();
-  const cvd = __DEV_TOOLS__ ? url.cvd : null;
-  const palette = paletteTexture('default', cvd === null ? null : cvdRow(cvd));
+  const syncPalette = createPaletteSync(options);
   const lockstep = __DEV_TOOLS__ && url.lockstep;
+  /** ?record=1: every tick's intent from tick 0, with the options at the start. */
+  const rec: IntentRecorder | null = __DEV_TOOLS__ && url.record ? createIntentRecorder() : null;
+  let recOptions = options;
   stage.removeAttribute('hidden');
 
   // ---------------------------------------------------------------------------
@@ -98,7 +117,7 @@ function boot(): void {
   /** Uploads the Session's current frame. */
   function uploadCurrent(): void {
     if (session === null) return;
-    renderer.setPaletteRow(paletteRowFor({ mono: session.options.mono, cvd }));
+    syncPalette(renderer, session.options);
     renderer.upload(session.frame('cells').gpu, session.overlay.gpu);
     if (__DEV_TOOLS__ && hud !== null) hud(session);
   }
@@ -141,7 +160,7 @@ function boot(): void {
     renderer.dispose();
     const fresh = document.createElement('canvas');
     stage.replaceChildren(fresh);
-    const r = createRenderer(fresh, palette, events);
+    const r = createRenderer(fresh, paletteFor(session?.options ?? options), events);
     if (!r.ok) {
       textScreen(r.reason);
       return;
@@ -152,7 +171,7 @@ function boot(): void {
     presentCurrent();
     pause(Pause.ctxLost, false);
   }
-  const created = createRenderer(canvas0, palette, events);
+  const created = createRenderer(canvas0, paletteFor(options), events);
   if (!created.ok) {
     textScreen(created.reason);
     return;
@@ -174,6 +193,12 @@ function boot(): void {
         return;
       }
       if (__DEV_TOOLS__) hud = mountDebugHud(document);
+      if (__DEV_TOOLS__ && rec !== null) {
+        recOptions = options;
+        const parsed = parseLevel(levelText);
+        const levelId = parsed.ok ? parsed.level.id : 'typesetter-test';
+        mountReplayUi(rec, () => recordingHeader({ level: levelId, seed: 0, layout: url.layout ?? RECORD_LAYOUT, options: recOptions, degradeStep: 0, build: __BUILD_KIND__ }));
+      }
       if (__DEV_TOOLS__ && url.perf) {
         recorder = createRecorder({ requestedTier: url.forceTier30 ? 30 : 60, dpr: window.devicePixelRatio, devW: next.devW, devH: next.devH, layout: url.layout ?? 'measured' });
         mountRecorderUi(recorder, () => (url.forceTier30 ? 'floor' : 'mid'));
@@ -274,7 +299,9 @@ function boot(): void {
     // A frame's first tick takes the latched edges and mouse turn; 0 ticks consume nothing.
     let simMs = 0;
     for (let i = 0; i < r.ticks; i++) {
-      s.step(takeIntent(controls.pending, i === 0), { render: 'none' });
+      const x = takeIntent(controls.pending, i === 0);
+      if (__DEV_TOOLS__) rec?.record(x);
+      s.step(x, { render: 'none' });
       simMs += s.phaseMs[PhaseIndex.sim] ?? 0;
     }
     let castMs = 0;
@@ -348,17 +375,30 @@ function boot(): void {
   // Input. Release on blur and hide lives in devices.ts; lock loss pauses here.
   attachDevices(stage, controls, (change) => pause(Pause.lockLost, change === 'lost'));
 
+  // ---------------------------------------------------------------------------
+  // Options: one path for the media query and the debug keys
+
+  /** The options in force: the Session's (an agent may set them too) once it exists. */
+  const current = (): RenderOptions => session?.options ?? options;
+  /** Applies an option set: the Session re-renders at this tick, and the next frame shows it. */
+  function applyOptions(next: RenderOptions): void {
+    options = next;
+    if (session === null) return;
+    session.setOptions(next);
+    uploadCurrent();
+    presentCurrent();
+  }
+  reduceMotion.addEventListener('change', (e) => applyOptions(withMotionPreference(current(), e.matches, url.options.reducedMotion)));
+
   if (__DEV_TOOLS__) {
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       if (e.code === 'KeyL' && e.shiftKey) renderer.debugContext('toggle');
-      const toggled = toggleForDebugKey(options, e.code);
+      if (e.code === 'KeyN' && rec !== null) rec.mark();
+      const toggled = toggleForDebugKey(current(), e.code);
       if (toggled !== null) {
         e.preventDefault();
-        options = toggled;
-        session?.setOptions(toggled);
-        uploadCurrent();
-        presentCurrent();
+        applyOptions(toggled);
       }
     });
     if (url.agent) {
@@ -371,7 +411,15 @@ function boot(): void {
       let clock: ReturnType<typeof createLockstepClock> | null = null;
       let paused = false;
       const clockOf = (): ReturnType<typeof createLockstepClock> | null => {
-        if (clock === null && session !== null) clock = createLockstepClock(session, () => next, onFrame);
+        if (clock === null && session !== null)
+          clock = createLockstepClock(
+            session,
+            () => {
+              rec?.record(next);
+              return next;
+            },
+            onFrame,
+          );
         return clock;
       };
       installAgentHook({

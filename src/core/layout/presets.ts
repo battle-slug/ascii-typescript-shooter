@@ -1,7 +1,9 @@
-// Layout presets: one per row of the plan's expected-grids table, by device
-// size in device pixels (before HUD, deck and browser chrome). `?layout=<id>`
-// (dev and preview only) and Session.setLayout() use them to bypass
-// measurement; on a larger stage the grid is letterboxed (placeLayout).
+// Layout presets, the LayoutPreset registry: one per row of the plan's
+// expected-grids table, by device size in device pixels (before HUD, deck and
+// browser chrome). `?layout=<id>` (dev and preview only, core/url-params.ts),
+// Session.setLayout(), the replay headers, the goldens and the flash gate use
+// them to bypass measurement; on a larger stage the grid is letterboxed
+// (placeLayout).
 
 import { solveLayout, type Layout } from './solve.ts';
 
@@ -45,6 +47,12 @@ export const LAYOUT_PRESETS: Readonly<Record<string, LayoutPreset>> = Object.fre
   'desktop-1920': preset(1920, 1080, DESKTOP, '1920×1080 desktop'),
   'desktop-2560': preset(2560, 1440, DESKTOP, '2560×1440 desktop'),
 });
+
+/** The preset ids, in table order. */
+export const LAYOUT_PRESET_IDS: readonly string[] = Object.freeze(Object.keys(LAYOUT_PRESETS));
+
+/** Whether `id` names a LAYOUT_PRESETS entry (own keys only: never `__proto__` or `toString`). */
+export const isLayoutPreset = (id: string): boolean => Object.hasOwn(LAYOUT_PRESETS, id);
 
 /** A preset's device pixel ratio; 1 (CSS px = device px, the largest CSS cell) for anything else, such as a 'custom' layout. */
 export function presetDpr(id: string): number {

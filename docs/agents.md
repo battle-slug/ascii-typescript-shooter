@@ -35,8 +35,20 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   `SessionError` and changes nothing.
 - **Layouts** are the presets in `src/core/layout/presets.ts` (one per device row
   of the plan's layout table), or a size the solver turns into a grid.
-- **Options** (`src/core/options.ts`) are `mono`, `reducedFlash` and
-  `reducedMotion`. The degrade step names levers in order: step 1 engages
+- **Options** (`src/core/options.ts`, `OPTION_DEFS`) are `mono`, `reducedFlash`,
+  `reducedMotion` (booleans), `threatPreset` (`'default'`, `'deutan'`,
+  `'protan'`, `'tritan'`: palette row 2) and `cvd` (`null`, `'p'`, `'d'`, `'t'`:
+  the `?cvd=` view, palette row 3). Each has one URL key, URL policy, debug key,
+  value list (the first is the default) and `FrameMeta.options` bit field
+  (mono 1, reducedFlash 2, reducedMotion 4, threatPreset bits 3–4, cvd bits
+  5–6, each the value's index). They are render-only: on the CPU they change
+  nothing but `meta.options` (the GPU sink picks the palette row and rows 2
+  and 3 from them), never `simHash`. In Stage 1 `reducedFlash` and
+  `reducedMotion` have no effect of their own yet (task 2.6 dims the muzzle
+  light, task 3.3 turns off bob and shake); their goldens are
+  `tests/golden/session/stress-arena.reduced-*.frame.txt`. A bad option throws
+  `SessionError`. `weapon` (show, lower, hide) comes with the weapon art.
+  The degrade step names levers in order: step 1 engages
   `degrade.rangeCut`, step 2 also `degrade.cellLight`. The browser's latch is off
   in a Session, so you set the step yourself.
 
@@ -70,7 +82,8 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
 - Six integers per line and an optional `xN` (N ≤ 216,000); `#` comments; a
   `# mark <note>` line marks the current tick. At most 128 characters a line,
   216,000 ticks in all. `format=` and `intent=` must match; `build=` is
-  informational. `options=` also takes `degradeStep:N`.
+  informational. `options=` takes each option's value index (`threatPreset:N`
+  and `cvd:N` are written only when not 0) and `degradeStep:N`.
 - Committed replays: `turn-sweep` (turning in place), `walk-route` (lit room to
   the corridor), `door-use` (the mech-room door), `lift-ride` (through the door,
   ride the mech-room lift up, walk off at z 16), `warn-at-tick-100` (the
@@ -155,9 +168,25 @@ production build compiles it out (`tests/dist/dist.test.ts` checks).
   for the JSON. `tools/perf-report.ts` gives the same verdict as the page. Perf
   runs use preview builds; a dev-server run is INVALID.
 - Dev keys: Shift+L loses or restores the WebGL context; F6, F7 and F8 toggle
-  `mono`, `reducedFlash` and `reducedMotion`.
+  `mono`, `reducedFlash` and `reducedMotion`; F9 steps `threatPreset` and F10
+  `cvd` through their values. A change shows on the next frame, no reload.
 - `?cvd=p|d|t` draws every frame with palette row 3: the colour palette under a
-  protan, deutan or tritan simulation (`src/core/typeset/palette.ts`).
+  protan, deutan or tritan simulation (`src/core/typeset/palette.ts`);
+  `?threatPreset=deutan|protan|tritan` draws with row 2.
+- `?record=1` records every tick's intent from tick 0 (`src/core/replay/recorder.ts`)
+  and shows `copy replay` and `save replay` buttons with the run as
+  `.replay.txt` (the header has the level, seed 0, `?layout=` or
+  `pixel4a-portrait` for a measured grid, the options at the start, and
+  `build=dev|preview`); key N adds a `# mark n<k>` at the current tick.
+- `?tier=30` starts in the 30 Hz pacing tier (the floor gate protocol).
+- **The URL** (`src/core/url-params.ts`, read by `src/web/url.ts`): the first
+  256 characters, raw text against fixed allowlists. In every build
+  `?mono=1`, `?reducedFlash=1` and `?reducedMotion=1` turn an option on, and
+  nothing turns one off. Every other param (`cvd`, `threatPreset`, `layout`,
+  `tier`, `record`, `agent`, `lockstep`, `perf`) is read only in dev and
+  preview builds. `prefers-reduced-motion: reduce` turns `reducedMotion` on, at
+  boot and when the media query changes (off again without it, unless the URL
+  turned it on).
 
 ## The palette
 

@@ -76,7 +76,10 @@ import {
   FLASH_WARN_TRANSITIONS,
   TICK_HZ,
 } from '../tuning.ts';
-import { COLOR_RGB, Family, MONO_RGB, SHADES, SIGNAL_WHITE } from '../typeset/palette.gen.ts';
+import { optionsFromBits } from '../options.ts';
+import { PAL_W, PaletteRow } from '../render/gpu-layout.ts';
+import { COLOR_RGB, CVD_KINDS, Family, MONO_RGB, SHADES, SIGNAL_WHITE, THREAT_PRESETS } from '../typeset/palette.gen.ts';
+import { cvdRow, paletteRowFor, paletteTexture } from '../typeset/palette.ts';
 import { TONE_INK } from '../typeset/tone-ramp.gen.ts';
 import type { Replay } from './format.ts';
 import { sessionForReplay } from './run.ts';
@@ -88,7 +91,12 @@ export type FlashMode = 'color' | 'mono' | 'reduced';
 export const FLASH_MODES: readonly FlashMode[] = Object.freeze(['color', 'mono', 'reduced']);
 
 export interface FlashCheckOptions {
-  readonly palette?: FlashPalette;
+  /**
+   * The palette row cells are judged in. 'frame': the row each frame was drawn
+   * with, from its option bits (mono, the threat preset, the ?cvd= view), so a
+   * run that toggles options is judged in the colours actually shown. Default 'color'.
+   */
+  readonly palette?: FlashPalette | 'frame';
   /** Multiplies surface-cell luminance (1: the real frame; headroomGain: the headroom check). */
   readonly surfaceGain?: number;
   /**
@@ -151,6 +159,32 @@ function lumaRow(rgb: Uint8Array): Float64Array {
 }
 
 const LUMA: Readonly<Record<FlashPalette, Float64Array>> = Object.freeze({ color: lumaRow(COLOR_RGB), mono: lumaRow(MONO_RGB) });
+
+/** Palette row 2 of a threat preset, as RGB. */
+function threatRgb(preset: (typeof THREAT_PRESETS)[number]): Uint8Array {
+  const tex = paletteTexture(preset);
+  const out = new Uint8Array(PAL_W * 3);
+  for (let i = 0; i < PAL_W; i++) for (let k = 0; k < 3; k++) out[i * 3 + k] = tex[(PaletteRow.threat * PAL_W + i) * 4 + k] ?? 0;
+  return out;
+}
+const LUMA_THREAT: readonly Float64Array[] = THREAT_PRESETS.map((p) => lumaRow(threatRgb(p)));
+const LUMA_CVD: readonly Float64Array[] = CVD_KINDS.map((k) => lumaRow(cvdRow(k)));
+
+/** The luminance row of the palette row a frame with these FrameMeta.options bits is drawn with (paletteRowFor). */
+export function lumaForOptionBits(bits: number): Float64Array {
+  const o = optionsFromBits(bits);
+  if (o === null) return LUMA.color;
+  switch (paletteRowFor(o)) {
+    case PaletteRow.mono:
+      return LUMA.mono;
+    case PaletteRow.threat:
+      return LUMA_THREAT[THREAT_PRESETS.indexOf(o.threatPreset)] ?? LUMA.color;
+    case PaletteRow.cvd:
+      return o.cvd === null ? LUMA.color : (LUMA_CVD[CVD_KINDS.indexOf(o.cvd)] ?? LUMA.color);
+    default:
+      return LUMA.color;
+  }
+}
 const CELL_PX = FONT_CELL_W * FONT_CELL_H;
 
 /** Ink coverage (0–1) of each glyph. */
@@ -166,7 +200,10 @@ const COVERAGE: Float64Array = (() => {
 
 /** The luminance of one cell (glyph index, fg, texel flags) in a palette row. */
 export function cellLuminance(glyph: number, fg: number, flags: number, palette: FlashPalette = 'color'): number {
-  const Y = LUMA[palette];
+  return cellLuminanceIn(glyph, fg, flags, LUMA[palette]);
+}
+
+function cellLuminanceIn(glyph: number, fg: number, flags: number, Y: Float64Array): number {
   const c = COVERAGE[glyph < FONT_GLYPHS ? glyph : FONT_GLYPHS - 1] ?? 0;
   const bg = (flags & Flag.reverse) !== 0 ? (Y[SIGNAL_WHITE] ?? 0) : 0;
   return c * (Y[fg] ?? 0) + (1 - c) * bg;
@@ -205,7 +242,11 @@ const GATES = 3;
 const RING = 8;
 
 export interface FlashCheck {
-  readonly palette: FlashPalette;
+  readonly palette: FlashPalette | 'frame';
+  /** The luminance row cells are judged in (the frame's, with palette 'frame'). */
+  Y: Float64Array;
+  /** The option bits Y was chosen for (palette 'frame'). */
+  yBits: number;
   readonly surfaceGain: number;
   /** The flash area windows are judged in (setFlashArea). */
   area: FlashArea;
@@ -264,6 +305,8 @@ export function createFlashCheck(opts: FlashCheckOptions = {}): FlashCheck {
   const z = (): Float64Array => new Float64Array(0);
   return {
     palette: opts.palette ?? 'color',
+    Y: opts.palette === 'frame' || opts.palette === undefined ? LUMA.color : LUMA[opts.palette],
+    yBits: 0,
     surfaceGain: opts.surfaceGain ?? 1,
     area: opts.area ?? STRICT_FLASH_AREA,
     cols: 0,
@@ -363,7 +406,7 @@ function luminanceAt(c: FlashCheck, view: CellView, overlay: OverlayView | undef
     }
   }
   const flags = src[o + FLAGS] ?? 0;
-  const L = cellLuminance(src[o + GLYPH] ?? 0, src[o + FG] ?? 0, flags, c.palette);
+  const L = cellLuminanceIn(src[o + GLYPH] ?? 0, src[o + FG] ?? 0, flags, c.Y);
   c.surfNow = src === g && (flags & Flag.reverse) === 0 && SURFACE_ROLE[g[so + ROLE] ?? 0] === 1 ? 1 : 0;
   if (c.surfaceGain === 1 || c.surfNow === 0) return L;
   const v = L * c.surfaceGain;
@@ -421,6 +464,10 @@ export function observeFlashFrame(c: FlashCheck, view: CellView, overlay?: Overl
   const { cols, rows, tick } = view.meta;
   const fresh = cols !== c.cols || rows !== c.rows;
   if (fresh) resize(c, cols, rows);
+  if (c.palette === 'frame' && view.meta.options !== c.yBits) {
+    c.yBits = view.meta.options;
+    c.Y = lumaForOptionBits(c.yBits);
+  }
   let most = 0;
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
@@ -539,9 +586,10 @@ export function runFlashCheck(replay: Replay, levelText: string, opts: FlashRunO
   const cells = opts.cells ?? 'all';
   const areaNow = (): FlashArea => flashArea(session.layout, presetDpr(session.layoutName));
   const area = areaNow();
-  const real = createFlashCheck({ palette, cells, area });
-  const head = createFlashCheck({ palette, surfaceGain: headroomGain(palette), cells, area });
-  const strict = createFlashCheck({ palette, cells });
+  // Each frame is judged in the palette row it was drawn with, so an onTick that toggles options is judged as shown.
+  const real = createFlashCheck({ palette: 'frame', cells, area });
+  const head = createFlashCheck({ palette: 'frame', surfaceGain: headroomGain(palette), cells, area });
+  const strict = createFlashCheck({ palette: 'frame', cells });
   let layout = session.layout;
   const watch = (): void => {
     if (session.layout !== layout) {

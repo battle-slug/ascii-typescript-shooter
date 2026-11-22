@@ -31,7 +31,7 @@ import { fovFor, solveLayout, type Layout, type LayoutRequest } from './layout/s
 import { parseLevel } from './level/format.ts';
 import { BAM_TURN, INT32_MAX, INT32_MIN } from './math/angle.ts';
 import { fnv1a32, hex32 } from './math/hash.ts';
-import { DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, isDegradeStep, leverActive, optionBits, optionsFromBits, withOptions, type RenderOptions } from './options.ts';
+import { checkOptionPatch, DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, isDegradeStep, leverActive, optionBits, optionsFromBits, withOptions, type RenderOptions } from './options.ts';
 import { castFrame, createCaster, type Caster } from './render/caster.ts';
 import { Species } from './render/contracts.ts';
 import { createFlashGovernor, decodeGovernor, encodeGovernor, governLights, type FlashGovernor } from './render/flash-governor.ts';
@@ -324,6 +324,8 @@ export function createSession(cfg: SessionConfig): Session {
   if (!RE_NAME.test(name)) throw new SessionError('name must be 1-64 printable ASCII characters without spaces');
   let degradeStep = cfg.degradeStep ?? 0;
   if (!isDegradeStep(degradeStep)) throw new SessionError(`degradeStep must be an integer in 0..${DEGRADE_MAX}`);
+  const bad = checkOptionPatch(cfg.options ?? {});
+  if (bad !== null) throw new SessionError(bad);
   let options = withOptions(DEFAULT_RENDER_OPTIONS, cfg.options ?? {});
   let { layout, name: layoutName } = resolveLayout(cfg.layout);
 
@@ -472,12 +474,8 @@ export function createSession(cfg: SessionConfig): Session {
     },
     frame,
     setOptions(o) {
-      if (typeof o !== 'object' || o === null) throw new SessionError('options must be an object');
-      for (const k of Object.keys(o)) {
-        if (k !== 'degradeStep' && !Object.hasOwn(DEFAULT_RENDER_OPTIONS, k)) throw new SessionError(`unknown option '${k.slice(0, 32)}'`);
-        const v = (o as Record<string, unknown>)[k];
-        if (k !== 'degradeStep' && typeof v !== 'boolean') throw new SessionError(`option ${k} must be true or false`);
-      }
+      const bad = checkOptionPatch(o, ['degradeStep']);
+      if (bad !== null) throw new SessionError(bad);
       const step = o.degradeStep ?? degradeStep;
       if (!isDegradeStep(step)) throw new SessionError(`degradeStep must be an integer in 0..${DEGRADE_MAX}`);
       options = withOptions(options, o);

@@ -11,7 +11,7 @@ import { presetLayout } from '../../src/core/layout/presets.ts';
 import { fovFor, solveLayout } from '../../src/core/layout/solve.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { BAM_QUARTER } from '../../src/core/math/angle.ts';
-import { DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, OPTION_DEFS, optionBits, optionsFromQuery, toggleForDebugKey, withOptions } from '../../src/core/options.ts';
+import { DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, optionBits, withOptions } from '../../src/core/options.ts';
 import { castFrame, createCaster } from '../../src/core/render/caster.ts';
 import { createProjection, renderYawFor } from '../../src/core/render/projection.ts';
 import { createLockstepClock, createSession, SessionError, type Session } from '../../src/core/session.ts';
@@ -172,32 +172,7 @@ describe('setOptions', () => {
     expect(() => s.setOptions({ degradeStep: DEGRADE_MAX + 1 })).toThrow(SessionError);
   });
 
-  it('the URL, debug-key and Session paths produce identical frames for each option', () => {
-    for (const d of OPTION_DEFS) {
-      const viaSession = open();
-      viaSession.setOptions({ [d.name]: true });
-      const viaUrl = createSession({ level: LEVEL, seed: 42, layout: PORTRAIT, name: 'test', options: optionsFromQuery(DEFAULT_RENDER_OPTIONS, (k) => (k === d.urlKey ? '1' : null)) });
-      const viaKey = open();
-      viaKey.setOptions(toggleForDebugKey(viaKey.options, d.debugKey)!);
-      expect(viaUrl.frame('golden'), d.name).toBe(viaSession.frame('golden'));
-      expect(viaKey.frame('golden'), d.name).toBe(viaSession.frame('golden'));
-    }
-  });
-
-  it('toggling every option at random ticks leaves the per-tick simHash unchanged', () => {
-    const plain = open();
-    const toggled = open();
-    const script = walkTicks(300);
-    for (let t = 0; t < script.length; t++) {
-      plain.step(script[t]!);
-      if ((t * 2654435761) % 7 === 0) {
-        const d = OPTION_DEFS[t % OPTION_DEFS.length]!;
-        toggled.setOptions({ [d.name]: !toggled.options[d.name], degradeStep: t % (DEGRADE_MAX + 1) });
-      }
-      toggled.step(script[t]!);
-      expect(toggled.simHash(), `tick ${t + 1}`).toBe(plain.simHash());
-    }
-  });
+  // URL, debug-key and Session parity and the option-toggle simHash test: options.test.ts.
 
   it('degrade.rangeCut shortens the cast: the far wall of the dark room drops out', () => {
     // From the start, the view east runs through the lit, dim and dark rooms to a wall
