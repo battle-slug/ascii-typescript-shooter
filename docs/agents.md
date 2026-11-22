@@ -156,7 +156,7 @@ Dev (`npm run dev`) and preview (`npm run build:preview`) builds only; the
 production build compiles it out (`tests/dist/dist.test.ts` checks).
 
 - `?agent=1` installs `window.__glyph`: `session`, `clock` (`pause`, `resume`,
-  `advance(ticks, intent?)`), `frameText()`, `copy()`, `loseContext()`,
+  `advance(ticks, intent?)`), `frameText()`, `copy()` (ui/copy.ts), `loseContext()`,
   `restoreContext()`, `layout()`, `perf()`.
 - `?agent=1&lockstep=1&layout=<preset>`: the rAF loop runs no ticks; only
   `__glyph.clock.advance()` does, one typeset per tick, and the frames are
@@ -343,6 +343,29 @@ Dev and preview builds show a debug health readout over the stage
 - **Spawners** (`sim/actors.ts stepSpawners`): each `spawner` thing throws a
   creature-side projectile along its facing every `SPAWNER_PERIOD_TICKS` while
   it sees the live player within `SPAWNER_RANGE`. They hold no state.
+
+## Copy as text (task 1.10)
+
+- **The text** is `s.frame('text')` (`cells/text.ts toClipboardText`): the
+  scene and overlay composite of the 3D view band, `viewRows` lines of `cols`
+  characters joined by `\n`, through the 95-entry `GLYPH_CHARS` table, so it
+  matches `/^[\x20-\x7E\n]*$/`. Whole logical columns (the pan is ignored),
+  no spare columns, no HUD band; the overlay (weapon art) is included. Reading
+  it changes nothing. `copyTextOfGolden(golden)` is the same text from a golden
+  frame (its view-band glyph rows without `¦`); in lockstep the two are equal
+  (`tests/session/copy.test.ts`).
+- **The page** (`src/web/ui/copy.ts`, rules in `src/core/input/copy.ts`):
+  Shift+C copies the frame on screen (`e.repeat`, Ctrl/Meta/Alt chords and form
+  fields are ignored), calling `navigator.clipboard.writeText` synchronously in
+  the handler. Ctrl/Cmd+C with a collapsed selection, outside the fallback and
+  form fields, supplies the same text through the copy event; with a selection
+  it is left alone. A rejected write, no Clipboard API, or a write still pending
+  at `COPY_PENDING_MS` opens a readonly textarea with the text selected, sets
+  `PAUSE_MODAL` and exits pointer lock; Escape or its close button closes it.
+  A `role=status` message (`#glyph-copy-status`) says which, within
+  `COPY_FEEDBACK_DEADLINE_MS` (200). `__glyph.copy()` takes the same path.
+- The manual paste checks (Discord, Slack, VS Code, TextEdit) are
+  `docs/testing/copy-as-text.md`.
 
 ## What is not here yet
 

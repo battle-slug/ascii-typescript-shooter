@@ -1417,9 +1417,10 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
   - `prefers-reduced-motion` sets the default.
   - Each option takes effect on the next frame with no reload, and switching passes the flash checker.
   - Tests: URL, key and Session parity; the render-option toggles leave `simHash` unchanged; color and mono `gpu`, `entity` and `depth` arrays are identical (meta differs only in option bits). Goldens exist for reduced-flash and reduced-motion.
-- [ ] **1.10 Copy as text** (`ui/copy.ts`):
+- [x] **1.10 Copy as text** (`ui/copy.ts`):
   - As specified above: the last presented buffer, the output invariant, `e.repeat` ignored, the selection guard, the modal fallback.
   - Verified in Discord or Slack code blocks, VS Code and macOS TextEdit, from a portrait and a landscape frame.
+  - Automated parts done; the manual paste check is the user's: `docs/testing/copy-as-text.md`.
 - [ ] **1.12 Stage 1 gate** (see Quality Gates):
   - `npm run gate:stage1`.
   - Device performance runs: the 10-minute protocol, 3 runs per device, the floor in the 30 Hz tier (entered via `?tier=30` on the preview build).

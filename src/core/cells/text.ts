@@ -325,3 +325,19 @@ export function toClipboardText(cells: CellView, overlay?: OverlayView): string 
   });
   return lines.join('\n');
 }
+
+/**
+ * The copy text a golden frame records: its glyph plane's view-band rows
+ * [viewRow0, viewRow0 + viewRows) without the row-end sentinel, joined by '\n'.
+ * In lockstep, a tick's copy text equals this of that tick's golden frame.
+ */
+export function copyTextOfGolden(golden: string): string {
+  const { meta, glyph } = parseFrame(golden);
+  const lines: string[] = [];
+  for (let r = meta.viewRow0; r < meta.viewRow0 + meta.viewRows; r++) {
+    let line = '';
+    for (let c = 0; c < meta.cols; c++) line += GLYPH_CHARS[glyph[r * meta.cols + c] ?? 0] ?? '';
+    lines.push(line);
+  }
+  return lines.join('\n');
+}

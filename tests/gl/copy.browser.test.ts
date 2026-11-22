@@ -1,0 +1,296 @@
+// Copy as text in the browser (task 1.10, plan "Copy as text (origin R18)"):
+// src/web/ui/copy.ts over a lockstep harness, in Chromium and WebKit.
+//
+// - Success: Shift+C calls navigator.clipboard.writeText synchronously inside
+//   the keydown dispatch with the last presented frame's text (the golden
+//   frame text of that tick), never advances the game, and shows the success
+//   message within COPY_FEEDBACK_DEADLINE_MS. A click handler may copy too.
+// - e.repeat and modifier chords are ignored (negative control: the same key
+//   without repeat copies).
+// - A rejected write (or one still pending at COPY_PENDING_MS) opens the
+//   readonly fallback textarea, filled through .value and selected; it sets the
+//   modal pause and exits pointer lock, and the failure message shows within
+//   the deadline. A late success closes it again.
+// - The native copy event supplies the text only with a collapsed selection,
+//   outside the fallback textarea and form fields; otherwise it is left alone.
+//
+// The clipboard is stubbed in both engines: a synthetic keydown carries no user
+// activation, and neither engine lets a test read the clipboard back without a
+// permission prompt. The stub records whether it was called inside the dispatch.
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { copyTextOfGolden } from '../../src/core/cells/text.ts';
+import { COPY_FEEDBACK_DEADLINE_MS, COPY_PENDING_MS, copyMessage } from '../../src/core/input/copy.ts';
+import { createHarness, type Harness } from '../../src/web/harness.ts';
+import { COPY_FALLBACK_ID, COPY_STATUS_ID, mountCopy, presentedFrame, type CopyUi } from '../../src/web/ui/copy.ts';
+import { level } from '../determinism/shared.ts';
+
+const LEVEL = level('typesetter-test');
+
+interface ClipStub {
+  readonly calls: { readonly text: string; readonly inDispatch: boolean }[];
+  /** Settles the latest pending write (pending mode only). */
+  settle(ok: boolean): void;
+}
+
+let harness: Harness | null = null;
+let ui: CopyUi | null = null;
+let restoreClipboard: (() => void) | null = null;
+let dispatching = false;
+const modal: boolean[] = [];
+let exits = 0;
+
+/** Replaces navigator.clipboard.writeText: 'resolve', 'reject' or 'pending' (settled by hand). */
+function stubClipboard(mode: 'resolve' | 'reject' | 'pending'): ClipStub {
+  const calls: { text: string; inDispatch: boolean }[] = [];
+  let pending: { resolve: () => void; reject: (e: unknown) => void } | null = null;
+  const writeText = (text: string): Promise<void> => {
+    calls.push({ text, inDispatch: dispatching });
+    if (mode === 'resolve') return Promise.resolve();
+    if (mode === 'reject') return Promise.reject(new DOMException('denied', 'NotAllowedError'));
+    return new Promise((resolve, reject) => (pending = { resolve, reject }));
+  };
+  const nav = navigator as { clipboard?: Clipboard };
+  if (nav.clipboard === undefined) {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    restoreClipboard = () => delete (navigator as { clipboard?: unknown }).clipboard;
+  } else {
+    const clip = nav.clipboard;
+    Object.defineProperty(clip, 'writeText', { configurable: true, value: writeText });
+    restoreClipboard = () => delete (clip as { writeText?: unknown }).writeText;
+  }
+  return {
+    calls,
+    settle(ok) {
+      if (ok) pending?.resolve();
+      else pending?.reject(new DOMException('denied', 'NotAllowedError'));
+      pending = null;
+    },
+  };
+}
+
+/** Dispatches synchronously, flagging the stub's calls made inside it. */
+function dispatch(target: EventTarget, e: Event): boolean {
+  dispatching = true;
+  try {
+    return target.dispatchEvent(e);
+  } finally {
+    dispatching = false;
+  }
+}
+
+const shiftC = (over: KeyboardEventInit = {}): KeyboardEvent =>
+  new KeyboardEvent('keydown', { code: 'KeyC', key: 'C', shiftKey: true, bubbles: true, cancelable: true, ...over });
+
+function start(): { h: Harness; ui: CopyUi } {
+  const r = createHarness(document.createElement('canvas'), { level: LEVEL, seed: 42, layout: 'pixel4a-portrait' });
+  if (!r.ok) throw new Error(r.reason);
+  harness = r.harness;
+  const h = r.harness;
+  ui = mountCopy(document, { frame: () => presentedFrame(h.session), modal: (open) => modal.push(open), exitPointerLock: () => (exits += 1) });
+  return { h, ui };
+}
+
+/** Resolves when `cond` holds, polling each task; rejects after `ms`. Returns the time it took. */
+async function within(ms: number, cond: () => boolean, what: string): Promise<number> {
+  const t0 = performance.now();
+  for (;;) {
+    if (cond()) return performance.now() - t0;
+    if (performance.now() - t0 > ms) throw new Error(`${what}: not within ${ms} ms`);
+    await new Promise((r) => setTimeout(r, 0));
+  }
+}
+
+const status = (): HTMLElement | null => document.getElementById(COPY_STATUS_ID);
+const shown = (msg: string) => (): boolean => {
+  const s = status();
+  return s !== null && !s.hidden && s.textContent === msg && s.getClientRects().length > 0;
+};
+const fallback = (): HTMLTextAreaElement | null => document.querySelector(`#${COPY_FALLBACK_ID} textarea`);
+
+beforeEach(() => {
+  modal.length = 0;
+  exits = 0;
+});
+afterEach(() => {
+  ui?.dispose();
+  ui = null;
+  harness?.dispose();
+  harness = null;
+  restoreClipboard?.();
+  restoreClipboard = null;
+  document.getSelection()?.removeAllRanges();
+});
+
+describe('copy as text: Shift+C', () => {
+  it('writes the presented frame synchronously in the keydown, never advancing the game, and says so within 200 ms', async () => {
+    const clip = stubClipboard('resolve');
+    const { h } = start();
+    h.stepTicks(30, { move: 1, strafe: 0, turnBam: 0, fire: 0, use: 0, weapon: 0 });
+    const before = { tick: h.session.tick, sim: h.session.simHash(), planes: h.session.planeHashes() };
+    const t0 = performance.now();
+    dispatch(window, shiftC());
+    expect(clip.calls).toHaveLength(1);
+    expect(clip.calls[0]?.inDispatch, 'writeText ran inside the keydown dispatch').toBe(true);
+    const text = clip.calls[0]?.text ?? '';
+    expect(text).toBe(h.session.frame('text'));
+    expect(text).toBe(copyTextOfGolden(h.session.frame('golden')));
+    expect(text).toMatch(/^[\x20-\x7E\n]*$/);
+    expect({ tick: h.session.tick, sim: h.session.simHash(), planes: h.session.planeHashes() }).toEqual(before);
+    const { meta } = h.session.frame('cells');
+    await within(COPY_FEEDBACK_DEADLINE_MS, shown(copyMessage('copied', meta.cols, meta.viewRows)), 'the success message');
+    expect(performance.now() - t0).toBeLessThan(COPY_FEEDBACK_DEADLINE_MS);
+    expect(fallback()).toBeNull();
+    expect(modal).toEqual([]);
+    expect(exits).toBe(0);
+  });
+
+  it('ignores key repeat and modifier chords; the plain Shift+C copies (negative control)', () => {
+    const clip = stubClipboard('resolve');
+    start();
+    dispatch(window, shiftC({ repeat: true }));
+    dispatch(window, shiftC({ ctrlKey: true }));
+    dispatch(window, shiftC({ metaKey: true }));
+    dispatch(window, shiftC({ altKey: true }));
+    dispatch(window, shiftC({ shiftKey: false, key: 'c' }));
+    expect(clip.calls).toHaveLength(0);
+    dispatch(window, shiftC());
+    expect(clip.calls).toHaveLength(1);
+  });
+
+  it('ignores Shift+C typed into a form field', () => {
+    const clip = stubClipboard('resolve');
+    start();
+    const input = document.createElement('input');
+    document.body.append(input);
+    try {
+      dispatch(input, shiftC());
+      expect(clip.calls).toHaveLength(0);
+    } finally {
+      input.remove();
+    }
+  });
+
+  it('copies from a click handler too, synchronously', () => {
+    const clip = stubClipboard('resolve');
+    const { ui } = start();
+    const b = document.createElement('button');
+    b.addEventListener('click', () => void ui.copy());
+    document.body.append(b);
+    try {
+      dispatch(b, new MouseEvent('click', { bubbles: true }));
+      expect(clip.calls.map((c) => c.inDispatch)).toEqual([true]);
+    } finally {
+      b.remove();
+    }
+  });
+});
+
+describe('copy as text: the fallback', () => {
+  it('a rejected write opens the readonly textarea, filled and selected, pauses (modal) and exits pointer lock', async () => {
+    stubClipboard('reject');
+    const { h, ui } = start();
+    const t0 = performance.now();
+    dispatch(window, shiftC());
+    const { meta } = h.session.frame('cells');
+    await within(COPY_FEEDBACK_DEADLINE_MS, shown(copyMessage('failed', meta.cols, meta.viewRows)), 'the failure message');
+    expect(performance.now() - t0).toBeLessThan(COPY_FEEDBACK_DEADLINE_MS);
+    const ta = fallback();
+    expect(ta).not.toBeNull();
+    if (ta === null) return;
+    expect(ta.readOnly).toBe(true);
+    expect(ta.value).toBe(h.session.frame('text'));
+    expect(ta.textContent, 'filled through .value, never markup').toBe('');
+    expect(document.activeElement).toBe(ta);
+    expect([ta.selectionStart, ta.selectionEnd]).toEqual([0, ta.value.length]);
+    expect(modal).toEqual([true]);
+    expect(exits).toBe(1);
+    // Escape closes it and lifts the modal pause.
+    dispatch(ta, new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+    expect(fallback()).toBeNull();
+    expect(modal).toEqual([true, false]);
+    // A second failure opens it again; the close button closes it.
+    dispatch(window, shiftC());
+    await within(COPY_FEEDBACK_DEADLINE_MS, () => fallback() !== null, 'the fallback');
+    document.querySelector<HTMLButtonElement>(`#${COPY_FALLBACK_ID} button`)?.click();
+    expect(fallback()).toBeNull();
+    expect(modal).toEqual([true, false, true, false]);
+    ui.closeFallback(); // idempotent
+    expect(modal).toEqual([true, false, true, false]);
+  });
+
+  it('a write still pending at COPY_PENDING_MS fails over in time; a late success closes the fallback', async () => {
+    const clip = stubClipboard('pending');
+    const { h } = start();
+    const t0 = performance.now();
+    dispatch(window, shiftC());
+    const { meta } = h.session.frame('cells');
+    await within(COPY_FEEDBACK_DEADLINE_MS, shown(copyMessage('failed', meta.cols, meta.viewRows)), 'the failure message');
+    expect(performance.now() - t0).toBeGreaterThanOrEqual(COPY_PENDING_MS - 1);
+    expect(fallback()).not.toBeNull();
+    clip.settle(true);
+    await within(COPY_FEEDBACK_DEADLINE_MS, shown(copyMessage('copied', meta.cols, meta.viewRows)), 'the late success message');
+    expect(fallback()).toBeNull();
+    expect(modal).toEqual([true, false]);
+  });
+});
+
+describe('copy as text: the native copy event', () => {
+  /** A cancelable copy event with a clipboardData (defined by hand where the engine ignores the init). */
+  function copyEvent(): { e: ClipboardEvent; data: Map<string, string> } {
+    const data = new Map<string, string>();
+    const e = new ClipboardEvent('copy', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', { configurable: true, value: { setData: (t: string, v: string) => data.set(t, v) } });
+    return { e, data };
+  }
+
+  it('supplies the frame text when nothing is selected', () => {
+    stubClipboard('resolve');
+    const { h } = start();
+    document.getSelection()?.removeAllRanges();
+    const { e, data } = copyEvent();
+    expect(dispatch(document.body, e)).toBe(false);
+    expect(e.defaultPrevented).toBe(true);
+    expect(data.get('text/plain')).toBe(h.session.frame('text'));
+  });
+
+  it('leaves a selection alone: no preventDefault, no data (negative control: the collapsed case above)', () => {
+    stubClipboard('resolve');
+    start();
+    const p = document.createElement('p');
+    p.textContent = 'the user selected this';
+    document.body.append(p);
+    try {
+      document.getSelection()?.selectAllChildren(p);
+      expect(document.getSelection()?.isCollapsed).toBe(false);
+      const { e, data } = copyEvent();
+      expect(dispatch(p, e)).toBe(true);
+      expect(e.defaultPrevented).toBe(false);
+      expect(data.size).toBe(0);
+    } finally {
+      p.remove();
+    }
+  });
+
+  it('leaves the fallback textarea and form fields alone', async () => {
+    stubClipboard('reject');
+    start();
+    dispatch(window, shiftC());
+    await within(COPY_FEEDBACK_DEADLINE_MS, () => fallback() !== null, 'the fallback');
+    const ta = fallback();
+    if (ta === null) throw new Error('no fallback');
+    document.getSelection()?.removeAllRanges();
+    const inFallback = copyEvent();
+    expect(dispatch(ta, inFallback.e)).toBe(true);
+    expect(inFallback.data.size).toBe(0);
+    const input = document.createElement('input');
+    document.body.append(input);
+    try {
+      const inField = copyEvent();
+      expect(dispatch(input, inField.e)).toBe(true);
+      expect(inField.data.size).toBe(0);
+    } finally {
+      input.remove();
+    }
+  });
+});

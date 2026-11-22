@@ -13,6 +13,10 @@
 //   at the current tick pose with no sim tick, before that paint.
 // - Input (task 0.8): input/devices.ts feeds core/input/controls.ts. Pointer-lock
 //   loss sets PAUSE_LOCK_LOST; a lock clears it.
+// - Copy as text (task 1.10, ui/copy.ts): Shift+C and the native copy event
+//   copy the last presented frame; the fallback textarea sets PAUSE_MODAL and
+//   exits pointer lock. Every buffer uploaded here is presented in the same
+//   task, so the Session's current buffer is the frame on screen.
 // - Options (core/options.ts, task 1.9): the URL turns the safety options on
 //   (core/url-params.ts), and prefers-reduced-motion sets reduced motion, at
 //   boot and on every change of the media query; dev and preview builds step
@@ -74,6 +78,7 @@ import { observeStage } from './layout/measure.ts';
 import { createRecorder, mountRecorderUi, type Recorder } from './perf/recorder.ts';
 import { createPaletteSync, paletteFor } from './render-options.ts';
 import { mountReplayUi } from './replay-ui.ts';
+import { mountCopy, presentedFrame } from './ui/copy.ts';
 import { readUrlOptions } from './url.ts';
 
 /** The ?record=1 header's layout when the grid was measured, not a preset. */
@@ -351,7 +356,9 @@ function boot(): void {
           if (recorder !== null && tier !== before) recorder.event(t, 'tier', tierNumber(tier));
         } else {
           s.setOptions({ degradeStep: latch.step });
+          // Present what was uploaded, so the frame on screen is the one copy reads.
           uploadCurrent();
+          presentCurrent();
         }
       }
       disturbed = false;
@@ -398,6 +405,14 @@ function boot(): void {
   });
   // Input. Release on blur and hide lives in devices.ts; lock loss pauses here.
   attachDevices(stage, controls, (change) => pause(Pause.lockLost, change === 'lost'));
+  // Copy as text: the frame on screen; the fallback textarea pauses (modal) and frees the cursor.
+  const copyUi = mountCopy(document, {
+    frame: () => (session === null ? null : presentedFrame(session)),
+    modal: (open) => pause(Pause.modal, open),
+    exitPointerLock: () => {
+      if (document.pointerLockElement !== null) document.exitPointerLock();
+    },
+  });
 
   // ---------------------------------------------------------------------------
   // Options: one path for the media query and the debug keys
@@ -470,6 +485,7 @@ function boot(): void {
         restoreContext: () => renderer.debugContext('restore'),
         layout: () => layout,
         perf: () => recorder?.toRun() ?? null,
+        copy: () => copyUi.copy(),
       });
     }
   }

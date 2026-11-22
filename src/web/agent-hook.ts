@@ -6,13 +6,15 @@
 //   clock                pause(), resume(), advance(ticks, intent?): in lockstep
 //                        (`&lockstep=1`) the only thing that runs ticks, one typeset each
 //   frameText()          the current frame as copy text
-//   copy()               copies the frame text to the clipboard
+//   copy()               copies the frame text through ui/copy.ts (Shift+C's path);
+//                        resolves with the text, or rejects when the fallback opened
 //   loseContext()        WEBGL_lose_context; restoreContext() brings it back
 //   layout()             the applied layout
 //   perf()               the perf recorder's run (with `&perf=1`), or null
 // `?agent=1&lockstep=1&layout=<preset>` gives frames byte-equal to Node's
 // Session for the same replay and tick.
 
+import type { CopyOutcome } from '../core/input/copy.ts';
 import type { Layout } from '../core/layout/solve.ts';
 import type { PerfRun } from '../core/perf/stats.ts';
 import type { Session } from '../core/session.ts';
@@ -32,6 +34,8 @@ export interface AgentDeps {
   readonly restoreContext: () => void;
   readonly layout: () => Layout | null;
   readonly perf: () => PerfRun | null;
+  /** ui/copy.ts copy(): writeText is called before it returns. */
+  readonly copy: () => Promise<CopyOutcome>;
 }
 
 export interface GlyphHook {
@@ -60,9 +64,8 @@ export function installAgentHook(deps: AgentDeps): GlyphHook {
     clock: deps.clock,
     frameText: text,
     async copy() {
-      // The copy-as-text UI (ui/copy.ts, R18) arrives in Phase 1; until then this is its path.
       const t = text();
-      await navigator.clipboard.writeText(t);
+      if ((await deps.copy()) !== 'copied') throw new Error('copy failed: the fallback textarea is open');
       return t;
     },
     loseContext: deps.loseContext,
