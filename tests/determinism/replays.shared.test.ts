@@ -1,16 +1,20 @@
-// The committed Phase 0 replays (tests/replays/*.replay.txt), run through the
-// Session in lockstep: behavior assertions per replay. Their per-tick hashes,
-// recorded after these pass, are checked in hashes.shared.test.ts.
+// The committed replays (tests/replays/*.replay.txt), run through the Session
+// in lockstep: behavior assertions per replay. Their per-tick hashes, recorded
+// after these pass, are checked in hashes.shared.test.ts.
 // Shared: Node and the browser projects (Chromium, WebKit) run this file.
-// The warn-at-tick-100, crowd-alert and stress replays need Phase 1 actors.
+// Since task 1.6 the test level's creatures are live: the lit-room pair sees
+// the player at the start and chases, so frames compare scenery with the
+// creature cells masked, and a door may stay open on a creature in it.
+// The warn-at-tick-100, crowd-alert and stress replays come with tasks 1.5 and 1.8.
 
 import { describe, expect, it } from 'vitest';
-import { cellIndex, ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
+import { cellIndex, GLYPH, ROLE, TEXEL_BYTES, type CellView } from '../../src/core/cells/buffer.ts';
+import { Role } from '../../src/core/cells/roles.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { isClosed } from '../../src/core/render/contracts.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
 import type { Session } from '../../src/core/session.ts';
-import { PLAYER_RADIUS } from '../../src/core/tuning.ts';
+import { CREATURE_RADIUS, GUNNER_SPEED, LIFT_SPEED, PLAYER_RADIUS, SPITTER_SPEED } from '../../src/core/tuning.ts';
 import { level, REPLAY_NAMES as NAMES, replay as readReplay } from './shared.ts';
 
 const LEVEL = level('typesetter-test');
@@ -21,8 +25,35 @@ const run = (name: string, each: (s: Session) => void) => runReplay(readReplay(n
 /** The glyph plane only (meta lines differ by tick). */
 const glyphs = (s: Session): string => s.frame('text');
 
-it('the Phase 0 replays are committed', () => {
-  expect(NAMES).toEqual(['door-use', 'turn-sweep', 'walk-route']);
+const isCreatureCell = (role: number): boolean => role === Role.creatureLetter || role === Role.creatureBody || role === Role.outline;
+
+/** The scene glyph plane as rows, with every cell a creature (letter, body or outline) holds in either frame blanked. */
+function scenery(a: Pick<CellView, 'meta' | 'gpu'>, b: Pick<CellView, 'meta' | 'gpu'>): [string, string] {
+  const { cols, rows, stride } = a.meta;
+  let ta = '';
+  let tb = '';
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const o = cellIndex(stride, c, r) * TEXEL_BYTES;
+      const masked = isCreatureCell(a.gpu[o + ROLE]!) || isCreatureCell(b.gpu[o + ROLE]!);
+      ta += masked ? '?' : String.fromCharCode(0x20 + a.gpu[o + GLYPH]!);
+      tb += masked ? '?' : String.fromCharCode(0x20 + b.gpu[o + GLYPH]!);
+    }
+    ta += '\n';
+    tb += '\n';
+  }
+  return [ta, tb];
+}
+
+/** Whether a circle at (x, y) of radius r overlaps cell (cx, cy). */
+const overlapsCell = (x: number, y: number, r: number, cx: number, cy: number): boolean => {
+  const px = Math.min(Math.max(x, cx), cx + 1);
+  const py = Math.min(Math.max(y, cy), cy + 1);
+  return (x - px) * (x - px) + (y - py) * (y - py) < r * r;
+};
+
+it('the replays are committed', () => {
+  expect(NAMES).toEqual(['door-use', 'lift-ride', 'turn-sweep', 'walk-route']);
 });
 
 describe('turn-sweep', () => {
@@ -31,21 +62,30 @@ describe('turn-sweep', () => {
     const at = new Map<number, string>();
     const col0: number[] = [];
     let M = 0;
+    let cells390: Pick<CellView, 'meta' | 'gpu'> | null = null;
     const { session } = runReplay(replay, LEVEL, {
       onTick: (s) => {
-        const m = s.frame('cells').meta;
-        M = m.M;
-        col0[s.tick] = m.col0;
+        const cv = s.frame('cells');
+        M = cv.meta.M;
+        col0[s.tick] = cv.meta.col0;
         at.set(s.tick, glyphs(s));
+        if (s.tick === 390) cells390 = { meta: { ...cv.meta }, gpu: cv.gpu.slice() };
       },
     });
     const start = runReplay(replay, LEVEL, { to: 0 }).session;
+    const at390 = cells390!;
     col0[0] = start.frame('cells').meta.col0;
     // Ticks 11..190 turn right at KEY_TURN_BAM_PER_TICK, about 1.7 columns.
     for (let t = 11; t <= 190; t++) expect([1, 2], `tick ${t}`).toContain((col0[t]! - col0[t - 1]! + M) % M);
     for (let t = 201; t <= 380; t++) expect([1, 2], `tick ${t}`).toContain((col0[t - 1]! - col0[t]! + M) % M);
-    expect(at.get(390)).toBe(glyphs(start));
-    expect(glyphs(session)).toBe(glyphs(start));
+    // The creatures moved (the lit-room pair chases): the scenery is the start frame's.
+    expect(at.get(390)).not.toBe(glyphs(start));
+    const [a, b] = scenery(at390, start.frame('cells'));
+    expect(a).toBe(b);
+    const [c, d] = scenery(session.frame('cells'), start.frame('cells'));
+    expect(c).toBe(d);
+    expect(at390.meta.col0).toBe(start.frame('cells').meta.col0);
+    expect(session.frame('cells').meta.col0).toBe(start.frame('cells').meta.col0);
     expect(session.state().player.yaw).toBe(start.state().player.yaw);
     expect(session.state().player.x).toBe(start.state().player.x);
   });
@@ -82,21 +122,34 @@ describe('walk-route', () => {
 });
 
 describe('door-use', () => {
-  it('the closed door stops the player; use opens it; the player walks through; it closes again', () => {
+  it('the closed door stops the player; use opens it; the player walks through; it starts to close and reopens only on a body', () => {
     const phases: string[] = [];
     const ys: number[] = [];
-    const { session } = run('door-use', (s) => {
-      const door = s.state().movers.find((m) => m.kind === 'door' && m.at[0] === 7 && m.at[1] === 16)!;
+    let reopenedOnBody = 0;
+    let prev = 'rest';
+    // A body that stopped the door this tick may have moved on by up to its speed since.
+    const slack = Math.max(GUNNER_SPEED, SPITTER_SPEED);
+    run('door-use', (s) => {
+      const st = s.state();
+      const door = st.movers.find((m) => m.kind === 'door' && m.at[0] === 7 && m.at[1] === 16)!;
       if (phases.at(-1) !== door.phase) phases.push(door.phase);
-      ys[s.tick] = s.state().player.y;
+      ys[s.tick] = st.player.y;
+      if (prev === 'returning' && door.phase === 'active') {
+        const bodies = [{ x: st.player.x, y: st.player.y, r: PLAYER_RADIUS }, ...st.actors.filter((a) => a.state !== 'dead').map((a) => ({ x: a.x, y: a.y, r: CREATURE_RADIUS + slack }))];
+        const inDoor = bodies.some((b) => overlapsCell(b.x, b.y, b.r, 7, 16) || overlapsCell(b.x, b.y, b.r, 7, 17));
+        expect(inDoor, `tick ${s.tick}: the door reopened with no body in it`).toBe(true);
+        reopenedOnBody++;
+      }
+      prev = door.phase;
     });
     // Ticks 57..186 walk south into the closed door at y = 16.
     expect(Math.max(...ys.slice(57, 187))).toBeLessThanOrEqual(16 - PLAYER_RADIUS);
     expect(ys[186]).toBeCloseTo(16 - PLAYER_RADIUS, 2);
     // Use at tick 187, walk through from tick 208.
     expect(Math.max(...ys.slice(1))).toBeGreaterThan(18 + PLAYER_RADIUS);
-    expect(phases).toEqual(['rest', 'active', 'wait', 'returning', 'rest']);
-    expect(session.state().movers.find((m) => m.at[0] === 7 && m.at[1] === 16)).toMatchObject({ phase: 'rest', travel: 0 }); // closed
+    expect(phases.slice(0, 4)).toEqual(['rest', 'active', 'wait', 'returning']);
+    // The lit-room creatures follow the player into the doorway: the door never closes on them.
+    expect(reopenedOnBody).toBeGreaterThan(0);
   });
 
   it('the open door shows in the frame: the start frame differs from the frame at the door with it open', () => {
@@ -108,5 +161,36 @@ describe('door-use', () => {
     const cells = open.frame('cells');
     const mid = cells.meta.cols >> 1;
     expect(cells.gpu[cellIndex(cells.meta.stride, mid, cells.meta.rows >> 1) * TEXEL_BYTES + ROLE]).not.toBe(0);
+  });
+});
+
+describe('lift-ride', () => {
+  // Scene `lift`: cells (10, 21) and (11, 21), floor 16 (the top), span 16.
+  const LIFT_TOP = 16;
+
+  it('the lift runs rest → active → wait → returning → rest; the player rides it at its floor on every tick and walks off at the top', () => {
+    const phases: string[] = [];
+    let onLiftTicks = 0;
+    let rodeUp = false;
+    const { session } = run('lift-ride', (s) => {
+      const st = s.state();
+      const lift = st.movers.find((m) => m.kind === 'lift' && m.at[0] === 10 && m.at[1] === 21)!;
+      if (phases.at(-1) !== lift.phase) phases.push(lift.phase);
+      const p = st.player;
+      const onLift = overlapsCell(p.x, p.y, PLAYER_RADIUS, 10, 21) || overlapsCell(p.x, p.y, PLAYER_RADIUS, 11, 21);
+      const fullyOn = p.x - PLAYER_RADIUS > 10 && p.x + PLAYER_RADIUS < 12 && p.y - PLAYER_RADIUS > 21 && p.y + PLAYER_RADIUS < 22;
+      if (fullyOn) {
+        onLiftTicks++;
+        expect(p.z, `tick ${s.tick}`).toBe(LIFT_TOP - lift.travel);
+        if (lift.phase === 'returning') rodeUp = true;
+      } else if (onLift) expect(p.z, `tick ${s.tick}`).toBeGreaterThanOrEqual(LIFT_TOP - lift.travel);
+      expect(p.alive, `tick ${s.tick}`).toBe(true);
+    });
+    expect(phases).toEqual(['rest', 'active', 'wait', 'returning', 'rest']);
+    expect(rodeUp).toBe(true);
+    expect(onLiftTicks).toBeGreaterThan(Math.ceil(LIFT_TOP / LIFT_SPEED));
+    const p = session.state().player;
+    expect(p.z).toBe(LIFT_TOP);
+    expect(p.y + PLAYER_RADIUS).toBeLessThan(21); // off the lift, on the platform (rows 18..20)
   });
 });

@@ -20,7 +20,8 @@ import { GEN_HASH as RAMP_HASH } from '../../src/core/typeset/tone-ramp.gen.ts';
 import { createTypesetter, typesetFrame } from '../../src/core/typeset/typesetter.ts';
 import { poseInto } from '../../src/core/sim/player.ts';
 import { createSim } from '../../src/core/sim/state.ts';
-import { KEY_TURN_BAM_PER_TICK, MAX_RANGE } from '../../src/core/tuning.ts';
+import { KEY_TURN_BAM_PER_TICK, MAX_RANGE, PLAYER_MAX_HEALTH, PLAYER_START_AMMO } from '../../src/core/tuning.ts';
+import { SPECIES_LETTERS } from '../../src/core/typeset/classes.ts';
 
 const LEVEL = readFileSync(fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url)), 'utf8');
 const PORTRAIT = 'pixel4a-portrait';
@@ -254,15 +255,24 @@ describe('snapshot and restore', () => {
 });
 
 describe('state', () => {
-  it('summarises the player, doors and lifts; no actors or warnings before Phase 1', () => {
+  it('summarises the player, doors and lifts, the creatures, projectiles and pickups; no warnings before task 1.5', () => {
     const s = open();
     s.step(intent({ turnBam: BAM_QUARTER }));
     const st = s.state();
     expect(st.tick).toBe(1);
     expect(st.player.yawDeg).toBeCloseTo(90 + 0, 6);
+    expect(st.player).toMatchObject({ health: PLAYER_MAX_HEALTH, armor: 0, ammo: PLAYER_START_AMMO, weapon: 1, keys: 0, alive: true });
     expect(st.movers.length).toBeGreaterThan(0);
     expect(st.movers.every((m) => m.phase === 'rest')).toBe(true);
-    expect(st.actors).toEqual([]);
+    const lv = parseLevel(LEVEL);
+    if (!lv.ok) throw new Error(lv.reason);
+    const things = lv.level.things;
+    expect(st.actors.map((a) => a.kind)).toEqual(things.filter((t) => t.kind === 'gunner' || t.kind === 'spitter').map((t) => t.kind));
+    expect(st.actors.filter((a) => a.kind === 'gunner').every((a) => a.letter === SPECIES_LETTERS.hitscan)).toBe(true);
+    expect(st.actors.filter((a) => a.kind === 'spitter').every((a) => a.letter === SPECIES_LETTERS.projectile)).toBe(true);
+    expect(new Set(st.actors.map((a) => a.id)).size).toBe(st.actors.length);
+    expect(st.pickups.map((p) => p.kind).sort()).toEqual(['ammo', 'armor', 'health', 'key1', 'key2', 'key3']);
+    expect(st.projectiles).toEqual([]);
     expect(st.warnings).toEqual([]);
     expect(JSON.parse(JSON.stringify(st))).toEqual(st);
   });
@@ -275,7 +285,16 @@ describe('frame formats', () => {
     const a = s.frame('annotated');
     expect(a.text.join('\n')).toBe(s.frame('text'));
     expect(a.tick).toBe(25);
-    expect(a.entities).toEqual([]);
+    // The creatures in view: every entity is a creature from state(), drawn with its identity letter.
+    expect(a.entities.length).toBeGreaterThan(0);
+    const actors = new Map(s.state().actors.map((c) => [c.id, c]));
+    for (const e of a.entities) {
+      const c = actors.get(e.id);
+      expect(c, `entity ${e.id}`).toBeDefined();
+      if (e.role !== 'creatureLetter') continue;
+      expect(e.glyph.toLowerCase()).toBe(c!.letter);
+      expect(e.case).toBe(c!.state === 'unaware' ? 'lower' : 'upper');
+    }
   });
 
   it("'golden' is a v1 golden frame whose header names the replay, seed, layout, degrade step and hashes", () => {

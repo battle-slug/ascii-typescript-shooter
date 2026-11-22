@@ -22,7 +22,7 @@
 //   production): `?agent=1` installs window.__glyph (agent-hook.ts), with
 //   `&lockstep=1` the rAF chain runs no ticks and the agent's clock advances
 //   the game; `?perf=1` records frames (perf/recorder.ts); Shift+L loses the
-//   WebGL context.
+//   WebGL context; a debug health readout (debug-hud.ts) sits over the stage.
 // - The degradation latch (core/perf/degrade.ts): each typeset frame's work
 //   time feeds it once P is measured; when it engages a lever the Session's
 //   degrade step follows, and when it is exhausted the pacing drops to the
@@ -42,6 +42,7 @@ import { createPauseMask, frameStarted, kick, Pause, setPause, type FrameSchedul
 import { PACE_MEASURE_MS } from '../core/tuning.ts';
 import { cvdRow, paletteRowFor, paletteTexture } from '../core/typeset/palette.ts';
 import { installAgentHook } from './agent-hook.ts';
+import { mountDebugHud } from './debug-hud.ts';
 import { mountCredits } from './credits.ts';
 import { createRenderer, type Renderer } from './gl/renderer.ts';
 import { attachDevices } from './input/devices.ts';
@@ -83,6 +84,8 @@ function boot(): void {
 
   let session: Session | null = null;
   let recorder: Recorder | null = null;
+  /** The debug health readout (dev and preview only). */
+  let hud: ((s: Session) => void) | null = null;
   let layout: Layout | null = null;
   const hysteresis = createRowHysteresis();
   let measured: [number, number] | null = null;
@@ -96,6 +99,7 @@ function boot(): void {
     if (session === null) return;
     renderer.setPaletteRow(paletteRowFor({ mono: session.options.mono, cvd }));
     renderer.upload(session.frame('cells').gpu, session.overlay.gpu);
+    if (__DEV_TOOLS__ && hud !== null) hud(session);
   }
 
   // ---------------------------------------------------------------------------
@@ -168,6 +172,7 @@ function boot(): void {
         if (app !== null) app.textContent = err instanceof SessionError ? err.message : String(err);
         return;
       }
+      if (__DEV_TOOLS__) hud = mountDebugHud(document);
       if (__DEV_TOOLS__ && url.perf) {
         recorder = createRecorder({ requestedTier: url.forceTier30 ? 30 : 60, dpr: window.devicePixelRatio, devW: next.devW, devH: next.devH, layout: url.layout ?? 'measured' });
         mountRecorderUi(recorder, () => (url.forceTier30 ? 'floor' : 'mid'));

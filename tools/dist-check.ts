@@ -1,7 +1,7 @@
 // The dist checks on a production build (plan: "Size (origin R21) and build").
 // dist/index.html must not contain the dev and preview tools (window.__glyph,
-// WEBGL_lose_context, the perf recorder's export format, an unreplaced
-// __DEV_TOOLS__), and must carry the full Spleen BSD-2 notice (font/credits.ts),
+// WEBGL_lose_context, the perf recorder's export format, the debug health
+// readout's element id, an unreplaced __DEV_TOOLS__), and must carry the full Spleen BSD-2 notice (font/credits.ts),
 // so a single-file distribution keeps it.
 //
 // Usage: node tools/dist-check.ts [dist/index.html] [--json]
@@ -12,7 +12,7 @@ import { resolve } from 'node:path';
 import { emit, parseArgs, runTool, ToolError } from './lib/cli.ts';
 import { ROOT } from './lib/files.ts';
 
-export const FORBIDDEN = Object.freeze(['__glyph', 'WEBGL_lose_context', '__DEV_TOOLS__', 'perf-v1']);
+export const FORBIDDEN = Object.freeze(['__glyph', 'WEBGL_lose_context', '__DEV_TOOLS__', 'perf-v1', 'glyph-debug-hud']);
 export const REQUIRED = Object.freeze([
   'Frederic Cambus',
   'glyphs modified',

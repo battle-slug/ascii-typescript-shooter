@@ -19,6 +19,7 @@ import {
   MUZZLE_TICKS,
   POINT_LIGHT_INTENSITY,
   POINT_LIGHT_RADIUS,
+  RIFLE_PERIOD_TICKS,
 } from '../../src/core/tuning.ts';
 
 const PATH = fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url));
@@ -111,15 +112,24 @@ describe('the placeholder muzzle light', () => {
     for (let i = 1; i < seen.length; i++) expect(seen[i]!).toBeLessThan(seen[i - 1]!);
   });
 
-  it('held fire relights every MUZZLE_TICKS ticks', () => {
+  it('held fire relights it at every shot (weapon 1: every RIFLE_PERIOD_TICKS)', () => {
     const s = createSim(LV, 42);
     const full: number[] = [];
-    for (let t = 0; t < 5 * MUZZLE_TICKS; t++) {
+    for (let t = 0; t < 5 * RIFLE_PERIOD_TICKS; t++) {
       stepSim(s, FIRE);
       if (ofKind(s, LightKind.muzzle)[0]?.intensity === MUZZLE_INTENSITY) full.push(s.tick);
     }
-    for (let i = 1; i < full.length; i++) expect(full[i]! - full[i - 1]!).toBe(MUZZLE_TICKS);
+    for (let i = 1; i < full.length; i++) expect(full[i]! - full[i - 1]!).toBe(RIFLE_PERIOD_TICKS);
     expect(full.length).toBe(5);
+  });
+
+  it('fire with no ammo is no shot: no muzzle light', () => {
+    const s = createSim(LV, 42);
+    s.act.ammo = 0;
+    for (let t = 0; t < 3 * RIFLE_PERIOD_TICKS; t++) {
+      stepSim(s, FIRE);
+      expect(ofKind(s, LightKind.muzzle)).toEqual([]);
+    }
   });
 
   it('the muzzle state is sim state: it changes simHash, and a snapshot restores it with its events', () => {

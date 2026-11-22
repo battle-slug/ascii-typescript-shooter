@@ -9,9 +9,10 @@
 //   held for LAMP_FLICKER_TICKS, picked by a hash of (seed, lamp, period), so
 //   it is a pure function of the tick and needs no sim state.
 // - Each `light` thing is a steady point light.
-// - The placeholder muzzle light: a tick with fire = 1 and no muzzle light lit
-//   lights MUZZLE_TICKS ticks at the player, fading; held fire relights it every
-//   MUZZLE_TICKS ticks. Its tick count is sim state (sim/state.ts encodes it).
+// - The placeholder muzzle light: each shot the player's weapon fires
+//   (sim/actors.ts playerFire; fire held with no ammo is no shot) lights
+//   MUZZLE_TICKS ticks at the player, fading; held fire relights it at every
+//   shot. Its tick count is sim state (sim/state.ts encodes it).
 //
 // Every tick, emitLights rewrites the preallocated LightEvent records (one per
 // source, plus the muzzle) and their count. They are layout-free: world cells
@@ -100,10 +101,10 @@ function mix3(a: number, b: number, c: number): number {
 export const lampIntensity = (seed: number, index: number, tick: number): number =>
   (mix3(seed | 0, index, Math.floor(tick / LAMP_FLICKER_TICKS)) & 255) < LAMP_DIM_CHANCE ? LAMP_DIM_INTENSITY : LAMP_INTENSITY;
 
-/** One tick of the muzzle light: it fades, and fire relights it once it is out. */
-export function stepMuzzle(l: Lights, fire: number): void {
+/** One tick of the muzzle light: it fades, and a shot (shot = 1) relights it. */
+export function stepMuzzle(l: Lights, shot: number): void {
   if (l.muzzle > 0) l.muzzle -= 1;
-  if (fire === 1 && l.muzzle === 0) l.muzzle = MUZZLE_TICKS;
+  if (shot === 1) l.muzzle = MUZZLE_TICKS;
 }
 
 function put(e: LightEvent, tick: number, x: number, y: number, radius: number, intensity: number, kind: LightKindId): void {

@@ -19,7 +19,8 @@ s.frame('text');       // copy text: the 3D view band, ASCII only
 s.frame('annotated');  // JSON: text rows, fg as family.shade, reverse cells, entities
 s.frame('golden');     // golden frame v1 (header, glyph, fg and semantic planes)
 s.frame('cells');      // the CellView (typed arrays)
-s.state();             // debug truth: player, doors and lifts (actors and warnings from Phase 1)
+s.state();             // debug truth: player (health, armor, ammo, weapon, keys), doors and lifts,
+                       // creatures, projectiles and pickups (warnings arrive with task 1.5)
 s.setOptions({ mono: true, degradeStep: 1 });     // render only; never touches the sim
 s.setLayout('pixel4a-landscape');                 // or { devW, devH } in device pixels
 const snap = s.snapshot(); s.restore(snap);       // deterministic bytes: sim + render state
@@ -48,9 +49,9 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
 | `move` | −1, 0, 1 | back, stop, forward (`PLAYER_WALK_PER_TICK` cells a tick) |
 | `strafe` | −1, 0, 1 | left, stop, right |
 | `turnBam` | Int32 | turn this tick in BAM, 2^32 per full turn; positive turns right (screen-right). The keyboard turns `KEY_TURN_BAM_PER_TICK` = 23,860,929 a tick (120°/s); a quarter turn is 1,073,741,824 |
-| `fire` | 0, 1 | fire (Phase 1) |
+| `fire` | 0, 1 | fire the selected weapon while held (weapon 1 every `RIFLE_PERIOD_TICKS`, weapon 2 every `LAUNCHER_PERIOD_TICKS`), if there is ammo |
 | `use` | 0, 1 | use, edge-triggered: a tick with 1 after a tick with 0 uses the first door, lift or switch within `USE_REACH` ahead |
-| `weapon` | 0, 1, 2 | weapon select (0 = no change) |
+| `weapon` | 0, 1, 2 | weapon select (0 = no change): 1 the rapid-fire hitscan, 2 the projectile launcher |
 
 The sim runs at 60 ticks a second. Yaw 0 faces east (+x); y grows south.
 
@@ -71,7 +72,8 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
   216,000 ticks in all. `format=` and `intent=` must match; `build=` is
   informational. `options=` also takes `degradeStep:N`.
 - Committed replays: `turn-sweep` (turning in place), `walk-route` (lit room to
-  the corridor), `door-use` (the mech-room door). Their per-tick hashes are in
+  the corridor), `door-use` (the mech-room door), `lift-ride` (through the door,
+  ride the mech-room lift up, walk off at z 16). Their per-tick hashes are in
   `tests/golden/hashes/<replay>.json`, one tick per line:
   `[tick, sim, glyph, fg, semantic, entity, depth]`. On a mismatch the test names
   the first divergence (tick and layer) and writes the frames there to `tests/.out/`.
@@ -189,9 +191,27 @@ typesetter replaces whole each frame, the RenderYaw, and boxed uint32 yaws in
 `detSinCos` and `stepPlayer`), which is enough for a minor GC or two per 3,000
 frames.
 
+## The stand-in content (task 1.6)
+
+`src/core/sim/actors.ts`: two species, the hitscan gunner (letter `m`) and the
+projectile spitter (`p`), from the level's `gunner` and `spitter` things. A
+creature is unaware until it sees the player (heightfield line of sight,
+`sim/los.ts`, in its front half-plane), is hurt, or hears a shot within
+`NOISE_RANGE`; then it attacks with line of sight (the gunner's wind-up is
+`WARN_TICKS`, then its shot lands; the spitter throws a dodgeable projectile)
+and chases through the shared flow field (`sim/flow.ts`, rebuilt every
+`FLOW_REFRESH_TICKS`), kept apart by separation. Since the lit-room pair sees the
+player at the start, every replay on the test level has creatures chasing and
+shooting. `state().actors` lists every creature by id (its entity id in
+`frame('annotated').entities`), with its letter, state and wind-up tick;
+`state().projectiles` and `state().pickups` the rest. Health, ammo, armor and
+the three keys are pickups; a dead player stops moving, using and firing.
+
+Dev and preview builds show a debug health readout over the stage
+(`src/web/debug-hud.ts`, compiled out of production).
+
 ## What is not here yet
 
-Creatures, projectiles, warnings and pickups (`state().actors`, `warnings`,
-`frame('annotated').entities`) arrive with Phase 1, and so do the stress,
-warn-at-tick-100 and crowd-alert replays, `tools/flash-check.ts` and the
-`gate:stageN` scripts.
+Hitscan warnings (`state().warnings`, reverse-video cells), projectile and
+pickup drawing, the stress, warn-at-tick-100 and crowd-alert replays,
+`tools/flash-check.ts` and the `gate:stageN` scripts.

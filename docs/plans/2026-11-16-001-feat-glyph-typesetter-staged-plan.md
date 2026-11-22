@@ -1343,7 +1343,7 @@ A three-area review with adversarial verification found two real bugs, both fixe
   - The renderer should handle context loss during its own initialization.
   - Add a test that recomputes the CSP hashes from the stamped `dist/index.html`.
   - Strengthen the "near lit room is brighter" golden test.
-- **Lift headroom.** A rising lift does not check the ceiling of a neighbouring cell that the body also overlaps.
+- ~~**Lift headroom.** A rising lift does not check the ceiling of a neighbouring cell that the body also overlaps.~~ Fixed in task 1.6 (`returnBlocked` scans every overlapped cell at the post-step z; `tests/sim/invariants.test.ts`, `lift-ride` replay).
 - **Input.**
   - Decide whether input queued while paused should be dropped.
   - On macOS, a key released while Cmd is held gets no keyup.
@@ -1390,7 +1390,7 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
   - Projectile heads, trails from world history, and the approach cue with its band.
   - Pickups with the form hysteresis.
 - [ ] **1.5b Integration Scenario 2, automated** (new in verification): context loss during a hitscan warning, driven by the 1.11 browser harness in lockstep, in Chromium and WebKit.
-- [ ] **1.6 Stand-in content and AI (R24):**
+- [x] **1.6 Stand-in content and AI (R24):**
   - 2 species: one hitscan, one projectile thrower. Unaware until line of sight or a gunshot within noise range. AI paths through the shared flow field.
   - 2 placeholder weapons with no art: one rapid-fire hitscan, one projectile.
   - 3 pickups; doors, switch and lift; 3 keys.

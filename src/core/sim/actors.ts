@@ -1,0 +1,708 @@
+// The stand-in content and AI (task 1.6; origin R24; plan: "Actor channel").
+// Everything here is sim state in typed arrays, sized at level load, so a tick
+// allocates nothing. sim/state.ts calls it in this order each tick:
+//
+//   1. playerFire: the selected weapon fires while fire is held, once per
+//      period, if there is ammo. Weapon 1 (rapid-fire hitscan) damages the
+//      nearest creature on the aim line that the player can see; weapon 2
+//      launches a projectile (aimed vertically at that creature, if any). A
+//      shot is a noise: unaware creatures within NOISE_RANGE are alerted.
+//   2. (tickWorld: doors and lifts, sim/world.ts.)
+//   3. stepProjectiles: each projectile moves in substeps of PROJECTILE_STEP,
+//      dies on a wall, floor or ceiling, or hits a body (the player's hit
+//      creatures, the creatures' hit the player) for its damage.
+//   4. refreshFlow, every FLOW_REFRESH_TICKS ticks: the shared flow field
+//      (sim/flow.ts) from the cells the player overlaps.
+//   5. stepCreatures, per creature in index order:
+//      - unaware until it sees the player (line of sight, sim/los.ts, eye to
+//        eye, in its front half-plane), is hurt, or hears a shot; then alerted
+//        for good;
+//      - an alerted creature with line of sight and no cooldown starts its
+//        attack: the wind-up, one clear state (CreatureState.attacking,
+//        AlertState.attacking in the ActorView). The gunner's lasts WARN_TICKS,
+//        then its hitscan shot lands; the spitter's SPITTER_WINDUP_TICKS, then
+//        it throws a dodgeable projectile at where the player is. Losing line of
+//        sight cancels a wind-up. Then a cooldown, during which it chases.
+//        (Task 1.5 adds warn slots, the FIFO and the cancel rules on top.)
+//      - otherwise it chases: towards the neighbour cell one step nearer on the
+//        flow field, or straight at the player in the player's cell (or when it
+//        sees the player but the field does not reach it), keeping
+//        CREATURE_KEEP_GAP off the player's circle;
+//      then separation: overlapping creatures push each other apart (half the
+//      overlap each, through moveBody), and off the player, so a horde never
+//      stacks in one cell.
+//   6. takePickups: health, ammo and armor when the player can use them (up to
+//      their caps), keys always; a key sets its Tag bit in sim.keys.
+//
+// Damage: armor takes 1/ARMOR_ABSORB_DIVISOR of a hit (floored) while it lasts.
+// A creature at 0 health is dead: it leaves the ActorView and sim.bodies. A
+// player at 0 health is dead: sim/state.ts stops moving, using and firing.
+//
+// Entity ids: creature k is 1 + k; projectile slot s is 1 + n + s; pickup j is
+// 1 + n + MAX_PROJECTILES + j (n = creatures). The ActorView rows are the live
+// creatures in index order.
+
+import type { Level } from '../level/format.ts';
+import { BAM_TURN, type SimYaw } from '../math/angle.ts';
+import { detSinCos } from '../math/detrig.ts';
+import { AlertState, Species, Tag, type ActorView, type SpeciesId, type WorldGrid } from '../render/contracts.ts';
+import {
+  AMMO_MAX,
+  AMMO_PICKUP,
+  ARMOR_ABSORB_DIVISOR,
+  ARMOR_MAX,
+  ARMOR_PICKUP,
+  CREATURE_EYE_HEIGHT,
+  CREATURE_HEIGHT,
+  CREATURE_KEEP_GAP,
+  CREATURE_RADIUS,
+  EYE_HEIGHT,
+  GUNNER_COOLDOWN_TICKS,
+  GUNNER_DAMAGE,
+  GUNNER_HEALTH,
+  GUNNER_SPEED,
+  HEALTH_PICKUP,
+  LAUNCHER_AMMO,
+  LAUNCHER_DAMAGE,
+  LAUNCHER_PERIOD_TICKS,
+  LAUNCHER_SPEED,
+  MAX_PROJECTILES,
+  NOISE_RANGE,
+  PICKUP_RADIUS,
+  PLAYER_HEIGHT,
+  PLAYER_MAX_HEALTH,
+  PLAYER_START_AMMO,
+  PROJECTILE_RADIUS,
+  PROJECTILE_STEP,
+  PROJECTILE_TTL_TICKS,
+  RIFLE_AMMO,
+  RIFLE_DAMAGE,
+  RIFLE_PERIOD_TICKS,
+  SPIT_DAMAGE,
+  SPIT_SPEED,
+  SPITTER_COOLDOWN_TICKS,
+  SPITTER_HEALTH,
+  SPITTER_SPEED,
+  SPITTER_WINDUP_TICKS,
+  WARN_TICKS,
+} from '../tuning.ts';
+import { buildFlowField, createFlowField, FLOW_UNREACHED, flowStep, type FlowField } from './flow.ts';
+import { lineOfSight, LOS_SLOTS, LOS_X0, LOS_X1, LOS_Y0, LOS_Y1, LOS_Z0, LOS_Z1 } from './los.ts';
+import { floorUnder, moveBody, type Body, type World } from './world.ts';
+
+export const CreatureState = Object.freeze({
+  unaware: 0,
+  alerted: 1,
+  attacking: 2,
+  dead: 3,
+} as const);
+export type CreatureStateId = (typeof CreatureState)[keyof typeof CreatureState];
+
+export const PickupKind = Object.freeze({
+  health: 0,
+  ammo: 1,
+  armor: 2,
+  key1: 3,
+  key2: 4,
+  key3: 5,
+} as const);
+export type PickupKindId = (typeof PickupKind)[keyof typeof PickupKind];
+
+/** Pickup kind names by id (the level's thing kinds). */
+export const PICKUP_NAMES = Object.freeze(['health', 'ammo', 'armor', 'key1', 'key2', 'key3'] as const);
+const KEY_BIT = Uint8Array.of(0, 0, 0, Tag.key1, Tag.key2, Tag.key3);
+
+/** Per species: health, speed, wind-up and cooldown ticks. */
+const S_HEALTH = Int32Array.of(GUNNER_HEALTH, SPITTER_HEALTH);
+const S_SPEED = Float64Array.of(GUNNER_SPEED, SPITTER_SPEED);
+const S_WINDUP = Int32Array.of(WARN_TICKS, SPITTER_WINDUP_TICKS);
+const S_COOLDOWN = Int32Array.of(GUNNER_COOLDOWN_TICKS, SPITTER_COOLDOWN_TICKS);
+
+export interface ActorState {
+  // The player's combat state.
+  health: number;
+  armor: number;
+  ammo: number;
+  /** The selected weapon: 1 the rapid-fire hitscan, 2 the projectile launcher. */
+  weapon: 1 | 2;
+  /** Ticks until the weapon may fire again. */
+  fireCooldown: number;
+
+  /** Creatures, by index (the level's gunner and spitter things in order). */
+  readonly n: number;
+  readonly cSpecies: Uint8Array;
+  readonly cId: Uint16Array;
+  readonly cBody: readonly Body[];
+  /** The facing an unaware creature looks along (its thing's degrees). */
+  readonly cFaceX: Float64Array;
+  readonly cFaceY: Float64Array;
+  readonly cHealth: Int32Array;
+  readonly cState: Uint8Array;
+  /** Ticks into the wind-up while attacking. */
+  readonly cAttackT: Int32Array;
+  readonly cCooldown: Int32Array;
+
+  /** Projectile slots (MAX_PROJECTILES); positions in cells, z in 1/16 cell, velocities per tick. */
+  readonly pAlive: Uint8Array;
+  readonly pFromPlayer: Uint8Array;
+  readonly pX: Float64Array;
+  readonly pY: Float64Array;
+  readonly pZ: Float64Array;
+  readonly pVX: Float64Array;
+  readonly pVY: Float64Array;
+  readonly pVZ: Float64Array;
+  readonly pTtl: Int32Array;
+  readonly pDamage: Int32Array;
+
+  /** Pickups, by index (the level's pickup things in order). */
+  readonly nPickups: number;
+  readonly kKind: Uint8Array;
+  readonly kX: Float64Array;
+  readonly kY: Float64Array;
+  readonly kTaken: Uint8Array;
+
+  readonly flow: FlowField;
+  /** Line-of-sight endpoints (sim/los.ts) and [sin, cos] scratch. */
+  readonly los: Float64Array;
+  readonly sc: Float64Array;
+}
+
+const SPECIES_OF_KIND = { gunner: Species.hitscan, spitter: Species.projectile } as const;
+
+export function createActorState(level: Level, world: World): ActorState {
+  const creatures = level.things.filter((t) => t.kind === 'gunner' || t.kind === 'spitter');
+  const pickups = level.things.filter((t) => PICKUP_NAMES.some((k) => k === t.kind));
+  const n = creatures.length;
+  const sc = new Float64Array(2);
+  const a: ActorState = {
+    health: PLAYER_MAX_HEALTH,
+    armor: 0,
+    ammo: PLAYER_START_AMMO,
+    weapon: 1,
+    fireCooldown: 0,
+    n,
+    cSpecies: new Uint8Array(n),
+    cId: new Uint16Array(n),
+    cBody: creatures.map((t) => ({ x: t.x, y: t.y, z: floorUnder(world, t.x, t.y, CREATURE_RADIUS), radius: CREATURE_RADIUS, height: CREATURE_HEIGHT })),
+    cFaceX: new Float64Array(n),
+    cFaceY: new Float64Array(n),
+    cHealth: new Int32Array(n),
+    cState: new Uint8Array(n),
+    cAttackT: new Int32Array(n),
+    cCooldown: new Int32Array(n),
+    pAlive: new Uint8Array(MAX_PROJECTILES),
+    pFromPlayer: new Uint8Array(MAX_PROJECTILES),
+    pX: new Float64Array(MAX_PROJECTILES),
+    pY: new Float64Array(MAX_PROJECTILES),
+    pZ: new Float64Array(MAX_PROJECTILES),
+    pVX: new Float64Array(MAX_PROJECTILES),
+    pVY: new Float64Array(MAX_PROJECTILES),
+    pVZ: new Float64Array(MAX_PROJECTILES),
+    pTtl: new Int32Array(MAX_PROJECTILES),
+    pDamage: new Int32Array(MAX_PROJECTILES),
+    nPickups: pickups.length,
+    kKind: Uint8Array.from(pickups, (t) => PICKUP_NAMES.findIndex((k) => k === t.kind)),
+    kX: Float64Array.from(pickups, (t) => t.x),
+    kY: Float64Array.from(pickups, (t) => t.y),
+    kTaken: new Uint8Array(pickups.length),
+    flow: createFlowField(world.grid.w, world.grid.h),
+    los: new Float64Array(LOS_SLOTS),
+    sc,
+  };
+  creatures.forEach((t, k) => {
+    const sp: SpeciesId = SPECIES_OF_KIND[t.kind as keyof typeof SPECIES_OF_KIND];
+    a.cSpecies[k] = sp;
+    a.cId[k] = 1 + k;
+    a.cHealth[k] = S_HEALTH[sp] ?? 0;
+    detSinCos(t.deg, 360, sc);
+    a.cFaceX[k] = sc[1] ?? 0;
+    a.cFaceY[k] = sc[0] ?? 0;
+  });
+  return a;
+}
+
+/** Live projectiles. */
+export function liveProjectiles(a: ActorState): number {
+  let c = 0;
+  for (let k = 0; k < MAX_PROJECTILES; k++) c += a.pAlive[k] ?? 0;
+  return c;
+}
+
+export const projectileId = (a: ActorState, slot: number): number => 1 + a.n + slot;
+export const pickupId = (a: ActorState, k: number): number => 1 + a.n + MAX_PROJECTILES + k;
+
+// ---------------------------------------------------------------------------
+// Damage
+
+/** Applies a hit to the player through armor. */
+function damagePlayer(a: ActorState, dmg: number): void {
+  if (a.health <= 0) return;
+  let absorbed = Math.floor(dmg / ARMOR_ABSORB_DIVISOR);
+  if (absorbed > a.armor) absorbed = a.armor;
+  a.armor -= absorbed;
+  a.health -= dmg - absorbed;
+}
+
+/** Removes body b from bodies, keeping the order (no allocation). */
+function removeBody(bodies: Body[], b: Body): void {
+  let w = 0;
+  for (let r = 0; r < bodies.length; r++) {
+    const x = bodies[r] as Body;
+    if (x !== b) bodies[w++] = x;
+  }
+  bodies.length = w;
+}
+
+/** Hurts creature i (alerting it); at 0 health it is dead and leaves `bodies`. */
+function damageCreature(a: ActorState, i: number, dmg: number, bodies: Body[]): void {
+  if (a.cState[i] === CreatureState.dead) return;
+  const h = (a.cHealth[i] ?? 0) - dmg;
+  a.cHealth[i] = h;
+  if (h <= 0) {
+    a.cState[i] = CreatureState.dead;
+    a.cAttackT[i] = 0;
+    removeBody(bodies, a.cBody[i] as Body);
+  } else if (a.cState[i] === CreatureState.unaware) a.cState[i] = CreatureState.alerted;
+}
+
+/** A gunshot at (x, y): unaware creatures within NOISE_RANGE are alerted. */
+function noise(a: ActorState, x: number, y: number): void {
+  const r2 = NOISE_RANGE * NOISE_RANGE;
+  for (let i = 0; i < a.n; i++) {
+    if (a.cState[i] !== CreatureState.unaware) continue;
+    const b = a.cBody[i] as Body;
+    const dx = b.x - x;
+    const dy = b.y - y;
+    if (dx * dx + dy * dy <= r2) a.cState[i] = CreatureState.alerted;
+  }
+}
+
+/**
+ * Line of sight from body a's point at height za to body b's at height zb
+ * (z in 1/16 cell above each body's feet). Positions go through the scratch
+ * array, never as double arguments (an optimizing JIT boxes those).
+ */
+function inSight(a: ActorState, g: WorldGrid, from: Body, za: number, to: Body, zb: number): boolean {
+  const p = a.los;
+  p[LOS_X0] = from.x;
+  p[LOS_Y0] = from.y;
+  p[LOS_Z0] = from.z + za;
+  p[LOS_X1] = to.x;
+  p[LOS_Y1] = to.y;
+  p[LOS_Z1] = to.z + zb;
+  return lineOfSight(g, p);
+}
+
+// ---------------------------------------------------------------------------
+// Projectiles
+
+/** Spawns a projectile (dropped when every slot is in use). */
+function spawnProjectile(a: ActorState, fromPlayer: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, damage: number): void {
+  for (let k = 0; k < MAX_PROJECTILES; k++) {
+    if (a.pAlive[k] === 1) continue;
+    a.pAlive[k] = 1;
+    a.pFromPlayer[k] = fromPlayer;
+    a.pX[k] = x;
+    a.pY[k] = y;
+    a.pZ[k] = z;
+    a.pVX[k] = vx;
+    a.pVY[k] = vy;
+    a.pVZ[k] = vz;
+    a.pTtl[k] = PROJECTILE_TTL_TICKS;
+    a.pDamage[k] = damage;
+    return;
+  }
+}
+
+/** Whether a point (x, y, z) is inside body b grown by PROJECTILE_RADIUS. */
+function hits(b: Body, x: number, y: number, z: number): boolean {
+  const dx = b.x - x;
+  const dy = b.y - y;
+  const r = b.radius + PROJECTILE_RADIUS;
+  return dx * dx + dy * dy < r * r && z >= b.z && z <= b.z + b.height;
+}
+
+/** Moves every projectile one tick; walls, floors and ceilings stop it, a body takes its damage. */
+export function stepProjectiles(a: ActorState, world: World, player: Body, bodies: Body[]): void {
+  const g = world.grid;
+  for (let k = 0; k < MAX_PROJECTILES; k++) {
+    if (a.pAlive[k] !== 1) continue;
+    const ttl = (a.pTtl[k] ?? 0) - 1;
+    a.pTtl[k] = ttl;
+    if (ttl <= 0) {
+      a.pAlive[k] = 0;
+      continue;
+    }
+    const vx = a.pVX[k] ?? 0;
+    const vy = a.pVY[k] ?? 0;
+    const vz = a.pVZ[k] ?? 0;
+    const steps = Math.max(1, Math.ceil(Math.sqrt(vx * vx + vy * vy) / PROJECTILE_STEP));
+    let x = a.pX[k] ?? 0;
+    let y = a.pY[k] ?? 0;
+    let z = a.pZ[k] ?? 0;
+    for (let s = 0; s < steps && a.pAlive[k] === 1; s++) {
+      x += vx / steps;
+      y += vy / steps;
+      z += vz / steps;
+      const cx = Math.floor(x);
+      const cy = Math.floor(y);
+      const i = cy * g.w + cx;
+      if (cx < 0 || cy < 0 || cx >= g.w || cy >= g.h || z <= (g.floorH[i] ?? 0) || z >= (g.ceilH[i] ?? 0)) {
+        a.pAlive[k] = 0;
+        break;
+      }
+      if (a.pFromPlayer[k] === 1) {
+        for (let c = 0; c < a.n; c++) {
+          if (a.cState[c] === CreatureState.dead || !hits(a.cBody[c] as Body, x, y, z)) continue;
+          damageCreature(a, c, a.pDamage[k] ?? 0, bodies);
+          a.pAlive[k] = 0;
+          break;
+        }
+      } else if (a.health > 0 && hits(player, x, y, z)) {
+        damagePlayer(a, a.pDamage[k] ?? 0);
+        a.pAlive[k] = 0;
+      }
+    }
+    a.pX[k] = x;
+    a.pY[k] = y;
+    a.pZ[k] = z;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The player's weapons
+
+/** The nearest live creature within its radius of the aim line (cos c, sin s) that the player can see, or −1. */
+function aimTarget(a: ActorState, g: WorldGrid, p: Body, c: number, s: number): number {
+  let best = -1;
+  let bestT = 1e30; // not Infinity: see sim/los.ts NEVER
+  for (let i = 0; i < a.n; i++) {
+    if (a.cState[i] === CreatureState.dead) continue;
+    const b = a.cBody[i] as Body;
+    const dx = b.x - p.x;
+    const dy = b.y - p.y;
+    const t = dx * c + dy * s;
+    if (t <= 0 || t >= bestT) continue;
+    if (dx * dx + dy * dy - t * t > b.radius * b.radius) continue;
+    if (!inSight(a, g, p, EYE_HEIGHT, b, b.height / 2)) continue;
+    best = i;
+    bestT = t;
+  }
+  return best;
+}
+
+/** Selects a weapon (0 = no change). */
+export function selectWeapon(a: ActorState, weapon: number): void {
+  if (weapon === 1 || weapon === 2) a.weapon = weapon;
+}
+
+/** Fires the selected weapon if `fire` is held, it is ready and there is ammo. Returns 1 when it fired. */
+export function playerFire(a: ActorState, world: World, p: Body, yaw: SimYaw, fire: number, bodies: Body[]): 0 | 1 {
+  if (a.fireCooldown > 0) a.fireCooldown -= 1;
+  if (fire !== 1 || a.fireCooldown > 0 || a.health <= 0) return 0;
+  const rifle = a.weapon === 1;
+  const cost = rifle ? RIFLE_AMMO : LAUNCHER_AMMO;
+  if (a.ammo < cost) return 0;
+  a.ammo -= cost;
+  a.fireCooldown = rifle ? RIFLE_PERIOD_TICKS : LAUNCHER_PERIOD_TICKS;
+  detSinCos(yaw, BAM_TURN, a.sc);
+  const s = a.sc[0] ?? 0;
+  const c = a.sc[1] ?? 0;
+  const g = world.grid;
+  const target = aimTarget(a, g, p, c, s);
+  if (rifle) {
+    if (target >= 0) damageCreature(a, target, RIFLE_DAMAGE, bodies);
+  } else {
+    const z = p.z + EYE_HEIGHT;
+    let vz = 0;
+    if (target >= 0) {
+      const b = a.cBody[target] as Body;
+      const d = Math.sqrt((b.x - p.x) * (b.x - p.x) + (b.y - p.y) * (b.y - p.y));
+      vz = ((b.z + b.height / 2 - z) * LAUNCHER_SPEED) / d;
+    }
+    spawnProjectile(a, 1, p.x, p.y, z, c * LAUNCHER_SPEED, s * LAUNCHER_SPEED, vz, LAUNCHER_DAMAGE);
+  }
+  noise(a, p.x, p.y);
+  return 1;
+}
+
+// ---------------------------------------------------------------------------
+// Creatures
+
+/** Rebuilds the shared flow field from the player's cells. */
+export function refreshFlow(a: ActorState, world: World, p: Body): void {
+  buildFlowField(a.flow, world.grid, p.x, p.y, p.radius, CREATURE_HEIGHT);
+}
+
+/** Moves creature i up to `speed` towards (tx, ty), stopping `stop` short of it. */
+function moveToward(world: World, b: Body, tx: number, ty: number, speed: number, stop: number): void {
+  const dx = tx - b.x;
+  const dy = ty - b.y;
+  const d = Math.sqrt(dx * dx + dy * dy);
+  if (d <= stop) return;
+  const step = d - stop < speed ? d - stop : speed;
+  moveBody(world, b, (dx / d) * step, (dy / d) * step);
+}
+
+/** One tick of chasing for creature i (see the header). */
+function chase(a: ActorState, world: World, i: number, p: Body, sees: boolean): void {
+  const g = world.grid;
+  const b = a.cBody[i] as Body;
+  const speed = S_SPEED[a.cSpecies[i] ?? 0] ?? 0;
+  const keep = b.radius + p.radius + CREATURE_KEEP_GAP;
+  const cell = Math.floor(b.y) * g.w + Math.floor(b.x);
+  const d = a.flow.dist[cell] ?? FLOW_UNREACHED;
+  if (d !== 0 && d !== FLOW_UNREACHED) {
+    const next = flowStep(a.flow, g, cell, b.height);
+    if (next >= 0) {
+      moveToward(world, b, (next % g.w) + 0.5, Math.floor(next / g.w) + 0.5, speed, 0);
+      return;
+    }
+  }
+  if (d === 0 || sees) moveToward(world, b, p.x, p.y, speed, keep);
+}
+
+/** Pushes overlapping creatures apart, and off the player. */
+function separate(a: ActorState, world: World, p: Body): void {
+  for (let i = 0; i < a.n; i++) {
+    if (a.cState[i] === CreatureState.dead) continue;
+    const bi = a.cBody[i] as Body;
+    for (let j = i + 1; j < a.n; j++) {
+      if (a.cState[j] === CreatureState.dead) continue;
+      const bj = a.cBody[j] as Body;
+      const dx = bj.x - bi.x;
+      const dy = bj.y - bi.y;
+      const min = bi.radius + bj.radius;
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= min * min) continue;
+      const d = Math.sqrt(d2);
+      const ux = d > 0 ? dx / d : 1;
+      const uy = d > 0 ? dy / d : 0;
+      const half = (min - d) / 2;
+      moveBody(world, bi, -ux * half, -uy * half);
+      moveBody(world, bj, ux * half, uy * half);
+    }
+    const dx = bi.x - p.x;
+    const dy = bi.y - p.y;
+    const min = bi.radius + p.radius;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < min * min) {
+      const d = Math.sqrt(d2);
+      const ux = d > 0 ? dx / d : 1;
+      const uy = d > 0 ? dy / d : 0;
+      moveBody(world, bi, ux * (min - d), uy * (min - d));
+    }
+  }
+}
+
+/** One tick of every creature: awareness, attacks, chasing, then separation (see the header). */
+export function stepCreatures(a: ActorState, world: World, p: Body): void {
+  const g = world.grid;
+  const alive = a.health > 0;
+  for (let i = 0; i < a.n; i++) {
+    let st = a.cState[i] ?? CreatureState.dead;
+    if (st === CreatureState.dead) continue;
+    const b = a.cBody[i] as Body;
+    const sees = alive && inSight(a, g, b, CREATURE_EYE_HEIGHT, p, EYE_HEIGHT);
+    if (st === CreatureState.unaware) {
+      if (!sees || (p.x - b.x) * (a.cFaceX[i] ?? 0) + (p.y - b.y) * (a.cFaceY[i] ?? 0) < 0) continue;
+      st = CreatureState.alerted;
+    }
+    const sp = a.cSpecies[i] ?? 0;
+    if ((a.cCooldown[i] ?? 0) > 0) a.cCooldown[i] = (a.cCooldown[i] ?? 0) - 1;
+    if (st === CreatureState.attacking) {
+      if (!sees) {
+        st = CreatureState.alerted; // cancelled
+        a.cAttackT[i] = 0;
+      } else {
+        const t = (a.cAttackT[i] ?? 0) + 1;
+        a.cAttackT[i] = t;
+        if (t >= (S_WINDUP[sp] ?? 0)) {
+          if (sp === Species.hitscan) damagePlayer(a, GUNNER_DAMAGE);
+          else {
+            const z = b.z + CREATURE_EYE_HEIGHT;
+            const dx = p.x - b.x;
+            const dy = p.y - b.y;
+            const d = Math.sqrt(dx * dx + dy * dy);
+            if (d > 0) spawnProjectile(a, 0, b.x, b.y, z, (dx / d) * SPIT_SPEED, (dy / d) * SPIT_SPEED, ((p.z + PLAYER_HEIGHT / 2 - z) * SPIT_SPEED) / d, SPIT_DAMAGE);
+          }
+          st = CreatureState.alerted;
+          a.cAttackT[i] = 0;
+          a.cCooldown[i] = S_COOLDOWN[sp] ?? 0;
+        }
+      }
+    } else if (sees && a.cCooldown[i] === 0) {
+      st = CreatureState.attacking;
+      a.cAttackT[i] = 0;
+    }
+    a.cState[i] = st;
+    if (st === CreatureState.alerted && alive) chase(a, world, i, p, sees);
+  }
+  separate(a, world, p);
+}
+
+// ---------------------------------------------------------------------------
+// Pickups
+
+/** Takes the pickups the player touches and can use; returns the key bits after. */
+export function takePickups(a: ActorState, p: Body, keys: number): number {
+  if (a.health <= 0) return keys;
+  const r = p.radius + PICKUP_RADIUS;
+  for (let k = 0; k < a.nPickups; k++) {
+    if (a.kTaken[k] === 1) continue;
+    const dx = (a.kX[k] ?? 0) - p.x;
+    const dy = (a.kY[k] ?? 0) - p.y;
+    if (dx * dx + dy * dy >= r * r) continue;
+    switch (a.kKind[k]) {
+      case PickupKind.health:
+        if (a.health >= PLAYER_MAX_HEALTH) continue;
+        a.health = Math.min(PLAYER_MAX_HEALTH, a.health + HEALTH_PICKUP);
+        break;
+      case PickupKind.ammo:
+        if (a.ammo >= AMMO_MAX) continue;
+        a.ammo = Math.min(AMMO_MAX, a.ammo + AMMO_PICKUP);
+        break;
+      case PickupKind.armor:
+        if (a.armor >= ARMOR_MAX) continue;
+        a.armor = Math.min(ARMOR_MAX, a.armor + ARMOR_PICKUP);
+        break;
+      default:
+        keys |= KEY_BIT[a.kKind[k] ?? 0] ?? 0;
+    }
+    a.kTaken[k] = 1;
+  }
+  return keys;
+}
+
+// ---------------------------------------------------------------------------
+// The ActorView
+
+const ALERT_OF = Uint8Array.of(AlertState.unaware, AlertState.alerted, AlertState.attacking, AlertState.unaware);
+
+/** Writes the live creatures into the ActorView (index order). */
+export function fillActorView(a: ActorState, v: ActorView): void {
+  let k = 0;
+  for (let i = 0; i < a.n && k < v.capacity; i++) {
+    const st = a.cState[i] ?? CreatureState.dead;
+    if (st === CreatureState.dead) continue;
+    const b = a.cBody[i] as Body;
+    v.x[k] = b.x;
+    v.y[k] = b.y;
+    v.z[k] = b.z / 16;
+    v.radius[k] = b.radius;
+    v.height[k] = b.height / 16;
+    v.species[k] = a.cSpecies[i] ?? 0;
+    v.alert[k] = ALERT_OF[st] ?? AlertState.unaware;
+    v.entity[k] = a.cId[i] ?? 0;
+    k++;
+  }
+  v.count = k;
+}
+
+// ---------------------------------------------------------------------------
+// Snapshot bytes (sim/state.ts appends them after the grid)
+
+/** The combat header: health, armor, ammo, fire cooldown (int32), weapon (u8), creature and pickup counts. */
+export const ACTOR_HEADER_BYTES = 28;
+/** Per creature: x, y, z (f64), health, cooldown, wind-up tick (i32), state (u8). */
+export const CREATURE_BYTES = 40;
+export const CREATURE_STATE_AT = 36;
+/** Per projectile slot: alive, fromPlayer (u8), ttl, damage (i32), x, y, z, vx, vy, vz (f64). */
+const PROJECTILE_BYTES = 64;
+
+export const actorStateBytes = (a: ActorState): number => ACTOR_HEADER_BYTES + a.n * CREATURE_BYTES + MAX_PROJECTILES * PROJECTILE_BYTES + a.nPickups + a.flow.dist.length * 2;
+
+/** Writes the actor state at offset o; returns the offset after it. */
+export function encodeActors(a: ActorState, v: DataView, o: number): number {
+  v.setInt32(o, a.health, true);
+  v.setInt32(o + 4, a.armor, true);
+  v.setInt32(o + 8, a.ammo, true);
+  v.setInt32(o + 12, a.fireCooldown, true);
+  v.setUint8(o + 16, a.weapon);
+  v.setUint32(o + 20, a.n, true);
+  v.setUint32(o + 24, a.nPickups, true);
+  o += ACTOR_HEADER_BYTES;
+  for (let i = 0; i < a.n; i++, o += CREATURE_BYTES) {
+    const b = a.cBody[i] as Body;
+    v.setFloat64(o, b.x, true);
+    v.setFloat64(o + 8, b.y, true);
+    v.setFloat64(o + 16, b.z, true);
+    v.setInt32(o + 24, a.cHealth[i] ?? 0, true);
+    v.setInt32(o + 28, a.cCooldown[i] ?? 0, true);
+    v.setInt32(o + 32, a.cAttackT[i] ?? 0, true);
+    v.setUint8(o + CREATURE_STATE_AT, a.cState[i] ?? 0);
+  }
+  for (let k = 0; k < MAX_PROJECTILES; k++, o += PROJECTILE_BYTES) {
+    v.setUint8(o, a.pAlive[k] ?? 0);
+    v.setUint8(o + 1, a.pFromPlayer[k] ?? 0);
+    v.setInt32(o + 4, a.pTtl[k] ?? 0, true);
+    v.setInt32(o + 8, a.pDamage[k] ?? 0, true);
+    v.setFloat64(o + 16, a.pX[k] ?? 0, true);
+    v.setFloat64(o + 24, a.pY[k] ?? 0, true);
+    v.setFloat64(o + 32, a.pZ[k] ?? 0, true);
+    v.setFloat64(o + 40, a.pVX[k] ?? 0, true);
+    v.setFloat64(o + 48, a.pVY[k] ?? 0, true);
+    v.setFloat64(o + 56, a.pVZ[k] ?? 0, true);
+  }
+  for (let k = 0; k < a.nPickups; k++) v.setUint8(o++, a.kTaken[k] ?? 0);
+  const dist = a.flow.dist;
+  for (let i = 0; i < dist.length; i++, o += 2) v.setUint16(o, dist[i] ?? 0, true);
+  return o;
+}
+
+/** Why the actor bytes at offset o cannot be restored into a, or null. */
+export function checkActors(a: ActorState, v: DataView, o: number): string | null {
+  const weapon = v.getUint8(o + 16);
+  if (v.getUint32(o + 20, true) !== a.n || v.getUint32(o + 24, true) !== a.nPickups) return 'actor counts differ';
+  if (weapon !== 1 && weapon !== 2) return 'bad weapon';
+  if (v.getInt32(o + 4, true) < 0 || v.getInt32(o + 8, true) < 0 || v.getInt32(o + 12, true) < 0) return 'bad combat state';
+  o += ACTOR_HEADER_BYTES;
+  for (let i = 0; i < a.n; i++, o += CREATURE_BYTES) {
+    if (!Number.isFinite(v.getFloat64(o, true)) || !Number.isFinite(v.getFloat64(o + 8, true)) || !Number.isFinite(v.getFloat64(o + 16, true))) return `bad creature ${i} position`;
+    if (v.getUint8(o + CREATURE_STATE_AT) > CreatureState.dead || v.getInt32(o + 28, true) < 0 || v.getInt32(o + 32, true) < 0) return `bad creature ${i} state`;
+  }
+  for (let k = 0; k < MAX_PROJECTILES; k++, o += PROJECTILE_BYTES) {
+    if (v.getUint8(o) > 1 || v.getUint8(o + 1) > 1) return `bad projectile ${k}`;
+    for (let f = 16; f < PROJECTILE_BYTES; f += 8) if (!Number.isFinite(v.getFloat64(o + f, true))) return `bad projectile ${k}`;
+  }
+  for (let k = 0; k < a.nPickups; k++) if (v.getUint8(o++) > 1) return `bad pickup ${k}`;
+  return null;
+}
+
+/** Restores checked actor bytes at offset o; rebuilds `bodies` (the player, then the live creatures). */
+export function decodeActors(a: ActorState, v: DataView, o: number, player: Body, bodies: Body[]): void {
+  a.health = v.getInt32(o, true);
+  a.armor = v.getInt32(o + 4, true);
+  a.ammo = v.getInt32(o + 8, true);
+  a.fireCooldown = v.getInt32(o + 12, true);
+  a.weapon = v.getUint8(o + 16) === 2 ? 2 : 1;
+  o += ACTOR_HEADER_BYTES;
+  bodies.length = 0;
+  bodies.push(player);
+  for (let i = 0; i < a.n; i++, o += CREATURE_BYTES) {
+    const b = a.cBody[i] as Body;
+    b.x = v.getFloat64(o, true);
+    b.y = v.getFloat64(o + 8, true);
+    b.z = v.getFloat64(o + 16, true);
+    a.cHealth[i] = v.getInt32(o + 24, true);
+    a.cCooldown[i] = v.getInt32(o + 28, true);
+    a.cAttackT[i] = v.getInt32(o + 32, true);
+    a.cState[i] = v.getUint8(o + CREATURE_STATE_AT);
+    if (a.cState[i] !== CreatureState.dead) bodies.push(b);
+  }
+  for (let k = 0; k < MAX_PROJECTILES; k++, o += PROJECTILE_BYTES) {
+    a.pAlive[k] = v.getUint8(o);
+    a.pFromPlayer[k] = v.getUint8(o + 1);
+    a.pTtl[k] = v.getInt32(o + 4, true);
+    a.pDamage[k] = v.getInt32(o + 8, true);
+    a.pX[k] = v.getFloat64(o + 16, true);
+    a.pY[k] = v.getFloat64(o + 24, true);
+    a.pZ[k] = v.getFloat64(o + 32, true);
+    a.pVX[k] = v.getFloat64(o + 40, true);
+    a.pVY[k] = v.getFloat64(o + 48, true);
+    a.pVZ[k] = v.getFloat64(o + 56, true);
+  }
+  for (let k = 0; k < a.nPickups; k++) a.kTaken[k] = v.getUint8(o++);
+  const dist = a.flow.dist;
+  for (let i = 0; i < dist.length; i++, o += 2) dist[i] = v.getUint16(o, true);
+}

@@ -1,6 +1,6 @@
 // Frame goldens through the Session (task 0.9): the test level's start view
 // in a portrait and a landscape LayoutPreset, the Stage 1 typesetter, tick 0
-// of the turn-sweep replay. Characterizations: the behavior they back is in
+// of the turn-sweep replay, with the stand-in creatures in view (task 1.6). Characterizations: the behavior they back is in
 // session.test.ts (the start frame is the typesetter on the start cast) and
 // below. Accept a reviewed change with `npm run golden:accept`.
 
@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { parseFrame } from '../../src/core/cells/text.ts';
 import { presetLayout } from '../../src/core/layout/presets.ts';
 import { sessionForReplay } from '../../src/core/replay/run.ts';
+import { SPECIES_LETTERS } from '../../src/core/typeset/classes.ts';
 import { TONE_STEPS } from '../../src/core/typeset/tone-ramp.gen.ts';
 import { readLevel, readReplay, replayPath } from '../../tools/lib/files.ts';
 import { expectFrameGolden } from '../golden.ts';
@@ -32,6 +33,18 @@ describe.each(['pixel4a-portrait', 'pixel4a-landscape'])('start view, %s', (layo
     // distance and light, so the frame's middle row is not one flat tone.
     const row = s.frame('annotated').text[s.layout.rows >> 1]!;
     expect(new Set(row).size).toBeGreaterThan(1);
+  });
+
+  it('shows the stand-in creatures in view at tick 0, unaware: lowercase identity letters', () => {
+    const a = s.frame('annotated');
+    const letters = a.entities.filter((e) => e.role === 'creatureLetter');
+    expect(letters.length).toBeGreaterThan(0);
+    for (const e of letters) {
+      expect([SPECIES_LETTERS.hitscan, SPECIES_LETTERS.projectile]).toContain(e.glyph);
+      expect(e.case).toBe('lower');
+    }
+    const ids = new Set(s.state().actors.map((c) => c.id));
+    for (const e of a.entities) expect(ids.has(e.id)).toBe(true);
   });
 
   it('matches its golden', async () => {

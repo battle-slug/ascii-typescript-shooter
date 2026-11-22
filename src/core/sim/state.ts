@@ -1,28 +1,56 @@
-// The sim state and its one tick (task 0.9): the Phase 0 sim is the player
-// stand-in (sim/player.ts), `use`, and doors and lifts (sim/world.ts). The
-// Session, replay/run.ts and src/web/main.ts all step it through stepSim.
+// The sim state and its one tick: the player stand-in (sim/player.ts), `use`,
+// doors and lifts (sim/world.ts), and the stand-in creatures, weapons,
+// projectiles and pickups (sim/actors.ts, task 1.6). The Session,
+// replay/run.ts and src/web/main.ts all step it through stepSim.
 //
-// Per tick, in order:
-//   1. stepPlayer: turn by intent.turnBam, then walk and strafe;
+// Per tick, in order (a dead player skips 1, 2 and 3):
+//   1. stepPlayer: turn by intent.turnBam, then walk and strafe; intent.weapon
+//      selects a weapon;
 //   2. use, edge-triggered (a tick with use = 1 after one with use = 0): the
 //      first switch, door or lift within USE_REACH along the new yaw;
-//   3. tickWorld: doors and lifts advance, never closing on the player; a lift
-//      carries the player standing on it;
-//   4. the muzzle light fades or, on fire, relights (sim/lights.ts); then the
-//      tick count advances and the tick's LightEvents are emitted.
+//   3. the player's weapon fires (damage and deaths resolve here);
+//   4. tickWorld: doors and lifts advance, never closing on a body; a lift
+//      carries the bodies standing on it;
+//   5. projectiles move and hit;
+//   6. on ticks that are a multiple of FLOW_REFRESH_TICKS, the flow field is
+//      rebuilt from the player's cells;
+//   7. creatures: awareness (line of sight), attacks (wind-up, shot), chasing
+//      and separation;
+//   8. pickups;
+//   9. the muzzle light fades or, on a shot, relights (sim/lights.ts); then the
+//      tick count advances, the tick's LightEvents are emitted, and the
+//      ActorView is filled from the live creatures.
 //
 // encodeSim writes the whole state as deterministic little-endian bytes (the
-// Session snapshot and simHash read them); decodeSimInto validates and restores
-// them, and never throws. No wall clock, no Math.random. The light events are
-// derived (sim/lights.ts emitLights): only the muzzle tick count is state, in
-// byte 55, which stays 0 for a sim that never fires.
+// Session snapshot and simHash read them): the header, the movers, the grid's
+// heights, then the actor state (sim/actors.ts). decodeSimInto validates and
+// restores them, and never throws. No wall clock, no Math.random. The light
+// events and the ActorView are derived: only the muzzle tick count is light
+// state, in byte 55, which stays 0 for a sim that never fires.
 
 import type { Level } from '../level/format.ts';
-import { createActorView, type ActorView } from '../render/contracts.ts';
+import { createActorView, MAX_ACTORS, type ActorView } from '../render/contracts.ts';
 import { BAM_TURN, simYaw } from '../math/angle.ts';
 import { detSinCos } from '../math/detrig.ts';
 import { fnv1a32, fnv1a32U16 } from '../math/hash.ts';
-import { MUZZLE_TICKS } from '../tuning.ts';
+import { FLOW_REFRESH_TICKS, MUZZLE_TICKS } from '../tuning.ts';
+import {
+  ACTOR_HEADER_BYTES,
+  actorStateBytes,
+  checkActors,
+  createActorState,
+  CREATURE_BYTES,
+  decodeActors,
+  encodeActors,
+  fillActorView,
+  playerFire,
+  refreshFlow,
+  selectWeapon,
+  stepCreatures,
+  stepProjectiles,
+  takePickups,
+  type ActorState,
+} from './actors.ts';
 import type { TickIntent } from './input.ts';
 import { createLights, emitLights, stepMuzzle, type Lights } from './lights.ts';
 import { createPlayer, stepPlayer, type Player } from './player.ts';
@@ -33,8 +61,8 @@ export interface Sim {
   readonly level: Level;
   readonly world: World;
   readonly player: Player;
-  /** The bodies doors and lifts must not close on. */
-  readonly bodies: readonly Body[];
+  /** The bodies doors and lifts must not close on: the player, then the live creatures. */
+  readonly bodies: Body[];
   readonly seed: number;
   /** fnv1a32 of the pristine level, so a snapshot cannot restore into another level. */
   readonly levelHash: number;
@@ -42,21 +70,22 @@ export interface Sim {
   tick: number;
   /** The previous tick's use button (use is edge-triggered). */
   useHeld: 0 | 1;
-  /** The Tag.key1..3 bits the player holds (none until pickups exist). */
+  /** The Tag.key1..3 bits the player holds (key pickups set them). */
   keys: number;
   /** Lamps, point lights and the muzzle light; events holds this tick's LightEvents. */
   readonly lights: Lights;
+  /** Creatures, projectiles, pickups and the player's combat state (sim/actors.ts). */
+  readonly act: ActorState;
   /**
-   * The actors the typesetter draws (render/contracts.ts ActorView), derived
-   * from the sim state each tick; never encoded. Empty until creatures exist
-   * (task 1.6 fills it).
+   * The actors the typesetter draws (render/contracts.ts ActorView): the live
+   * creatures, derived from the sim state each tick; never encoded.
    */
   readonly actors: ActorView;
   /** Scratch [sin, cos] for the use ray. */
   readonly sc: Float64Array;
 }
 
-export const SIM_STATE_VERSION = 1;
+export const SIM_STATE_VERSION = 2;
 const MAGIC = [0x47, 0x53, 0x49, 0x4d] as const; // "GSIM"
 const HEADER_BYTES = 60;
 const MOVER_BYTES = 24;
@@ -82,29 +111,63 @@ export function createSim(level: Level, seed: number): Sim {
   const world = createWorld(level);
   const st = startOf(level);
   const player = createPlayer(world, st.x, st.y, simYaw(Math.round((st.deg / 360) * BAM_TURN)));
-  const sim: Sim = { level, world, player, bodies: [player.body], seed: seed >>> 0, levelHash: levelHash(level), tick: 0, useHeld: 0, keys: 0, lights: createLights(level), actors: createActorView(), sc: new Float64Array(2) };
+  const act = createActorState(level, world);
+  const sim: Sim = {
+    level,
+    world,
+    player,
+    bodies: [player.body, ...act.cBody],
+    seed: seed >>> 0,
+    levelHash: levelHash(level),
+    tick: 0,
+    useHeld: 0,
+    keys: 0,
+    lights: createLights(level),
+    act,
+    actors: createActorView(Math.max(MAX_ACTORS, act.n)),
+    sc: new Float64Array(2),
+  };
+  refreshFlow(act, world, player.body);
   emitLights(sim.lights, sim.seed, 0, player.body.x, player.body.y);
+  fillActorView(act, sim.actors);
   return sim;
 }
 
 /** Runs one tick. Allocates nothing. */
 export function stepSim(sim: Sim, intent: TickIntent): void {
   const pl = sim.player;
-  stepPlayer(sim.world, pl, intent);
-  if (intent.use === 1 && sim.useHeld === 0) {
-    detSinCos(pl.yaw, BAM_TURN, sim.sc);
-    const cell = useTarget(sim.world, pl.body.x, pl.body.y, sim.sc[1] ?? 0, sim.sc[0] ?? 0);
-    if (cell >= 0) useCell(sim.world, cell, sim.keys);
+  const act = sim.act;
+  let fired: 0 | 1 = 0;
+  if (act.health > 0) {
+    stepPlayer(sim.world, pl, intent);
+    selectWeapon(act, intent.weapon);
+    if (intent.use === 1 && sim.useHeld === 0) {
+      detSinCos(pl.yaw, BAM_TURN, sim.sc);
+      const cell = useTarget(sim.world, pl.body.x, pl.body.y, sim.sc[1] ?? 0, sim.sc[0] ?? 0);
+      if (cell >= 0) useCell(sim.world, cell, sim.keys);
+    }
+    fired = playerFire(act, sim.world, pl.body, pl.yaw, intent.fire, sim.bodies);
   }
   sim.useHeld = intent.use;
   tickWorld(sim.world, sim.bodies);
-  stepMuzzle(sim.lights, intent.fire);
+  stepProjectiles(act, sim.world, pl.body, sim.bodies);
+  if (sim.tick % FLOW_REFRESH_TICKS === 0) refreshFlow(act, sim.world, pl.body);
+  stepCreatures(act, sim.world, pl.body);
+  sim.keys = takePickups(act, pl.body, sim.keys);
+  stepMuzzle(sim.lights, fired);
   sim.tick += 1;
   emitLights(sim.lights, sim.seed, sim.tick, pl.body.x, pl.body.y);
+  fillActorView(act, sim.actors);
 }
 
 /** The size of encodeSim's output for this sim's level. */
-export const simStateBytes = (sim: Sim): number => HEADER_BYTES + sim.world.movers.length * MOVER_BYTES + sim.world.grid.w * sim.world.grid.h * 4;
+export const simStateBytes = (sim: Sim): number => actorsOffset(sim) + actorStateBytes(sim.act);
+
+/** Where the actor state starts in encodeSim's output. */
+const actorsOffset = (sim: Sim): number => HEADER_BYTES + sim.world.movers.length * MOVER_BYTES + sim.world.grid.w * sim.world.grid.h * 4;
+
+/** Where creature i's record starts in encodeSim's output (tests corrupt it). */
+export const creatureByteOffset = (sim: Sim, i: number): number => actorsOffset(sim) + ACTOR_HEADER_BYTES + i * CREATURE_BYTES;
 
 /** The whole sim state as deterministic bytes. */
 export function encodeSim(sim: Sim): Uint8Array<ArrayBuffer> {
@@ -134,6 +197,7 @@ export function encodeSim(sim: Sim): Uint8Array<ArrayBuffer> {
   const g = sim.world.grid;
   for (let i = 0; i < g.floorH.length; i++, o += 2) v.setInt16(o, g.floorH[i] ?? 0, true);
   for (let i = 0; i < g.ceilH.length; i++, o += 2) v.setInt16(o, g.ceilH[i] ?? 0, true);
+  encodeActors(sim.act, v, o);
   return out;
 }
 
@@ -168,6 +232,8 @@ export function decodeSimInto(sim: Sim, bytes: Uint8Array): SimDecode {
   for (let k = 0; k < sim.world.movers.length; k++, o += MOVER_BYTES) {
     if (!Number.isFinite(v.getFloat64(o, true)) || !Number.isFinite(v.getFloat64(o + 8, true)) || v.getUint8(o + 16) > 3) return fail(`bad mover ${k}`);
   }
+  const actorsBad = checkActors(sim.act, v, actorsOffset(sim));
+  if (actorsBad !== null) return fail(actorsBad);
   // Valid: write.
   sim.tick = tick;
   sim.player.body.x = x;
@@ -187,7 +253,9 @@ export function decodeSimInto(sim: Sim, bytes: Uint8Array): SimDecode {
   const g = sim.world.grid;
   for (let i = 0; i < g.floorH.length; i++, o += 2) g.floorH[i] = v.getInt16(o, true);
   for (let i = 0; i < g.ceilH.length; i++, o += 2) g.ceilH[i] = v.getInt16(o, true);
+  decodeActors(sim.act, v, o, sim.player.body, sim.bodies);
   emitLights(sim.lights, sim.seed, sim.tick, x, y);
+  fillActorView(sim.act, sim.actors);
   return { ok: true };
 }
 

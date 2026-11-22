@@ -17,6 +17,9 @@ import { checkDist, FORBIDDEN, REQUIRED } from '../../tools/dist-check.ts';
 /** The ?cvd= rows' creature entries under each simulation, as the minifier prints them (dev and preview only). */
 const CVD_MARKS = [0, 1, 2].map((k) => [...CVD_RGB.subarray((k * ENTRIES + 28) * 3, (k * ENTRIES + 40) * 3)].join(','));
 
+/** src/web/debug-hud.ts DEBUG_HUD_ID: the debug health readout's element id (dev and preview only). */
+const DEBUG_HUD_ID = 'glyph-debug-hud';
+
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VITE = join(ROOT, 'node_modules/vite/bin/vite.js');
 
@@ -28,7 +31,7 @@ function build(mode: 'production' | 'preview'): string {
 
 describe('checkDist', () => {
   it('forbids the dev-only strings and requires the font notice', () => {
-    expect(FORBIDDEN).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context']));
+    expect(FORBIDDEN).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID]));
     expect(REQUIRED).toEqual(expect.arrayContaining(['Frederic Cambus', 'THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS']));
     for (const r of REQUIRED) expect(FONT_CREDITS.replace(/\s+/g, ' ')).toContain(r);
   });
@@ -51,7 +54,7 @@ describe('the built page', () => {
     preview = build('preview');
   }, 60_000);
 
-  it('production: no agent hook, perf recorder or debug context loss; the BSD-2 notice ships', () => {
+  it('production: no agent hook, perf recorder, debug context loss or debug health readout; the BSD-2 notice ships', () => {
     expect(checkDist(production)).toEqual({ ok: true, forbidden: [], missing: [] });
   });
 
@@ -64,7 +67,7 @@ describe('the built page', () => {
 
   it('preview (the control): the dev tools are in the bundle', () => {
     const r = checkDist(preview);
-    expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context']));
+    expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID]));
     expect(r.missing).toEqual([]);
   });
 });

@@ -1,0 +1,29 @@
+#replay format=v1 intent=v1 level=typesetter-test seed=42 layout=pixel4a-portrait options=mono:0,reducedFlash:0,reducedMotion:0
+# move strafe turnBam fire use weapon  [xN repeats]
+# Ride the mech-room lift (scene lift, cells 10..11 21, floor 16, span 16):
+# through the door, use the lift from the south, step on when it bottoms out,
+# idle through the rise and walk off onto the platform at z 16.
+0 0 0 0 0 0 x5
+# mark east to the door column
+1 0 0 0 0 0 x50
+# mark face south, walk into the closed door and use it
+0 0 1073741824 0 0 0
+1 0 0 0 0 0 x130
+0 0 0 0 1 0
+0 0 0 0 0 0 x20
+# mark walk through the doorway to row 22
+1 0 0 0 0 0 x85
+# mark face east, walk to the lift column
+0 0 -1073741824 0 0 0
+1 0 0 0 0 0 x38
+# mark face north and use the lift
+0 0 -1073741824 0 0 0
+0 0 0 0 1 0
+0 0 0 0 0 0 x20
+# mark step onto the lowered lift
+1 0 0 0 0 0 x12
+# mark idle through the wait and the rise
+0 0 0 0 0 0 x120
+# mark walk off onto the platform
+1 0 0 0 0 0 x20
+0 0 0 0 0 0 x10

@@ -29,12 +29,15 @@ import { BAM_TURN, INT32_MAX, INT32_MIN } from './math/angle.ts';
 import { fnv1a32, hex32 } from './math/hash.ts';
 import { DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, isDegradeStep, leverActive, optionBits, optionsFromBits, withOptions, type RenderOptions } from './options.ts';
 import { castFrame, createCaster, type Caster } from './render/caster.ts';
+import { Species } from './render/contracts.ts';
 import { createProjection, renderYawFor } from './render/projection.ts';
+import { PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
 import type { TickIntent } from './sim/input.ts';
 import { poseInto } from './sim/player.ts';
 import { createSim, decodeSimInto, encodeSim, simHash, stepSim, type Sim } from './sim/state.ts';
 import { MAX_RANGE, MAX_RANGE_CUT, TUNING } from './tuning.ts';
 import { GEN_HASH as RAMP_HASH } from './typeset/tone-ramp.gen.ts';
+import { SPECIES_LETTERS } from './typeset/classes.ts';
 import { paletteTexture } from './typeset/palette.ts';
 import { createTypesetter, typesetFrame, type Typesetter } from './typeset/typesetter.ts';
 
@@ -82,15 +85,65 @@ export interface MoverSummary {
   readonly at: readonly [number, number];
 }
 
+export interface PlayerSummary {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly yawDeg: number;
+  readonly health: number;
+  readonly armor: number;
+  readonly ammo: number;
+  /** 1 the rapid-fire hitscan, 2 the projectile launcher. */
+  readonly weapon: 1 | 2;
+  /** The Tag.key1..3 bits held. */
+  readonly keys: number;
+  readonly alive: boolean;
+}
+
+/** A stand-in creature (sim/actors.ts). Its id is its entity id in the frame. */
+export interface ActorSummary {
+  readonly id: number;
+  readonly kind: 'gunner' | 'spitter';
+  /** Its identity letter (typeset/classes.ts SPECIES_LETTERS), lowercase. */
+  readonly letter: string;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly health: number;
+  readonly state: 'unaware' | 'alerted' | 'attacking' | 'dead';
+  /** Ticks into the attack wind-up (0 unless attacking). */
+  readonly windup: number;
+}
+
+export interface ProjectileSummary {
+  readonly id: number;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly fromPlayer: boolean;
+}
+
+export interface PickupSummary {
+  readonly id: number;
+  readonly kind: (typeof PICKUP_NAMES)[number];
+  readonly x: number;
+  readonly y: number;
+  readonly taken: boolean;
+}
+
 /** Debug truth for agents: what the sim knows, not what the frame shows. */
 export interface SimSummary {
   readonly tick: number;
   readonly seed: number;
-  readonly player: { readonly x: number; readonly y: number; readonly z: number; readonly yaw: number; readonly yawDeg: number };
+  readonly player: PlayerSummary;
   readonly movers: readonly MoverSummary[];
-  /** Phase 1 (sim/actors.ts). */
-  readonly actors: readonly never[];
-  /** Phase 1 (hitscan warnings). */
+  /** Every creature, dead ones too, by id. */
+  readonly actors: readonly ActorSummary[];
+  /** The live projectiles, by id. */
+  readonly projectiles: readonly ProjectileSummary[];
+  readonly pickups: readonly PickupSummary[];
+  /** Task 1.5 (hitscan warnings). */
   readonly warnings: readonly never[];
 }
 
@@ -132,6 +185,40 @@ export class SessionError extends Error {
 }
 
 const PHASES = ['rest', 'active', 'wait', 'returning'] as const;
+const CREATURE_STATES = ['unaware', 'alerted', 'attacking', 'dead'] as const;
+
+/** The debug summary of a sim (allocates; never on the per-frame path). */
+function summarise(sim: Sim): SimSummary {
+  const b = sim.player.body;
+  const w = sim.world.grid.w;
+  const a = sim.act;
+  const actors: ActorSummary[] = [];
+  for (let i = 0; i < a.n; i++) {
+    const c = a.cBody[i]!;
+    const hitscan = a.cSpecies[i] === Species.hitscan;
+    const state = CREATURE_STATES[a.cState[i] ?? 0] ?? 'dead';
+    actors.push({ id: a.cId[i] ?? 0, kind: hitscan ? 'gunner' : 'spitter', letter: hitscan ? SPECIES_LETTERS.hitscan : SPECIES_LETTERS.projectile, x: c.x, y: c.y, z: c.z, health: a.cHealth[i] ?? 0, state, windup: state === 'attacking' ? (a.cAttackT[i] ?? 0) : 0 });
+  }
+  const projectiles: ProjectileSummary[] = [];
+  for (let k = 0; k < a.pAlive.length; k++) {
+    if (a.pAlive[k] === 1) projectiles.push({ id: projectileId(a, k), x: a.pX[k] ?? 0, y: a.pY[k] ?? 0, z: a.pZ[k] ?? 0, fromPlayer: a.pFromPlayer[k] === 1 });
+  }
+  const pickups: PickupSummary[] = [];
+  for (let k = 0; k < a.nPickups; k++) pickups.push({ id: pickupId(a, k), kind: PICKUP_NAMES[a.kKind[k] ?? 0] ?? 'health', x: a.kX[k] ?? 0, y: a.kY[k] ?? 0, taken: a.kTaken[k] === 1 });
+  return {
+    tick: sim.tick,
+    seed: sim.seed,
+    player: { x: b.x, y: b.y, z: b.z, yaw: sim.player.yaw, yawDeg: (sim.player.yaw * 360) / BAM_TURN, health: a.health, armor: a.armor, ammo: a.ammo, weapon: a.weapon, keys: sim.keys, alive: a.health > 0 },
+    movers: sim.world.movers.map((m) => {
+      const c = m.cells[0] ?? 0;
+      return { kind: m.kind, phase: PHASES[m.phase], travel: m.travel, span: m.span, at: [c % w, Math.floor(c / w)] as const };
+    }),
+    actors,
+    projectiles,
+    pickups,
+    warnings: [],
+  };
+}
 
 /** ASCII bytes of a string (core has no TextEncoder; the inputs are ASCII). */
 function ascii(s: string): Uint8Array {
@@ -369,21 +456,7 @@ export function createSession(cfg: SessionConfig): Session {
       degradeStep = step;
       render();
     },
-    state() {
-      const b = sim.player.body;
-      const w = sim.world.grid.w;
-      return {
-        tick: sim.tick,
-        seed: sim.seed,
-        player: { x: b.x, y: b.y, z: b.z, yaw: sim.player.yaw, yawDeg: (sim.player.yaw * 360) / BAM_TURN },
-        movers: sim.world.movers.map((m) => {
-          const c = m.cells[0] ?? 0;
-          return { kind: m.kind, phase: PHASES[m.phase], travel: m.travel, span: m.span, at: [c % w, Math.floor(c / w)] as const };
-        }),
-        actors: [],
-        warnings: [],
-      };
-    },
+    state: () => summarise(sim),
     simHash: () => simHash(sim),
     planeHashes: () => planeHashes(buf, overlay),
   };

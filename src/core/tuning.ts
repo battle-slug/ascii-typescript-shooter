@@ -93,6 +93,61 @@ export const LIFT_SPEED = 1;
 export const LIFT_WAIT_TICKS = 90;
 
 // ---------------------------------------------------------------------------
+// Stand-in content and AI (sim/actors.ts, sim/flow.ts; task 1.6, origin R24).
+// Health, armor and ammo are whole points; speeds in cells per tick; heights in 1/16 cell.
+
+/** The player's health at the start and its cap; armor's cap. */
+export const PLAYER_MAX_HEALTH = 100;
+export const ARMOR_MAX = 100;
+/** Armor takes 1/ARMOR_ABSORB_DIVISOR of each hit (floored), while it lasts. */
+export const ARMOR_ABSORB_DIVISOR = 3;
+/** Ammo at the start and its cap (both weapons draw on the one pool). */
+export const PLAYER_START_AMMO = 50;
+export const AMMO_MAX = 200;
+/** What a pickup gives (up to the cap; a pickup the player cannot use stays). */
+export const HEALTH_PICKUP = 25;
+export const AMMO_PICKUP = 20;
+export const ARMOR_PICKUP = 50;
+/** A pickup is taken when the player's circle comes within this of its centre. */
+export const PICKUP_RADIUS = 0.25;
+/** Weapon 1, the rapid-fire hitscan: ticks between shots, damage, ammo a shot. */
+export const RIFLE_PERIOD_TICKS = 6;
+export const RIFLE_DAMAGE = 5;
+export const RIFLE_AMMO = 1;
+/** Weapon 2, the projectile launcher. */
+export const LAUNCHER_PERIOD_TICKS = 40;
+export const LAUNCHER_DAMAGE = 40;
+export const LAUNCHER_AMMO = 5;
+export const LAUNCHER_SPEED = 0.3;
+/** Projectiles: collision radius, substep length, lifetime and the pool size. */
+export const PROJECTILE_RADIUS = 0.1;
+export const PROJECTILE_STEP = 0.1;
+export const PROJECTILE_TTL_TICKS = 600;
+export const MAX_PROJECTILES = 64;
+/** Creature bodies (both species). */
+export const CREATURE_RADIUS = 0.3;
+export const CREATURE_HEIGHT = 14;
+export const CREATURE_EYE_HEIGHT = 10;
+/** The gap an alerted creature keeps from the player's circle. */
+export const CREATURE_KEEP_GAP = 0.1;
+/** A gunshot alerts every unaware creature within this many cells (straight-line). */
+export const NOISE_RANGE = 16;
+/** The shared flow field is rebuilt on ticks that are a multiple of this. */
+export const FLOW_REFRESH_TICKS = 8;
+/** The hitscan gunner ('m'): health, speed, damage a shot, ticks between shots (after the WARN_TICKS wind-up). */
+export const GUNNER_HEALTH = 20;
+export const GUNNER_SPEED = 0.04;
+export const GUNNER_DAMAGE = 6;
+export const GUNNER_COOLDOWN_TICKS = 75;
+/** The projectile spitter ('p'): health, speed, wind-up, cooldown, and its dodgeable projectile. */
+export const SPITTER_HEALTH = 30;
+export const SPITTER_SPEED = 0.035;
+export const SPITTER_WINDUP_TICKS = 20;
+export const SPITTER_COOLDOWN_TICKS = 90;
+export const SPIT_SPEED = 0.12;
+export const SPIT_DAMAGE = 8;
+
+// ---------------------------------------------------------------------------
 // Caster (render/caster.ts, task 0.6)
 
 /** Maximum ray range in cells (MAX_RANGE_CUT when the degrade.rangeCut lever is active). */
@@ -210,6 +265,42 @@ export const TUNING = Object.freeze({
   DOOR_WAIT_TICKS,
   LIFT_SPEED,
   LIFT_WAIT_TICKS,
+  PLAYER_MAX_HEALTH,
+  ARMOR_MAX,
+  ARMOR_ABSORB_DIVISOR,
+  PLAYER_START_AMMO,
+  AMMO_MAX,
+  HEALTH_PICKUP,
+  AMMO_PICKUP,
+  ARMOR_PICKUP,
+  PICKUP_RADIUS,
+  RIFLE_PERIOD_TICKS,
+  RIFLE_DAMAGE,
+  RIFLE_AMMO,
+  LAUNCHER_PERIOD_TICKS,
+  LAUNCHER_DAMAGE,
+  LAUNCHER_AMMO,
+  LAUNCHER_SPEED,
+  PROJECTILE_RADIUS,
+  PROJECTILE_STEP,
+  PROJECTILE_TTL_TICKS,
+  MAX_PROJECTILES,
+  CREATURE_RADIUS,
+  CREATURE_HEIGHT,
+  CREATURE_EYE_HEIGHT,
+  CREATURE_KEEP_GAP,
+  NOISE_RANGE,
+  FLOW_REFRESH_TICKS,
+  GUNNER_HEALTH,
+  GUNNER_SPEED,
+  GUNNER_DAMAGE,
+  GUNNER_COOLDOWN_TICKS,
+  SPITTER_HEALTH,
+  SPITTER_SPEED,
+  SPITTER_WINDUP_TICKS,
+  SPITTER_COOLDOWN_TICKS,
+  SPIT_SPEED,
+  SPIT_DAMAGE,
   MAX_RANGE,
   MAX_RANGE_CUT,
   NEAR,
