@@ -16,28 +16,8 @@ import { LAYOUT_PRESETS, presetLayout } from '../../src/core/layout/presets.ts';
 import { solveLayout } from '../../src/core/layout/solve.ts';
 import { devicePixels } from '../../src/web/layout/measure.ts';
 
-/** The device pixel ratio of each preset's device (CSS width = devW / dpr). */
-const DPR: Readonly<Record<string, number>> = {
-  'iphone11-portrait': 2,
-  'iphone11-landscape': 2,
-  'iphone11-landscape-safe': 2,
-  'iphonese2-portrait': 2,
-  'iphonese2-landscape': 2,
-  'pixel4a-portrait': 2.75,
-  'pixel4a-landscape': 2.75,
-  'a51-portrait': 2.625,
-  'a51-landscape': 2.625,
-  'a51-landscape-nav': 2.625,
-  'motog7play-portrait': 2,
-  'motog7play-landscape': 2,
-  'a10-portrait': 2,
-  'a10-landscape': 2,
-  'desktop-1366': 1,
-  'desktop-1920': 1,
-  'desktop-2560': 1,
-};
-
-const ROWS = Object.entries(LAYOUT_PRESETS).map(([id, p]) => [id, p.devW, p.devH, DPR[id] ?? NaN] as const);
+/** Each preset with its device's pixel ratio (CSS width = devW / dpr; LayoutPreset.dpr, from docs/testing/device-matrix.md). */
+const ROWS = Object.entries(LAYOUT_PRESETS).map(([id, p]) => [id, p.devW, p.devH, p.dpr] as const);
 
 const els: HTMLElement[] = [];
 afterEach(() => {

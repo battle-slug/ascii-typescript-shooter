@@ -1,8 +1,8 @@
 // The flash-safety stress replay (task 1.8): tests/replays/stress-arena.replay.txt
 // on levels/stress-arena.txt, checked at every layout preset in one render mode.
-// The checker judges scene lighting (cells: 'surfaces'), at gain 1 and at the
-// headroom gain: the crowd fight's actor shimmer is outside the governor's reach
-// (see src/core/replay/flash-check.ts and the task 1.8 report).
+// The checker judges every cell (the scene and the overlay composited) against
+// each layout's own threshold, at gain 1 and at the headroom gain (revised in
+// Stage 1 execution: task 1.8 judged surfaces only, against N_THR_MIN).
 
 import { describe, expect, it } from 'vitest';
 import { LAYOUT_PRESETS } from '../../src/core/layout/presets.ts';
@@ -21,7 +21,7 @@ export const SAMPLE_LAYOUTS: readonly string[] = ['iphonese2-portrait', 'iphone1
 export function governedStressPasses(mode: FlashMode, layouts: readonly string[]): void {
   describe(`the stress replay, governor on, ${mode}`, () => {
     it.each(layouts)('%s: no FAIL at gain 1 or at the headroom gain', (layout) => {
-      const r = runFlashCheck(STRESS, STRESS_LEVEL, { layout, mode, cells: 'surfaces' });
+      const r = runFlashCheck(STRESS, STRESS_LEVEL, { layout, mode });
       expect(r.real.frames).toBe(STRESS.ticks + 1);
       expect(r.real.verdict, JSON.stringify(r.real)).not.toBe('FAIL');
       expect(r.headroom.verdict, JSON.stringify(r.headroom)).not.toBe('FAIL');

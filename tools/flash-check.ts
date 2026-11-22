@@ -3,18 +3,21 @@
 // (src/core/replay/flash-check.ts) at every layout preset, in colour, mono and
 // reduced-flash.
 //
-// With no --replay it is the gate (`npm run flash`):
+// Every run judges every cell (the scene and the overlay composited) against
+// the layout's own threshold, N_thr(L) (src/core/layout/flash-area.ts; revised
+// in Stage 1 execution). With no --replay it is the gate (`npm run flash`):
 // - every committed replay (tests/replays) on its own level, every preset and
-//   mode, judging every cell at gain 1;
-// - except the stress replay (stress-arena), which is judged on its surfaces
-//   (scene lighting, the governor's job) at gain 1 and at the headroom gain;
-//   its crowd fight's actor shimmer is reported per run as `allCells`, not
-//   gated (a known finding, task 1.8);
+//   mode, at gain 1; the stress replay (stress-arena) also at the headroom gain;
 // - and the negative control: the stress replay without the governor must
-//   FAIL at the headroom gain, or the gate fails.
+//   FAIL at the headroom gain at every preset, or the gate fails.
+// Each run also reports `strict`: the same frames under N_THR_MIN in the
+// smallest CSS cell's window (task 1.8's single threshold). It is advisory and
+// never sets the exit code. --json shows each run's `threshold` (N_thr, the
+// window in cells, the CSS cell and the DPR) and the top-level `thresholds`.
 // With --replay <file> (repeatable) it checks those replays: --cells all|surfaces
-// (default all), --headroom to judge the headroom gain too, --no-governor for an
-// ungoverned run (never a game option). --layout and --mode narrow any run.
+// (default all; surfaces is a diagnostic), --headroom to judge the headroom gain
+// too, --no-governor for an ungoverned run (never a game option). --layout and
+// --mode narrow any run.
 //
 // Usage: node tools/flash-check.ts [--replay <file>]... [--layout <id>] [--mode color|mono|reduced]
 //          [--cells all|surfaces] [--headroom] [--no-governor] [--json]
@@ -22,7 +25,8 @@
 
 import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { LAYOUT_PRESETS } from '../src/core/layout/presets.ts';
+import { N_THR_MIN, presetFlashArea, windowCellsFor } from '../src/core/layout/flash-area.ts';
+import { LAYOUT_PRESETS, presetLayout } from '../src/core/layout/presets.ts';
 import { FLASH_MODES, runFlashCheck, worseVerdict, type FlashMode, type FlashReport, type FlashVerdict } from '../src/core/replay/flash-check.ts';
 import type { Replay } from '../src/core/replay/format.ts';
 import { emit, parseArgs, runTool } from './lib/cli.ts';
@@ -30,6 +34,20 @@ import { readLevel, readReplay, ROOT, ToolError } from './lib/files.ts';
 
 const STRESS = 'stress-arena';
 const EXIT: Readonly<Record<FlashVerdict, number>> = { PASS: 0, FAIL: 1, WARN: 3 };
+
+interface Threshold {
+  readonly nThr: number;
+  readonly window: readonly [number, number];
+  readonly cssCell: readonly [number, number];
+  readonly dpr: number;
+}
+
+function threshold(layout: string): Threshold {
+  const a = presetFlashArea(layout);
+  const L = presetLayout(layout);
+  if (a === undefined || L === undefined) throw new ToolError(`unknown layout preset '${layout.slice(0, 64)}'`, 2);
+  return { nThr: a.nThr, window: windowCellsFor(a, L.cols, L.rows), cssCell: [a.cssCellW, a.cssCellH], dpr: a.dpr };
+}
 
 interface RunRow {
   readonly replay: string;
@@ -40,7 +58,9 @@ interface RunRow {
   readonly verdict: FlashVerdict;
   readonly real: FlashReport;
   readonly headroom: FlashReport;
-  readonly allCells?: FlashVerdict;
+  readonly threshold: Threshold;
+  /** Advisory: the frames under N_THR_MIN in the smallest CSS cell's window; never the exit code. */
+  readonly strict: FlashReport;
 }
 
 function load(path: string): { name: string; replay: Replay; level: string } {
@@ -60,10 +80,10 @@ function load(path: string): { name: string; replay: Replay; level: string } {
 }
 
 const line = (r: RunRow): string =>
-  `${r.verdict.padEnd(4)} ${r.replay.padEnd(18)} ${r.layout.padEnd(24)} ${r.mode.padEnd(7)} ${r.cells.padEnd(8)}${r.governor ? '' : ' ungoverned'}` +
+  `${r.verdict.padEnd(4)} ${r.replay.padEnd(18)} ${r.layout.padEnd(24)} ${r.mode.padEnd(7)} ${r.cells.padEnd(8)} N_thr ${String(r.threshold.nThr).padEnd(4)}${r.governor ? '' : ' ungoverned'}` +
   ` real ${r.real.verdict} (${r.real.failPerSecond}/s fail gate, ${r.real.maxPerSecond}/s warn gate)` +
   ` headroom ${r.headroom.verdict} (${r.headroom.failPerSecond}/s, ${r.headroom.maxPerSecond}/s)` +
-  (r.allCells === undefined ? '' : ` all cells ${r.allCells}`);
+  ` strict ${r.strict.verdict} (advisory)`;
 
 function main(argv: readonly string[]): number {
   const args = parseArgs(argv, ['replay', 'layout', 'mode', 'cells'], ['headroom', 'no-governor']);
@@ -91,32 +111,40 @@ function main(argv: readonly string[]): number {
   for (const file of files) {
     const { name, replay, level } = load(file);
     const stress = gate && name === STRESS;
-    const cells = stress ? 'surfaces' : ((cellsArg as 'all' | 'surfaces' | undefined) ?? 'all');
+    const cells = (cellsArg as 'all' | 'surfaces' | undefined) ?? 'all';
     const judgeHeadroom = stress || args.flags.has('headroom');
     for (const m of modes) {
       for (const l of layouts) {
         const r = runFlashCheck(replay, level, { layout: l, mode: m, cells, governor });
         const v = judgeHeadroom ? r.verdict : r.real.verdict;
-        const all = stress ? runFlashCheck(replay, level, { layout: l, mode: m, cells: 'all' }).real.verdict : undefined;
-        rows.push({ replay: name, layout: l, mode: m, cells, governor, verdict: v, real: r.real, headroom: r.headroom, ...(all === undefined ? {} : { allCells: all }) });
+        rows.push({ replay: name, layout: l, mode: m, cells, governor, verdict: v, real: r.real, headroom: r.headroom, threshold: threshold(l), strict: r.strict });
         verdict = worseVerdict(verdict, v);
       }
     }
   }
-  let control: { readonly replay: string; readonly layout: string; readonly headroom: FlashReport; readonly ok: boolean } | null = null;
+  interface Control {
+    readonly replay: string;
+    readonly layout: string;
+    readonly headroom: FlashReport;
+    readonly ok: boolean;
+  }
+  const controls: Control[] = [];
   if (gate) {
     const { replay, level } = load(resolve(dir, `${STRESS}.replay.txt`));
-    const l = layouts[0] ?? 'pixel4a-portrait';
-    const r = runFlashCheck(replay, level, { layout: l, governor: false, cells: 'surfaces' });
-    control = { replay: STRESS, layout: l, headroom: r.headroom, ok: r.headroom.verdict === 'FAIL' };
-    if (!control.ok) verdict = 'FAIL';
+    for (const l of layouts) {
+      const r = runFlashCheck(replay, level, { layout: l, governor: false });
+      const c: Control = { replay: STRESS, layout: l, headroom: r.headroom, ok: r.headroom.verdict === 'FAIL' };
+      controls.push(c);
+      if (!c.ok) verdict = 'FAIL';
+    }
   }
   const text = [
     ...rows.map(line),
-    ...(control === null ? [] : [`${control.ok ? 'ok  ' : 'FAIL'} negative control: ${control.replay} ungoverned at ${control.layout}, headroom ${control.headroom.verdict} (must FAIL)`]),
-    `flash-check: ${verdict} (${rows.length} runs)`,
+    ...controls.map((c) => `${c.ok ? 'ok  ' : 'FAIL'} negative control: ${c.replay} ungoverned at ${c.layout}, headroom ${c.headroom.verdict} (must FAIL)`),
+    `flash-check: ${verdict} (${rows.length} runs${controls.length === 0 ? '' : `, ${controls.length} negative controls`})`,
   ].join('\n');
-  emit(args.json, { ok: verdict !== 'FAIL', verdict, runs: rows, ...(control === null ? {} : { negativeControl: control }) }, text);
+  const thresholds = Object.fromEntries(layouts.map((l) => [l, threshold(l)]));
+  emit(args.json, { ok: verdict !== 'FAIL', verdict, strictThreshold: N_THR_MIN, thresholds, runs: rows, ...(gate ? { negativeControls: controls } : {}) }, text);
   return EXIT[verdict];
 }
 

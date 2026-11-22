@@ -828,20 +828,26 @@ export function claim(i: number, prio: number, dq: number,
 1. **Per-cell luminance.** For each cell, `L = c·L_fg + (1−c)·L_bg` in linear light, where `c` is the glyph's ink coverage. A reverse-video cell has `L_bg` = `SIGNAL_WHITE` and `L_fg` = its threat ink (see Palette). Each cell takes the composite of the scene and overlay layers.
 2. **Transitions.** Feed each cell's L into an accumulator. Emit a transition when `|acc| ≥ 0.1` and `min(L) < 0.8`; do not emit again until the sign flips.
 3. **Concurrency.** Transitions within ±2 ticks of each other count as concurrent.
-4. **Area, with one threshold.** Summed-area tables per sign, over every 10° window (341 × 256 CSS px, in cells for the layout being checked). A window registers a transition when its flashing cells reach `N_THR_MIN = ceil(21,824 / max CSS cell area)`. That is about **19 cells**, for the largest CSS cell in the layout table (24×48 at 2560×1440 4×). A smaller threshold is always stricter, so one threshold covers every layout.
-5. **Layouts.** Run the golden replays at every `LAYOUT_PRESETS` entry, in color, mono and reduced-flash.
+4. **Area, per layout** (revised in Stage 1 execution). Summed-area tables per sign, over every 10° window (341 × 256 CSS px, in the CSS cells of the layout being checked, clipped to the grid). Each `LayoutPreset` carries its device pixel ratio (`dpr`, from `docs/testing/device-matrix.md`: iPhone 11 and SE 2020 2, Pixel 4a 2.75, Galaxy A51 2.625, Moto G7 Play and Galaxy A10 2, desktop 1, the conservative end of 1–2); a layout's CSS cell is its device cell over that DPR (a non-preset layout is taken at DPR 1). A window registers a transition when its flashing cells reach **`N_thr(L) = ceil(21,824 / CSS cell area)`**: WCAG's 25% of the 10° field, about 304 cells in a phone's 6×12 CSS cell, 255 on the Pixel 4a, 131 to 233 on the A51, and 19 to 76 on the desktops (`src/core/layout/flash-area.ts`).
+   - `N_THR_MIN = ceil(21,824 / max CSS cell area)`, about **19 cells** (24×48 at 2560×1440, DPR 1), stays the documented lower bound of every `N_thr(L)`. The governor still classifies "large" rises against it, which only ever dims more.
+   - The checker also reports a **strict** verdict: `N_THR_MIN` over the window of the smallest CSS cell (6×12), the single threshold task 1.8 judged every layout by. On a phone it is 7 to 16 times stricter than WCAG, so it is advisory: it is in `--json` and never sets the exit code.
+5. **Layouts** (revised in Stage 1 execution). Run every committed replay at every `LAYOUT_PRESETS` entry, in color, mono and reduced-flash, judging **every cell**: each cell is the composite of the scene and the overlay, actors and trails included. The stress replay is judged at gain 1 and at the headroom gain. No gate judges surface cells alone (task 1.8 did, for the stress replay; `--cells surfaces` survives as a diagnostic).
 6. **Verdict.** FAIL at more than 6 transitions (3 flashes) in any second; WARN at 4 or more, and on the 5-second sustained rule.
 7. **Red flashes** are prevented by construction. The palette test fails on any large-area family with `R/(R+G+B) ≥ 0.8`, and splatter, the damage ring and warnings use non-saturated families. There is no separate red pass.
 8. **Fixtures** prove the checker itself. Each is written red first (see task 1.8):
 
    | Fixture | Expected |
    |---|---|
-   | Full-view flash at 4 Hz | FAIL |
+   | Full-view flash at 4 Hz (strict area, and every preset under its own `N_thr`) | FAIL |
    | Full-view flash at 2.5 Hz | PASS |
-   | Flash of `N_THR_MIN − 1` cells at 10 Hz | PASS |
-   | 10-shots-per-second stress replay, governor on | PASS |
-   | Same stress replay, **governor off** (negative control) | FAIL |
+   | Flash of `N_THR_MIN − 1` cells at 10 Hz (strict area); `N_THR_MIN` cells | PASS; FAIL |
+   | Flash of `N_thr(L) − 1` cells at 10 Hz at `iphone11-landscape` and `desktop-2560` (revised in Stage 1 execution); `N_thr(L)` cells | PASS; FAIL |
+   | A 6×8-cell block at 5 Hz at `iphone11-landscape`: strict area, then its own `N_thr` (the intended change); at `desktop-2560` (revised in Stage 1 execution) | FAIL, PASS; FAIL |
+   | 10-shots-per-second stress replay, governor on, every cell, gain 1 and headroom gain, every preset and mode (revised in Stage 1 execution) | PASS (no FAIL) |
+   | Same stress replay, **governor off**, headroom gain, every preset (negative control) | FAIL |
    | Degrade-step change during the stress replay | PASS |
+   | Two rotations during the stress replay | PASS |
+   | The governed stress replay at `iphone11-landscape`: the advisory strict verdict (revised in Stage 1 execution) | FAIL, without changing the verdict or the exit code |
 
 **Governor** (`src/core/render/flash-governor.ts`; render-side, deterministic):
 - **Interface.** Its inputs are the sim's `LightEvent`s, the layout's cells per window and the render options. Its output is a per-event amplitude scale and the firing-glow envelope. Its state lives in `RenderState`, and it advances once per typeset, consuming the ticks elapsed. It never writes sim state, and the checker runs the same code.

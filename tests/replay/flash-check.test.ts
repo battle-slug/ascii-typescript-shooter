@@ -4,13 +4,20 @@
 //
 // A synthetic flash cell is a reverse-video space: the cell fills with
 // SIGNAL_WHITE (L = 1); its dark state is a blank cell (L = 0).
+//
+// Area (revised in Stage 1 execution): a layout is judged against its own
+// threshold, N_thr(L) = ceil(FLASH_AREA_CSS_PX2 / its CSS cell area), over a
+// 10° window in its own CSS cells (flashArea). With no area given, the checker
+// uses the strict area (STRICT_FLASH_AREA: N_THR_MIN in a 6 × 12 CSS cell's
+// window), which the older fixtures below keep.
 
 import { describe, expect, it } from 'vitest';
 import { createCellBuffer, writeCell, createFrameMeta, type CellBuffer } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
 import { FONT_CELL_H, FONT_CELL_W, FONT_ROWS } from '../../src/core/font/glyphs.gen.ts';
 import { LAYOUT_PRESETS, presetLayout } from '../../src/core/layout/presets.ts';
-import { cellLuminance, createFlashCheck, flashReport, maxCssCellArea, N_THR_MIN, observeFlashFrame, runFlashCheck, windowCells, type FlashReport } from '../../src/core/replay/flash-check.ts';
+import { flashArea, presetFlashArea, STRICT_FLASH_AREA, windowCellsFor, type FlashArea } from '../../src/core/layout/flash-area.ts';
+import { cellLuminance, createFlashCheck, flashReport, maxCssCellArea, N_THR_MIN, observeFlashFrame, runFlashCheck, windowCells, worseVerdict, type FlashReport } from '../../src/core/replay/flash-check.ts';
 import { COLOR_RGB, SIGNAL_WHITE } from '../../src/core/typeset/palette.gen.ts';
 import { FLASH_AREA_CSS_PX2, FLASH_FAIL_TRANSITIONS, FLASH_WARN_TRANSITIONS, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, TICK_HZ, WARN_MAX, FLASH_CONCURRENT_TICKS } from '../../src/core/tuning.ts';
 import { level, replay } from '../determinism/shared.ts';
@@ -19,8 +26,8 @@ const BLANK = 0;
 const HASH = '#'.charCodeAt(0) - 0x20;
 
 /** Runs `seconds` of synthetic frames: cell (c, r) is lit at tick t when on(t, c, r). */
-function synth(cols: number, rows: number, seconds: number, on: (t: number, c: number, r: number) => boolean): FlashReport {
-  const check = createFlashCheck();
+function synth(cols: number, rows: number, seconds: number, on: (t: number, c: number, r: number) => boolean, area?: FlashArea): FlashReport {
+  const check = createFlashCheck(area === undefined ? {} : { area });
   const buf: CellBuffer = createCellBuffer({ cols, rows });
   for (let t = 0; t <= seconds * TICK_HZ; t++) {
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) writeCell(buf, c, r, BLANK, 0, Role.empty, on(t, c, r) ? Flag.reverse : 0);
@@ -56,17 +63,43 @@ const ink = (glyph: number): number => {
 
 describe('the threshold', () => {
   it('N_THR_MIN = ceil(FLASH_AREA_CSS_PX2 / the largest CSS cell of any layout preset), about 19 cells', () => {
-    // CSS px are at most device px (DPR ≥ 1), so a preset's largest CSS cell is its device cell.
-    const largest = Math.max(...Object.keys(LAYOUT_PRESETS).map((id) => presetLayout(id)!.cellW * presetLayout(id)!.cellH));
+    // A preset's CSS cell is its device cell over its DPR; the largest is desktop-2560's (DPR 1).
+    const css = (id: string): number => (presetLayout(id)!.cellW / LAYOUT_PRESETS[id]!.dpr) * (presetLayout(id)!.cellH / LAYOUT_PRESETS[id]!.dpr);
+    const largest = Math.max(...Object.keys(LAYOUT_PRESETS).map(css));
+    expect(largest).toBe(css('desktop-2560'));
     expect(maxCssCellArea()).toBe(largest);
     expect(N_THR_MIN).toBe(Math.ceil(FLASH_AREA_CSS_PX2 / largest));
     expect(N_THR_MIN).toBeGreaterThanOrEqual(18);
     expect(N_THR_MIN).toBeLessThanOrEqual(20);
   });
 
-  it('a 10° window is 341 × 256 CSS px in the smallest CSS cell (the font cell at DPR = scale), clipped to the grid', () => {
+  it('the strict window is 341 × 256 CSS px in the smallest CSS cell (the font cell at DPR = scale), clipped to the grid', () => {
     expect(windowCells(1000, 1000)).toEqual([Math.ceil(FLASH_WINDOW_CSS_W / FONT_CELL_W), Math.ceil(FLASH_WINDOW_CSS_H / FONT_CELL_H)]);
     expect(windowCells(10, 8)).toEqual([10, 8]);
+    expect(STRICT_FLASH_AREA.nThr).toBe(N_THR_MIN);
+    expect(windowCellsFor(STRICT_FLASH_AREA, 1000, 1000)).toEqual(windowCells(1000, 1000));
+  });
+
+  it.each(Object.keys(LAYOUT_PRESETS))('%s: its own CSS cell (device cell / DPR), its own 10° window and N_thr = ceil(FLASH_AREA_CSS_PX2 / CSS cell area)', (id) => {
+    const L = presetLayout(id)!;
+    const { dpr } = LAYOUT_PRESETS[id]!;
+    const a = presetFlashArea(id)!;
+    expect(a).toEqual(flashArea(L, dpr));
+    expect(a.cssCellW).toBeCloseTo(L.cellW / dpr, 9);
+    expect(a.cssCellH).toBeCloseTo(L.cellH / dpr, 9);
+    expect(a.nThr).toBe(Math.ceil(FLASH_AREA_CSS_PX2 / ((L.cellW / dpr) * (L.cellH / dpr)) - 1e-9));
+    const [wc, wr] = windowCellsFor(a, L.cols, L.rows);
+    expect(wc).toBe(Math.min(L.cols, Math.ceil(FLASH_WINDOW_CSS_W / (L.cellW / dpr) - 1e-9)));
+    expect(wr).toBe(Math.min(L.rows, Math.ceil(FLASH_WINDOW_CSS_H / (L.cellH / dpr) - 1e-9)));
+    // A quarter of the window (none of the presets clips it), and never stricter than the lower bound.
+    expect(a.nThr).toBeLessThanOrEqual(Math.ceil((wc * wr) / 4));
+    expect(a.nThr).toBeGreaterThanOrEqual(N_THR_MIN);
+  });
+
+  it('N_THR_MIN is N_thr at the largest CSS cell (desktop-2560); a phone CSS cell (6 × 12) is 16 times stricter under it', () => {
+    expect(presetFlashArea('desktop-2560')!.nThr).toBe(N_THR_MIN);
+    expect(presetFlashArea('iphone11-landscape')).toMatchObject({ cssCellW: FONT_CELL_W, cssCellH: FONT_CELL_H, nThr: Math.ceil(FLASH_AREA_CSS_PX2 / (FONT_CELL_W * FONT_CELL_H)) });
+    expect(presetFlashArea('nope')).toBeUndefined();
   });
 
   it('WARN_MAX hitscan warnings, even in the largest CSS cell, stay under the flash area', () => {
@@ -141,13 +174,68 @@ describe('synthetic fixtures', () => {
   });
 });
 
+/** The first `n` cells in reading order inside one 10° window of `area` on a cols-wide grid. */
+const firstNIn = (area: FlashArea, cols: number, rows: number, n: number) => {
+  const [wc] = windowCellsFor(area, cols, rows);
+  return (c: number, r: number): boolean => c < wc && r * wc + c < n;
+};
+
+describe('per-layout thresholds (revised in Stage 1 execution)', () => {
+  // A phone layout with a small CSS cell (6 × 12 CSS px) and the largest CSS cell (desktop-2560).
+  it.each(['iphone11-landscape', 'desktop-2560'])('%s: N_thr(L) − 1 cells at 10 Hz PASS; N_thr(L) cells FAIL (the negative control)', (id) => {
+    const L = presetLayout(id)!;
+    const area = presetFlashArea(id)!;
+    const f = wave(10);
+    const under = synth(L.cols, L.rows, 2, (t, c, r) => firstNIn(area, L.cols, L.rows, area.nThr - 1)(c, r) && f(t), area);
+    expect(under.verdict).toBe('PASS');
+    expect(under.transitions).toBe(0);
+    const at = synth(L.cols, L.rows, 2, (t, c, r) => firstNIn(area, L.cols, L.rows, area.nThr)(c, r) && f(t), area);
+    expect(at.verdict).toBe('FAIL');
+  });
+
+  it('the intended change: a near creature body (6 × 8 cells) blinking at 5 Hz FAILs the old single threshold, and PASSes a phone layout under its own; on desktop-2560 it still FAILs', () => {
+    const body = (c: number, r: number): boolean => c >= 20 && c < 26 && r >= 8 && r < 16;
+    const f = wave(5);
+    const phone = presetLayout('iphone11-landscape')!;
+    const on = (t: number, c: number, r: number): boolean => body(c, r) && f(t);
+    expect(6 * 8).toBeGreaterThanOrEqual(N_THR_MIN);
+    expect(6 * 8).toBeLessThan(presetFlashArea('iphone11-landscape')!.nThr);
+    expect(synth(phone.cols, phone.rows, 2, on).verdict).toBe('FAIL');
+    expect(synth(phone.cols, phone.rows, 2, on, STRICT_FLASH_AREA).verdict).toBe('FAIL');
+    expect(synth(phone.cols, phone.rows, 2, on, presetFlashArea('iphone11-landscape')).verdict).toBe('PASS');
+    const desk = presetLayout('desktop-2560')!;
+    expect(synth(desk.cols, desk.rows, 2, on, presetFlashArea('desktop-2560')).verdict).toBe('FAIL');
+  });
+
+  it.each(Object.keys(LAYOUT_PRESETS))('%s: a full-view flash at 4 Hz FAILs under its own threshold; at 2.5 Hz it does not', (id) => {
+    const L = presetLayout(id)!;
+    const area = presetFlashArea(id)!;
+    expect(synth(L.cols, L.rows, 2, wave(4), area).verdict).toBe('FAIL');
+    expect(synth(L.cols, L.rows, 2, wave(2.5), area).verdict).not.toBe('FAIL');
+  });
+});
+
+describe('runFlashCheck: the strict verdict is advisory', () => {
+  const REPLAY = replay('stress-arena');
+  const LEVEL = level('stress-arena');
+
+  it('judges each frame against its layout preset\'s own threshold, reports the strict verdict too, and never lets the strict verdict decide', () => {
+    const r = runFlashCheck(REPLAY, LEVEL, { layout: 'iphone11-landscape' });
+    expect(r.area).toEqual(presetFlashArea('iphone11-landscape'));
+    expect(r.strict.frames).toBe(r.real.frames);
+    // The crowd fight's actor shimmer trips N_THR_MIN in the smallest-cell window, and is far under this layout's own threshold.
+    expect(r.strict.verdict).toBe('FAIL');
+    expect(r.real.verdict, JSON.stringify(r.real)).not.toBe('FAIL');
+    expect(r.verdict).toBe(worseVerdict(r.real.verdict, r.headroom.verdict));
+  }, 60_000);
+});
+
 describe('the stress replay', () => {
   const REPLAY = replay('stress-arena');
   const LEVEL = level('stress-arena');
 
   it('a degrade-step change during the stress replay passes', () => {
     const r = runFlashCheck(REPLAY, LEVEL, {
-      cells: 'surfaces',
       onTick: (s, tick) => {
         if (tick === 240) s.setOptions({ degradeStep: 2 });
         if (tick === 480) s.setOptions({ degradeStep: 1 });
@@ -159,7 +247,6 @@ describe('the stress replay', () => {
 
   it('rotating twice during the stress replay passes: the governor envelope persists across layout changes', () => {
     const r = runFlashCheck(REPLAY, LEVEL, {
-      cells: 'surfaces',
       onTick: (s, tick) => {
         if (tick === 100) s.setLayout('pixel4a-landscape');
         if (tick === 300) s.setLayout('pixel4a-portrait');

@@ -14,6 +14,8 @@ interface Row {
   readonly s: number;
   readonly cols: number;
   readonly rows: number;
+  /** The device's devicePixelRatio (docs/testing/device-matrix.md, DPR column; desktop: 1, the conservative end of 1–2). */
+  readonly dpr: number;
 }
 
 // The plan's expected-grids table (6×12 cell, before HUD, deck and browser chrome).
@@ -23,23 +25,23 @@ interface Row {
 // the authority (exit criterion: "the solver's (s, cols, rows) equals the formula
 // applied to each device's logged size"); the next row pins 3× one pixel narrower.
 const EXPECTED: readonly Row[] = [
-  { preset: 'iphone11-portrait', devW: 828, devH: 1792, s: 2, cols: 69, rows: 74 },
-  { preset: 'iphone11-landscape', devW: 1792, devH: 828, s: 2, cols: 149, rows: 34 },
-  { preset: 'iphone11-landscape-safe', devW: 1600, devH: 828, s: 2, cols: 133, rows: 34 },
-  { preset: 'iphonese2-portrait', devW: 750, devH: 1334, s: 2, cols: 62, rows: 55 },
-  { preset: 'iphonese2-landscape', devW: 1334, devH: 750, s: 2, cols: 111, rows: 31 },
-  { preset: 'pixel4a-portrait', devW: 1080, devH: 2340, s: 3, cols: 60, rows: 65 },
-  { preset: 'pixel4a-landscape', devW: 2340, devH: 1080, s: 3, cols: 130, rows: 30 },
-  { preset: 'a51-portrait', devW: 1080, devH: 2400, s: 3, cols: 60, rows: 66 },
-  { preset: 'a51-landscape', devW: 2400, devH: 1080, s: 4, cols: 100, rows: 22 },
-  { preset: 'a51-landscape-nav', devW: 2399, devH: 1080, s: 3, cols: 133, rows: 30 },
-  { preset: 'motog7play-portrait', devW: 720, devH: 1512, s: 2, cols: 60, rows: 63 },
-  { preset: 'motog7play-landscape', devW: 1512, devH: 720, s: 2, cols: 126, rows: 30 },
-  { preset: 'a10-portrait', devW: 720, devH: 1520, s: 2, cols: 60, rows: 63 },
-  { preset: 'a10-landscape', devW: 1520, devH: 720, s: 2, cols: 126, rows: 30 },
-  { preset: 'desktop-1366', devW: 1366, devH: 768, s: 2, cols: 113, rows: 32 },
-  { preset: 'desktop-1920', devW: 1920, devH: 1080, s: 3, cols: 106, rows: 30 },
-  { preset: 'desktop-2560', devW: 2560, devH: 1440, s: 4, cols: 106, rows: 30 },
+  { preset: 'iphone11-portrait', devW: 828, devH: 1792, s: 2, cols: 69, rows: 74, dpr: 2 },
+  { preset: 'iphone11-landscape', devW: 1792, devH: 828, s: 2, cols: 149, rows: 34, dpr: 2 },
+  { preset: 'iphone11-landscape-safe', devW: 1600, devH: 828, s: 2, cols: 133, rows: 34, dpr: 2 },
+  { preset: 'iphonese2-portrait', devW: 750, devH: 1334, s: 2, cols: 62, rows: 55, dpr: 2 },
+  { preset: 'iphonese2-landscape', devW: 1334, devH: 750, s: 2, cols: 111, rows: 31, dpr: 2 },
+  { preset: 'pixel4a-portrait', devW: 1080, devH: 2340, s: 3, cols: 60, rows: 65, dpr: 2.75 },
+  { preset: 'pixel4a-landscape', devW: 2340, devH: 1080, s: 3, cols: 130, rows: 30, dpr: 2.75 },
+  { preset: 'a51-portrait', devW: 1080, devH: 2400, s: 3, cols: 60, rows: 66, dpr: 2.625 },
+  { preset: 'a51-landscape', devW: 2400, devH: 1080, s: 4, cols: 100, rows: 22, dpr: 2.625 },
+  { preset: 'a51-landscape-nav', devW: 2399, devH: 1080, s: 3, cols: 133, rows: 30, dpr: 2.625 },
+  { preset: 'motog7play-portrait', devW: 720, devH: 1512, s: 2, cols: 60, rows: 63, dpr: 2 },
+  { preset: 'motog7play-landscape', devW: 1512, devH: 720, s: 2, cols: 126, rows: 30, dpr: 2 },
+  { preset: 'a10-portrait', devW: 720, devH: 1520, s: 2, cols: 60, rows: 63, dpr: 2 },
+  { preset: 'a10-landscape', devW: 1520, devH: 720, s: 2, cols: 126, rows: 30, dpr: 2 },
+  { preset: 'desktop-1366', devW: 1366, devH: 768, s: 2, cols: 113, rows: 32, dpr: 1 },
+  { preset: 'desktop-1920', devW: 1920, devH: 1080, s: 3, cols: 106, rows: 30, dpr: 1 },
+  { preset: 'desktop-2560', devW: 2560, devH: 1440, s: 4, cols: 106, rows: 30, dpr: 1 },
 ];
 
 describe('solveLayout: the expected-grids table', () => {
@@ -69,7 +71,7 @@ describe('layout presets', () => {
   it('one preset per row of the table, solving to that row', () => {
     expect(Object.keys(LAYOUT_PRESETS).sort()).toEqual(EXPECTED.map((r) => r.preset).sort());
     for (const r of EXPECTED) {
-      expect(LAYOUT_PRESETS[r.preset]).toMatchObject({ devW: r.devW, devH: r.devH });
+      expect(LAYOUT_PRESETS[r.preset]).toMatchObject({ devW: r.devW, devH: r.devH, dpr: r.dpr });
       expect(presetLayout(r.preset)).toMatchObject({ s: r.s, cols: r.cols, rows: r.rows });
     }
   });

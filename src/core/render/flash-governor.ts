@@ -14,7 +14,8 @@
 //   (predictedCells: the lit sphere over the columns whose rays reach it, no
 //   occlusion, so never an underestimate). A rise from the trough under
 //   N_THR_MIN cells is small and passes; small rises in one typeset that add
-//   up to N_THR_MIN count as large.
+//   up to N_THR_MIN count as large. N_THR_MIN is the lower bound of every
+//   layout's own threshold (layout/flash-area.ts), so this only ever dims more.
 // - Large rises take the one global token: at least FLASH_ONSET_GAP_TICKS
 //   between onsets (FLASH_SUSTAINED_GAP_TICKS once onsets have kept coming,
 //   each within FLASH_STREAK_GAP_TICKS of the last, for FLASH_SUSTAINED_TICKS).

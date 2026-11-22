@@ -16,8 +16,8 @@
 // 3. Area. Per sign, the cells whose last transition is that sign and in the
 //    last FLASH_CONCURRENT_TICKS + 1 ticks (so any two within
 //    ±FLASH_CONCURRENT_TICKS of each other) go into a summed-area table, and
-//    every 10° window is tested: one holding N_THR_MIN or more registers a
-//    large transition in that window. A window that stays registered counts
+//    every 10° window is tested: one holding N_thr or more registers a large
+//    transition in that window. A window that stays registered counts
 //    again every FLASH_CONCURRENT_TICKS + 1 ticks (a continuous flicker keeps
 //    counting). Each window keeps its own count ("any 10 degree visual field").
 //    - The rate gate (a deviation from the plan, task 1.8): a cell counts
@@ -28,12 +28,17 @@
 //      projectile moving across a cell changes it once each way, which is not
 //      a flash; at a 19-cell threshold the edges of the stress arena's crowd
 //      did register without the gate. A strobe's cells pass every gate.
-//    - N_THR_MIN = ceil(FLASH_AREA_CSS_PX2 / the largest CSS cell of any layout
-//      preset): CSS px are at most device px, so the device cell bounds it.
-//      A smaller threshold is stricter, so one threshold covers every layout.
-//    - The window is 341 × 256 CSS px in the smallest CSS cell, the font cell
-//      (6 × 12, a layout whose scale equals its DPR), clipped to the grid: the
-//      most cells a window can hold, so again the strictest.
+//    - Per layout (revised in Stage 1 execution; layout/flash-area.ts): the
+//      window is 341 × 256 CSS px in the layout's own CSS cells (its device
+//      cell over its preset's DPR), clipped to the grid, and N_thr(L) =
+//      ceil(FLASH_AREA_CSS_PX2 / its CSS cell area): WCAG's 25% of a 10° field.
+//      runFlashCheck sets each layout's area (setFlashArea), again after a
+//      setLayout; a layout that is not a preset is taken at DPR 1.
+//    - The strict area (STRICT_FLASH_AREA, the default with no area given):
+//      N_THR_MIN, N_thr at the largest CSS cell (about 19), over the window of
+//      the smallest CSS cell (6 × 12). Task 1.8 judged every layout by it; on a
+//      phone it is 7 to 16 times stricter than WCAG. runFlashCheck reports it
+//      as `strict`, advisory: it never decides the verdict.
 // 4. Verdict, over every window and sliding second (TICK_HZ ticks): FAIL above
 //    FLASH_FAIL_TRANSITIONS large transitions (3 flashes) at the FAIL gate; WARN from
 //    FLASH_WARN_TRANSITIONS, or more than FLASH_SUSTAINED_TRANSITIONS a second
@@ -58,7 +63,8 @@
 import { FG, FLAGS, GLYPH, overlayIndex, overlayWins, ROLE, TEXEL_BYTES, type CellView, type OverlayView } from '../cells/buffer.ts';
 import { Flag, Role } from '../cells/roles.ts';
 import { FONT_CELL_H, FONT_CELL_W, FONT_GLYPHS, FONT_ROWS } from '../font/glyphs.gen.ts';
-import { maxCssCellArea, N_THR_MIN, windowCells } from '../layout/flash-area.ts';
+import { flashArea, maxCssCellArea, N_THR_MIN, STRICT_FLASH_AREA, windowCells, windowCellsFor, type FlashArea } from '../layout/flash-area.ts';
+import { presetDpr } from '../layout/presets.ts';
 import type { Session } from '../session.ts';
 import {
   FLASH_CONCURRENT_TICKS,
@@ -88,9 +94,12 @@ export interface FlashCheckOptions {
   /**
    * 'all' (default): every cell of the composite. 'surfaces': only luminance
    * changes of a cell that shows a surface on both frames, which is everything
-   * scene lighting can do, and nothing an actor coming or going does.
+   * scene lighting can do, and nothing an actor coming or going does. A
+   * diagnostic only: no gate uses it.
    */
   readonly cells?: 'all' | 'surfaces';
+  /** The layout's flash area (flashArea); default STRICT_FLASH_AREA. */
+  readonly area?: FlashArea;
 }
 
 export interface FlashReport {
@@ -114,7 +123,7 @@ export interface FlashReport {
 // ---------------------------------------------------------------------------
 // Constants
 
-export { maxCssCellArea, N_THR_MIN, windowCells };
+export { maxCssCellArea, N_THR_MIN, STRICT_FLASH_AREA, windowCells };
 
 // ---------------------------------------------------------------------------
 // Luminance
@@ -198,6 +207,8 @@ const RING = 8;
 export interface FlashCheck {
   readonly palette: FlashPalette;
   readonly surfaceGain: number;
+  /** The flash area windows are judged in (setFlashArea). */
+  area: FlashArea;
   cols: number;
   rows: number;
   /** Per cell: the last luminance, the run's sum, the run's start luminance, and whether the run has emitted. */
@@ -254,6 +265,7 @@ export function createFlashCheck(opts: FlashCheckOptions = {}): FlashCheck {
   return {
     palette: opts.palette ?? 'color',
     surfaceGain: opts.surfaceGain ?? 1,
+    area: opts.area ?? STRICT_FLASH_AREA,
     cols: 0,
     rows: 0,
     L: z(),
@@ -302,7 +314,7 @@ function resize(c: FlashCheck, cols: number, rows: number): void {
   c.recent = new Uint8Array(n);
   c.surf = new Uint8Array(n);
   c.sat = new Int32Array((cols + 1) * (rows + 1));
-  const [wc, wr] = windowCells(cols, rows);
+  const [wc, wr] = windowCellsFor(c.area, cols, rows);
   c.wc = wc;
   c.wr = wr;
   c.px = cols - wc + 1;
@@ -313,6 +325,20 @@ function resize(c: FlashCheck, cols: number, rows: number): void {
   c.wAt = new Uint8Array(P * GATES);
   c.wSustained = new Int32Array(P);
   c.wLive = new Uint8Array(P);
+}
+
+const sameArea = (a: FlashArea, b: FlashArea): boolean => a.cellW === b.cellW && a.cellH === b.cellH && a.dpr === b.dpr && a.nThr === b.nThr;
+
+/**
+ * Judges the frames from the next one on in `area` (a layout change). A new
+ * area restarts the per-cell runs and windows from the next frame, as a new
+ * grid size does, and keeps the second-by-second maxima.
+ */
+export function setFlashArea(c: FlashCheck, area: FlashArea): void {
+  if (sameArea(c.area, area)) return;
+  c.area = area;
+  c.cols = 0;
+  c.rows = 0;
 }
 
 /** Counted ticks of window p at gate gt in the second ending at `tick`. */
@@ -346,7 +372,7 @@ function luminanceAt(c: FlashCheck, view: CellView, overlay: OverlayView | undef
 
 /**
  * Counts, at gate gt, a large transition of `sign` in every 10° window holding
- * N_THR_MIN or more cells whose last transition is that sign, at or after
+ * the area's N_thr or more cells whose last transition is that sign, at or after
  * `since`, with at least `k` transitions in the last second (unless that
  * window counted one in the last `gap` ticks).
  */
@@ -364,12 +390,13 @@ function countWindows(c: FlashCheck, gt: number, sd: number, since: number, k: n
     }
     total += run;
   }
-  if (total < N_THR_MIN) return;
+  const nThr = c.area.nThr;
+  if (total < nThr) return;
   const { wc, wr, px } = c;
   for (let y = 0; y < c.py; y++) {
     for (let x = 0; x < px; x++) {
       const s = (sat[(y + wr) * W + x + wc] ?? 0) - (sat[y * W + x + wc] ?? 0) - (sat[(y + wr) * W + x] ?? 0) + (sat[y * W + x] ?? 0);
-      if (s < N_THR_MIN) continue;
+      if (s < nThr) continue;
       const p = y * px + x;
       const slot = (p * GATES + gt) * 2 + sd;
       if (tick - (c.wCounted[slot] ?? NEVER) < gap) continue;
@@ -491,12 +518,16 @@ export interface FlashRunOptions {
 
 /** Runs a replay from tick 0 in lockstep, one typeset per tick, through the checker. */
 export interface FlashRun {
-  /** The frames as presented (surface gain 1). */
+  /** The frames as presented (surface gain 1), each in its layout's own flash area. */
   readonly real: FlashReport;
   /** The same frames at headroomGain. */
   readonly headroom: FlashReport;
   /** The worse of the two. */
   readonly verdict: FlashVerdict;
+  /** The frames as presented in STRICT_FLASH_AREA: advisory, never part of `verdict`. */
+  readonly strict: FlashReport;
+  /** The flash area of the run's first layout. */
+  readonly area: FlashArea;
 }
 
 /** Runs a replay from tick 0 in lockstep, one typeset per tick, through the checker at gain 1 and at the headroom gain. */
@@ -506,12 +537,23 @@ export function runFlashCheck(replay: Replay, levelText: string, opts: FlashRunO
   const session = sessionForReplay(replay, levelText, { ...(opts.layout === undefined ? {} : { layout: opts.layout }), ...(opts.governor === false ? { governor: false } : {}) });
   session.setOptions({ mono: mode === 'mono', reducedFlash: mode === 'reduced' });
   const cells = opts.cells ?? 'all';
-  const real = createFlashCheck({ palette, cells });
-  const head = createFlashCheck({ palette, surfaceGain: headroomGain(palette), cells });
+  const areaNow = (): FlashArea => flashArea(session.layout, presetDpr(session.layoutName));
+  const area = areaNow();
+  const real = createFlashCheck({ palette, cells, area });
+  const head = createFlashCheck({ palette, surfaceGain: headroomGain(palette), cells, area });
+  const strict = createFlashCheck({ palette, cells });
+  let layout = session.layout;
   const watch = (): void => {
+    if (session.layout !== layout) {
+      layout = session.layout;
+      const a = areaNow();
+      setFlashArea(real, a);
+      setFlashArea(head, a);
+    }
     const v = session.frame('cells');
     observeFlashFrame(real, v, session.overlay);
     observeFlashFrame(head, v, session.overlay);
+    observeFlashFrame(strict, v, session.overlay);
   };
   watch();
   for (const run of replay.runs) {
@@ -527,5 +569,5 @@ export function runFlashCheck(replay: Replay, levelText: string, opts: FlashRunO
   }
   const r = flashReport(real);
   const h = flashReport(head);
-  return { real: r, headroom: h, verdict: worseVerdict(r.verdict, h.verdict) };
+  return { real: r, headroom: h, verdict: worseVerdict(r.verdict, h.verdict), strict: flashReport(strict), area };
 }

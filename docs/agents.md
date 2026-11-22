@@ -251,23 +251,34 @@ Dev and preview builds show a debug health readout over the stage
 - **The checker** (`src/core/replay/flash-check.ts`, CLI `tools/flash-check.ts`):
   per-cell linear luminance from glyph coverage and the palette row (colour or
   mono; reverse video on `SIGNAL_WHITE`), an IRIS-style accumulator per cell,
-  summed-area tables over every 10° window, the one threshold `N_THR_MIN`
-  (`layout/flash-area.ts`, 19 cells) and per-window counts over every sliding
-  second: FAIL above 6 large transitions, WARN from 4 or on the 5-second rule
-  (a WARN passes the gate). A cell only counts towards a window once it has
+  summed-area tables over every 10° window and per-window counts over every
+  sliding second: FAIL above 6 large transitions, WARN from 4 or on the
+  5-second rule (a WARN passes the gate).
+- **Per-layout thresholds** (`src/core/layout/flash-area.ts`). Each
+  `LAYOUT_PRESETS` entry has its device's `dpr` (the device matrix; desktop 1).
+  A layout is judged in its own CSS cells (device cell / dpr): the window is
+  341 × 256 CSS px in those cells, and `N_thr(L) = ceil(21,824 / CSS cell
+  area)`, e.g. 304 on an iPhone, 19 on `desktop-2560` (`presetFlashArea(id)`;
+  a non-preset layout counts as dpr 1). `N_THR_MIN` (19, the largest CSS cell)
+  is the lower bound; the governor classifies against it. Each run also reports
+  `strict`: `N_THR_MIN` in a 6 × 12 cell's window, task 1.8's single threshold.
+  It is advisory and never sets the exit code. A bare `createFlashCheck()` uses
+  the strict area; `runFlashCheck` sets the layout's own (again after a
+  `setLayout`). A cell only counts towards a window once it has
   itself made that many transitions in the last second (the rate gate), so an
   actor moving across a cell is not a flash.
 - **Two gains.** With the shipped palette no surface cell can move by 0.1
   (the brightest is about 0.05), so `runFlashCheck` judges every run twice: at
   gain 1 and at `headroomGain`, as if the brightest lit surface were white.
 - **`cells: 'surfaces'`** counts only changes of a cell that shows a surface
-  on both frames: scene lighting, the governor's job.
+  on both frames (scene lighting). A diagnostic: no gate uses it.
 - **The gate** (`npm run flash`): every committed replay on every preset in
-  colour, mono and reduced-flash, every cell at gain 1; the stress replay on its
-  surfaces at both gains (its crowd fight's actor shimmer FAILs the strict
-  threshold in some landscape presets: reported as `allCells`, not gated); and
-  the negative control, the stress replay with no governor, which must FAIL at
-  the headroom gain.
+  colour, mono and reduced-flash, every cell (scene and overlay) against the
+  layout's own threshold, at gain 1, and the stress replay at the headroom gain
+  too; and the negative control, the stress replay with no governor, which must
+  FAIL at the headroom gain at every preset. `--json` has each run's
+  `threshold` (`nThr`, `window`, `cssCell`, `dpr`) and `strict` report, the
+  top-level `thresholds` per preset, `strictThreshold` and `negativeControls`.
 - **The governor** (`src/core/render/flash-governor.ts`): the Session keeps one
   per session and runs it before every typeset, so the light pass sees governed
   LightEvents. Large rises (by predicted area) take one global token, 24 ticks
