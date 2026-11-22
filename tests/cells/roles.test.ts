@@ -1,6 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { Flag, PRIORITY_NONE, Role, ROLE_COUNT, ROLE_RULES, isActorRole, type RoleName } from '../../src/core/cells/roles.ts';
+import {
+  Flag,
+  Floor,
+  GLYPH_POOLS,
+  IDENTITY_EXCLUDED,
+  PALETTE_FAMILIES,
+  PRIORITY_NONE,
+  Role,
+  ROLE_COUNT,
+  ROLE_RULES,
+  isActorRole,
+  type RoleName,
+} from '../../src/core/cells/roles.ts';
+import { RESERVED as SCREEN_RESERVED, SHARED as SCREEN_SHARED, CANDIDATES as SCREEN_CANDIDATES } from '../../tools/letter-screen.ts';
 
 const ROLES_SRC = readFileSync(new URL('../../src/core/cells/roles.ts', import.meta.url), 'utf8');
 
@@ -106,5 +119,155 @@ describe('ROLE_RULES', () => {
       [Role.creatureLetter, Role.creatureBody, Role.projectileHead, Role.projectileTrail, Role.pickup, Role.marker].sort((a, b) => a - b),
     );
     expect(isActorRole(ROLE_COUNT)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R3 allocation (task 1.1): allowed glyphs, reserved ownership, families, floor
+
+const ROWS = Object.entries(ROLE_RULES) as [RoleName, (typeof ROLE_RULES)[RoleName]][];
+const sorted = (s: string): string => [...new Set(s)].sort().join('');
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+/** Origin R3: the roles a player must identify own exclusive glyphs; every other role shares the rest. */
+const RESERVED_ROLES: readonly RoleName[] = ['creatureLetter', 'projectileHead', 'pickup', 'marker', 'door', 'switch', 'lift', 'keyDoor'];
+const SHARED_ROLES: readonly RoleName[] = ['empty', 'architecture', 'creatureBody', 'weapon', 'projectileTrail', 'splatter', 'debris', 'outline'];
+/** All reserved glyphs: the union of every row's `owns`. */
+const RESERVED = sorted(ROWS.map(([, r]) => r.owns).join(''));
+
+describe('ROLE_RULES glyph allocation (origin R3)', () => {
+  it('every row has allowed glyphs (printable ASCII, no duplicates, no digits) and owns only glyphs nobody else draws', () => {
+    for (const [name, rule] of ROWS) {
+      expect(rule.glyphs.length, name).toBeGreaterThan(0);
+      expect(rule.glyphs, name).toMatch(/^[\x20-\x7e]+$/);
+      expect(new Set(rule.glyphs).size, `${name} duplicates`).toBe(rule.glyphs.length);
+      expect(rule.glyphs, `${name}: digits belong to the HUD`).not.toMatch(/[0-9]/);
+    }
+  });
+
+  it('reserved and shared roles are exactly the origin R3 split', () => {
+    expect([...RESERVED_ROLES, ...SHARED_ROLES].sort()).toEqual(Object.keys(Role).sort());
+    for (const name of RESERVED_ROLES) expect(ROLE_RULES[name].owns.length, name).toBeGreaterThan(0);
+    for (const name of SHARED_ROLES) expect(ROLE_RULES[name].owns, name).toBe('');
+  });
+
+  it('reserved ownership is disjoint: no glyph is owned by two roles', () => {
+    const owner = new Map<string, RoleName>();
+    for (const [name, rule] of ROWS)
+      for (const g of rule.owns) {
+        expect(owner.get(g), `'${g}' owned by ${owner.get(g)} and ${name}`).toBeUndefined();
+        owner.set(g, name);
+      }
+  });
+
+  it('exclusivity: no reserved glyph is allowed for any role but its owner (key pickups show their door glyph)', () => {
+    const owner = new Map<string, RoleName>();
+    for (const [name, rule] of ROWS) for (const g of rule.owns) owner.set(g, name);
+    for (const [name, rule] of ROWS)
+      for (const g of rule.glyphs) {
+        const o = owner.get(g);
+        if (o === undefined || o === name) continue;
+        // The one sanctioned share (plan, Glyph budget): a key pickup shows its door glyph, e.g. {!}.
+        const keyPickup = name === 'pickup' && o === 'keyDoor';
+        expect(keyPickup, `${name} allows '${g}', reserved by ${o}`).toBe(true);
+      }
+  });
+
+  it('no shared role allows a reserved glyph', () => {
+    for (const name of SHARED_ROLES)
+      for (const g of ROLE_RULES[name].glyphs) expect(RESERVED.includes(g), `${name} allows reserved '${g}'`).toBe(false);
+  });
+
+  it('every reserved glyph is allowed by exactly one role family: its owner (plus pickup for the key glyphs)', () => {
+    for (const g of RESERVED) {
+      if (LETTERS.includes(g) && !ROLE_RULES.creatureLetter.glyphs.includes(g)) continue; // an excluded letter: reserved, never drawn
+      const allowedBy = ROWS.filter(([, r]) => r.glyphs.includes(g)).map(([n]) => n).sort();
+      const expected = ROLE_RULES.keyDoor.owns.includes(g) ? ['keyDoor', 'pickup'] : [ROWS.find(([, r]) => r.owns.includes(g))?.[0]];
+      expect(allowedBy, `'${g}'`).toEqual(expected);
+    }
+  });
+
+  it('matches the provisional allocation (plan, Glyph budget)', () => {
+    expect(sorted(ROLE_RULES.creatureLetter.owns)).toBe(sorted(LETTERS));
+    expect(ROLE_RULES.projectileHead.owns).toBe('*@');
+    expect(sorted(ROLE_RULES.pickup.owns)).toBe(sorted('{}$'));
+    expect(sorted(ROLE_RULES.marker.owns)).toBe(sorted('<>'));
+    expect(ROLE_RULES.door.owns).toBe('=');
+    expect(ROLE_RULES.switch.owns).toBe('^');
+    expect(ROLE_RULES.lift.owns).toBe('~');
+    expect(ROLE_RULES.keyDoor.owns).toBe('!?&');
+    expect(ROLE_RULES.empty.glyphs).toBe(' ');
+    expect(ROLE_RULES.outline.glyphs).toBe(' '); // a blank (dark) outline
+    expect(sorted(ROLE_RULES.projectileTrail.glyphs)).toBe(sorted('-/|\\'));
+    expect(sorted(ROLE_RULES.splatter.glyphs)).toBe(sorted(GLYPH_POOLS.splatter));
+    expect(sorted(ROLE_RULES.debris.glyphs)).toBe(sorted(GLYPH_POOLS.splatter));
+    const shared = sorted(GLYPH_POOLS.tone + GLYPH_POOLS.strokes + GLYPH_POOLS.helpers + GLYPH_POOLS.textures + GLYPH_POOLS.splatter);
+    expect(sorted(ROLE_RULES.architecture.glyphs)).toBe(shared);
+    expect(sorted(ROLE_RULES.weapon.glyphs)).toBe(shared); // any shared glyph, so muzzle frames avoid '*'
+    expect(ROLE_RULES.weapon.glyphs.includes('*')).toBe(false);
+  });
+
+  it('identity letters: both cases of every candidate, none of the excluded c o s u v w x z l I', () => {
+    expect(IDENTITY_EXCLUDED).toBe('cosuvwxzlI');
+    const g = ROLE_RULES.creatureLetter.glyphs;
+    for (const ch of IDENTITY_EXCLUDED) {
+      expect(g.includes(ch.toLowerCase()), ch).toBe(false);
+      expect(g.includes(ch.toUpperCase()), ch).toBe(false);
+    }
+    expect(sorted(g)).toBe(sorted(SCREEN_CANDIDATES + SCREEN_CANDIDATES.toUpperCase()));
+  });
+
+  it('agrees with the letter-screen pools (tools/letter-screen.ts)', () => {
+    const nonLetterReserved = sorted(RESERVED.replace(/[A-Za-z]/g, ''));
+    expect(nonLetterReserved).toBe(sorted(SCREEN_RESERVED));
+    const sharedInk = sorted(ROWS.map(([, r]) => r.glyphs).join('').replace(/[A-Za-z ]/g, '').split('').filter((ch) => !RESERVED.includes(ch)).join(''));
+    expect(sharedInk).toBe(sorted(SCREEN_SHARED));
+  });
+});
+
+describe('ROLE_RULES families and visibility floor', () => {
+  it('the palette families are 16 named placeholders (ids come with the palette, task 1.2)', () => {
+    expect(PALETTE_FAMILIES).toHaveLength(16);
+    expect(new Set(PALETTE_FAMILIES).size).toBe(16);
+    expect(Object.isFrozen(PALETTE_FAMILIES)).toBe(true);
+  });
+
+  it('every row names only known families; every family is used; drawn roles have one', () => {
+    const used = new Set<string>();
+    for (const [name, rule] of ROWS) {
+      expect(Object.isFrozen(rule.families), name).toBe(true);
+      for (const f of rule.families) {
+        expect(PALETTE_FAMILIES, `${name}: ${f}`).toContain(f);
+        used.add(f);
+      }
+      if (name !== 'empty' && name !== 'outline') expect(rule.families.length, name).toBeGreaterThan(0);
+    }
+    expect([...used].sort()).toEqual([...PALETTE_FAMILIES].sort());
+  });
+
+  it('threat families are creature-only and key colours are never creature colours (R4, R7)', () => {
+    const threat = PALETTE_FAMILIES.filter((f) => f.startsWith('threat'));
+    const keys = PALETTE_FAMILIES.filter((f) => f.startsWith('key'));
+    expect(threat).toHaveLength(3);
+    expect(keys).toHaveLength(3);
+    for (const [name, rule] of ROWS) {
+      const creature = name === 'creatureLetter' || name === 'creatureBody';
+      for (const f of rule.families) {
+        if (threat.includes(f)) expect(creature, `${name} uses ${f}`).toBe(true);
+        if (keys.includes(f)) expect(creature, `${name} uses ${f}`).toBe(false);
+      }
+    }
+    expect(ROLE_RULES.keyDoor.families).toEqual(keys);
+    expect(ROLE_RULES.splatter.families).toEqual(ROLE_RULES.debris.families);
+  });
+
+  it('the visibility floor: creatures keep FLOOR_LEVEL, projectiles and the marker are self-lit, pickups get a dim floor, the rest follow the light', () => {
+    expect(Object.isFrozen(Floor)).toBe(true);
+    const byFloor = (f: number): RoleName[] => ROWS.filter(([, r]) => r.floor === f).map(([n]) => n).sort();
+    expect(byFloor(Floor.creature)).toEqual(['creatureBody', 'creatureLetter']);
+    expect(byFloor(Floor.selfLit)).toEqual(['marker', 'projectileHead', 'projectileTrail']);
+    expect(byFloor(Floor.pickup)).toEqual(['pickup']);
+    expect(byFloor(Floor.none)).toHaveLength(ROLE_COUNT - 6);
+    // Every role with a floor is an actor; no surface has one (dynamic lights never change actor cells).
+    for (const [name, rule] of ROWS) expect(rule.floor !== Floor.none, name).toBe(isActorRole(rule.id));
   });
 });

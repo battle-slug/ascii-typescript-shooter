@@ -122,7 +122,7 @@ unreadable input.
 | `tools/bench.ts` | `bench` | 0 (advisory); 1 only with `--strict` and a regression; 2 |
 | `tools/perf-report.ts run.json` | `perf-report` | 0 valid PASS; 1 FAIL; 4 INVALID; 2 |
 | `tools/generated.ts check` | `gen:check` | 0 up to date; 1 drift; 2 |
-| `tools/letter-screen.ts [--letters set]` | `letter-screen` | 0 report (and the chosen set passes the provisional gates); 1 the chosen set fails a gate; 2 usage or a non-candidate letter |
+| `tools/letter-screen.ts [--letters set \| --chosen]` | `letter-screen`, `letter-screen:gate` (`--chosen`: the shipped identity letters, `typeset/classes.ts`) | 0 report (and the chosen set passes the provisional gates); 1 the chosen set fails a gate; 2 usage or a non-candidate letter |
 
 `flash-check` and `gate:stageN` still print "not yet implemented" (exit 3).
 

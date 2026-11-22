@@ -44,14 +44,86 @@ export const PRIORITY_NONE = 0xff;
 export const ACTOR_PRIORITY_MAX = 7;
 
 /**
- * One row per role. Phase 0 skeleton: the R5a draw priority (lower wins) and the
- * warning exception. Task 1.1 finalizes the rows with allowed glyphs, palette
- * families and the visibility floor; every other list derives from this table.
+ * Glyph pools of the provisional R3 allocation (plan: "Glyph budget"). The
+ * shared pools overlap; a reserved glyph appears only in its owner's row.
+ */
+export const GLYPH_POOLS = Object.freeze({
+  /** Tone ramp, least ink first (tools/gen-tone-ramp.ts sorts it by coverage). */
+  tone: ' .:;+%#',
+  /** Edges and strokes. Projectile trails reuse strokes, in projectile colour. */
+  strokes: '|/\\_-()[]',
+  /** Edge helpers. */
+  helpers: '\'`,."',
+  /** Textures: brick [__|__], panel |::|, grate #+#+. */
+  textures: '[]_|#+:-.',
+  /** Splatter and debris, told apart by colour family and draw priority. */
+  splatter: ',;\'"`.',
+} as const);
+
+/** Every shared glyph (the union of the pools), space included. */
+const SHARED_GLYPHS = [...new Set(GLYPH_POOLS.tone + GLYPH_POOLS.strokes + GLYPH_POOLS.helpers + GLYPH_POOLS.textures + GLYPH_POOLS.splatter)].join('');
+/** The shared glyphs with ink (no space). */
+const SHARED_INK = SHARED_GLYPHS.replace(' ', '');
+
+/** Never identity letters (origin R4); excluding `I` and `l` also takes species i and l. */
+export const IDENTITY_EXCLUDED = 'cosuvwxzlI';
+const LOWER = 'abcdefghijklmnopqrstuvwxyz';
+const UPPER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+/** Lowercase species whose two forms may both be identity letters (letter-screen's candidates). */
+const IDENTITY_SPECIES = LOWER.split('')
+  .filter((ch) => !IDENTITY_EXCLUDED.includes(ch) && !IDENTITY_EXCLUDED.includes(ch.toUpperCase()))
+  .join('');
+
+/**
+ * Palette families as named placeholders. Task 1.2 (typeset/palette.spec.ts)
+ * gives them ids, hues and shades. Bands (plan: "Palette"): scenery (stone,
+ * metal, wood, tech, floor, ceiling, splatter), threat (3 creature families),
+ * signal (projectile, marker), keys (3) and pickup.
+ */
+export const PALETTE_FAMILIES = Object.freeze([
+  'stone', 'metal', 'wood', 'tech', 'floor', 'ceiling', 'splatter',
+  'threatA', 'threatB', 'threatC',
+  'projectile', 'marker',
+  'keyA', 'keyB', 'keyC',
+  'pickup',
+] as const);
+export type PaletteFamily = (typeof PALETTE_FAMILIES)[number];
+
+/**
+ * A role's visibility floor (origin R8; plan: "Lighting and visibility"):
+ * - none: follows scene light and fog (surfaces, weapon art, outlines, debris, splatter);
+ * - creature: alerted or attacking creatures never drop below FLOOR_LEVEL in line
+ *   of sight; unaware ones in L_DARK beyond D_CLOSE are hidden;
+ * - selfLit: always full brightness, never relit (projectiles, the lock-on marker);
+ * - pickup: a dim floor within D_CLOSE.
+ */
+export const Floor = Object.freeze({
+  none: 0,
+  creature: 1,
+  selfLit: 2,
+  pickup: 3,
+} as const);
+export type FloorKind = (typeof Floor)[keyof typeof Floor];
+
+/**
+ * One row per role. Every other list derives from this table: the priorities,
+ * typeset/classes.ts's reserved sets and R3 ALLOW bitmap, the family checks.
  */
 export interface RoleRule {
   readonly id: RoleId;
   /** R5a priority, 1 (wins) to 11, or PRIORITY_NONE. */
   readonly priority: number;
+  /** Every glyph this role may draw (the R3 lint's ALLOW[role]). */
+  readonly glyphs: string;
+  /**
+   * The reserved glyphs this role owns: no other role may draw them, with one
+   * sanctioned share (a key pickup shows its door's key glyph, `{!}`). Empty for
+   * a shared role.
+   */
+  readonly owns: string;
+  /** Palette families (placeholder names until task 1.2). */
+  readonly families: readonly PaletteFamily[];
+  readonly floor: FloorKind;
 }
 
 /** A role that can also claim at a different priority as a warning (reverse flag). */
@@ -59,28 +131,55 @@ export interface WarningRoleRule extends RoleRule {
   readonly warnPriority: number;
 }
 
-const rule = (id: RoleId, priority: number): RoleRule => Object.freeze({ id, priority });
+interface RuleInit {
+  readonly glyphs: string;
+  readonly owns?: string;
+  readonly families?: readonly PaletteFamily[];
+  readonly floor?: FloorKind;
+}
+
+const rule = (id: RoleId, priority: number, r: RuleInit): RoleRule =>
+  Object.freeze({ id, priority, glyphs: r.glyphs, owns: r.owns ?? '', families: Object.freeze([...(r.families ?? [])]), floor: r.floor ?? Floor.none });
+
+const SCENERY: readonly PaletteFamily[] = ['stone', 'metal', 'wood', 'tech'];
+const THREAT: readonly PaletteFamily[] = ['threatA', 'threatB', 'threatC'];
+const KEYS: readonly PaletteFamily[] = ['keyA', 'keyB', 'keyC'];
+/** Interactive roles draw their reserved glyph in patterns with strokes and blanks (e.g. `=]`). */
+const PATTERN = ` ${GLYPH_POOLS.strokes}`;
+/** One glyph per key: its locked door's pattern, and the symbol inside its pickup's braces. */
+const KEY_GLYPHS = '!?&';
 
 // R5a (origin): 1 warnings, 2 projectile heads, 3 letters, 4 trails, 5 marker,
 // 6 bodies, 7 pickups, 8 weapon art, 9 outlines, 10 debris, 11 splatter and surfaces.
 export const ROLE_RULES = Object.freeze({
-  empty: rule(Role.empty, PRIORITY_NONE),
-  architecture: rule(Role.architecture, 11),
-  door: rule(Role.door, 11),
-  switch: rule(Role.switch, 11),
-  lift: rule(Role.lift, 11),
-  keyDoor: rule(Role.keyDoor, 11),
-  creatureLetter: Object.freeze({ id: Role.creatureLetter, priority: 3, warnPriority: 1 }) satisfies WarningRoleRule,
-  creatureBody: rule(Role.creatureBody, 6),
-  projectileHead: rule(Role.projectileHead, 2),
-  projectileTrail: rule(Role.projectileTrail, 4),
-  pickup: rule(Role.pickup, 7),
-  marker: rule(Role.marker, 5),
-  outline: rule(Role.outline, 9),
-  debris: rule(Role.debris, 10),
-  splatter: rule(Role.splatter, 11),
-  weapon: rule(Role.weapon, 8),
+  empty: rule(Role.empty, PRIORITY_NONE, { glyphs: ' ' }),
+  architecture: rule(Role.architecture, 11, { glyphs: SHARED_GLYPHS, families: [...SCENERY, 'floor', 'ceiling'] }),
+  door: rule(Role.door, 11, { glyphs: `=${PATTERN}`, owns: '=', families: SCENERY }),
+  switch: rule(Role.switch, 11, { glyphs: `^${PATTERN}`, owns: '^', families: SCENERY }),
+  lift: rule(Role.lift, 11, { glyphs: `~${PATTERN}`, owns: '~', families: SCENERY }),
+  keyDoor: rule(Role.keyDoor, 11, { glyphs: KEY_GLYPHS + PATTERN, owns: KEY_GLYPHS, families: KEYS }),
+  creatureLetter: Object.freeze({
+    ...rule(Role.creatureLetter, 3, {
+      glyphs: IDENTITY_SPECIES + IDENTITY_SPECIES.toUpperCase(),
+      owns: LOWER + UPPER, // every letter, the excluded ones too: nothing else in the 3D view draws a letter
+      families: THREAT,
+      floor: Floor.creature,
+    }),
+    warnPriority: 1,
+  }) satisfies WarningRoleRule,
+  creatureBody: rule(Role.creatureBody, 6, { glyphs: SHARED_INK, families: THREAT, floor: Floor.creature }),
+  projectileHead: rule(Role.projectileHead, 2, { glyphs: '*@', owns: '*@', families: ['projectile'], floor: Floor.selfLit }),
+  projectileTrail: rule(Role.projectileTrail, 4, { glyphs: '-/|\\', families: ['projectile'], floor: Floor.selfLit }),
+  pickup: rule(Role.pickup, 7, { glyphs: `{}$${KEY_GLYPHS}${SHARED_INK}`, owns: '{}$', families: ['pickup', ...KEYS], floor: Floor.pickup }),
+  marker: rule(Role.marker, 5, { glyphs: '><', owns: '><', families: ['marker'], floor: Floor.selfLit }),
+  outline: rule(Role.outline, 9, { glyphs: ' ' }),
+  debris: rule(Role.debris, 10, { glyphs: GLYPH_POOLS.splatter, families: ['splatter'] }),
+  splatter: rule(Role.splatter, 11, { glyphs: GLYPH_POOLS.splatter, families: ['splatter'] }),
+  weapon: rule(Role.weapon, 8, { glyphs: SHARED_GLYPHS, families: SCENERY }),
 } as const) satisfies { readonly [K in RoleName]: RoleRule };
+
+/** Role id → role name (index by role id). */
+export const ROLE_NAMES: readonly RoleName[] = Object.freeze((Object.keys(Role) as RoleName[]).slice().sort((a, b) => Role[a] - Role[b]));
 
 /** Role id → R5a priority, derived from ROLE_RULES (index by role id). */
 export const ROLE_PRIORITY: readonly number[] = Object.freeze(

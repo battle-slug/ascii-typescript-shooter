@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { FONT_CELL_H, FONT_FIRST, FONT_GLYPHS } from '../../src/core/font/glyphs.gen.ts';
+import { ROLE_RULES } from '../../src/core/cells/roles.ts';
+import { IDENTITY_LETTERS, SPECIES_LETTERS } from '../../src/core/typeset/classes.ts';
 import { CANDIDATES, caseDistance, distance, EXCLUDED, RESERVED, screen, SHARED } from '../../tools/letter-screen.ts';
 
 const TOOL = fileURLToPath(new URL('../../tools/letter-screen.ts', import.meta.url));
@@ -89,6 +91,30 @@ describe('screen', () => {
   });
 });
 
+// The letter-screen CI gate (task 1.1): the shipped identity letters must pass
+// every provisional gate on the shipped font (FONT_ROWS, the default).
+describe('letter-screen gate: the chosen identity letters', () => {
+  it('one letter per Stage 1 stand-in species (one hitscan, one projectile), all distinct and allowed for creatureLetter', () => {
+    expect(Object.keys(SPECIES_LETTERS).sort()).toEqual(['hitscan', 'projectile']);
+    expect(IDENTITY_LETTERS).toBe(Object.values(SPECIES_LETTERS).join(''));
+    expect(new Set(IDENTITY_LETTERS).size).toBe(IDENTITY_LETTERS.length);
+    for (const ch of IDENTITY_LETTERS) {
+      expect(CANDIDATES.includes(ch), ch).toBe(true);
+      expect(ROLE_RULES.creatureLetter.glyphs.includes(ch) && ROLE_RULES.creatureLetter.glyphs.includes(ch.toUpperCase()), ch).toBe(true);
+    }
+  });
+
+  it('pass every provisional gate on the shipped font', () => {
+    const r = screen({ letters: IDENTITY_LETTERS });
+    expect(r.chosen?.failures ?? []).toEqual([]);
+    expect(r.chosen?.pass).toBe(true);
+  });
+
+  it('the gate can fail: p+r fails speciesForms (P/R)', () => {
+    expect(screen({ letters: 'pr' }).chosen?.failures.map((f) => f.gate)).toContain('speciesForms');
+  });
+});
+
 describe('tools/letter-screen.ts', () => {
   const run = (...args: string[]): { code: number; out: string } => {
     try {
@@ -104,6 +130,13 @@ describe('tools/letter-screen.ts', () => {
     expect(r.code).toBe(0);
     expect(r.out).toMatch(/case distance/i);
     expect(r.out).toMatch(/reserved/i);
+  });
+
+  it('--chosen gates the shipped identity letters and exits 0; it cannot be combined with --letters', () => {
+    const r = run('--chosen', '--json');
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out)).toMatchObject({ ok: true, chosen: { letters: IDENTITY_LETTERS, pass: true } });
+    expect(run('--chosen', '--letters', 'p').code).toBe(2);
   });
 
   it('--json prints one JSON object; a failing chosen set exits 1, a bad letter 2', () => {

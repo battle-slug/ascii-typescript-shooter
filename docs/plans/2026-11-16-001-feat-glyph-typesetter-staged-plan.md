@@ -1362,7 +1362,7 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
   - `tests/gl/layout.browser.test.ts`: the `devicePixels()` adapter per device row.
   - The harness drives the game by ticks in lockstep. (Automating Integration Scenario 2 needs hitscan warnings, so it moves to task 1.5b; fixed in verification.)
   - iOS Safari on a real device stays a manual spot check at the stage gates.
-- [ ] **1.1 Glyph classes.**
+- [x] **1.1 Glyph classes.**
   - Finalize `ROLE_RULES` in `cells/roles.ts` (role id, R5a priority, allowed glyphs, families, visibility floor) and the R3 allocation (table above).
   - The `letter-screen` CI gate on the shipped font.
   - The R3 lint over every replayed tick and every golden semantic plane. Its negative control: a buffer with `*` in a `role=architecture` cell must FAIL.

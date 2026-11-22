@@ -13,12 +13,15 @@
 // pair; and for each reserved glyph, its named shared look-alikes and its
 // nearest shared glyph. With --letters, it also gates that chosen set against
 // GATES (the plan's provisional values, not yet calibrated against trials).
+// --chosen gates the shipped identity letters (typeset/classes.ts
+// IDENTITY_LETTERS): the CI gate from task 1.1 (`npm run letter-screen:gate`).
 //
-// Usage: node tools/letter-screen.ts [--letters <set>] [--json]
-// Exit codes: 0 report printed (and, with --letters, every gate passes);
+// Usage: node tools/letter-screen.ts [--letters <set> | --chosen] [--json]
+// Exit codes: 0 report printed (and, with --letters or --chosen, every gate passes);
 // 1 the chosen set fails a gate; 2 usage, or a letter that is not a candidate.
 
 import { FONT_CELL_H, FONT_CELL_W, FONT_FIRST, FONT_GLYPHS, FONT_ID, FONT_ROWS } from '../src/core/font/glyphs.gen.ts';
+import { IDENTITY_LETTERS } from '../src/core/typeset/classes.ts';
 import { emit, parseArgs, runTool, ToolError } from './lib/cli.ts';
 
 /** Gaussian blur, in font px (≈ 1.3–2′ on the reference phones). */
@@ -300,9 +303,10 @@ export function formatReport(r: ScreenReport): string {
 }
 
 function main(argv: readonly string[]): number {
-  const args = parseArgs(argv, ['letters']);
-  if (args.positional.length > 0) throw new ToolError('usage: node tools/letter-screen.ts [--letters <set>] [--json]', 2);
-  const letters = args.values.get('letters');
+  const args = parseArgs(argv, ['letters'], ['chosen']);
+  const usage = 'usage: node tools/letter-screen.ts [--letters <set> | --chosen] [--json]';
+  if (args.positional.length > 0 || (args.flags.has('chosen') && args.values.has('letters'))) throw new ToolError(usage, 2);
+  const letters = args.flags.has('chosen') ? IDENTITY_LETTERS : args.values.get('letters');
   const r = screen(letters === undefined ? {} : { letters });
   emit(args.json, { ok: true, ...r }, formatReport(r));
   return r.chosen === null || r.chosen.pass ? 0 : 1;

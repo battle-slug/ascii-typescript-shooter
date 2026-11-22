@@ -37,7 +37,7 @@ The tone ramp's glyphs are the plan's starting ramp `␠ . : ; + % #`, sorted by
 
 `tools/letter-screen.ts` (`npm run letter-screen`, `--json`, `--letters <set>`) measures how close two glyph bitmaps of the shipped font are after a blur: `d(a, b) = ‖blur(a) − blur(b)‖₂ / sqrt(mean ink)`, each glyph padded by 4 px, a Gaussian of σ = 1 font px, mean ink = the two glyphs' average pixel count. Without blur two disjoint strokes of equal ink score √2; a glyph against itself scores 0. It measures bitmap similarity only. It does not say what reads at a glance; the font acceptance trials (`docs/testing/device-protocol.md`) decide that, and the gates below are the plan's provisional values until those trials recalibrate them.
 
-Screen mode reports every candidate identity letter (a–z without the excluded `c o s u v w x z l I`, so `a b d e f g h j k m n p q r t y`) and every reserved glyph. With `--letters`, it gates that chosen set and exits 1 on any failure; CI runs it on the chosen set from task 1.1.
+Screen mode reports every candidate identity letter (a–z without the excluded `c o s u v w x z l I`, so `a b d e f g h j k m n p q r t y`) and every reserved glyph. With `--letters`, it gates that chosen set and exits 1 on any failure; `--chosen` gates the shipped identity letters (CI, from task 1.1; see "Glyph classes").
 
 Provisional gates: `caseDist` 0.30, `speciesForms` 0.25, `vsShared` 0.25, `vsReserved` 0.25.
 
@@ -92,3 +92,36 @@ Recorded 2026-11-16. The plan had already observed, from a seed run, that **`b h
 ### Font acceptance scores
 
 Pending: the 40-trial protocol in `docs/testing/device-protocol.md` needs the reference phones and a tester. Record the per-device scores here.
+
+## Glyph classes (task 1.1)
+
+`ROLE_RULES` (`src/core/cells/roles.ts`) is the one table: per role, the R5a `priority` (and `warnPriority` 1 on `creatureLetter`, the warning exception), the allowed `glyphs`, the reserved glyphs it `owns`, its palette `families` (named placeholders until the palette, task 1.2) and its visibility `floor`. `src/core/typeset/classes.ts` derives `RESERVED_GLYPHS`, `SHARED_GLYPHS` and the R3 `ALLOW` bitmap (16 roles × 95 glyphs) from it.
+
+| Role | Owns (reserved) | Allowed glyphs | Families | Floor |
+|---|---|---|---|---|
+| `creatureLetter` | every letter `A–Z a–z` | the identity candidates, both cases (`a b d e f g h j k m n p q r t y`) | threat A–C | creature |
+| `projectileHead` | `* @` | `* @` | projectile | self-lit |
+| `pickup` | `{ } $` | `{ } $`, the key glyphs `! ? &`, any shared ink glyph (the symbol inside the braces) | pickup, keys | pickup |
+| `marker` | `> <` | `> <` | marker | self-lit |
+| `door`, `switch`, `lift` | `=`, `^`, `~` | its glyph, the strokes `\| / \ _ - ( ) [ ]` and space (patterns such as `=]`) | scenery | none |
+| `keyDoor` | `! ? &` | those, the strokes and space | keys | none |
+| `architecture`, `weapon` | – | every shared glyph: tone ramp, strokes, helpers, textures, splatter | scenery (+ floor, ceiling for architecture) | none |
+| `creatureBody` | – | every shared ink glyph | threat A–C | creature |
+| `projectileTrail` | – | `- / \| \` | projectile | self-lit |
+| `debris`, `splatter` | – | ``, ; ' " ` .`` | splatter | none |
+| `outline`, `empty` | – | space | – | none |
+
+- **Exclusivity.** No role draws a glyph another role owns, with one sanctioned share from the glyph budget: a key pickup shows its locked door's glyph (`{!}`), so `pickup` may draw `! ? &`. Tests: `tests/cells/roles.test.ts`. Digits are in no row (they belong to the HUD), and excluded letters are owned but never drawn.
+- **The floor kinds.** `creature`: alerted creatures never drop below `FLOOR_LEVEL` in line of sight, unaware ones in `L_DARK` beyond `D_CLOSE` are hidden. `selfLit`: always full brightness. `pickup`: a dim floor within `D_CLOSE`. `none`: follows light and fog. Exactly the actor roles have a floor.
+- **The R3 lint** (`tests/lint/r3.test.ts`, `findR3Violation` and `findR3ViolationInPlanes`) checks every texel of the scene buffer (spare columns too) and the overlay at every tick of every committed replay, and the glyph and semantic planes of every `tests/golden/**/*.frame.txt`. Its negative control, written first, is `*` in a `role=architecture` cell, which fails.
+
+### Identity letters (provisional)
+
+The two Stage 1 stand-in species (task 1.6) use **`m` (hitscan)** and **`p` (projectile)**: `SPECIES_LETTERS` in `typeset/classes.ts`.
+
+- Only `p`, `r` and `m` pass every per-letter provisional gate on the shipped font, and of their three pairs only p+m passes `speciesForms` (0.30): p+r scores 0.17 (P/R) and m+r 0.24. So the set is p and m; nothing else passes.
+- `m`'s nearest reserved glyph is `*` (0.26, just over the gate), the projectile head. The projectile thrower spawns `*` next to its own letter at every throw, so it takes `p` (nearest reserved `&` at 0.33), and `m` goes to the hitscan species, whose warning is its own letter cell in reverse video and has no `*` near it.
+- `p` has the larger case distance (0.42 against 0.31), so the projectile species' alert state reads best by shape; the hitscan species' alert state also has the warning cell and the `ALERT_STEP` brightness step.
+- This is provisional: the gates are recalibrated after the font acceptance trials (task 0.3), and the identity work (#2) may replace the letters within the allowed set.
+
+**CI gate.** `npm run letter-screen:gate` (`node tools/letter-screen.ts --chosen`) gates `IDENTITY_LETTERS` on the shipped font and exits 1 if any gate fails. `tests/tools/letter-screen.test.ts` asserts the same in `npm test`, so a font patch or a letter change that breaks the set fails CI.
