@@ -14,7 +14,10 @@
 // - Input (task 0.8): input/devices.ts feeds core/input/controls.ts. Pointer-lock
 //   loss sets PAUSE_LOCK_LOST; a lock clears it.
 // - Options (core/options.ts): the URL turns safety options on, as does
-//   prefers-reduced-motion; dev builds toggle them with debug keys.
+//   prefers-reduced-motion; dev builds toggle them with debug keys. Each upload
+//   picks the palette row from the Session's options (core/typeset/palette.ts).
+// - `?cvd=p|d|t` (dev and preview only): palette row 3 holds the colour row
+//   under that simulation, and every frame draws with it.
 // - Dev and preview builds only (behind __DEV_TOOLS__, compiled out of
 //   production): `?agent=1` installs window.__glyph (agent-hook.ts), with
 //   `&lockstep=1` the rAF chain runs no ticks and the agent's clock advances
@@ -31,7 +34,7 @@ import { IDLE_INTENT, takeIntent, type TickIntent } from '../core/sim/input.ts';
 import { createLoopState, medianPeriod, pace, resume, selectTier, type PacingTier } from '../core/sim/loop.ts';
 import { createPauseMask, frameStarted, kick, Pause, setPause, type FrameScheduler, type PauseBit } from '../core/sim/pause.ts';
 import { PACE_MEASURE_MS } from '../core/tuning.ts';
-import { placeholderPalette } from '../core/typeset/placeholder.ts';
+import { cvdRow, paletteRowFor, paletteTexture } from '../core/typeset/palette.ts';
 import { installAgentHook } from './agent-hook.ts';
 import { mountCredits } from './credits.ts';
 import { createRenderer, type Renderer } from './gl/renderer.ts';
@@ -64,7 +67,8 @@ function boot(): void {
   const preset = url.layout === null ? undefined : presetLayout(url.layout);
   let options = withOptions(url.options, matchMedia('(prefers-reduced-motion: reduce)').matches ? { reducedMotion: true } : {});
   const controls = createControls();
-  const palette = placeholderPalette();
+  const cvd = __DEV_TOOLS__ ? url.cvd : null;
+  const palette = paletteTexture('default', cvd === null ? null : cvdRow(cvd));
   const lockstep = __DEV_TOOLS__ && url.lockstep;
   stage.removeAttribute('hidden');
 
@@ -79,7 +83,9 @@ function boot(): void {
 
   /** Uploads the Session's current frame. */
   function uploadCurrent(): void {
-    if (session !== null) renderer.upload(session.frame('cells').gpu, session.overlay.gpu);
+    if (session === null) return;
+    renderer.setPaletteRow(paletteRowFor({ mono: session.options.mono, cvd }));
+    renderer.upload(session.frame('cells').gpu, session.overlay.gpu);
   }
 
   // ---------------------------------------------------------------------------

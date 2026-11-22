@@ -1366,7 +1366,7 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
   - Finalize `ROLE_RULES` in `cells/roles.ts` (role id, R5a priority, allowed glyphs, families, visibility floor) and the R3 allocation (table above).
   - The `letter-screen` CI gate on the shipped font.
   - The R3 lint over every replayed tick and every golden semantic plane. Its negative control: a buffer with `*` in a `role=architecture` cell must FAIL.
-- [ ] **1.2 Palette v0.**
+- [x] **1.2 Palette v0.**
   - `typeset/palette.spec.ts` (OKLCH), `tools/gen-palette.ts` and `typeset/palette.gen.ts` (drift-checked).
   - Tests: the CVD tests, lightness bands, luminance floors, `FLOOR_LEVEL` by minimum simulated contrast, the warning cell's coverage-weighted luminance test (`SIGNAL_WHITE` background), the `ALERT_STEP` ratio (alerted = unaware + 2), the saturated-red lint, ΔL_cell, and the threat presets.
   - The `?cvd=` debug row.

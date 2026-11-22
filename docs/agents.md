@@ -145,6 +145,19 @@ production build compiles it out (`tests/dist/dist.test.ts` checks).
   runs use preview builds; a dev-server run is INVALID.
 - Dev keys: Shift+L loses or restores the WebGL context; F6, F7 and F8 toggle
   `mono`, `reducedFlash` and `reducedMotion`.
+- `?cvd=p|d|t` draws every frame with palette row 3: the colour palette under a
+  protan, deutan or tritan simulation (`src/core/typeset/palette.ts`).
+
+## The palette
+
+`src/core/typeset/palette.spec.ts` is the palette in OKLCH (16 families × 4
+shades, `fg = family·4 + shade`); `tools/gen-palette.ts` (part of `npm run gen`)
+writes the runtime rows to `src/core/typeset/palette.gen.ts` and the test
+metadata to `tests/palette/palette.meta.gen.ts`. The rules live in
+`tests/palette/*.test.ts`: change a value in the spec, run `npm run gen`, and
+the tests say which rule it broke. Texture rows: 0 colour, 1 mono, 2 threat
+preset, 3 `?cvd=`. A reverse-video cell (a warning) fills with `SIGNAL_WHITE`
+and draws its glyph in `fg`.
 - `src/web/harness.ts` is the same lockstep loop for browser tests
   (`createHarness(canvas, { level, seed, layout })`, then `stepTicks(n)`).
 

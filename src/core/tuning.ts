@@ -121,6 +121,14 @@ export const FOV_LANDSCAPE_DEG = 85;
 /** Eye height above the floor, in 1/16 cell (Doom's 41/64 ≈ 10/16). */
 export const EYE_HEIGHT = 10;
 
+// ---------------------------------------------------------------------------
+// Visibility (Lighting and visibility; values set by the palette tests)
+
+/** The dimmest shade a visible creature may drop to: the lowest threat shade with ≥ 3:1 against black in N, P, D and T. */
+export const FLOOR_LEVEL = 0;
+/** Minimum luminance ratio Y(alerted) / Y(unaware) under the same light (alerted shade = unaware + 2). */
+export const ALERT_STEP = 1.6;
+
 export const TUNING = Object.freeze({
   TICK_HZ,
   DT_MS,
@@ -165,4 +173,6 @@ export const TUNING = Object.freeze({
   FOV_PORTRAIT_DEG,
   FOV_LANDSCAPE_DEG,
   EYE_HEIGHT,
+  FLOOR_LEVEL,
+  ALERT_STEP,
 });

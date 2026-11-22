@@ -3,11 +3,12 @@
 // ignored and values never reach the DOM.
 // - Safety and accessibility options (core/options.ts: mono, reducedFlash,
 //   reducedMotion) are honoured in every build, and only ever turn on.
-// - The debug keys (layout, tier, agent, lockstep, perf) are honoured only in
-//   dev and preview builds.
+// - The debug keys (layout, tier, agent, lockstep, perf, cvd) are honoured only
+//   in dev and preview builds.
 
 import { LAYOUT_PRESETS } from '../core/layout/presets.ts';
 import { DEFAULT_RENDER_OPTIONS, optionsFromQuery, type RenderOptions } from '../core/options.ts';
+import { parseCvd, type CvdKind } from '../core/typeset/palette.ts';
 
 export const URL_MAX_CHARS = 256;
 
@@ -24,13 +25,15 @@ export interface UrlOptions {
   readonly lockstep: boolean;
   /** `?perf=1`: the frame recorder (dev and preview only). */
   readonly perf: boolean;
+  /** `?cvd=p|d|t`: draw palette row 3, the colour row under that CVD simulation (dev and preview only). */
+  readonly cvd: CvdKind | null;
 }
 
 export function readUrlOptions(): UrlOptions {
   const q = new URLSearchParams(location.search.slice(0, URL_MAX_CHARS));
   const get = (k: string): string | null => q.get(k);
   const options = optionsFromQuery(DEFAULT_RENDER_OPTIONS, get);
-  if (!__DEV_TOOLS__) return { options, layout: null, forceTier30: false, agent: false, lockstep: false, perf: false };
+  if (!__DEV_TOOLS__) return { options, layout: null, forceTier30: false, agent: false, lockstep: false, perf: false, cvd: null };
   const layout = get('layout');
   const agent = get('agent') === '1';
   return {
@@ -40,5 +43,6 @@ export function readUrlOptions(): UrlOptions {
     agent,
     lockstep: agent && get('lockstep') === '1',
     perf: get('perf') === '1',
+    cvd: parseCvd(get('cvd')),
   };
 }

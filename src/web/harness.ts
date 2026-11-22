@@ -9,7 +9,7 @@
 import type { Layout } from '../core/layout/solve.ts';
 import { createLockstepClock, createSession, type LayoutInput, type LayoutPresetId, type Session } from '../core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../core/sim/input.ts';
-import { placeholderPalette } from '../core/typeset/placeholder.ts';
+import { paletteTexture } from '../core/typeset/palette.ts';
 import { createRenderer, type Renderer } from './gl/renderer.ts';
 
 export interface HarnessConfig {
@@ -41,7 +41,7 @@ export function createHarness(canvas: HTMLCanvasElement, cfg: HarnessConfig): Ha
     renderer.draw(session.frame('cells').meta.frac);
   };
   const clock = createLockstepClock(session, () => next, () => present());
-  const created = createRenderer(canvas, placeholderPalette(), {
+  const created = createRenderer(canvas, paletteTexture(), {
     lost: () => clock.pause(),
     restored: () => {
       present();

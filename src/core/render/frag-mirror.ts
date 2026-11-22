@@ -6,7 +6,7 @@
 import { FG, FLAGS, GLYPH, overlayWins, ROLE, TEXEL_BYTES, type ReadonlyU8 } from '../cells/buffer.ts';
 import { Flag } from '../cells/roles.ts';
 import { FONT_GLYPHS } from '../font/glyphs.gen.ts';
-import { ATLAS_W, CELL_W, PAL_W } from './gpu-layout.ts';
+import { ATLAS_W, CELL_W, PAL_W, SIGNAL_WHITE } from './gpu-layout.ts';
 import { createPixelHit, mapOverlayPixel, mapScenePixel, sceneOffsetX, sceneOffsetY, type PixelGrid, type PixelHit } from './pixel-map.ts';
 
 export interface MirrorInput {
@@ -62,10 +62,11 @@ export function shadePixel(f: MirrorInput, x: number, y: number, k: MirrorScratc
   const glyph = Math.min(src[base + GLYPH] ?? 0, FONT_GLYPHS - 1);
   const fg = src[base + FG] ?? 0;
   const flags = src[base + FLAGS] ?? 0;
-  let ink = (f.atlas[hit.gy * ATLAS_W + glyph * CELL_W + hit.gx] ?? 0) > 127;
-  if ((flags & Flag.reverse) !== 0) ink = !ink;
-  if (!ink) return;
-  const p = (f.paletteRow * PAL_W + (fg % PAL_W)) * 4;
+  const ink = (f.atlas[hit.gy * ATLAS_W + glyph * CELL_W + hit.gx] ?? 0) > 127;
+  // reverse: the cell fills with SIGNAL_WHITE, the glyph stays in fg.
+  const reverse = (flags & Flag.reverse) !== 0;
+  if (!ink && !reverse) return;
+  const p = (f.paletteRow * PAL_W + (ink ? fg % PAL_W : SIGNAL_WHITE)) * 4;
   out[at] = f.palette[p] ?? 0;
   out[at + 1] = f.palette[p + 1] ?? 0;
   out[at + 2] = f.palette[p + 2] ?? 0;

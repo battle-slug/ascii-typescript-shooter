@@ -11,7 +11,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FONT_CREDITS } from '../../src/core/font/credits.ts';
+import { CVD_RGB, ENTRIES } from '../../src/core/typeset/palette.gen.ts';
 import { checkDist, FORBIDDEN, REQUIRED } from '../../tools/dist-check.ts';
+
+/** The ?cvd= rows' creature entries under each simulation, as the minifier prints them (dev and preview only). */
+const CVD_MARKS = [0, 1, 2].map((k) => [...CVD_RGB.subarray((k * ENTRIES + 28) * 3, (k * ENTRIES + 40) * 3)].join(','));
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VITE = join(ROOT, 'node_modules/vite/bin/vite.js');
@@ -49,6 +53,13 @@ describe('the built page', () => {
 
   it('production: no agent hook, perf recorder or debug context loss; the BSD-2 notice ships', () => {
     expect(checkDist(production)).toEqual({ ok: true, forbidden: [], missing: [] });
+  });
+
+  it('production: the ?cvd= debug rows are compiled out; preview (the control) carries them', () => {
+    for (const mark of CVD_MARKS) {
+      expect(production.includes(mark), mark).toBe(false);
+      expect(preview.includes(mark), mark).toBe(true);
+    }
   });
 
   it('preview (the control): the dev tools are in the bundle', () => {

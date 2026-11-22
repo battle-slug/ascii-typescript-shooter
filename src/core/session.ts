@@ -35,7 +35,8 @@ import { poseInto } from './sim/player.ts';
 import { createSim, decodeSimInto, encodeSim, simHash, stepSim, type Sim } from './sim/state.ts';
 import { MAX_RANGE, MAX_RANGE_CUT, TUNING } from './tuning.ts';
 import { GEN_HASH as RAMP_HASH } from './typeset/tone-ramp.gen.ts';
-import { placeholderPalette, typesetPlaceholder } from './typeset/placeholder.ts';
+import { paletteTexture } from './typeset/palette.ts';
+import { typesetPlaceholder } from './typeset/placeholder.ts';
 
 /** A LAYOUT_PRESETS id (layout/presets.ts). */
 export type LayoutPresetId = string;
@@ -143,7 +144,7 @@ function ascii(s: string): Uint8Array {
 export const CONTENT_HASHES = Object.freeze({
   font: FONT_HASH,
   ramp: RAMP_HASH,
-  palette: hex32(fnv1a32(placeholderPalette())),
+  palette: hex32(fnv1a32(paletteTexture())),
   tuning: hex32(fnv1a32(ascii(JSON.stringify(TUNING)))),
   lut: '-',
 });

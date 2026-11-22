@@ -7,12 +7,12 @@ import { describe, expect, it } from 'vitest';
 import { createCellBuffer, createOverlayBuffer, Flag, writeCell, writeOverlayCell, type CellBuffer, type OverlayBuffer } from '../../src/core/cells/buffer.ts';
 import { Role } from '../../src/core/cells/roles.ts';
 import { renderMirror, type MirrorInput } from '../../src/core/render/frag-mirror.ts';
-import { buildAtlas, PaletteRow } from '../../src/core/render/gpu-layout.ts';
+import { ATLAS_INK, ATLAS_W, buildAtlas, CELL_W, PAL_W, PaletteRow, SIGNAL_WHITE } from '../../src/core/render/gpu-layout.ts';
 import { panPxFor, type PixelGrid } from '../../src/core/render/pixel-map.ts';
-import { placeholderPalette } from '../../src/core/typeset/placeholder.ts';
+import { paletteTexture } from '../../src/core/typeset/palette.ts';
 
 const ATLAS = buildAtlas();
-const PALETTE = placeholderPalette();
+const PALETTE = paletteTexture();
 const g = (ch: string): number => ch.charCodeAt(0) - 0x20;
 
 interface Case {
@@ -128,6 +128,26 @@ describe('frag-mirror pixel goldens', () => {
 });
 
 describe('frag-mirror invariants', () => {
+  it('a reverse-video cell fills with SIGNAL_WHITE and draws its glyph in fg (the warning cell)', () => {
+    const fg = 29; // a creature shade
+    const b = createCellBuffer({ cols: 1, rows: 1 });
+    writeCell(b, 0, 0, g('M'), fg, Role.creatureLetter, Flag.reverse | Flag.actor);
+    const grid: PixelGrid = { cols: 1, rows: 1, cellW: 6, cellH: 12, marginX: 0, marginY: 0 };
+    const f: MirrorInput = { grid, devW: 6, devH: 12, scene: b.gpu, overlay: createOverlayBuffer(1, 1).gpu, atlas: ATLAS, palette: PALETTE, paletteRow: PaletteRow.color, panPx: 0, shakeX: 0, shakeY: 0 };
+    const px = new Uint8Array(6 * 12 * 4);
+    renderMirror(f, px);
+    const rgb = (fgi: number): number[] => [...PALETTE.subarray((PaletteRow.color * PAL_W + fgi) * 4, (PaletteRow.color * PAL_W + fgi) * 4 + 3)];
+    let ink = 0;
+    for (let y = 0; y < 12; y++) {
+      for (let x = 0; x < 6; x++) {
+        const isInk = ATLAS[y * ATLAS_W + g('M') * CELL_W + x] === ATLAS_INK;
+        ink += isInk ? 1 : 0;
+        expect([...px.subarray((y * 6 + x) * 4, (y * 6 + x) * 4 + 3)], `(${x}, ${y})`).toEqual(isInk ? rgb(fg) : rgb(SIGNAL_WHITE));
+      }
+    }
+    expect(ink).toBeGreaterThan(0);
+  });
+
   it('letterbox pixels are opaque black; every pixel is opaque', () => {
     const cs = CASES[0]!;
     const { f, grid } = input(cs);

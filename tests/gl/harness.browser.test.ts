@@ -10,7 +10,7 @@ import { createMirrorScratch, renderMirror } from '../../src/core/render/frag-mi
 import { buildAtlas, PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { panPxFor } from '../../src/core/render/pixel-map.ts';
 import { firstDivergence, parseHashes, type TickHashes } from '../../src/core/replay/run.ts';
-import { placeholderPalette } from '../../src/core/typeset/placeholder.ts';
+import { paletteTexture } from '../../src/core/typeset/palette.ts';
 import { createHarness, type Harness } from '../../src/web/harness.ts';
 import { HASHES, level, replay } from '../determinism/shared.ts';
 import { pixelMismatch } from './util.ts';
@@ -40,7 +40,7 @@ async function presentedMatchesMirror(h: Harness, name: string): Promise<string 
   const shader = new Uint8Array(L.devW * L.devH * 4);
   const mirror = new Uint8Array(L.devW * L.devH * 4);
   if (!h.renderer.renderAndRead({ panPx, shakeX: 0, shakeY: 0, palRow: PaletteRow.color }, shader)) return `${name}: renderAndRead failed`;
-  const f = { grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: h.session.overlay.gpu, atlas: buildAtlas(), palette: placeholderPalette(), paletteRow: PaletteRow.color, panPx, shakeX: 0, shakeY: 0 };
+  const f = { grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: h.session.overlay.gpu, atlas: buildAtlas(), palette: paletteTexture(), paletteRow: PaletteRow.color, panPx, shakeX: 0, shakeY: 0 };
   renderMirror(f, mirror, createMirrorScratch());
   return pixelMismatch(name, L.devW, L.devH, mirror, shader);
 }

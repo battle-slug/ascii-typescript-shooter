@@ -14,9 +14,15 @@ const readCommitted = (path: string): string | undefined => {
 };
 
 describe('generated artifacts', () => {
-  it('manifest lists the font before the tone ramp that depends on it, then the trig tables', () => {
+  it('manifest lists the font before the tone ramp that depends on it, then the trig tables, then the palette and its test metadata', () => {
     const outs = MANIFEST.map((s) => s.out);
-    expect(outs).toEqual(['src/core/font/glyphs.gen.ts', 'src/core/typeset/tone-ramp.gen.ts', 'src/core/math/trig-table.gen.ts']);
+    expect(outs).toEqual([
+      'src/core/font/glyphs.gen.ts',
+      'src/core/typeset/tone-ramp.gen.ts',
+      'src/core/math/trig-table.gen.ts',
+      'src/core/typeset/palette.gen.ts',
+      'tests/palette/palette.meta.gen.ts',
+    ]);
   });
 
   it('every output starts with the @generated header and exports GEN_HASH', () => {
@@ -37,6 +43,8 @@ describe('generated artifacts', () => {
       { path: 'src/core/font/glyphs.gen.ts', reason: 'differs' },
       { path: 'src/core/typeset/tone-ramp.gen.ts', reason: 'missing' },
       { path: 'src/core/math/trig-table.gen.ts', reason: 'differs' },
+      { path: 'src/core/typeset/palette.gen.ts', reason: 'differs' },
+      { path: 'tests/palette/palette.meta.gen.ts', reason: 'differs' },
     ]);
   });
 });

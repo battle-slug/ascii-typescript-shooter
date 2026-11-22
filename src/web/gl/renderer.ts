@@ -47,6 +47,8 @@ export interface Renderer {
   upload(scene: ReadonlyU8, overlay: ReadonlyU8): void;
   /** Presents the last uploaded frame with its sub-cell pan. */
   draw(frac: number): void;
+  /** The palette row draw() samples (PaletteRow; core/typeset/palette.ts paletteRowFor). Survives a context restore. */
+  setPaletteRow(row: number): void;
   isLost(): boolean;
   /**
    * Test seam, dev and preview only (a no-op returning false in production),
@@ -189,6 +191,7 @@ export function createRenderer(canvas: HTMLCanvasElement, paletteBytes: Readonly
   let lastScene: ReadonlyU8 | null = null;
   let lastOverlay: ReadonlyU8 | null = null;
   let loseExt: WEBGL_lose_context | null = null;
+  let palRow: number = PaletteRow.color;
 
   const allocateCells = (g: Gpu, L: Layout): void => {
     if (g.scene !== null) gl.deleteTexture(g.scene);
@@ -260,8 +263,12 @@ export function createRenderer(canvas: HTMLCanvasElement, paletteBytes: Readonly
       gl.viewport(0, 0, layout.devW, layout.devH);
       gl.useProgram(gpu.program);
       gl.uniform1i(gpu.u.panPx, panPxFor(frac, layout.cellW));
+      gl.uniform1i(gpu.u.palRow, palRow);
       gl.bindVertexArray(gpu.vao);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+    },
+    setPaletteRow(row) {
+      palRow = row;
     },
     isLost: () => lost,
     renderAndRead(shot, out) {
@@ -280,7 +287,7 @@ export function createRenderer(canvas: HTMLCanvasElement, paletteBytes: Readonly
       gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
       gl.readPixels(0, 0, devW, devH, gl.RGBA, gl.UNSIGNED_BYTE, out);
       gl.uniform2i(gpu.u.shakePx, 0, 0);
-      gl.uniform1i(gpu.u.palRow, PaletteRow.color);
+      gl.uniform1i(gpu.u.palRow, palRow);
       // readPixels returns the bottom row first: flip to top-down.
       const tmp = new Uint8Array(row);
       for (let a = 0, b = devH - 1; a < b; a++, b--) {

@@ -1,0 +1,94 @@
+// Palette v0, authored in OKLCH (task 1.2; plan: "Palette"). tools/gen-palette.ts
+// turns it into the runtime rows (typeset/palette.gen.ts) and the test metadata
+// (tests/palette/palette.meta.gen.ts); tests/palette/*.test.ts hold the rules.
+// The values here are starting values: the tests are the contract.
+//
+// - 16 families × 4 shades; fg = family·4 + shade; families in PALETTE_FAMILIES order.
+// - Lightness carries threat versus scenery (the one cue every CVD type keeps):
+//   scenery 0.28–0.57, threat 0.725–0.89, signal ≥ 0.97. Protan simulation
+//   darkens the hot creature hues by about 0.07 in L, so the bands leave room.
+// - Creatures: unaware shades {0, 1}, alerted {2, 3} = unaware + ALERT_SHADE_OFFSET.
+//   Their alerted shades ask for more chroma than sRGB holds at that lightness;
+//   the generator keeps L and h and reports the chroma it had to drop.
+// - SIGNAL_WHITE (the warning cell's ground) is the marker family's white entry.
+
+import { PALETTE_FAMILIES, type PaletteFamily } from '../cells/roles.ts';
+
+export const SHADES = 4;
+export const FAMILY_COUNT = PALETTE_FAMILIES.length;
+/** Alerted shade = unaware shade + this (plan: "Lighting and visibility"). */
+export const ALERT_SHADE_OFFSET = 2;
+/** The shades an unaware creature may take; alerted ones take these + ALERT_SHADE_OFFSET. */
+export const UNAWARE_SHADES: readonly number[] = Object.freeze([0, 1]);
+
+export type Shades = readonly [number, number, number, number];
+
+export interface FamilySpec {
+  readonly family: PaletteFamily;
+  /** OKLCH hue in degrees, for every shade or per shade. */
+  readonly h: number | Shades;
+  /** Requested OKLCH chroma, for every shade or per shade (gamut-clipped by the generator). */
+  readonly C: number | Shades;
+  /** OKLab lightness per shade. */
+  readonly L: Shades;
+}
+
+const fam = (family: PaletteFamily, h: number | Shades, C: number | Shades, L: Shades): FamilySpec => Object.freeze({ family, h, C, L });
+
+/** Scenery lightness per shade (stone … splatter). */
+const SCENERY_L: Shades = [0.28, 0.38, 0.48, 0.57];
+/**
+ * Threat lightness per shade: unaware 0.725 / 0.745, alerted 0.87 / 0.89. The
+ * unaware pair is close so deutan's brightening of hot hues keeps ALERT_STEP.
+ */
+const THREAT_L: Shades = [0.725, 0.745, 0.87, 0.89];
+const THREAT_C = 0.15;
+
+export const PALETTE_SPEC: readonly FamilySpec[] = Object.freeze([
+  fam('stone', 250, 0.015, SCENERY_L),
+  fam('metal', 235, 0.025, SCENERY_L),
+  fam('wood', 70, 0.045, SCENERY_L),
+  fam('tech', 185, 0.03, SCENERY_L),
+  fam('floor', 85, 0.02, SCENERY_L),
+  fam('ceiling', 270, 0.01, SCENERY_L),
+  // Salmon to brown; the top shade is orange-hued for the damage ring.
+  fam('splatter', [35, 40, 45, 58], [0.05, 0.05, 0.05, 0.045], [0.28, 0.38, 0.48, 0.585]),
+  // Creatures (hot, reserved): orange, rose, and the hue the CVD test picks (violet).
+  fam('threatA', 57, THREAT_C, THREAT_L),
+  fam('threatB', 355, THREAT_C, THREAT_L),
+  fam('threatC', 300, THREAT_C, THREAT_L),
+  // Signal: the projectile is a warm near-white, ≥ 0.99 so it clears alerted
+  // creatures by L alone; the marker runs up to SIGNAL_WHITE.
+  fam('projectile', 95, 0.03, [0.99, 0.993, 0.996, 1]),
+  fam('marker', 0, 0, [0.97, 0.98, 0.99, 1]),
+  // Keys, by lightness as well as hue: sky blue, cyan, lavender.
+  fam('keyA', 250, 0.1, [0.6, 0.62, 0.64, 0.66]),
+  fam('keyB', 200, 0.1, [0.84, 0.86, 0.88, 0.9]),
+  fam('keyC', 300, 0.09, [0.72, 0.74, 0.76, 0.78]),
+  fam('pickup', 145, 0.14, [0.62, 0.66, 0.7, 0.74]),
+]);
+
+export const SIGNAL_WHITE_FAMILY: PaletteFamily = 'marker';
+export const SIGNAL_WHITE_SHADE = 3;
+
+/** Spare row 2: row 0 with the 3 creature families replaced (plan: "Spare row 2 = threat presets"). */
+export const THREAT_PRESETS = Object.freeze(['default', 'deutan', 'protan', 'tritan'] as const);
+export type ThreatPreset = (typeof THREAT_PRESETS)[number];
+
+/** Green brightens under protan simulation: its alerted pair sits a little lower to clear projectiles. */
+const GREEN_THREAT_L: Shades = [0.725, 0.745, 0.865, 0.88];
+
+const creatures = (a: number, b: number, c: number, bL: Shades = THREAT_L): readonly FamilySpec[] =>
+  Object.freeze([fam('threatA', a, THREAT_C, THREAT_L), fam('threatB', b, THREAT_C, bL), fam('threatC', c, THREAT_C, THREAT_L)]);
+
+/**
+ * The creature hues of each preset. A CVD preset spreads the families along the
+ * axis its simulation keeps (b for protan and deutan, a for tritan), keeping an
+ * orange family; it is chosen to beat the default's worst creature pair there.
+ */
+export const THREAT_PRESET_SPEC: { readonly [K in ThreatPreset]: readonly FamilySpec[] } = Object.freeze({
+  default: PALETTE_SPEC.filter((f) => f.family === 'threatA' || f.family === 'threatB' || f.family === 'threatC'),
+  deutan: creatures(70, 0, 300),
+  protan: creatures(45, 150, 300, GREEN_THREAT_L),
+  tritan: creatures(45, 150, 315, GREEN_THREAT_L),
+});

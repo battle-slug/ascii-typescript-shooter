@@ -81,9 +81,11 @@ void main() {
 
   int glyph = min(int(t[T_GLYPH]), FONT_GLYPHS - 1);
   bool ink = texelFetch(uAtlas, ivec2(glyph * CELL_W + gx, gy), 0).r > 0.5;
-  if ((t[T_FLAGS] & uint(FLAG_REVERSE)) != 0u) ink = !ink;
-  if (!ink) return;
-  outColor = vec4(texelFetch(uPalette, ivec2(int(t[T_FG]) % PAL_W, uPalRow), 0).rgb, 1.0);
+  // reverse: the cell fills with SIGNAL_WHITE, the glyph stays in fg.
+  bool reverse = (t[T_FLAGS] & uint(FLAG_REVERSE)) != 0u;
+  if (!ink && !reverse) return;
+  int entry = ink ? int(t[T_FG]) % PAL_W : SIGNAL_WHITE;
+  outColor = vec4(texelFetch(uPalette, ivec2(entry, uPalRow), 0).rgb, 1.0);
 }
 `;
 }

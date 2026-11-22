@@ -4,9 +4,11 @@
 // Per sample: the static light of the surface's lit side (a wall face's open
 // neighbour; a floor or ceiling's own cell) times FOG at the sample depth, written
 // to SampleBuffer.light. Per cell: the mean of its 8 samples (2 rays × 4 sample
-// rows) picks a tone-ramp glyph and a grey shade. Spare columns are written too.
+// rows) picks a tone-ramp glyph and a shade, and the surface most of them see
+// picks the palette family (walls stone, floors floor, ceilings ceiling; ties
+// go to the wall, then the floor). Spare columns are written too.
 
-import { createFrameMeta, writeCell, type CellBuffer, type U8 } from '../cells/buffer.ts';
+import { createFrameMeta, writeCell, type CellBuffer } from '../cells/buffer.ts';
 import { Role } from '../cells/roles.ts';
 import type { Level } from '../level/format.ts';
 import { simYaw, type RenderYaw, type SimYaw } from '../math/angle.ts';
@@ -14,30 +16,22 @@ import { FOG } from '../math/trig-table.gen.ts';
 import type { Caster } from '../render/caster.ts';
 import { BEYOND, Face, SpanKind, type Pose, type WorldGrid } from '../render/contracts.ts';
 import { depthAt } from '../render/depth.ts';
-import { PAL_ROWS, PAL_W } from '../render/gpu-layout.ts';
 import { EYE_HEIGHT, FOG_SIZE, FOG_STEPS_PER_CELL } from '../tuning.ts';
+import { Family, SHADES } from './palette.gen.ts';
 import { TONE_GLYPHS, TONE_STEPS } from './tone-ramp.gen.ts';
 
 /** WorldGrid heights are in 1/16 cell. */
 const HEIGHT_UNITS = 16;
-/** The grey levels of the 4 shades of every placeholder family. */
-const SHADE_GREY = [72, 120, 176, 236] as const;
 
 /** Glyph for a mean light 0–255: the tone ramp, least ink first. */
 export const meanLightGlyph = (mean: number): number => TONE_GLYPHS[Math.min(TONE_STEPS - 1, (mean * TONE_STEPS) >> 8)] ?? 0;
 
-/** fg (family 0) for a mean light 0–255. */
-const meanLightFg = (mean: number): number => mean >> 6;
+/** Shade 0–3 for a mean light 0–255. */
+const meanLightShade = (mean: number): number => mean >> 6;
 
-/** A grey RGBA8 palette, PAL_W × PAL_ROWS: every family and row has the same 4 shades. */
-export function placeholderPalette(): U8 {
-  const out = new Uint8Array(PAL_W * PAL_ROWS * 4);
-  for (let i = 0; i < PAL_W * PAL_ROWS; i++) {
-    const v = SHADE_GREY[i & 3] ?? 0;
-    out.set([v, v, v, 255], i * 4);
-  }
-  return out;
-}
+/** The palette family of a cell from its sample counts per surface kind. */
+const surfaceFamily = (walls: number, floors: number, ceils: number): number =>
+  walls >= floors && walls >= ceils ? Family.stone : floors >= ceils ? Family.floor : Family.ceiling;
 
 /** The open cell a wall face looks out to (its lit side), or −1 off the grid. */
 function litSide(g: WorldGrid, cell: number, face: number): number {
@@ -46,6 +40,12 @@ function litSide(g: WorldGrid, cell: number, face: number): number {
   const nx = face === Face.west ? x - 1 : face === Face.east ? x + 1 : x;
   const ny = face === Face.north ? y - 1 : face === Face.south ? y + 1 : y;
   return nx < 0 || ny < 0 || nx >= g.w || ny >= g.h ? -1 : ny * g.w + nx;
+}
+
+/** The SpanKind sample `sr` of `ray` sees, or −1 beyond every span. */
+function sampleKind(c: Caster, ray: number, sr: number): number {
+  const si = c.samples.spanIdx[ray * c.proj.SR + sr] ?? BEYOND;
+  return si === BEYOND ? -1 : (c.spans.kind[ray * c.spans.maxSpans + si] ?? -1);
 }
 
 function sampleLight(c: Caster, g: WorldGrid, ray: number, sr: number): number {
@@ -79,12 +79,22 @@ export function typesetPlaceholder(c: Caster, g: WorldGrid, ry: RenderYaw, tick:
     for (let row = 0; row < rows; row++) {
       let sum = 0;
       let any = false;
+      // Sample counts per surface kind (wall, floor, ceil), of both rays.
+      let walls = 0;
+      let floors = 0;
+      let ceils = 0;
       for (let k = 4 * row; k < 4 * row + 4; k++) {
         sum += (light[r0 + k] ?? 0) + (light[r1 + k] ?? 0);
         any = any || c.samples.spanIdx[r0 + k] !== BEYOND || c.samples.spanIdx[r1 + k] !== BEYOND;
+        for (let r = 0; r < 2; r++) {
+          const kind = sampleKind(c, 2 * (col + 1) + r, k);
+          if (kind === SpanKind.wall) walls++;
+          else if (kind === SpanKind.floor) floors++;
+          else if (kind === SpanKind.ceil) ceils++;
+        }
       }
       const mean = sum >> 3;
-      writeCell(buf, col, row, meanLightGlyph(mean), meanLightFg(mean), any ? Role.architecture : Role.empty, 0);
+      writeCell(buf, col, row, meanLightGlyph(mean), surfaceFamily(walls, floors, ceils) * SHADES + meanLightShade(mean), any ? Role.architecture : Role.empty, 0);
     }
   }
   buf.meta = createFrameMeta({ cols: N, rows, M, col0: ry.col0, frac: ry.frac, tick, layoutId, options });

@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { createCellBuffer, GLYPH, ROLE, TEXEL_BYTES, cellIndex } from '../../src/core/cells/buffer.ts';
+import { createCellBuffer, FG, GLYPH, ROLE, TEXEL_BYTES, cellIndex } from '../../src/core/cells/buffer.ts';
 import { Role } from '../../src/core/cells/roles.ts';
 import { serializeFrame, toClipboardText } from '../../src/core/cells/text.ts';
 import { presetLayout } from '../../src/core/layout/presets.ts';
@@ -12,10 +12,11 @@ import { fovFor } from '../../src/core/layout/solve.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { simYaw } from '../../src/core/math/angle.ts';
 import { castFrame, createCaster } from '../../src/core/render/caster.ts';
-import { PAL_ROWS, PAL_W } from '../../src/core/render/gpu-layout.ts';
+import { BEYOND, SpanKind } from '../../src/core/render/contracts.ts';
 import { createProjection, renderYawFor } from '../../src/core/render/projection.ts';
 import { createWorld } from '../../src/core/sim/world.ts';
-import { meanLightGlyph, placeholderPalette, playerStart, typesetPlaceholder } from '../../src/core/typeset/placeholder.ts';
+import { Family, SHADES } from '../../src/core/typeset/palette.gen.ts';
+import { meanLightGlyph, playerStart, typesetPlaceholder } from '../../src/core/typeset/placeholder.ts';
 import { TONE_GLYPHS, TONE_STEPS } from '../../src/core/typeset/tone-ramp.gen.ts';
 import { EYE_HEIGHT, FOV_LANDSCAPE_DEG, FOV_PORTRAIT_DEG, MAX_RANGE } from '../../src/core/tuning.ts';
 import { level } from '../render/scene.ts';
@@ -28,19 +29,6 @@ describe('meanLightGlyph', () => {
     for (let m = 0; m < 256; m++) steps.push([...TONE_GLYPHS].indexOf(meanLightGlyph(m)));
     for (let i = 1; i < steps.length; i++) expect(steps[i]!).toBeGreaterThanOrEqual(steps[i - 1]!);
     expect(new Set(steps).size).toBe(TONE_STEPS);
-  });
-});
-
-describe('placeholderPalette', () => {
-  it('is PAL_W × PAL_ROWS opaque greys, brighter by shade within a family', () => {
-    const p = placeholderPalette();
-    expect(p.length).toBe(PAL_W * PAL_ROWS * 4);
-    for (let i = 0; i < PAL_W * PAL_ROWS; i++) {
-      expect(p[i * 4]).toBe(p[i * 4 + 1]);
-      expect(p[i * 4]).toBe(p[i * 4 + 2]);
-      expect(p[i * 4 + 3]).toBe(255);
-      if (i % 4 !== 0) expect(p[i * 4]!).toBeGreaterThan(p[(i - 1) * 4]!);
-    }
   });
 });
 
@@ -78,6 +66,28 @@ describe('typesetPlaceholder', () => {
       const o = cellIndex(buf.meta.stride, c, 2) * TEXEL_BYTES;
       expect(buf.gpu[o + ROLE]).toBe(Role.architecture);
     }
+  });
+
+  it('colours a cell by the surface most of its samples see: walls stone, floors floor, ceilings ceiling', () => {
+    const { c, buf, proj } = frame('z');
+    const want = { [SpanKind.wall]: Family.stone, [SpanKind.floor]: Family.floor, [SpanKind.ceil]: Family.ceiling } as Record<number, number>;
+    const seen = new Set<number>();
+    for (let col = 0; col < 12; col++) {
+      for (let row = 0; row < 6; row++) {
+        const count = [0, 0, 0];
+        for (const ray of [2 * (col + 1), 2 * (col + 1) + 1]) {
+          for (let k = 4 * row; k < 4 * row + 4; k++) {
+            const si = c.samples.spanIdx[ray * proj.SR + k]!;
+            if (si !== BEYOND) count[c.spans.kind[ray * c.spans.maxSpans + si]!]!++;
+          }
+        }
+        const kind = count[0]! >= count[1]! && count[0]! >= count[2]! ? SpanKind.wall : count[1]! >= count[2]! ? SpanKind.floor : SpanKind.ceil;
+        const fg = buf.gpu[cellIndex(buf.meta.stride, col, row) * TEXEL_BYTES + FG]!;
+        expect(Math.floor(fg / SHADES), `cell (${col}, ${row})`).toBe(want[kind]);
+        seen.add(kind);
+      }
+    }
+    expect(seen.size).toBe(3); // the frame shows all three surfaces
   });
 
   it('writes the per-sample light it averaged into the SampleBuffer', () => {

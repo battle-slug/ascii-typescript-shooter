@@ -12,13 +12,14 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateFont, OUT_PATH as FONT_OUT, type FontGeneration } from './font-import.ts';
+import { generatePalette, META_PATH as PALETTE_META_OUT, OUT_PATH as PALETTE_OUT, type PaletteGeneration } from './gen-palette.ts';
 import { generateToneRamp, OUT_PATH as RAMP_OUT } from './gen-tone-ramp.ts';
 import { generateTrig, OUT_PATH as TRIG_OUT } from './gen-trig.ts';
 
 export type GenOutput = { readonly path: string; readonly content: string };
 export type Drift = { readonly path: string; readonly reason: 'missing' | 'differs' };
 
-type GenContext = { readonly root: string; font?: FontGeneration };
+type GenContext = { readonly root: string; font?: FontGeneration; palette?: PaletteGeneration };
 export type GenStep = { readonly out: string; readonly tool: string; readonly run: (ctx: GenContext) => string };
 
 export const MANIFEST: readonly GenStep[] = [
@@ -42,6 +43,23 @@ export const MANIFEST: readonly GenStep[] = [
     out: TRIG_OUT,
     tool: 'tools/gen-trig.ts',
     run: () => generateTrig().content,
+  },
+  {
+    out: PALETTE_OUT,
+    tool: 'tools/gen-palette.ts',
+    run: (ctx) => {
+      ctx.palette = generatePalette(ctx.root);
+      return ctx.palette.runtime;
+    },
+  },
+  {
+    // Test-only metadata: committed and drift-checked, never shipped.
+    out: PALETTE_META_OUT,
+    tool: 'tools/gen-palette.ts',
+    run: (ctx) => {
+      if (ctx.palette === undefined) throw new Error('palette metadata needs the palette step first');
+      return ctx.palette.meta;
+    },
   },
 ];
 
