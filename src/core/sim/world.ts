@@ -10,6 +10,13 @@
 //   rest → active → wait → returning → rest; a door reopens rather than close on
 //   a body, and a lift lowers again rather than rise into one. A moving lift
 //   carries the bodies over it: their z follows the highest floor under them.
+//   The rise check scans every cell a body overlaps (the lift's neighbours
+//   too) at the z the body would have after the step, so a lift never lifts a
+//   body into a lower ceiling beside it.
+// - Invariants after every tick (tests/sim/invariants.test.ts): each body
+//   stands exactly on floorUnder, overlaps no solid cell, and has at least its
+//   height of headroom in every cell it overlaps. A new mover kind that writes
+//   floorH or ceilH must fix the bodies it affects in the same tick.
 // - Collision moves a circle in substeps of at most half its radius. Each
 //   substep tries the full move, then each axis alone, binary-searching an
 //   axis to contact. A cell can be entered when it is open, its floor is at
@@ -198,17 +205,57 @@ function bodyOverlapsCell(b: Body, w: number, i: number): boolean {
   return overlaps(b.x, b.y, b.radius, i % w, Math.floor(i / w));
 }
 
-/** Whether a returning mover's next step would close on, or crush, a body. */
-function returnBlocked(g: WorldGrid, m: Mover, bodies: readonly Body[], nextTravel: number): boolean {
+/** The floor of cell i once lift m (index mi) has moved to `travel`; the current floor for any other cell. */
+function liftFloorAfter(world: World, mi: number, m: Mover, i: number, travel: number): number {
+  if (world.moverOf[i] !== mi) return world.grid.floorH[i] ?? 0;
+  for (let k = 0; k < m.cells.length; k++) {
+    if (m.cells[k] !== i) continue;
+    const rest = m.rest[k] ?? 0;
+    return rest - Math.min(travel, rest - (m.away[k] ?? 0));
+  }
+  return world.grid.floorH[i] ?? 0;
+}
+
+/**
+ * Whether a returning lift's rise to `travel` would crush body b: b stands on
+ * the highest floor under it after the step, and every open cell it overlaps,
+ * the lift's neighbours included, must leave it `height` of headroom there.
+ */
+function riseCrushes(world: World, mi: number, m: Mover, b: Body, travel: number): boolean {
+  const g = world.grid;
+  const x0 = Math.floor(b.x - b.radius);
+  const x1 = Math.floor(b.x + b.radius);
+  const y0 = Math.floor(b.y - b.radius);
+  const y1 = Math.floor(b.y + b.radius);
+  let top = -1;
+  for (let cy = y0; cy <= y1; cy++) {
+    for (let cx = x0; cx <= x1; cx++) {
+      if (cx < 0 || cy < 0 || cx >= g.w || cy >= g.h || !overlaps(b.x, b.y, b.radius, cx, cy)) continue;
+      const i = cy * g.w + cx;
+      if (isClosed(g, i)) continue;
+      const f = liftFloorAfter(world, mi, m, i, travel);
+      if (f > top) top = f;
+    }
+  }
+  for (let cy = y0; cy <= y1; cy++) {
+    for (let cx = x0; cx <= x1; cx++) {
+      if (cx < 0 || cy < 0 || cx >= g.w || cy >= g.h || !overlaps(b.x, b.y, b.radius, cx, cy)) continue;
+      const i = cy * g.w + cx;
+      if (!isClosed(g, i) && (g.ceilH[i] ?? 0) - top < b.height) return true;
+    }
+  }
+  return false;
+}
+
+/** Whether a returning mover's next step would close on, or crush, a body (allocation-free). */
+function returnBlocked(world: World, mi: number, m: Mover, bodies: readonly Body[], nextTravel: number): boolean {
+  const g = world.grid;
   for (let bi = 0; bi < bodies.length; bi++) {
     const b = bodies[bi] as Body;
     for (let k = 0; k < m.cells.length; k++) {
-      const i = m.cells[k] ?? 0;
-      if (!bodyOverlapsCell(b, g.w, i)) continue;
-      if (m.kind === 'door') return true;
-      const rest = m.rest[k] ?? 0;
-      const floor = rest - Math.min(nextTravel, rest - (m.away[k] ?? 0));
-      if ((g.ceilH[i] ?? 0) - floor < b.height) return true;
+      if (!bodyOverlapsCell(b, g.w, m.cells[k] ?? 0)) continue;
+      if (m.kind === 'door' || riseCrushes(world, mi, m, b, nextTravel)) return true;
+      break;
     }
   }
   return false;
@@ -256,7 +303,7 @@ export function tickWorld(world: World, bodies: readonly Body[]): void {
         break;
       case MoverPhase.returning: {
         const next = Math.max(0, m.travel - speed);
-        if (returnBlocked(g, m, bodies, next)) {
+        if (returnBlocked(world, mi, m, bodies, next)) {
           m.phase = MoverPhase.active;
           break;
         }

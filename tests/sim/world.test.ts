@@ -233,6 +233,21 @@ describe('switches and lifts', () => {
     ticks(w, LIFT_WAIT_TICKS + 200, [b]);
     expect(w.grid.ceilH[lift]! - w.grid.floorH[lift]!).toBeGreaterThanOrEqual(PLAYER_HEIGHT);
   });
+
+  // The lift headroom follow-up (docs/solutions/logic-errors/moving-lift-floor-
+  // not-carrying-bodies-sim-20261116.md, Prevention 5): the rise check scans
+  // every cell the body overlaps, not only the lift's own. Was it.fails.
+  it('a lift never rises a body into a lower ceiling on a neighbouring cell', () => {
+    const lowNeighbour = { ...LIFT, ceil: ['0000000', '0848cc0', '0888880', '0000000'] };
+    const w = createWorld(level(lowNeighbour));
+    const lift = cellAt(w, 3, 1);
+    useCell(w, lift, 0);
+    ticks(w, Math.ceil(top / LIFT_SPEED));
+    const b = body(2.5, 1.5);
+    moveBody(w, b, 0.6, 0); // straddle the lift (3, 1) and the low-ceiling cell (2, 1)
+    ticks(w, LIFT_WAIT_TICKS + 200, [b]);
+    expect(w.grid.ceilH[cellAt(w, 2, 1)]! - b.z).toBeGreaterThanOrEqual(PLAYER_HEIGHT);
+  });
 });
 
 describe('useTarget', () => {
