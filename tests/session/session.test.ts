@@ -17,9 +17,10 @@ import { createProjection, renderYawFor } from '../../src/core/render/projection
 import { createLockstepClock, createSession, SessionError, type Session } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { GEN_HASH as RAMP_HASH } from '../../src/core/typeset/tone-ramp.gen.ts';
-import { playerStart, typesetPlaceholder } from '../../src/core/typeset/placeholder.ts';
+import { createTypesetter, typesetFrame } from '../../src/core/typeset/typesetter.ts';
+import { poseInto } from '../../src/core/sim/player.ts';
+import { createSim } from '../../src/core/sim/state.ts';
 import { KEY_TURN_BAM_PER_TICK, MAX_RANGE } from '../../src/core/tuning.ts';
-import { createWorld } from '../../src/core/sim/world.ts';
 
 const LEVEL = readFileSync(fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url)), 'utf8');
 const PORTRAIT = 'pixel4a-portrait';
@@ -43,19 +44,19 @@ describe('createSession', () => {
     expect(cells.meta).toMatchObject({ cols: L.cols, rows: L.rows, tick: 0, M: createProjection(L.cols, L.rows, fovFor(L)).M });
   });
 
-  it('the start frame is the placeholder typesetter on the cast of the player start', () => {
+  it('the start frame is the typesetter on the cast of the player start, lit by the tick-0 lights', () => {
     const s = open();
     const L = s.layout;
     const proj = createProjection(L.cols, L.rows, fovFor(L));
     const c = createCaster(proj);
     const lv = parseLevel(LEVEL);
     if (!lv.ok) throw new Error(lv.reason);
-    const st = playerStart(lv.level);
-    const ry = renderYawFor(proj, st.yaw);
-    const world = createWorld(lv.level);
-    castFrame(c, world.grid, st.pose, ry, MAX_RANGE);
+    const sim = createSim(lv.level, 42);
+    const pose = poseInto(sim.player, { x: 0, y: 0, eyeZ: 0 });
+    const ry = renderYawFor(proj, sim.player.yaw);
+    castFrame(c, sim.world.grid, pose, ry, MAX_RANGE);
     const buf = createCellBuffer({ cols: L.cols, rows: L.rows, M: proj.M });
-    typesetPlaceholder(c, world.grid, ry, 0, s.frame('cells').meta.layoutId, buf);
+    typesetFrame(createTypesetter(c), c, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, 0, s.frame('cells').meta.layoutId, buf, 0, 0);
     expect(s.frame('cells').gpu).toEqual(buf.gpu);
     expect(s.frame('text')).toBe(toClipboardText(buf));
   });

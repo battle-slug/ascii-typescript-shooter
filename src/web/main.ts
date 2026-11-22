@@ -23,12 +23,18 @@
 //   `&lockstep=1` the rAF chain runs no ticks and the agent's clock advances
 //   the game; `?perf=1` records frames (perf/recorder.ts); Shift+L loses the
 //   WebGL context.
+// - The degradation latch (core/perf/degrade.ts): each typeset frame's work
+//   time feeds it once P is measured; when it engages a lever the Session's
+//   degrade step follows, and when it is exhausted the pacing drops to the
+//   30 Hz tier. Off in lockstep, where the step is set explicitly. Frames right
+//   after a resume or a layout change are disturbed and not counted.
 
 import levelText from '../../levels/typesetter-test.txt?raw';
 import { createControls } from '../core/input/controls.ts';
 import { presetLayout } from '../core/layout/presets.ts';
 import { createRowHysteresis, placeLayout, settleLayout, solveLayout, type Layout } from '../core/layout/solve.ts';
 import { toggleForDebugKey, withOptions } from '../core/options.ts';
+import { createDegradeLatch, degradeBudgetMs, feedWork } from '../core/perf/degrade.ts';
 import { createLockstepClock, createSession, PhaseIndex, SessionError, type Session } from '../core/session.ts';
 import { IDLE_INTENT, takeIntent, type TickIntent } from '../core/sim/input.ts';
 import { createLoopState, medianPeriod, pace, resume, selectTier, type PacingTier } from '../core/sim/loop.ts';
@@ -80,6 +86,10 @@ function boot(): void {
   let layout: Layout | null = null;
   const hysteresis = createRowHysteresis();
   let measured: [number, number] | null = null;
+  /** One-way, render-only; disabled in lockstep (the agent sets the step). */
+  const latch = createDegradeLatch(!lockstep);
+  /** The next frame's work time is not representative (a resume, a layout change). */
+  let disturbed = true;
 
   /** Uploads the Session's current frame. */
   function uploadCurrent(): void {
@@ -150,6 +160,7 @@ function boot(): void {
   function applyLayout(next: Layout): void {
     const prev = layout;
     layout = next;
+    disturbed = true;
     if (session === null) {
       try {
         session = createSession({ level: levelText, seed: 0, layout: next, options, ...(url.perf ? { now: () => performance.now() } : {}) });
@@ -220,6 +231,7 @@ function boot(): void {
     resume: () => {
       resume(loop);
       prevT = -1;
+      disturbed = true;
     },
   };
   function pause(bit: PauseBit, on: boolean): void {
@@ -236,7 +248,7 @@ function boot(): void {
       return;
     }
     const s = session;
-    const w0 = recorder === null ? 0 : performance.now();
+    const w0 = performance.now();
     if (!pDone) {
       if (prevT >= 0 && nDeltas < deltas.length) {
         deltas[nDeltas++] = t - prevT;
@@ -245,7 +257,7 @@ function boot(): void {
       if (measuredMs >= PACE_MEASURE_MS || nDeltas === deltas.length) {
         const before = tier;
         P = medianPeriod(deltas, nDeltas);
-        tier = selectTier(tier, P, { latchExhausted: false, forceTier30: url.forceTier30 });
+        tier = selectTier(tier, P, { latchExhausted: latch.exhausted, forceTier30: url.forceTier30 });
         pDone = true;
         if (recorder !== null && tier !== before) recorder.event(t, 'tier', tierNumber(tier));
       }
@@ -272,8 +284,22 @@ function boot(): void {
     }
     const d0 = recorder === null ? 0 : performance.now();
     if (r.present) presentCurrent();
+    const end = performance.now();
+    if (r.typeset && pDone) {
+      // No hitscan warnings yet (task 1.5), so nothing holds a step change.
+      if (feedWork(latch, t, end - w0, degradeBudgetMs(tier), disturbed, false)) {
+        if (latch.exhausted) {
+          const before = tier;
+          tier = selectTier(tier, P, { latchExhausted: true, forceTier30: url.forceTier30 });
+          if (recorder !== null && tier !== before) recorder.event(t, 'tier', tierNumber(tier));
+        } else {
+          s.setOptions({ degradeStep: latch.step });
+          uploadCurrent();
+        }
+      }
+      disturbed = false;
+    }
     if (recorder !== null) {
-      const end = performance.now();
       const smp = recorder.sample;
       smp.t = t;
       smp.delta = delta;

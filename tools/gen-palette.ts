@@ -125,7 +125,8 @@ function generateRuntime(b: PaletteBuild, specSha: string): string {
   const monoBytes = b.color.flatMap((e) => [monoByte(e.L), monoByte(e.L), monoByte(e.L)]);
   const presetBytes = THREAT_PRESETS.flatMap((p) => b.presets[p].flatMap((e) => [...e.rgb8]));
   const cvdBytes = CVD_KINDS.flatMap((k) => b.color.flatMap((e) => [...simulatedBytes(e, k)]));
-  const hash = hex32(fnv1a32(Uint8Array.from([...colorBytes, ...monoBytes, ...presetBytes, ...cvdBytes])));
+  const y16 = b.color.map((e) => Math.round(luminance(lin(e)) * 65535));
+  const hash = hex32(fnv1a32(Uint8Array.from([...colorBytes, ...monoBytes, ...presetBytes, ...cvdBytes, ...y16.flatMap((v) => [v & 0xff, v >> 8])])));
   const threatFg0 = PALETTE_FAMILIES.indexOf('threatA') * SHADES;
   const signalWhite = PALETTE_FAMILIES.indexOf(SIGNAL_WHITE_FAMILY) * SHADES + SIGNAL_WHITE_SHADE;
   return [
@@ -149,6 +150,11 @@ function generateRuntime(b: PaletteBuild, specSha: string): string {
     '/** Row 0: colour. */',
     'export const COLOR_RGB: Uint8Array = Uint8Array.of(',
     rgbLines(b.color),
+    ');',
+    '',
+    "/** Row 0's relative luminance Y per entry, in 1/65535 (the tone ladder's L* order, typeset/tone.ts). */",
+    'export const COLOR_Y16: Uint16Array = Uint16Array.of(',
+    bytesLiteral(Array.from({ length: b.color.length / SHADES }, (_, f) => y16.slice(f * SHADES, f * SHADES + SHADES))),
     ');',
     '',
     "/** Row 1: mono, a grey with each entry's OKLab L. */",

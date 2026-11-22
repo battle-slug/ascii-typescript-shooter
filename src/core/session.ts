@@ -36,7 +36,7 @@ import { createSim, decodeSimInto, encodeSim, simHash, stepSim, type Sim } from 
 import { MAX_RANGE, MAX_RANGE_CUT, TUNING } from './tuning.ts';
 import { GEN_HASH as RAMP_HASH } from './typeset/tone-ramp.gen.ts';
 import { paletteTexture } from './typeset/palette.ts';
-import { typesetPlaceholder } from './typeset/placeholder.ts';
+import { createTypesetter, typesetFrame, type Typesetter } from './typeset/typesetter.ts';
 
 /** A LAYOUT_PRESETS id (layout/presets.ts). */
 export type LayoutPresetId = string;
@@ -199,6 +199,7 @@ export function createSession(cfg: SessionConfig): Session {
   const sim: Sim = createSim(parsed.level, cfg.seed);
   let layoutId = 0;
   let caster: Caster = createCaster(createProjection(1, 1, 90)); // replaced by regrid()
+  let typesetter: Typesetter = createTypesetter(caster);
   let buf: CellBuffer = createCellBuffer({ cols: 1, rows: 1 });
   let overlay: OverlayBuffer = createOverlayBuffer(1, 1);
   let typesets = 0;
@@ -213,6 +214,7 @@ export function createSession(cfg: SessionConfig): Session {
     layoutId = (layoutId + 1) & 0xffff;
     const proj = createProjection(next.cols, next.rows, fovFor(next));
     caster = createCaster(proj);
+    typesetter = createTypesetter(caster);
     buf = createCellBuffer({ cols: next.cols, rows: next.rows, M: proj.M });
     overlay = createOverlayBuffer(next.cols, next.rows);
   }
@@ -222,9 +224,10 @@ export function createSession(cfg: SessionConfig): Session {
   function render(): void {
     const c0 = now === undefined ? 0 : now();
     const ry = renderYawFor(caster.proj, sim.player.yaw);
-    castFrame(caster, sim.world.grid, poseInto(sim.player, pose), ry, leverActive(degradeStep, 'degrade.rangeCut') ? MAX_RANGE_CUT : MAX_RANGE);
+    poseInto(sim.player, pose);
+    castFrame(caster, sim.world.grid, pose, ry, leverActive(degradeStep, 'degrade.rangeCut') ? MAX_RANGE_CUT : MAX_RANGE);
     const c1 = now === undefined ? 0 : now();
-    typesetPlaceholder(caster, sim.world.grid, ry, sim.tick, layoutId, buf, optionBits(options));
+    typesetFrame(typesetter, caster, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, sim.tick, layoutId, buf, optionBits(options), degradeStep);
     const c2 = now === undefined ? 0 : now();
     phaseMs[PhaseIndex.cast] = (phaseMs[PhaseIndex.cast] ?? 0) + (c1 - c0);
     phaseMs[PhaseIndex.typeset] = (phaseMs[PhaseIndex.typeset] ?? 0) + (c2 - c1);

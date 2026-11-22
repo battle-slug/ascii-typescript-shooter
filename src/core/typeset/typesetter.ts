@@ -1,0 +1,103 @@
+// The Stage 1 typesetter (plan: "Typesetter passes"). Stage 1 sends every
+// surface cell to the tone path; actors arrive with the claim pass (task 1.4).
+//
+//   0. Light (typeset/light.ts): SampleBuffer.light for every sample, static
+//      light, fog and the frame's LightEvents; per sample, or per cell while
+//      the degrade.cellLight lever is engaged.
+//   2. Tone (typeset/tone.ts): a cell's mean light over its 8 samples (2 rays ×
+//      4 sample rows) picks its family's ladder step, a glyph and a shade.
+//   6. Colour: the family is the surface most of its samples see (walls stone,
+//      floors floor, ceilings ceiling; ties go to the wall, then the floor), so
+//      fg = family·4 + the step's shade.
+// The spare columns are written too. A cell no span covers is an empty space.
+// Allocation-free per frame except the FrameMeta, which is replaced whole.
+
+import { createFrameMeta, writeCell, type CellBuffer } from '../cells/buffer.ts';
+import { Role } from '../cells/roles.ts';
+import type { RenderYaw } from '../math/angle.ts';
+import { leverActive } from '../options.ts';
+import type { Caster } from '../render/caster.ts';
+import { BEYOND, SpanKind, type Pose, type WorldGrid } from '../render/contracts.ts';
+import type { LightEvent } from '../sim/lights.ts';
+import { createLightPass, lightFrame, type LightPass } from './light.ts';
+import { Family } from './palette.gen.ts';
+import { TONE_FG, TONE_GLYPH } from './tone.ts';
+
+const LEVELS = 256;
+
+export interface Typesetter {
+  readonly light: LightPass;
+}
+
+/** The typesetter's per-layout state, sized for the caster's rays. */
+export const createTypesetter = (c: Caster): Typesetter => ({ light: createLightPass(c.samples.rays) });
+
+/** The palette family of a cell from its sample counts per surface kind. */
+const surfaceFamily = (walls: number, floors: number, ceils: number): number =>
+  walls >= floors && walls >= ceils ? Family.stone : floors >= ceils ? Family.floor : Family.ceiling;
+
+/**
+ * Typesets the cast frame in `c` (cast from `pose` at `ry`) into `buf`
+ * (cols = c.proj.N, rows = c.proj.rows), spares included, with the first
+ * `count` of `events` as the frame's dynamic lights, and replaces buf.meta
+ * whole. `options` is FrameMeta.options (core/options.ts optionBits).
+ */
+export function typesetFrame(
+  ts: Typesetter,
+  c: Caster,
+  g: WorldGrid,
+  pose: Pose,
+  ry: RenderYaw,
+  events: readonly LightEvent[],
+  count: number,
+  tick: number,
+  layoutId: number,
+  buf: CellBuffer,
+  options: number,
+  degradeStep: number,
+): void {
+  const { N, rows, SR, M } = c.proj;
+  lightFrame(ts.light, c, g, pose, ry, events, count, leverActive(degradeStep, 'degrade.cellLight'));
+  const light = c.samples.light;
+  const spanIdx = c.samples.spanIdx;
+  const t = c.spans;
+  for (let col = -1; col <= N; col++) {
+    const ra = 2 * (col + 1);
+    const r0 = ra * SR;
+    const r1 = r0 + SR;
+    for (let row = 0; row < rows; row++) {
+      let sum = 0;
+      let walls = 0;
+      let floors = 0;
+      let ceils = 0;
+      for (let k = 4 * row; k < 4 * row + 4; k++) {
+        sum += (light[r0 + k] ?? 0) + (light[r1 + k] ?? 0);
+        const sa = spanIdx[r0 + k] ?? BEYOND;
+        const sb = spanIdx[r1 + k] ?? BEYOND;
+        if (sa !== BEYOND) {
+          const kind = t.kind[ra * t.maxSpans + sa];
+          if (kind === SpanKind.wall) walls++;
+          else if (kind === SpanKind.floor) floors++;
+          else if (kind === SpanKind.ceil) ceils++;
+        }
+        if (sb !== BEYOND) {
+          const kind = t.kind[(ra + 1) * t.maxSpans + sb];
+          if (kind === SpanKind.wall) walls++;
+          else if (kind === SpanKind.floor) floors++;
+          else if (kind === SpanKind.ceil) ceils++;
+        }
+      }
+      // A fog span covers samples without a surface kind: they still count as covered.
+      const covered = walls + floors + ceils > 0 || anyCovered(spanIdx, r0, r1, row);
+      const i = surfaceFamily(walls, floors, ceils) * LEVELS + (sum >> 3);
+      writeCell(buf, col, row, TONE_GLYPH[i] ?? 0, TONE_FG[i] ?? 0, covered ? Role.architecture : Role.empty, 0);
+    }
+  }
+  buf.meta = createFrameMeta({ cols: N, rows, M, col0: ry.col0, frac: ry.frac, tick, layoutId, options });
+}
+
+/** Whether any of a cell's 8 samples is covered by a span (fog spans included). */
+function anyCovered(spanIdx: Uint8Array, r0: number, r1: number, row: number): boolean {
+  for (let k = 4 * row; k < 4 * row + 4; k++) if (spanIdx[r0 + k] !== BEYOND || spanIdx[r1 + k] !== BEYOND) return true;
+  return false;
+}

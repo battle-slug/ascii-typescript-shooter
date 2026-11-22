@@ -2,7 +2,7 @@
 // inputs: src/core/typeset/palette.spec.ts sha256:e17dbd922ba68a57df44f11edaae5705d2c5a07edd32ac623f3a70037f2c12aa
 // Bytes are sRGB, 3 per entry, in fg order (fg = family·SHADES + shade).
 
-export const GEN_HASH = '1ab9b4b4';
+export const GEN_HASH = '29d71e5a';
 export const SHADES = 4;
 export const FAMILY_COUNT = 16;
 export const ENTRIES = 64;
@@ -33,6 +33,26 @@ export const COLOR_RGB: Uint8Array = Uint8Array.of(
   114, 222, 228, 121, 229, 235, 128, 236, 241, 135, 242, 248,
   173, 152, 213, 179, 158, 220, 186, 164, 226, 192, 171, 233,
   71, 156, 77, 84, 168, 89, 97, 181, 101, 110, 194, 114,
+);
+
+/** Row 0's relative luminance Y per entry, in 1/65535 (the tone ladder's L* order, typeset/tone.ts). */
+export const COLOR_Y16: Uint16Array = Uint16Array.of(
+  1459, 3584, 7203, 12125,
+  1466, 3664, 7282, 12222,
+  1420, 3529, 7113, 12016,
+  1514, 3723, 7382, 12309,
+  1422, 3606, 7258, 12186,
+  1451, 3574, 7179, 12095,
+  1354, 3439, 7072, 13014,
+  23870, 25885, 42342, 45525,
+  23010, 24974, 41567, 45037,
+  23477, 25616, 42284, 45429,
+  63682, 64252, 64869, 65535,
+  59840, 61517, 63795, 65535,
+  14228, 15672, 17232, 19059,
+  40253, 43320, 46485, 49435,
+  23687, 25693, 27840, 30287,
+  16811, 20061, 23939, 28254,
 );
 
 /** Row 1: mono, a grey with each entry's OKLab L. */

@@ -8,4 +8,7 @@
 export * as font from '../font/glyphs.gen.ts';
 export * as toneRamp from './tone-ramp.gen.ts';
 export { paletteRowFor, paletteTexture } from './palette.ts';
-export { meanLightGlyph, playerStart, typesetPlaceholder } from './placeholder.ts';
+export { createTypesetter, typesetFrame } from './typesetter.ts';
+export { createLightPass, lightFrame } from './light.ts';
+export { LADDER_GLYPH, LADDER_SHADE, LADDER_STEPS, TONE_FG, TONE_GLYPH, toneStep } from './tone.ts';
+export { creatureVisibility, pickupVisible, visShade, visUpper } from './visibility.ts';

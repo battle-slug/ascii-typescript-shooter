@@ -122,12 +122,55 @@ export const FOV_LANDSCAPE_DEG = 85;
 export const EYE_HEIGHT = 10;
 
 // ---------------------------------------------------------------------------
-// Visibility (Lighting and visibility; values set by the palette tests)
+// Lights (sim/lights.ts emits them; typeset/light.ts applies them). Radii in
+// cells, intensities 0–255 added to a sample's static light before fog.
+
+/** Dynamic lights the light pass keeps per frame (the nearest; one rayLightMask bit each). */
+export const LIGHTS_PER_FRAME = 8;
+/** A flickering lamp: its reach, its two levels, and the ticks it holds each level. */
+export const LAMP_RADIUS = 6;
+export const LAMP_INTENSITY = 160;
+export const LAMP_DIM_INTENSITY = 104;
+export const LAMP_FLICKER_TICKS = 6;
+/** Chance, out of 256, that a lamp is at its dim level for a flicker period. */
+export const LAMP_DIM_CHANCE = 72;
+/** A steady point light (`light` things). */
+export const POINT_LIGHT_RADIUS = 5;
+export const POINT_LIGHT_INTENSITY = 128;
+/** The placeholder muzzle light: reach, peak, and ticks it lasts (fading); held fire relights it every MUZZLE_TICKS. */
+export const MUZZLE_RADIUS = 6;
+export const MUZZLE_INTENSITY = 192;
+export const MUZZLE_TICKS = 6;
+
+// ---------------------------------------------------------------------------
+// Visibility (Lighting and visibility; FLOOR_LEVEL and ALERT_STEP are set by the palette tests)
+
+/** Static cell light (0–255) below this counts as total darkness. */
+export const L_DARK = 32;
+/** The close range, in world cells: an unaware creature in the dark is still drawn this near. */
+export const D_CLOSE = 4;
+/** Fogged cell light at or above this gives an unaware creature its brighter unaware shade. */
+export const CREATURE_BRIGHT_LIGHT = 96;
 
 /** The dimmest shade a visible creature may drop to: the lowest threat shade with ≥ 3:1 against black in N, P, D and T. */
 export const FLOOR_LEVEL = 0;
 /** Minimum luminance ratio Y(alerted) / Y(unaware) under the same light (alerted shade = unaware + 2). */
 export const ALERT_STEP = 1.6;
+
+// ---------------------------------------------------------------------------
+// Degradation latch (perf/degrade.ts; plan: "Performance")
+
+/** The rolling window the work-time percentile is taken over (ms of rAF time). */
+export const DEGRADE_WINDOW_MS = 5000;
+/** The percentile of work time the latch compares with the budget. */
+export const DEGRADE_PERCENTILE = 0.95;
+/** Work budget per presented frame at tiers 60, 120 and acc (the mid-tier p95 gate). */
+export const DEGRADE_BUDGET_MS = 11;
+/** Work budget per presented frame at the 30 Hz tier (the floor gate). */
+export const DEGRADE_BUDGET_TIER30_MS = 22;
+/** The latch's work-time histogram: bin width and the top bin (longer frames count in it). */
+export const DEGRADE_BIN_MS = 0.1;
+export const DEGRADE_MAX_MS = 100;
 
 export const TUNING = Object.freeze({
   TICK_HZ,
@@ -173,6 +216,26 @@ export const TUNING = Object.freeze({
   FOV_PORTRAIT_DEG,
   FOV_LANDSCAPE_DEG,
   EYE_HEIGHT,
+  LIGHTS_PER_FRAME,
+  LAMP_RADIUS,
+  LAMP_INTENSITY,
+  LAMP_DIM_INTENSITY,
+  LAMP_FLICKER_TICKS,
+  LAMP_DIM_CHANCE,
+  POINT_LIGHT_RADIUS,
+  POINT_LIGHT_INTENSITY,
+  MUZZLE_RADIUS,
+  MUZZLE_INTENSITY,
+  MUZZLE_TICKS,
+  L_DARK,
+  D_CLOSE,
+  CREATURE_BRIGHT_LIGHT,
   FLOOR_LEVEL,
   ALERT_STEP,
+  DEGRADE_WINDOW_MS,
+  DEGRADE_PERCENTILE,
+  DEGRADE_BUDGET_MS,
+  DEGRADE_BUDGET_TIER30_MS,
+  DEGRADE_BIN_MS,
+  DEGRADE_MAX_MS,
 });

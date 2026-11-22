@@ -7,17 +7,23 @@
 //   2. use, edge-triggered (a tick with use = 1 after one with use = 0): the
 //      first switch, door or lift within USE_REACH along the new yaw;
 //   3. tickWorld: doors and lifts advance, never closing on the player; a lift
-//      carries the player standing on it.
+//      carries the player standing on it;
+//   4. the muzzle light fades or, on fire, relights (sim/lights.ts); then the
+//      tick count advances and the tick's LightEvents are emitted.
 //
 // encodeSim writes the whole state as deterministic little-endian bytes (the
 // Session snapshot and simHash read them); decodeSimInto validates and restores
-// them, and never throws. No wall clock, no Math.random.
+// them, and never throws. No wall clock, no Math.random. The light events are
+// derived (sim/lights.ts emitLights): only the muzzle tick count is state, in
+// byte 55, which stays 0 for a sim that never fires.
 
 import type { Level } from '../level/format.ts';
 import { BAM_TURN, simYaw } from '../math/angle.ts';
 import { detSinCos } from '../math/detrig.ts';
 import { fnv1a32, fnv1a32U16 } from '../math/hash.ts';
+import { MUZZLE_TICKS } from '../tuning.ts';
 import type { TickIntent } from './input.ts';
+import { createLights, emitLights, stepMuzzle, type Lights } from './lights.ts';
 import { createPlayer, stepPlayer, type Player } from './player.ts';
 import { createWorld, tickWorld, useCell, useTarget, type Body, type World } from './world.ts';
 
@@ -37,6 +43,8 @@ export interface Sim {
   useHeld: 0 | 1;
   /** The Tag.key1..3 bits the player holds (none until pickups exist). */
   keys: number;
+  /** Lamps, point lights and the muzzle light; events holds this tick's LightEvents. */
+  readonly lights: Lights;
   /** Scratch [sin, cos] for the use ray. */
   readonly sc: Float64Array;
 }
@@ -67,7 +75,9 @@ export function createSim(level: Level, seed: number): Sim {
   const world = createWorld(level);
   const st = startOf(level);
   const player = createPlayer(world, st.x, st.y, simYaw(Math.round((st.deg / 360) * BAM_TURN)));
-  return { level, world, player, bodies: [player.body], seed: seed >>> 0, levelHash: levelHash(level), tick: 0, useHeld: 0, keys: 0, sc: new Float64Array(2) };
+  const sim: Sim = { level, world, player, bodies: [player.body], seed: seed >>> 0, levelHash: levelHash(level), tick: 0, useHeld: 0, keys: 0, lights: createLights(level), sc: new Float64Array(2) };
+  emitLights(sim.lights, sim.seed, 0, player.body.x, player.body.y);
+  return sim;
 }
 
 /** Runs one tick. Allocates nothing. */
@@ -81,7 +91,9 @@ export function stepSim(sim: Sim, intent: TickIntent): void {
   }
   sim.useHeld = intent.use;
   tickWorld(sim.world, sim.bodies);
+  stepMuzzle(sim.lights, intent.fire);
   sim.tick += 1;
+  emitLights(sim.lights, sim.seed, sim.tick, pl.body.x, pl.body.y);
 }
 
 /** The size of encodeSim's output for this sim's level. */
@@ -103,6 +115,7 @@ export function encodeSim(sim: Sim): Uint8Array<ArrayBuffer> {
   v.setUint32(48, sim.player.yaw, true);
   v.setUint8(52, sim.useHeld);
   v.setUint8(53, sim.keys);
+  v.setUint8(55, sim.lights.muzzle);
   v.setUint32(56, sim.world.movers.length, true);
   let o = HEADER_BYTES;
   for (const m of sim.world.movers) {
@@ -139,9 +152,11 @@ export function decodeSimInto(sim: Sim, bytes: Uint8Array): SimDecode {
   const z = v.getFloat64(40, true);
   const useHeld = v.getUint8(52);
   const keys = v.getUint8(53);
+  const muzzle = v.getUint8(55);
   if (!Number.isSafeInteger(tick) || tick < 0) return fail('bad tick');
   if (![x, y, z].every(Number.isFinite)) return fail('bad player position');
   if (useHeld > 1 || keys > 0xff) return fail('bad flags');
+  if (muzzle > MUZZLE_TICKS) return fail('bad muzzle light');
   let o = HEADER_BYTES;
   for (let k = 0; k < sim.world.movers.length; k++, o += MOVER_BYTES) {
     if (!Number.isFinite(v.getFloat64(o, true)) || !Number.isFinite(v.getFloat64(o + 8, true)) || v.getUint8(o + 16) > 3) return fail(`bad mover ${k}`);
@@ -154,6 +169,7 @@ export function decodeSimInto(sim: Sim, bytes: Uint8Array): SimDecode {
   sim.player.yaw = simYaw(v.getUint32(48, true));
   sim.useHeld = useHeld === 1 ? 1 : 0;
   sim.keys = keys;
+  sim.lights.muzzle = muzzle;
   o = HEADER_BYTES;
   for (const m of sim.world.movers) {
     m.travel = v.getFloat64(o, true);
@@ -164,6 +180,7 @@ export function decodeSimInto(sim: Sim, bytes: Uint8Array): SimDecode {
   const g = sim.world.grid;
   for (let i = 0; i < g.floorH.length; i++, o += 2) g.floorH[i] = v.getInt16(o, true);
   for (let i = 0; i < g.ceilH.length; i++, o += 2) g.ceilH[i] = v.getInt16(o, true);
+  emitLights(sim.lights, sim.seed, sim.tick, x, y);
   return { ok: true };
 }
 

@@ -1370,7 +1370,7 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
   - `typeset/palette.spec.ts` (OKLCH), `tools/gen-palette.ts` and `typeset/palette.gen.ts` (drift-checked).
   - Tests: the CVD tests, lightness bands, luminance floors, `FLOOR_LEVEL` by minimum simulated contrast, the warning cell's coverage-weighted luminance test (`SIGNAL_WHITE` background), the `ALERT_STEP` ratio (alerted = unaware + 2), the saturated-red lint, ΔL_cell, and the threat presets.
   - The `?cvd=` debug row.
-- [ ] **1.3 Tone path and lighting:**
+- [x] **1.3 Tone path and lighting:**
   - `typeset/tone.ts` over `tone-ramp.gen.ts`.
   - `sim/lights.ts`: cell light, flicker lamps and the placeholder muzzle light, emitted as `LightEvent`s.
   - `typeset/light.ts`: per-ray culling, the falloff table, wall-span end lighting, fog.

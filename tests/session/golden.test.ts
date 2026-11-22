@@ -1,7 +1,7 @@
 // Frame goldens through the Session (task 0.9): the test level's start view
-// in a portrait and a landscape LayoutPreset, placeholder typesetter, tick 0
+// in a portrait and a landscape LayoutPreset, the Stage 1 typesetter, tick 0
 // of the turn-sweep replay. Characterizations: the behavior they back is in
-// session.test.ts (the start frame is the placeholder on the start cast) and
+// session.test.ts (the start frame is the typesetter on the start cast) and
 // below. Accept a reviewed change with `npm run golden:accept`.
 
 import { describe, expect, it } from 'vitest';
