@@ -227,7 +227,7 @@ export function createSession(cfg: SessionConfig): Session {
     poseInto(sim.player, pose);
     castFrame(caster, sim.world.grid, pose, ry, leverActive(degradeStep, 'degrade.rangeCut') ? MAX_RANGE_CUT : MAX_RANGE);
     const c1 = now === undefined ? 0 : now();
-    typesetFrame(typesetter, caster, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, sim.tick, layoutId, buf, optionBits(options), degradeStep);
+    typesetFrame(typesetter, caster, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors);
     const c2 = now === undefined ? 0 : now();
     phaseMs[PhaseIndex.cast] = (phaseMs[PhaseIndex.cast] ?? 0) + (c1 - c0);
     phaseMs[PhaseIndex.typeset] = (phaseMs[PhaseIndex.typeset] ?? 0) + (c2 - c1);

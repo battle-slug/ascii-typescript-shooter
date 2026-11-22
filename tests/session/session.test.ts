@@ -56,7 +56,7 @@ describe('createSession', () => {
     const ry = renderYawFor(proj, sim.player.yaw);
     castFrame(c, sim.world.grid, pose, ry, MAX_RANGE);
     const buf = createCellBuffer({ cols: L.cols, rows: L.rows, M: proj.M });
-    typesetFrame(createTypesetter(c), c, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, 0, s.frame('cells').meta.layoutId, buf, 0, 0);
+    typesetFrame(createTypesetter(c), c, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, 0, s.frame('cells').meta.layoutId, buf, 0, 0, sim.actors);
     expect(s.frame('cells').gpu).toEqual(buf.gpu);
     expect(s.frame('text')).toBe(toClipboardText(buf));
   });

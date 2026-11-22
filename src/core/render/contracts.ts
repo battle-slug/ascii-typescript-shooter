@@ -166,3 +166,66 @@ export function createSpanTable(rays: number, maxSpans: number = MAX_SPANS): Spa
     normal: new Uint8Array(n),
   };
 }
+
+// ---------------------------------------------------------------------------
+// ActorView (plan: "Actor channel"): the typed-array snapshot of the actors the
+// sim fills each tick (task 1.6) and the typesetter's actor pass reads
+// (typeset/actor-pass.ts). Row k < count is one actor. Positions are in cells
+// (x east, y south, like Pose); z is the feet height and height the body
+// height, both in cells (the sim's bodies are in 1/16 cell: divide by 16).
+// Entity ids are unique and non-zero; 0 means none in the cell buffer.
+
+/** Alert states. Alerted and attacking creatures are drawn alike (uppercase, origin R4). */
+export const AlertState = Object.freeze({
+  unaware: 0,
+  alerted: 1,
+  attacking: 2,
+} as const);
+export type AlertStateId = (typeof AlertState)[keyof typeof AlertState];
+
+/** Species ids: the Stage 1 stand-ins (R24). typeset/classes.ts SPECIES_LETTERS names their letters. */
+export const Species = Object.freeze({
+  hitscan: 0,
+  projectile: 1,
+} as const);
+export type SpeciesId = (typeof Species)[keyof typeof Species];
+export const SPECIES_COUNT = 2;
+
+/** Rows an ActorView holds by default. */
+export const MAX_ACTORS = 64;
+
+export interface ActorView {
+  readonly capacity: number;
+  /** Rows in use this tick. */
+  count: number;
+  readonly x: Float64Array;
+  readonly y: Float64Array;
+  /** Feet height, in cells. */
+  readonly z: Float64Array;
+  /** Body radius, in cells. */
+  readonly radius: Float64Array;
+  /** Body height, in cells. */
+  readonly height: Float64Array;
+  /** Species id. */
+  readonly species: Uint8Array;
+  /** AlertState id. */
+  readonly alert: Uint8Array;
+  /** Unique, non-zero entity id. */
+  readonly entity: Uint16Array;
+}
+
+export function createActorView(capacity: number = MAX_ACTORS): ActorView {
+  if (!Number.isInteger(capacity) || capacity < 0) throw new RangeError(`capacity must be a non-negative integer, got ${capacity}`);
+  return {
+    capacity,
+    count: 0,
+    x: new Float64Array(capacity),
+    y: new Float64Array(capacity),
+    z: new Float64Array(capacity),
+    radius: new Float64Array(capacity),
+    height: new Float64Array(capacity),
+    species: new Uint8Array(capacity),
+    alert: new Uint8Array(capacity),
+    entity: new Uint16Array(capacity),
+  };
+}

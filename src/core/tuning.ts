@@ -158,6 +158,12 @@ export const FLOOR_LEVEL = 0;
 export const ALERT_STEP = 1.6;
 
 // ---------------------------------------------------------------------------
+// Actor channel (typeset/actor-pass.ts)
+
+/** A creature under this many cell rows tall is drawn as its identity letter alone (origin R4: "under about 3 rows"). */
+export const FOOTPRINT_LETTER_ROWS = 3;
+
+// ---------------------------------------------------------------------------
 // Degradation latch (perf/degrade.ts; plan: "Performance")
 
 /** The rolling window the work-time percentile is taken over (ms of rAF time). */
@@ -232,6 +238,7 @@ export const TUNING = Object.freeze({
   CREATURE_BRIGHT_LIGHT,
   FLOOR_LEVEL,
   ALERT_STEP,
+  FOOTPRINT_LETTER_ROWS,
   DEGRADE_WINDOW_MS,
   DEGRADE_PERCENTILE,
   DEGRADE_BUDGET_MS,

@@ -1380,7 +1380,7 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
     - alerting shows uppercase on the same tick;
     - the alerted shade meets the `ALERT_STEP` ratio under identical light.
   - The degradation latch (`perf/degrade.ts`, disabled in lockstep) with its Stage 1 levers, `degrade.rangeCut` (with the occlusion-only DDA and `farOccluderDepth`) and `degrade.cellLight`.
-- [ ] **1.4 Actor channel** (`typeset/claim.ts`, `typeset/actor-pass.ts`):
+- [x] **1.4 Actor channel** (`typeset/claim.ts`, `typeset/actor-pass.ts`):
   - Projection by direction-table search, the `depthAt` clip and conservative claim.
   - Footprints with the Stage 1 placeholder body, the alert case and step, and the visibility rule.
   - `claim()` with its permutation property test, crowd spread (N, S, E, W), outlines and the composite.

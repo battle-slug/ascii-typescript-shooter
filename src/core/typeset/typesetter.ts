@@ -1,5 +1,5 @@
 // The Stage 1 typesetter (plan: "Typesetter passes"). Stage 1 sends every
-// surface cell to the tone path; actors arrive with the claim pass (task 1.4).
+// surface cell to the tone path; the actor pass runs after the surfaces.
 //
 //   0. Light (typeset/light.ts): SampleBuffer.light for every sample, static
 //      light, fog and the frame's LightEvents; per sample, or per cell while
@@ -9,16 +9,21 @@
 //   6. Colour: the family is the surface most of its samples see (walls stone,
 //      floors floor, ceilings ceiling; ties go to the wall, then the floor), so
 //      fg = family·4 + the step's shade.
+//   7–8. Claims and composite (typeset/actor-pass.ts): the ActorView's
+//      creatures claim their cells through claim(), crowd letters spread,
+//      outlines are drawn, and the claimed texels replace the surface result.
 // The spare columns are written too. A cell no span covers is an empty space.
 // Allocation-free per frame except the FrameMeta, which is replaced whole.
+// typeset/* never imports sim/* or render/caster.ts values (the R21 library build).
 
 import { createFrameMeta, writeCell, type CellBuffer } from '../cells/buffer.ts';
 import { Role } from '../cells/roles.ts';
 import type { RenderYaw } from '../math/angle.ts';
 import { leverActive } from '../options.ts';
 import type { Caster } from '../render/caster.ts';
-import { BEYOND, SpanKind, type Pose, type WorldGrid } from '../render/contracts.ts';
+import { BEYOND, SpanKind, type ActorView, type Pose, type WorldGrid } from '../render/contracts.ts';
 import type { LightEvent } from '../sim/lights.ts';
+import { actorPass, createActorPass, type ActorPass } from './actor-pass.ts';
 import { createLightPass, lightFrame, type LightPass } from './light.ts';
 import { Family } from './palette.gen.ts';
 import { TONE_FG, TONE_GLYPH } from './tone.ts';
@@ -27,10 +32,12 @@ const LEVELS = 256;
 
 export interface Typesetter {
   readonly light: LightPass;
+  /** The claim buffer, footprint scratch and the crowd's sticky offsets (render state). */
+  readonly actors: ActorPass;
 }
 
-/** The typesetter's per-layout state, sized for the caster's rays. */
-export const createTypesetter = (c: Caster): Typesetter => ({ light: createLightPass(c.samples.rays) });
+/** The typesetter's per-layout state, sized for the caster's rays and cells. */
+export const createTypesetter = (c: Caster): Typesetter => ({ light: createLightPass(c.samples.rays), actors: createActorPass(c.proj.N, c.proj.rows) });
 
 /** The palette family of a cell from its sample counts per surface kind. */
 const surfaceFamily = (walls: number, floors: number, ceils: number): number =>
@@ -39,8 +46,9 @@ const surfaceFamily = (walls: number, floors: number, ceils: number): number =>
 /**
  * Typesets the cast frame in `c` (cast from `pose` at `ry`) into `buf`
  * (cols = c.proj.N, rows = c.proj.rows), spares included, with the first
- * `count` of `events` as the frame's dynamic lights, and replaces buf.meta
- * whole. `options` is FrameMeta.options (core/options.ts optionBits).
+ * `count` of `events` as the frame's dynamic lights and `actors` as its
+ * creatures, and replaces buf.meta whole. `options` is FrameMeta.options
+ * (core/options.ts optionBits).
  */
 export function typesetFrame(
   ts: Typesetter,
@@ -55,6 +63,7 @@ export function typesetFrame(
   buf: CellBuffer,
   options: number,
   degradeStep: number,
+  actors: ActorView,
 ): void {
   const { N, rows, SR, M } = c.proj;
   lightFrame(ts.light, c, g, pose, ry, events, count, leverActive(degradeStep, 'degrade.cellLight'));
@@ -93,6 +102,7 @@ export function typesetFrame(
       writeCell(buf, col, row, TONE_GLYPH[i] ?? 0, TONE_FG[i] ?? 0, covered ? Role.architecture : Role.empty, 0);
     }
   }
+  actorPass(ts.actors, c, g, pose, ry, actors, buf);
   buf.meta = createFrameMeta({ cols: N, rows, M, col0: ry.col0, frac: ry.frac, tick, layoutId, options });
 }
 

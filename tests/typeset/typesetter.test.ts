@@ -14,7 +14,7 @@ import { fovFor } from '../../src/core/layout/solve.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { simYaw } from '../../src/core/math/angle.ts';
 import { castFrame, createCaster } from '../../src/core/render/caster.ts';
-import { BEYOND, SpanKind, type Pose } from '../../src/core/render/contracts.ts';
+import { BEYOND, createActorView, SpanKind, type Pose } from '../../src/core/render/contracts.ts';
 import { createProjection, renderYawFor } from '../../src/core/render/projection.ts';
 import { LightKind, type LightEvent } from '../../src/core/sim/lights.ts';
 import { poseInto } from '../../src/core/sim/player.ts';
@@ -47,7 +47,7 @@ describe('typesetFrame', () => {
     castFrame(c, lv.grid, POSE, ry, MAX_RANGE);
     const buf = createCellBuffer({ cols: 12, rows: 6, M: proj.M });
     const ts = createTypesetter(c);
-    typesetFrame(ts, c, lv.grid, POSE, ry, events, events.length, 7, 3, buf, 0, degradeStep);
+    typesetFrame(ts, c, lv.grid, POSE, ry, events, events.length, 7, 3, buf, 0, degradeStep, createActorView(0));
     return { c, buf, proj, ry };
   }
   const at = (buf: ReturnType<typeof frame>['buf'], col: number, row: number, k: number): number => buf.gpu[cellIndex(buf.meta.stride, col, row) * TEXEL_BYTES + k]!;
@@ -138,7 +138,7 @@ describe('the test level, player start', () => {
     const ry = renderYawFor(proj, sim.player.yaw);
     castFrame(c, sim.world.grid, pose, ry, MAX_RANGE);
     const buf = createCellBuffer({ cols: L.cols, rows: L.rows, M: proj.M });
-    typesetFrame(createTypesetter(c), c, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, 0, 0, buf, 0, 0);
+    typesetFrame(createTypesetter(c), c, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, 0, 0, buf, 0, 0, sim.actors);
     const text = toClipboardText(buf);
     expect(new Set(text.replace(/\n/g, '')).size).toBeGreaterThanOrEqual(4); // several tone steps, not a blank frame
     await expect(serializeFrame(buf, { header: { layout: 'iphonese2-landscape' } })).toMatchFileSnapshot('../golden/typeset/start.frame.txt');

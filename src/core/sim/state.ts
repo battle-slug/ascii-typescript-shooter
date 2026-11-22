@@ -18,6 +18,7 @@
 // byte 55, which stays 0 for a sim that never fires.
 
 import type { Level } from '../level/format.ts';
+import { createActorView, type ActorView } from '../render/contracts.ts';
 import { BAM_TURN, simYaw } from '../math/angle.ts';
 import { detSinCos } from '../math/detrig.ts';
 import { fnv1a32, fnv1a32U16 } from '../math/hash.ts';
@@ -45,6 +46,12 @@ export interface Sim {
   keys: number;
   /** Lamps, point lights and the muzzle light; events holds this tick's LightEvents. */
   readonly lights: Lights;
+  /**
+   * The actors the typesetter draws (render/contracts.ts ActorView), derived
+   * from the sim state each tick; never encoded. Empty until creatures exist
+   * (task 1.6 fills it).
+   */
+  readonly actors: ActorView;
   /** Scratch [sin, cos] for the use ray. */
   readonly sc: Float64Array;
 }
@@ -75,7 +82,7 @@ export function createSim(level: Level, seed: number): Sim {
   const world = createWorld(level);
   const st = startOf(level);
   const player = createPlayer(world, st.x, st.y, simYaw(Math.round((st.deg / 360) * BAM_TURN)));
-  const sim: Sim = { level, world, player, bodies: [player.body], seed: seed >>> 0, levelHash: levelHash(level), tick: 0, useHeld: 0, keys: 0, lights: createLights(level), sc: new Float64Array(2) };
+  const sim: Sim = { level, world, player, bodies: [player.body], seed: seed >>> 0, levelHash: levelHash(level), tick: 0, useHeld: 0, keys: 0, lights: createLights(level), actors: createActorView(), sc: new Float64Array(2) };
   emitLights(sim.lights, sim.seed, 0, player.body.x, player.body.y);
   return sim;
 }
