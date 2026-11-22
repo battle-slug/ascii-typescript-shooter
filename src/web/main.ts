@@ -27,7 +27,8 @@
 //   time feeds it once P is measured; when it engages a lever the Session's
 //   degrade step follows, and when it is exhausted the pacing drops to the
 //   30 Hz tier. Off in lockstep, where the step is set explicitly. Frames right
-//   after a resume or a layout change are disturbed and not counted.
+//   after a resume or a layout change are disturbed and not counted. While a
+//   hitscan warning is active, a step change waits (the latch's hold input).
 
 import levelText from '../../levels/typesetter-test.txt?raw';
 import { createControls } from '../core/input/controls.ts';
@@ -291,8 +292,8 @@ function boot(): void {
     if (r.present) presentCurrent();
     const end = performance.now();
     if (r.typeset && pDone) {
-      // No hitscan warnings yet (task 1.5), so nothing holds a step change.
-      if (feedWork(latch, t, end - w0, degradeBudgetMs(tier), disturbed, false)) {
+      // A hitscan warning on screen holds a step change until it ends (a lever never switches mid-warning).
+      if (feedWork(latch, t, end - w0, degradeBudgetMs(tier), disturbed, s.activeWarnings > 0)) {
         if (latch.exhausted) {
           const before = tier;
           tier = selectTier(tier, P, { latchExhausted: true, forceTier30: url.forceTier30 });

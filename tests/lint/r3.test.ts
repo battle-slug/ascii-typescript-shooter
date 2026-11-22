@@ -10,7 +10,7 @@ import { Role } from '../../src/core/cells/roles.ts';
 import { parseFrame, serializeFrame } from '../../src/core/cells/text.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
 import { ALLOW, findR3Violation, findR3ViolationInPlanes, formatR3Violation, isAllowed } from '../../src/core/typeset/classes.ts';
-import { level, REPLAY_NAMES, replay } from '../determinism/shared.ts';
+import { level, REPLAY_NAMES, REPLAY_TIMEOUT_MS, replay } from '../determinism/shared.ts';
 
 const GOLDEN_FRAMES = import.meta.glob('../golden/**/*.frame.txt', { query: '?raw', import: 'default', eager: true });
 
@@ -90,7 +90,7 @@ describe('R3 lint: every replayed tick', () => {
     });
     expect(ticks).toBe(replay(name).ticks);
     expect(violations).toEqual([]);
-  });
+  }, REPLAY_TIMEOUT_MS);
 });
 
 describe('R3 lint: every golden semantic plane', () => {

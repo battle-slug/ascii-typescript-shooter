@@ -1384,7 +1384,7 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
   - Projection by direction-table search, the `depthAt` clip and conservative claim.
   - Footprints with the Stage 1 placeholder body, the alert case and step, and the visibility rule.
   - `claim()` with its permutation property test, crowd spread (N, S, E, W), outlines and the composite.
-- [ ] **1.5 Combat readability:**
+- [x] **1.5 Combat readability:**
   - The hitscan warning lifecycle: in-tick order, warn slots and FIFO, the re-warn cooldown, the presented-frames invariant.
   - The unwarned-hit detector, with its negative control: a replay with `WARN_TICKS = 0` must report ≥ 1 unwarned hit.
   - Projectile heads, trails from world history, and the approach cue with its band.

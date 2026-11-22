@@ -6,6 +6,8 @@
 // WorldGrid is the world side (level/format.ts, sim/world.ts); SampleBuffer and
 // SpanTable are the caster's output (render/caster.ts), read by the typesetter.
 
+import { TRAIL_POSITIONS } from '../tuning.ts';
+
 /**
  * The heightfield world: one floor and one ceiling per cell, row-major
  * (`i = y * w + x`), x to the right and y down.
@@ -212,6 +214,8 @@ export interface ActorView {
   readonly alert: Uint8Array;
   /** Unique, non-zero entity id. */
   readonly entity: Uint16Array;
+  /** 1 while the creature's hitscan warning is active (sim/warn.ts): its letter draws in reverse video. */
+  readonly warn: Uint8Array;
 }
 
 export function createActorView(capacity: number = MAX_ACTORS): ActorView {
@@ -227,5 +231,82 @@ export function createActorView(capacity: number = MAX_ACTORS): ActorView {
     species: new Uint8Array(capacity),
     alert: new Uint8Array(capacity),
     entity: new Uint16Array(capacity),
+    warn: new Uint8Array(capacity),
   };
+}
+
+// ---------------------------------------------------------------------------
+// ProjectileView and PickupView (task 1.5; plan: "Actor channel"): the
+// projectiles and pickups the sim fills each tick and the actor pass draws.
+// Positions in cells, z in cells (the sim's 1/16 cell divided by 16).
+
+/** World positions a projectile row holds behind its head (TRAIL_POSITIONS). */
+export const TRAIL_SLOTS = TRAIL_POSITIONS;
+
+export interface ProjectileView {
+  readonly capacity: number;
+  count: number;
+  /** The head, now. */
+  readonly x: Float64Array;
+  readonly y: Float64Array;
+  readonly z: Float64Array;
+  /**
+   * Its world-space history, newest first: position j ticks ago (j = 1..hn) is
+   * at row·TRAIL_SLOTS + j − 1. The trail is projected from these every frame,
+   * so it never picks up the camera's turn.
+   */
+  readonly hx: Float64Array;
+  readonly hy: Float64Array;
+  readonly hz: Float64Array;
+  /** Positions held in the history (0 on a projectile's first frame). */
+  readonly hn: Uint8Array;
+  /** Unique, non-zero entity id. */
+  readonly entity: Uint16Array;
+}
+
+export function createProjectileView(capacity: number): ProjectileView {
+  if (!Number.isInteger(capacity) || capacity < 0) throw new RangeError(`capacity must be a non-negative integer, got ${capacity}`);
+  const h = capacity * TRAIL_SLOTS;
+  return {
+    capacity,
+    count: 0,
+    x: new Float64Array(capacity),
+    y: new Float64Array(capacity),
+    z: new Float64Array(capacity),
+    hx: new Float64Array(h),
+    hy: new Float64Array(h),
+    hz: new Float64Array(h),
+    hn: new Uint8Array(capacity),
+    entity: new Uint16Array(capacity),
+  };
+}
+
+/** Pickup kinds (the level's pickup things). A key pickup shows its door's key glyph. */
+export const PickupKind = Object.freeze({
+  health: 0,
+  ammo: 1,
+  armor: 2,
+  key1: 3,
+  key2: 4,
+  key3: 5,
+} as const);
+export type PickupKindId = (typeof PickupKind)[keyof typeof PickupKind];
+export const PICKUP_KIND_COUNT = 6;
+
+export interface PickupView {
+  readonly capacity: number;
+  count: number;
+  readonly x: Float64Array;
+  readonly y: Float64Array;
+  /** The floor it rests on, in cells. */
+  readonly z: Float64Array;
+  /** PickupKind. */
+  readonly kind: Uint8Array;
+  /** Unique, non-zero entity id. */
+  readonly entity: Uint16Array;
+}
+
+export function createPickupView(capacity: number): PickupView {
+  if (!Number.isInteger(capacity) || capacity < 0) throw new RangeError(`capacity must be a non-negative integer, got ${capacity}`);
+  return { capacity, count: 0, x: new Float64Array(capacity), y: new Float64Array(capacity), z: new Float64Array(capacity), kind: new Uint8Array(capacity), entity: new Uint16Array(capacity) };
 }

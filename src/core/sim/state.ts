@@ -14,12 +14,14 @@
 //   5. projectiles move and hit;
 //   6. on ticks that are a multiple of FLOW_REFRESH_TICKS, the flow field is
 //      rebuilt from the player's cells;
-//   7. creatures: awareness (line of sight), attacks (wind-up, shot), chasing
-//      and separation;
+//   7. creatures: awareness (line of sight), attacks (the spitter's wind-up
+//      and throw), chasing, then the hitscan warnings resolve (sim/warn.ts:
+//      cancels and shots free their slots, the FIFO head is granted; the
+//      shots land) and separation;
 //   8. pickups;
 //   9. the muzzle light fades or, on a shot, relights (sim/lights.ts); then the
 //      tick count advances, the tick's LightEvents are emitted, and the
-//      ActorView is filled from the live creatures.
+//      ActorView, ProjectileView and PickupView are filled.
 //
 // encodeSim writes the whole state as deterministic little-endian bytes (the
 // Session snapshot and simHash read them): the header, the movers, the grid's
@@ -29,11 +31,11 @@
 // state, in byte 55, which stays 0 for a sim that never fires.
 
 import type { Level } from '../level/format.ts';
-import { createActorView, MAX_ACTORS, type ActorView } from '../render/contracts.ts';
+import { createActorView, createPickupView, createProjectileView, MAX_ACTORS, type ActorView, type PickupView, type ProjectileView } from '../render/contracts.ts';
 import { BAM_TURN, simYaw } from '../math/angle.ts';
 import { detSinCos } from '../math/detrig.ts';
 import { fnv1a32, fnv1a32U16 } from '../math/hash.ts';
-import { FLOW_REFRESH_TICKS, MUZZLE_TICKS } from '../tuning.ts';
+import { FLOW_REFRESH_TICKS, MAX_PROJECTILES, MUZZLE_TICKS } from '../tuning.ts';
 import {
   ACTOR_HEADER_BYTES,
   actorStateBytes,
@@ -43,6 +45,8 @@ import {
   decodeActors,
   encodeActors,
   fillActorView,
+  fillPickupView,
+  fillProjectileView,
   playerFire,
   refreshFlow,
   selectWeapon,
@@ -54,6 +58,7 @@ import {
 import type { TickIntent } from './input.ts';
 import { createLights, emitLights, stepMuzzle, type Lights } from './lights.ts';
 import { createPlayer, stepPlayer, type Player } from './player.ts';
+import { warnStateBytes } from './warn.ts';
 import { createWorld, tickWorld, useCell, useTarget, type Body, type World } from './world.ts';
 
 export interface Sim {
@@ -81,11 +86,14 @@ export interface Sim {
    * creatures, derived from the sim state each tick; never encoded.
    */
   readonly actors: ActorView;
+  /** The live projectiles with their world-space history, and the pickups still in the world (derived, never encoded). */
+  readonly projectiles: ProjectileView;
+  readonly pickups: PickupView;
   /** Scratch [sin, cos] for the use ray. */
   readonly sc: Float64Array;
 }
 
-export const SIM_STATE_VERSION = 2;
+export const SIM_STATE_VERSION = 3;
 const MAGIC = [0x47, 0x53, 0x49, 0x4d] as const; // "GSIM"
 const HEADER_BYTES = 60;
 const MOVER_BYTES = 24;
@@ -106,12 +114,18 @@ function startOf(level: Level): { x: number; y: number; deg: number } {
   return { x: p?.x ?? level.grid.w / 2, y: p?.y ?? level.grid.h / 2, deg: p?.deg ?? 0 };
 }
 
+/** Sim overrides for tests only (the game never passes any). */
+export interface SimTestOverrides {
+  /** Ticks from warning to shot instead of WARN_TICKS: the unwarned-hit detector's negative control. */
+  readonly warnTicks?: number;
+}
+
 /** The documented initial state: tick 0, the player on its thing, every door closed, every lift up. */
-export function createSim(level: Level, seed: number): Sim {
+export function createSim(level: Level, seed: number, test: SimTestOverrides = {}): Sim {
   const world = createWorld(level);
   const st = startOf(level);
   const player = createPlayer(world, st.x, st.y, simYaw(Math.round((st.deg / 360) * BAM_TURN)));
-  const act = createActorState(level, world);
+  const act = createActorState(level, world, test.warnTicks);
   const sim: Sim = {
     level,
     world,
@@ -125,11 +139,13 @@ export function createSim(level: Level, seed: number): Sim {
     lights: createLights(level),
     act,
     actors: createActorView(Math.max(MAX_ACTORS, act.n)),
+    projectiles: createProjectileView(MAX_PROJECTILES),
+    pickups: createPickupView(act.nPickups),
     sc: new Float64Array(2),
   };
   refreshFlow(act, world, player.body);
   emitLights(sim.lights, sim.seed, 0, player.body.x, player.body.y);
-  fillActorView(act, sim.actors);
+  fillViews(sim);
   return sim;
 }
 
@@ -157,7 +173,14 @@ export function stepSim(sim: Sim, intent: TickIntent): void {
   stepMuzzle(sim.lights, fired);
   sim.tick += 1;
   emitLights(sim.lights, sim.seed, sim.tick, pl.body.x, pl.body.y);
-  fillActorView(act, sim.actors);
+  fillViews(sim);
+}
+
+/** The derived views the typesetter draws: creatures, projectiles, pickups. */
+function fillViews(sim: Sim): void {
+  fillActorView(sim.act, sim.actors);
+  fillProjectileView(sim.act, sim.projectiles);
+  fillPickupView(sim.act, sim.world, sim.pickups);
 }
 
 /** The size of encodeSim's output for this sim's level. */
@@ -165,6 +188,9 @@ export const simStateBytes = (sim: Sim): number => actorsOffset(sim) + actorStat
 
 /** Where the actor state starts in encodeSim's output. */
 const actorsOffset = (sim: Sim): number => HEADER_BYTES + sim.world.movers.length * MOVER_BYTES + sim.world.grid.w * sim.world.grid.h * 4;
+
+/** [offset, length] of the warning block in encodeSim's output (tests corrupt it). */
+export const warnByteRange = (sim: Sim): readonly [number, number] => [actorsOffset(sim) + ACTOR_HEADER_BYTES + sim.act.n * CREATURE_BYTES, warnStateBytes(sim.act.warn)];
 
 /** Where creature i's record starts in encodeSim's output (tests corrupt it). */
 export const creatureByteOffset = (sim: Sim, i: number): number => actorsOffset(sim) + ACTOR_HEADER_BYTES + i * CREATURE_BYTES;
@@ -255,7 +281,7 @@ export function decodeSimInto(sim: Sim, bytes: Uint8Array): SimDecode {
   for (let i = 0; i < g.ceilH.length; i++, o += 2) g.ceilH[i] = v.getInt16(o, true);
   decodeActors(sim.act, v, o, sim.player.body, sim.bodies);
   emitLights(sim.lights, sim.seed, sim.tick, x, y);
-  fillActorView(sim.act, sim.actors);
+  fillViews(sim);
   return { ok: true };
 }
 

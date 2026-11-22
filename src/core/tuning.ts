@@ -28,6 +28,10 @@ export const PACE_MEASURE_MS = 2000;
 export const WARN_TICKS = 15;
 /** Every warning is presented at least this many frames before its shot. */
 export const WARN_MIN_PRESENTED = 4;
+/** Warn slots: at most this many hitscan warnings at once; the rest wait in a FIFO (origin R6). */
+export const WARN_MAX = 3;
+/** Ticks a cancelled attacker may not request a warn slot again (400 ms), so flickering sight cannot strobe. */
+export const REWARN_COOLDOWN = 24;
 
 // ---------------------------------------------------------------------------
 // Input (TickIntent). BAM: 2^32 units per turn.
@@ -217,6 +221,21 @@ export const ALERT_STEP = 1.6;
 
 /** A creature under this many cell rows tall is drawn as its identity letter alone (origin R4: "under about 3 rows"). */
 export const FOOTPRINT_LETTER_ROWS = 3;
+/**
+ * BANDS.approach: a projectile's head is `@` (the approach cue) once its lateral
+ * screen motion falls under APPROACH_ENTER cells per second while its distance
+ * shrinks, and `*` again above APPROACH_EXIT cells per second (or when it recedes).
+ */
+export const APPROACH_ENTER_CELLS_PER_S = 2;
+export const APPROACH_EXIT_CELLS_PER_S = 4;
+/** World-space positions a projectile's trail is drawn through (one per tick, newest first). */
+export const TRAIL_POSITIONS = 4;
+/** A pickup's drawn size: half-width in cells and height in 1/16 cell. */
+export const PICKUP_DRAW_RADIUS = 0.3;
+export const PICKUP_DRAW_HEIGHT = 6;
+/** BANDS.pickupForm: `{+}` from this projected width in columns, `$` again below PICKUP_FORM_EXIT_COLS. */
+export const PICKUP_FORM_ENTER_COLS = 3;
+export const PICKUP_FORM_EXIT_COLS = 2.25;
 
 // ---------------------------------------------------------------------------
 // Degradation latch (perf/degrade.ts; plan: "Performance")
@@ -243,6 +262,8 @@ export const TUNING = Object.freeze({
   PACE_MEASURE_MS,
   WARN_TICKS,
   WARN_MIN_PRESENTED,
+  WARN_MAX,
+  REWARN_COOLDOWN,
   KEY_TURN_BAM_PER_TICK,
   MOUSE_BAM_PER_COUNT,
   MOUSE_MAX_COUNTS,
@@ -330,6 +351,13 @@ export const TUNING = Object.freeze({
   FLOOR_LEVEL,
   ALERT_STEP,
   FOOTPRINT_LETTER_ROWS,
+  APPROACH_ENTER_CELLS_PER_S,
+  APPROACH_EXIT_CELLS_PER_S,
+  TRAIL_POSITIONS,
+  PICKUP_DRAW_RADIUS,
+  PICKUP_DRAW_HEIGHT,
+  PICKUP_FORM_ENTER_COLS,
+  PICKUP_FORM_EXIT_COLS,
   DEGRADE_WINDOW_MS,
   DEGRADE_PERCENTILE,
   DEGRADE_BUDGET_MS,

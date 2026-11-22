@@ -19,7 +19,25 @@
 //      the Stage 1 placeholder: the letter at the head (the footprint cell
 //      nearest the top centre) and a body of shared symbols in the same colour;
 //    - the alert state: lowercase unaware, uppercase alerted or attacking, at
-//      the visibility rule's shade (alerted = unaware + ALERT_SHADE_OFFSET).
+//      the visibility rule's shade (alerted = unaware + ALERT_SHADE_OFFSET);
+//    - a hitscan warning (ActorView.warn, task 1.5): the letter cell alone
+//      claims at warnPriority with Flag.reverse, in threat shade-0 ink on the
+//      SIGNAL_WHITE ground the sink fills a reverse cell with, which makes it
+//      the brightest cell on screen (the palette tests hold that).
+//    Then claimProjectiles and claimPickups (task 1.5):
+//    - a projectile head is one cell, `*`, or `@` as the approach cue while its
+//      lateral screen motion stays under APPROACH_ENTER cells/s and it closes
+//      (BANDS.approach: back to `*` above APPROACH_EXIT, or when it recedes;
+//      the latch is render state keyed by entity). Its trail is oriented
+//      strokes (`- | / \`) through the cells between the head and its
+//      world-space history, projected every frame. Both are self-lit
+//      (projectile family, fixed shades), depth-clipped, and never drawn inside
+//      the player's radius;
+//    - a pickup is `{+}` (a key's door glyph for a key: `{!}`, `{?}`, `{&}`) when
+//      its projected width reaches PICKUP_FORM_ENTER columns, and `$` again
+//      below PICKUP_FORM_EXIT (BANDS.pickupForm, keyed by entity), at its
+//      projected centre, each cell depth-clipped. The visibility rule's pickup
+//      floor applies: in total darkness, dim within D_CLOSE and hidden beyond.
 //    Every cell goes through claim() (typeset/claim.ts), so the order of the
 //    actors never matters.
 // 2. spreadCrowd, the only ordered sub-pass: letters that lost their cell, in
@@ -44,13 +62,39 @@ import { cellIndex, DEPTH_FAR, Flag, FG, FLAGS, GLYPH, ROLE, TEXEL_BYTES, type C
 import { ACTOR_PRIORITY_MAX, PRIORITY_NONE, Role, ROLE_RULES } from '../cells/roles.ts';
 import type { RenderYaw } from '../math/angle.ts';
 import type { Caster } from '../render/caster.ts';
-import { AlertState, BEYOND, MAX_ACTORS, Species, SPECIES_COUNT, SpanKind, type ActorView, type Pose, type WorldGrid } from '../render/contracts.ts';
+import {
+  AlertState,
+  BEYOND,
+  MAX_ACTORS,
+  PickupKind,
+  Species,
+  SPECIES_COUNT,
+  SpanKind,
+  TRAIL_SLOTS,
+  type ActorView,
+  type PickupView,
+  type Pose,
+  type ProjectileView,
+  type WorldGrid,
+} from '../render/contracts.ts';
 import { depthAt } from '../render/depth.ts';
-import { FOOTPRINT_LETTER_ROWS } from '../tuning.ts';
+import {
+  APPROACH_ENTER_CELLS_PER_S,
+  APPROACH_EXIT_CELLS_PER_S,
+  FOOTPRINT_LETTER_ROWS,
+  L_DARK,
+  MAX_PROJECTILES,
+  PICKUP_DRAW_HEIGHT,
+  PICKUP_DRAW_RADIUS,
+  PICKUP_FORM_ENTER_COLS,
+  PICKUP_FORM_EXIT_COLS,
+  PLAYER_RADIUS,
+  TICK_HZ,
+} from '../tuning.ts';
 import { claim, createClaimBuffer, resetClaims, type ClaimBuffer } from './claim.ts';
 import { SPECIES_LETTERS } from './classes.ts';
 import { Family, SHADES } from './palette.gen.ts';
-import { creatureVisibility, VIS_HIDDEN, visShade, visUpper } from './visibility.ts';
+import { creatureVisibility, pickupVisible, VIS_HIDDEN, visShade, visUpper } from './visibility.ts';
 
 /** Crowd spread candidates as [dCol, dRow], in scan order: N, S, E, W, then the diagonals. */
 export const SPREAD_DIRS: readonly (readonly [number, number])[] = Object.freeze([
@@ -64,6 +108,10 @@ const OUTLINE_DIRS = 4;
 const NO_DIR = -1;
 
 const LETTER_PRIO = ROLE_RULES.creatureLetter.priority;
+const WARN_PRIO = ROLE_RULES.creatureLetter.warnPriority;
+const HEAD_PRIO = ROLE_RULES.projectileHead.priority;
+const TRAIL_PRIO = ROLE_RULES.projectileTrail.priority;
+const PICKUP_PRIO = ROLE_RULES.pickup.priority;
 const BODY_PRIO = ROLE_RULES.creatureBody.priority;
 const OUTLINE_PRIO = ROLE_RULES.outline.priority;
 /** cellDepthQ units per cell. */
@@ -77,6 +125,28 @@ const BODY_INSIDE = glyphOf('#');
 const BODY_LEFT = glyphOf('(');
 const BODY_RIGHT = glyphOf(')');
 const BODY_THIN = glyphOf('|');
+const HEAD_CROSS = glyphOf('*');
+const HEAD_APPROACH = glyphOf('@');
+const TRAIL_H = glyphOf('-');
+const TRAIL_V = glyphOf('|');
+const TRAIL_DOWN = glyphOf('\\'); // down-right on screen
+const TRAIL_UP = glyphOf('/');
+const PICKUP_OPEN = glyphOf('{');
+const PICKUP_CLOSE = glyphOf('}');
+const PICKUP_ONE = glyphOf('$');
+/** The symbol inside a pickup's braces, by PickupKind: `+`, or a key's door glyph. */
+const PICKUP_MID = Uint8Array.of(glyphOf('+'), glyphOf('+'), glyphOf('+'), glyphOf('!'), glyphOf('?'), glyphOf('&'));
+const PICKUP_FAMILY = Uint8Array.of(Family.pickup, Family.pickup, Family.pickup, Family.keyA, Family.keyB, Family.keyC);
+/** Self-lit projectile shades: the head at full brightness, the trail one below. */
+const HEAD_FG = Family.projectile * SHADES + SHADES - 1;
+const TRAIL_FG = Family.projectile * SHADES + SHADES - 2;
+const PICKUP_LIT_SHADE = SHADES - 1;
+const PICKUP_DIM_SHADE = 0;
+/** tan(22.5°): a stroke within 22.5° of horizontal is `-`, of vertical `|`. */
+const TAN_22_5 = 0.41421356237309503;
+/** Font px per cell: 6 wide, 12 tall (stroke orientation is in screen pixels). */
+const CELL_W = 6;
+const CELL_H = 12;
 
 const SPECIES_FAMILY: { readonly [K in keyof typeof Species]: number } = Object.freeze({ hitscan: Family.threatA, projectile: Family.threatB });
 const SPECIES_LOWER = new Uint8Array(SPECIES_COUNT);
@@ -107,6 +177,9 @@ export interface ActorPass {
   lDist: Float64Array;
   lGlyph: Uint8Array;
   lFg: Uint8Array;
+  /** The letter's claim priority (warnPriority for a warning) and texel flags. */
+  lPrio: Uint8Array;
+  lFlags: Uint8Array;
   /** Source cell key: bearing · rows + row. */
   lKey: Int32Array;
   lOrder: Int32Array;
@@ -119,6 +192,68 @@ export interface ActorPass {
   xEnt: Uint16Array;
   xKey: Int32Array;
   xDir: Int8Array;
+  /** BANDS.approach, by projectile entity: last frame's latch and this frame's. */
+  readonly approach: Latch;
+  /** BANDS.pickupForm (1 = `{+}`), by pickup entity. */
+  readonly pickupForm: Latch;
+  /** Projected trail points of one projectile: column and row (fractional cells) and distance. */
+  readonly tCol: Float64Array;
+  readonly tRow: Float64Array;
+  readonly tD: Float64Array;
+}
+
+/** A per-entity on/off hysteresis state, double-buffered by frame (render state). */
+export interface Latch {
+  n: number;
+  ent: Uint16Array;
+  on: Uint8Array;
+  nNext: number;
+  nextEnt: Uint16Array;
+  nextOn: Uint8Array;
+}
+
+function createLatch(cap: number): Latch {
+  return { n: 0, ent: new Uint16Array(cap), on: new Uint8Array(cap), nNext: 0, nextEnt: new Uint16Array(cap), nextOn: new Uint8Array(cap) };
+}
+
+/** Last frame's state of `ent`, or `none`. */
+function latchGet(l: Latch, ent: number, none: number): number {
+  for (let k = 0; k < l.n; k++) if (l.ent[k] === ent) return l.on[k] ?? none;
+  return none;
+}
+
+/** Records this frame's state of `ent` (growing the arrays only when a view outgrows them). */
+function latchPut(l: Latch, ent: number, on: number): void {
+  if (l.nNext === l.nextEnt.length) {
+    const cap = 2 * l.nextEnt.length + 1;
+    const e = new Uint16Array(cap);
+    const o = new Uint8Array(cap);
+    e.set(l.nextEnt);
+    o.set(l.nextOn);
+    l.nextEnt = e;
+    l.nextOn = o;
+    const pe = new Uint16Array(cap);
+    const po = new Uint8Array(cap);
+    pe.set(l.ent);
+    po.set(l.on);
+    l.ent = pe;
+    l.on = po;
+  }
+  l.nextEnt[l.nNext] = ent;
+  l.nextOn[l.nNext] = on;
+  l.nNext++;
+}
+
+/** This frame's states become last frame's. */
+function latchSwap(l: Latch): void {
+  const e = l.ent;
+  const o = l.on;
+  l.ent = l.nextEnt;
+  l.on = l.nextOn;
+  l.nextEnt = e;
+  l.nextOn = o;
+  l.n = l.nNext;
+  l.nNext = 0;
 }
 
 export function createActorPass(N: number, rows: number, maxActors: number = MAX_ACTORS): ActorPass {
@@ -139,6 +274,8 @@ export function createActorPass(N: number, rows: number, maxActors: number = MAX
     lDist: new Float64Array(n),
     lGlyph: new Uint8Array(n),
     lFg: new Uint8Array(n),
+    lPrio: new Uint8Array(n),
+    lFlags: new Uint8Array(n),
     lKey: new Int32Array(n),
     lOrder: new Int32Array(n),
     nSticky: 0,
@@ -149,6 +286,11 @@ export function createActorPass(N: number, rows: number, maxActors: number = MAX
     xEnt: new Uint16Array(n),
     xKey: new Int32Array(n),
     xDir: new Int8Array(n),
+    approach: createLatch(MAX_PROJECTILES),
+    pickupForm: createLatch(MAX_ACTORS),
+    tCol: new Float64Array(TRAIL_SLOTS + 1),
+    tRow: new Float64Array(TRAIL_SLOTS + 1),
+    tD: new Float64Array(TRAIL_SLOTS + 1),
   };
 }
 
@@ -164,6 +306,8 @@ function growLetters(ap: ActorPass, n: number): void {
   ap.lDist = next.lDist;
   ap.lGlyph = next.lGlyph;
   ap.lFg = next.lFg;
+  ap.lPrio = next.lPrio;
+  ap.lFlags = next.lFlags;
   ap.lKey = next.lKey;
   ap.lOrder = next.lOrder;
   ap.sEnt = next.sEnt;
@@ -185,7 +329,17 @@ function growLetters(ap: ActorPass, n: number): void {
 const F_VX = 0;
 const F_VY = 1;
 const F_D = 2;
-const F_SLOTS = 3;
+// projectPoint's input (a world point) and output.
+const F_PX = 3;
+const F_PY = 4;
+const F_PZ = 5;
+/** Distance from the eye, in cells. */
+const F_OD = 6;
+/** Fractional sample row. */
+const F_OSR = 7;
+/** Fractional screen column (cell units: column j spans [j, j + 1)). */
+const F_OCOL = 8;
+const F_SLOTS = 9;
 
 /** 0 for angles in [0, π), 1 for [π, 2π). */
 const half = (x: number, y: number): number => (y > 0 || (y === 0 && x > 0) ? 0 : 1);
@@ -287,6 +441,11 @@ export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, 
     const vis = creatureVisibility((actors.alert[k] ?? AlertState.unaware) !== AlertState.unaware, d, light);
     if (vis === VIS_HIDDEN) continue;
     const glyph = visUpper(vis) ? (SPECIES_UPPER[sp] ?? 0) : (SPECIES_LOWER[sp] ?? 0);
+    const warn = actors.warn[k] === 1;
+    // A warning: the letter cell alone, reversed, in threat shade-0 ink, at warnPriority.
+    const letterFg = warn ? (SPECIES_FG0[sp] ?? 0) : (SPECIES_FG0[sp] ?? 0) + visShade(vis);
+    const letterPrio = warn ? WARN_PRIO : LETTER_PRIO;
+    const letterFlags = warn ? Flag.reverse : 0;
     const fg = (SPECIES_FG0[sp] ?? 0) + visShade(vis);
 
     // Columns: the rays whose centres fall between the left and right edges.
@@ -356,14 +515,16 @@ export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, 
       }
     }
     const dq = Math.min(DEPTH_MAX, Math.round(d * DEPTH_UNITS));
-    claim(cb, best, LETTER_PRIO, dq, glyph, fg, Role.creatureLetter, ent, 0);
+    claim(cb, best, letterPrio, dq, glyph, letterFg, Role.creatureLetter, ent, letterFlags);
     const li = ap.nLetters++;
     ap.lEnt[li] = ent;
     ap.lCell[li] = best;
     ap.lDq[li] = dq;
     ap.lDist[li] = d;
     ap.lGlyph[li] = glyph;
-    ap.lFg[li] = fg;
+    ap.lFg[li] = letterFg;
+    ap.lPrio[li] = letterPrio;
+    ap.lFlags[li] = letterFlags;
     const bearing = (((col0 + (best % stride) - 1) % M) + M) % M;
     ap.lKey[li] = bearing * ap.rows + ((best / stride) | 0);
 
@@ -380,6 +541,199 @@ export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, 
     }
     for (let f = 0; f < nf; f++) fpMark[fpList[f] ?? 0] = 0;
   }
+}
+
+// ---------------------------------------------------------------------------
+// 1b. Projectiles and pickups
+
+/** atan(y / x) for x > 0, without trig (|error| < 0.005 rad): the bearing offset of a direction. */
+function atanRatio(y: number, x: number): number {
+  const ay = y < 0 ? -y : y;
+  if (ay <= x) {
+    const t = y / x;
+    return t / (1 + 0.28 * t * t);
+  }
+  const t = x / y;
+  return (y > 0 ? 1.5707963267948966 : -1.5707963267948966) - t / (1 + 0.28 * t * t);
+}
+
+/**
+ * Projects the world point (f[F_PX], f[F_PY], f[F_PZ]) from pose: writes its
+ * distance (F_OD), fractional sample row (F_OSR) and fractional screen column
+ * (F_OCOL). Returns false when it is inside the player's radius or behind the eye.
+ */
+function projectPoint(ap: ActorPass, c: Caster, pose: Pose, col0: number): boolean {
+  const f = ap.f;
+  const p = c.proj;
+  const dx = (f[F_PX] ?? 0) - pose.x;
+  const dy = (f[F_PY] ?? 0) - pose.y;
+  const d = Math.sqrt(dx * dx + dy * dy);
+  if (!(d > PLAYER_RADIUS)) return false;
+  f[F_VX] = dx;
+  f[F_VY] = dy;
+  const n2 = 2 * p.M;
+  const g = nearestRay(p.dir, n2, f);
+  // The offset from the ray's centre, in columns (a ray is half a column wide).
+  const rx = p.dir[2 * g] ?? 0;
+  const ry = p.dir[2 * g + 1] ?? 0;
+  const dot = rx * dx + ry * dy;
+  if (!(dot > 0)) return false;
+  const off = atanRatio(rx * dy - ry * dx, dot) / p.dtheta;
+  const rel = ((g >> 1) - col0 + p.M) % p.M;
+  const j = rel > p.M >> 1 ? rel - p.M : rel;
+  f[F_OD] = d;
+  f[F_OCOL] = j + ((g & 1) === 0 ? 0.25 : 0.75) + off;
+  f[F_OSR] = p.horizon - (p.Fs * ((f[F_PZ] ?? 0) - pose.eyeZ)) / d;
+  return true;
+}
+
+/** The screen ray of fractional column col (−1..N), or −1 off the cast columns. */
+function rayOfCol(col: number, N: number): number {
+  const j = Math.floor(col);
+  if (j < -1 || j > N) return -1;
+  return 2 * (j + 1) + (col - j < 0.5 ? 0 : 1);
+}
+
+/** Claims cell (col, row) for a projectile or pickup when its sample (ray, sr) sees nothing nearer than d. */
+function claimPoint(ap: ActorPass, c: Caster, col: number, srf: number, d: number, prio: number, glyph: number, fg: number, role: number, ent: number): boolean {
+  const ray = rayOfCol(col, ap.N);
+  if (ray < 0 || !(srf >= 0 && srf < c.proj.SR)) return false;
+  const sr = Math.floor(srf);
+  if (!(depthAt(c, ray, sr) > d)) return false;
+  const dq = Math.min(DEPTH_MAX, Math.round(d * DEPTH_UNITS));
+  claim(ap.claims, cellIndex(ap.stride, Math.floor(col), sr >> 2), prio, dq, glyph, fg, role, ent, 0);
+  return true;
+}
+
+/** The stroke along a screen vector (dc columns, dr rows). */
+function strokeOf(dc: number, dr: number): number {
+  const x = dc * CELL_W;
+  const y = dr * CELL_H;
+  const ax = x < 0 ? -x : x;
+  const ay = y < 0 ? -y : y;
+  if (ay <= TAN_22_5 * ax) return TRAIL_H;
+  if (ax <= TAN_22_5 * ay) return TRAIL_V;
+  return x * y > 0 ? TRAIL_DOWN : TRAIL_UP;
+}
+
+/** Claims every projectile's head and trail (see the header). */
+export function claimProjectiles(ap: ActorPass, c: Caster, pose: Pose, ry: RenderYaw, pv: ProjectileView): void {
+  const f = ap.f;
+  const p = c.proj;
+  const col0 = ry.col0;
+  const lat = ap.approach;
+  const enter = (APPROACH_ENTER_CELLS_PER_S * p.dtheta) / TICK_HZ;
+  const exit = (APPROACH_EXIT_CELLS_PER_S * p.dtheta) / TICK_HZ;
+  for (let k = 0; k < pv.count; k++) {
+    const ent = pv.entity[k] ?? 0;
+    if (ent === 0) continue;
+    const hn = Math.min(TRAIL_SLOTS, pv.hn[k] ?? 0);
+    // BANDS.approach, from the last tick's position seen from this eye (so never from the camera's turn).
+    let on = latchGet(lat, ent, 0);
+    const ax = (pv.x[k] ?? 0) - pose.x;
+    const ay = (pv.y[k] ?? 0) - pose.y;
+    if (hn === 0) on = 0;
+    else {
+      const bx = (pv.hx[k * TRAIL_SLOTS] ?? 0) - pose.x;
+      const by = (pv.hy[k * TRAIL_SLOTS] ?? 0) - pose.y;
+      const la = Math.sqrt(ax * ax + ay * ay);
+      const lb = Math.sqrt(bx * bx + by * by);
+      const closing = la < lb;
+      const cross = ax * by - ay * bx;
+      const sinw = la > 0 && lb > 0 ? (cross < 0 ? -cross : cross) / (la * lb) : 0;
+      on = !closing ? 0 : on === 1 ? (sinw > exit ? 0 : 1) : sinw < enter ? 1 : 0;
+    }
+    latchPut(lat, ent, on);
+
+    // The head, and the trail points behind it.
+    f[F_PX] = pv.x[k] ?? 0;
+    f[F_PY] = pv.y[k] ?? 0;
+    f[F_PZ] = pv.z[k] ?? 0;
+    if (!projectPoint(ap, c, pose, col0)) continue;
+    ap.tCol[0] = f[F_OCOL] ?? 0;
+    ap.tRow[0] = (f[F_OSR] ?? 0) / 4;
+    ap.tD[0] = f[F_OD] ?? 0;
+    claimPoint(ap, c, ap.tCol[0] ?? 0, f[F_OSR] ?? 0, ap.tD[0] ?? 0, HEAD_PRIO, on === 1 ? HEAD_APPROACH : HEAD_CROSS, HEAD_FG, Role.projectileHead, ent);
+    const hc = Math.floor(ap.tCol[0] ?? 0);
+    const hr = Math.floor(ap.tRow[0] ?? 0);
+    let np = 1;
+    for (let j = 0; j < hn; j++) {
+      const o = k * TRAIL_SLOTS + j;
+      f[F_PX] = pv.hx[o] ?? 0;
+      f[F_PY] = pv.hy[o] ?? 0;
+      f[F_PZ] = pv.hz[o] ?? 0;
+      if (!projectPoint(ap, c, pose, col0)) break;
+      ap.tCol[np] = f[F_OCOL] ?? 0;
+      ap.tRow[np] = (f[F_OSR] ?? 0) / 4;
+      ap.tD[np] = f[F_OD] ?? 0;
+      np++;
+    }
+    // Strokes through the cells each segment crosses (sampled at half-cell steps), never on the head's cell.
+    let lc = hc;
+    let lr = hr;
+    for (let q = 1; q < np; q++) {
+      const c0 = ap.tCol[q - 1] ?? 0;
+      const r0 = ap.tRow[q - 1] ?? 0;
+      const d0 = ap.tD[q - 1] ?? 0;
+      const dc = (ap.tCol[q] ?? 0) - c0;
+      const dr = (ap.tRow[q] ?? 0) - r0;
+      const dd = (ap.tD[q] ?? 0) - d0;
+      const glyph = strokeOf(dc, dr);
+      const adc = dc < 0 ? -dc : dc;
+      const adr = dr < 0 ? -dr : dr;
+      const steps = Math.ceil(2 * (adc > adr ? adc : adr));
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const col = c0 + t * dc;
+        const row = r0 + t * dr;
+        const cc = Math.floor(col);
+        const rr = Math.floor(row);
+        if ((cc === hc && rr === hr) || (cc === lc && rr === lr)) continue;
+        lc = cc;
+        lr = rr;
+        claimPoint(ap, c, col, row * 4, d0 + t * dd, TRAIL_PRIO, glyph, TRAIL_FG, Role.projectileTrail, ent);
+      }
+    }
+  }
+  latchSwap(lat);
+}
+
+/** Claims every pickup (see the header). */
+export function claimPickups(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, ry: RenderYaw, kv: PickupView): void {
+  const f = ap.f;
+  const p = c.proj;
+  const form = ap.pickupForm;
+  for (let k = 0; k < kv.count; k++) {
+    const ent = kv.entity[k] ?? 0;
+    const kind = kv.kind[k] ?? PickupKind.health;
+    if (ent === 0 || kind >= PICKUP_MID.length) continue;
+    const x = kv.x[k] ?? 0;
+    const y = kv.y[k] ?? 0;
+    const cx = Math.floor(x);
+    const cy = Math.floor(y);
+    const light = cx >= 0 && cy >= 0 && cx < g.w && cy < g.h ? (g.staticLight[cy * g.w + cx] ?? 0) : 0;
+    f[F_PX] = x;
+    f[F_PY] = y;
+    f[F_PZ] = (kv.z[k] ?? 0) + PICKUP_DRAW_HEIGHT / 32;
+    if (!projectPoint(ap, c, pose, ry.col0)) continue;
+    const d = f[F_OD] ?? 0;
+    if (!pickupVisible(d, light)) continue;
+    // BANDS.pickupForm on the projected width, in columns.
+    const width = (2 * PICKUP_DRAW_RADIUS) / (d * p.dtheta);
+    const was = latchGet(form, ent, 0);
+    const wide = was === 1 ? (width < PICKUP_FORM_EXIT_COLS ? 0 : 1) : width >= PICKUP_FORM_ENTER_COLS ? 1 : 0;
+    latchPut(form, ent, wide);
+    const fg = (PICKUP_FAMILY[kind] ?? Family.pickup) * SHADES + (light < L_DARK ? PICKUP_DIM_SHADE : PICKUP_LIT_SHADE);
+    const col = f[F_OCOL] ?? 0;
+    const srf = f[F_OSR] ?? 0;
+    const mid = Math.floor(col) + 0.25;
+    if (wide === 1) {
+      claimPoint(ap, c, mid - 1, srf, d, PICKUP_PRIO, PICKUP_OPEN, fg, Role.pickup, ent);
+      claimPoint(ap, c, mid, srf, d, PICKUP_PRIO, PICKUP_MID[kind] ?? 0, fg, Role.pickup, ent);
+      claimPoint(ap, c, mid + 1, srf, d, PICKUP_PRIO, PICKUP_CLOSE, fg, Role.pickup, ent);
+    } else claimPoint(ap, c, col, srf, d, PICKUP_PRIO, PICKUP_ONE, fg, Role.pickup, ent);
+  }
+  latchSwap(form);
 }
 
 // ---------------------------------------------------------------------------
@@ -429,9 +783,10 @@ export function spreadCrowd(ap: ActorPass, c: Caster): void {
       const nr = row + (DIR_ROW[dirI] ?? 0);
       if (nc < -1 || nc > N || nr < 0 || nr >= rows) continue;
       const ni = cellIndex(stride, nc, nr);
-      if ((cb.prio[ni] ?? PRIORITY_NONE) <= LETTER_PRIO) continue;
+      const prio = ap.lPrio[li] ?? LETTER_PRIO;
+      if ((cb.prio[ni] ?? PRIORITY_NONE) <= prio) continue;
       if (wallNearer(c, nc, nr, ap.f)) continue;
-      claim(cb, ni, LETTER_PRIO, ap.lDq[li] ?? 0, ap.lGlyph[li] ?? 0, ap.lFg[li] ?? 0, Role.creatureLetter, ent, 0);
+      claim(cb, ni, prio, ap.lDq[li] ?? 0, ap.lGlyph[li] ?? 0, ap.lFg[li] ?? 0, Role.creatureLetter, ent, ap.lFlags[li] ?? 0);
       const x = ap.nNext++;
       ap.xEnt[x] = ent;
       ap.xKey[x] = key;
@@ -524,9 +879,11 @@ export function compositeClaims(ap: ActorPass, buf: CellBuffer): void {
   }
 }
 
-/** The whole actor pass: claims, crowd spread, outlines and the composite into buf. */
-export function actorPass(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, ry: RenderYaw, actors: ActorView, buf: CellBuffer): void {
+/** The whole actor pass: claims (creatures, projectiles, pickups), crowd spread, outlines and the composite into buf. */
+export function actorPass(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, ry: RenderYaw, actors: ActorView, projectiles: ProjectileView, pickups: PickupView, buf: CellBuffer): void {
   claimActors(ap, c, g, pose, ry, actors);
+  claimProjectiles(ap, c, pose, ry, projectiles);
+  claimPickups(ap, c, g, pose, ry, pickups);
   spreadCrowd(ap, c);
   drawOutlines(ap, c);
   compositeClaims(ap, buf);

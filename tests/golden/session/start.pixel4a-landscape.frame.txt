@@ -1,7 +1,7 @@
 frame-format=1 cell-buffer=1
 replay=turn-sweep seed=42 tick=0 layout=pixel4a-landscape options=0 degrade=0
 cols=130 rows=30 stride=132 viewRow0=0 viewRows=30 col0=486 frac=0 M=551 layoutId=1
-font=44f56431 ramp=9ff3cde7 palette=b9223a97 tuning=7dba2ca2 lut=-
+font=44f56431 ramp=9ff3cde7 palette=b9223a97 tuning=77228546 lut=-
 [glyph]
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%¦
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%¦

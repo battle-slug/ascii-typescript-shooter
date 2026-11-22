@@ -5,17 +5,19 @@
 // Since task 1.6 the test level's creatures are live: the lit-room pair sees
 // the player at the start and chases, so frames compare scenery with the
 // creature cells masked, and a door may stay open on a creature in it.
-// The warn-at-tick-100, crowd-alert and stress replays come with tasks 1.5 and 1.8.
+// Task 1.5 added warn-at-tick-100 (a natural warning that begins at tick 100
+// and fires at 115) and crowd-alert (the penned crowd alerted by one shot);
+// the stress replay comes with task 1.8.
 
 import { describe, expect, it } from 'vitest';
-import { cellIndex, GLYPH, ROLE, TEXEL_BYTES, type CellView } from '../../src/core/cells/buffer.ts';
-import { Role } from '../../src/core/cells/roles.ts';
+import { cellIndex, FLAGS, GLYPH, ROLE, TEXEL_BYTES, type CellView } from '../../src/core/cells/buffer.ts';
+import { Flag, Role } from '../../src/core/cells/roles.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { isClosed } from '../../src/core/render/contracts.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
 import type { Session } from '../../src/core/session.ts';
-import { CREATURE_RADIUS, GUNNER_SPEED, LIFT_SPEED, PLAYER_RADIUS, SPITTER_SPEED } from '../../src/core/tuning.ts';
-import { level, REPLAY_NAMES as NAMES, replay as readReplay } from './shared.ts';
+import { CREATURE_RADIUS, GUNNER_DAMAGE, GUNNER_SPEED, LIFT_SPEED, PLAYER_RADIUS, SPITTER_SPEED, WARN_MAX, WARN_TICKS } from '../../src/core/tuning.ts';
+import { level, REPLAY_NAMES as NAMES, REPLAY_TIMEOUT_MS, replay as readReplay } from './shared.ts';
 
 const LEVEL = level('typesetter-test');
 
@@ -53,7 +55,7 @@ const overlapsCell = (x: number, y: number, r: number, cx: number, cy: number): 
 };
 
 it('the replays are committed', () => {
-  expect(NAMES).toEqual(['door-use', 'lift-ride', 'turn-sweep', 'walk-route']);
+  expect(NAMES).toEqual(['crowd-alert', 'door-use', 'lift-ride', 'turn-sweep', 'walk-route', 'warn-at-tick-100']);
 });
 
 describe('turn-sweep', () => {
@@ -193,4 +195,112 @@ describe('lift-ride', () => {
     expect(p.z).toBe(LIFT_TOP);
     expect(p.y + PLAYER_RADIUS).toBeLessThan(21); // off the lift, on the platform (rows 18..20)
   });
+});
+
+interface LetterCell {
+  readonly ent: number;
+  readonly glyph: string;
+  readonly reverse: boolean;
+}
+
+/** The creature letter cells of the visible frame. */
+function letterCells(cv: Pick<CellView, 'meta' | 'gpu' | 'entity'>): LetterCell[] {
+  const { cols, rows, stride } = cv.meta;
+  const out: LetterCell[] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = cellIndex(stride, c, r);
+      const o = i * TEXEL_BYTES;
+      if (cv.gpu[o + ROLE] !== Role.creatureLetter) continue;
+      out.push({ ent: cv.entity[i]!, glyph: String.fromCharCode(0x20 + cv.gpu[o + GLYPH]!), reverse: (cv.gpu[o + FLAGS]! & Flag.reverse) !== 0 });
+    }
+  }
+  return out;
+}
+
+describe('warnings on every replay', () => {
+  it.each(NAMES)('%s: at most WARN_MAX at once; only a warning attacker’s letter is reversed, and an on-screen one always is', (name) => {
+    let warned = 0;
+    run(name, (s) => {
+      const st = s.state();
+      expect(st.warnings.length, `tick ${s.tick}`).toBeLessThanOrEqual(WARN_MAX);
+      const on = new Set(st.warnings.map((w) => w.attacker));
+      for (const l of letterCells(s.frame('cells'))) {
+        expect(l.reverse, `tick ${s.tick}: entity ${l.ent}`).toBe(on.has(l.ent));
+        if (l.reverse) warned++;
+      }
+    });
+    expect(warned).toBeGreaterThan(0);
+  }, REPLAY_TIMEOUT_MS);
+});
+
+describe('warn-at-tick-100', () => {
+  it('a warning begins at tick 100, lasts exactly WARN_TICKS with its letter reversed on screen, and its shot lands at tick 115', () => {
+    let attacker = -1;
+    let id = -1;
+    let health = -1;
+    const reversedTicks: number[] = [];
+    run('warn-at-tick-100', (s) => {
+      const st = s.state();
+      if (s.tick === 99 + WARN_TICKS) health = st.player.health;
+      if (s.tick === 100) {
+        const fresh = st.warnings.filter((w) => w.ticks === 0);
+        expect(fresh).toHaveLength(1);
+        attacker = fresh[0]!.attacker;
+        id = fresh[0]!.id;
+        expect(st.actors.find((a) => a.id === attacker)!.kind).toBe('gunner');
+      }
+      if (s.tick >= 100 && s.tick < 100 + WARN_TICKS) {
+        expect(st.warnings.find((w) => w.id === id), `tick ${s.tick}`).toMatchObject({ attacker, ticks: s.tick - 100 });
+        expect(st.hits, `tick ${s.tick}`).not.toContain(attacker);
+        if (letterCells(s.frame('cells')).some((l) => l.ent === attacker && l.reverse)) reversedTicks.push(s.tick);
+      }
+      if (s.tick === 100 + WARN_TICKS) {
+        expect(st.warnings.map((w) => w.id)).not.toContain(id);
+        expect(st.hits).toContain(attacker);
+        expect(st.player.health).toBe(health - GUNNER_DAMAGE * st.hits.length);
+        expect(letterCells(s.frame('cells')).some((l) => l.ent === attacker && l.reverse)).toBe(false);
+      }
+    });
+    expect(attacker).toBeGreaterThan(0);
+    expect(reversedTicks).toEqual(Array.from({ length: WARN_TICKS }, (_, k) => 100 + k));
+  });
+});
+
+describe('crowd-alert', () => {
+  const lv = parseLevel(LEVEL);
+  if (!lv.ok) throw new Error(lv.reason);
+  const pen = lv.level.scenes.find((sc) => sc.name === 'crowd')!;
+  const inPen = (a: { x: number; y: number }): boolean => a.x >= pen.x0 && a.x < pen.x1 + 1 && a.y >= pen.y0 && a.y < pen.y1 + 1;
+
+  it('the penned creatures stay unaware until one shot alerts them all on one tick; their letters turn uppercase on it', () => {
+    const replay = readReplay('crowd-alert');
+    const shot = replay.marks.find((m) => m.note.startsWith('one shot'))!.tick + 1;
+    let penIds: number[] = [];
+    let lowerBefore: string[] = [];
+    run('crowd-alert', (s) => {
+      const st = s.state();
+      const penned = st.actors.filter(inPen);
+      if (s.tick === 1) {
+        penIds = penned.map((a) => a.id);
+        expect(penIds.length).toBeGreaterThanOrEqual(6);
+      }
+      expect(penned.map((a) => a.id), `tick ${s.tick}: the sill keeps them in`).toEqual(penIds);
+      const letters = letterCells(s.frame('cells')).filter((l) => penIds.includes(l.ent));
+      if (s.tick < shot) {
+        expect(penned.every((a) => a.state === 'unaware'), `tick ${s.tick}`).toBe(true);
+        if (s.tick === shot - 1) {
+          lowerBefore = letters.map((l) => l.glyph);
+          expect(lowerBefore.length).toBeGreaterThanOrEqual(3);
+          expect(lowerBefore.every((g) => g === g.toLowerCase())).toBe(true);
+        }
+      } else {
+        expect(penned.every((a) => a.state !== 'unaware'), `tick ${s.tick}`).toBe(true);
+        if (s.tick === shot) expect(letters.map((l) => l.glyph)).toEqual(lowerBefore.map((g) => g.toUpperCase()));
+        // One letter cell per visible creature: the crowd never doubles or swallows a letter.
+        expect(new Set(letters.map((l) => l.ent)).size, `tick ${s.tick}`).toBe(letters.length);
+      }
+      expect(st.player.alive, `tick ${s.tick}`).toBe(true);
+    });
+  }, REPLAY_TIMEOUT_MS);
 });

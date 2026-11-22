@@ -1,0 +1,10 @@
+#replay format=v1 intent=v1 level=typesetter-test seed=42 layout=pixel4a-portrait options=mono:0,reducedFlash:0,reducedMotion:0
+# move strafe turnBam fire use weapon  [xN repeats]
+# Back off to the south-west corner of the lit room under fire, then hold still: the
+# dim-room gunner, through the east doorway, begins its warning at tick 100 and its
+# shot lands at tick 115.
+0 0 0 0 0 0
+# mark back off, stepping right (south)
+-1 1 0 0 0 0 x27
+# mark hold still: the tick-100 warning, its shot at tick 115, and the next ones
+0 0 0 0 0 0 x172

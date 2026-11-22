@@ -21,6 +21,9 @@ const REPLAYS = glob(import.meta.glob('../replays/*.replay.txt', { query: '?raw'
 /** The committed hash files by replay name. */
 export const HASHES = glob(import.meta.glob('../golden/hashes/*.json', { query: '?raw', import: 'default', eager: true }), /^.*\/|\.json$/g);
 
+/** A per-test timeout for tests that run a whole replay (crowd-alert is 1,080 ticks; parallel files slow it). */
+export const REPLAY_TIMEOUT_MS = 60_000;
+
 /** True in the browser projects. */
 export const IN_BROWSER = 'document' in globalThis;
 

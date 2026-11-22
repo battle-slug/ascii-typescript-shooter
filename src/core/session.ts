@@ -34,6 +34,7 @@ import { createProjection, renderYawFor } from './render/projection.ts';
 import { PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
 import type { TickIntent } from './sim/input.ts';
 import { poseInto } from './sim/player.ts';
+import { activeWarnings, NO_SLOT } from './sim/warn.ts';
 import { createSim, decodeSimInto, encodeSim, simHash, stepSim, type Sim } from './sim/state.ts';
 import { MAX_RANGE, MAX_RANGE_CUT, TUNING } from './tuning.ts';
 import { GEN_HASH as RAMP_HASH } from './typeset/tone-ramp.gen.ts';
@@ -124,6 +125,18 @@ export interface ProjectileSummary {
   readonly fromPlayer: boolean;
 }
 
+/** A hitscan warning in progress (sim/warn.ts): the attacker's letter draws in reverse video. */
+export interface WarningSummary {
+  /** Unique per warning, increasing. */
+  readonly id: number;
+  /** The attacker's id (its entity id in the frame). */
+  readonly attacker: number;
+  /** Ticks since it began (0 on its first tick); the shot lands at WARN_TICKS. */
+  readonly ticks: number;
+  /** Its warn slot, 0..WARN_MAX − 1. */
+  readonly slot: number;
+}
+
 export interface PickupSummary {
   readonly id: number;
   readonly kind: (typeof PICKUP_NAMES)[number];
@@ -143,8 +156,12 @@ export interface SimSummary {
   /** The live projectiles, by id. */
   readonly projectiles: readonly ProjectileSummary[];
   readonly pickups: readonly PickupSummary[];
-  /** Task 1.5 (hitscan warnings). */
-  readonly warnings: readonly never[];
+  /** The hitscan warnings in progress, by slot. */
+  readonly warnings: readonly WarningSummary[];
+  /** Attackers waiting for a warn slot, FIFO head first. */
+  readonly warnQueue: readonly number[];
+  /** Attackers whose hitscan shot hit the player on this tick. */
+  readonly hits: readonly number[];
 }
 
 export interface Session {
@@ -159,6 +176,8 @@ export interface Session {
   readonly phaseMs: Float64Array;
   /** The overlay layer of the current frame (the GPU sink uploads it with frame('cells')). */
   readonly overlay: OverlayView;
+  /** Hitscan warnings in progress (no allocation: the browser's degrade latch reads it every frame). */
+  readonly activeWarnings: number;
   step(intents: readonly TickIntent[] | TickIntent, opts?: StepOptions): void;
   /** Typesets the current tick again (no sim tick). */
   render(): void;
@@ -197,8 +216,17 @@ function summarise(sim: Sim): SimSummary {
     const c = a.cBody[i]!;
     const hitscan = a.cSpecies[i] === Species.hitscan;
     const state = CREATURE_STATES[a.cState[i] ?? 0] ?? 'dead';
-    actors.push({ id: a.cId[i] ?? 0, kind: hitscan ? 'gunner' : 'spitter', letter: hitscan ? SPECIES_LETTERS.hitscan : SPECIES_LETTERS.projectile, x: c.x, y: c.y, z: c.z, health: a.cHealth[i] ?? 0, state, windup: state === 'attacking' ? (a.cAttackT[i] ?? 0) : 0 });
+    const windup = state !== 'attacking' ? 0 : hitscan ? (a.warn.count[i] ?? 0) : (a.cAttackT[i] ?? 0);
+    actors.push({ id: a.cId[i] ?? 0, kind: hitscan ? 'gunner' : 'spitter', letter: hitscan ? SPECIES_LETTERS.hitscan : SPECIES_LETTERS.projectile, x: c.x, y: c.y, z: c.z, health: a.cHealth[i] ?? 0, state, windup });
   }
+  const ws = a.warn;
+  const warnings: WarningSummary[] = [];
+  for (let s = 0; s < ws.slot.length; s++) {
+    const i = ws.slot[s] ?? NO_SLOT;
+    if (i !== NO_SLOT) warnings.push({ id: ws.id[i] ?? 0, attacker: a.cId[i] ?? 0, ticks: ws.count[i] ?? 0, slot: s });
+  }
+  const warnQueue = [...ws.queue.subarray(0, ws.qLen)].map((i) => a.cId[i] ?? 0);
+  const hits = [...a.hitBy.subarray(0, a.hitN)];
   const projectiles: ProjectileSummary[] = [];
   for (let k = 0; k < a.pAlive.length; k++) {
     if (a.pAlive[k] === 1) projectiles.push({ id: projectileId(a, k), x: a.pX[k] ?? 0, y: a.pY[k] ?? 0, z: a.pZ[k] ?? 0, fromPlayer: a.pFromPlayer[k] === 1 });
@@ -216,7 +244,9 @@ function summarise(sim: Sim): SimSummary {
     actors,
     projectiles,
     pickups,
-    warnings: [],
+    warnings,
+    warnQueue,
+    hits,
   };
 }
 
@@ -314,7 +344,7 @@ export function createSession(cfg: SessionConfig): Session {
     poseInto(sim.player, pose);
     castFrame(caster, sim.world.grid, pose, ry, leverActive(degradeStep, 'degrade.rangeCut') ? MAX_RANGE_CUT : MAX_RANGE);
     const c1 = now === undefined ? 0 : now();
-    typesetFrame(typesetter, caster, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors);
+    typesetFrame(typesetter, caster, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors, sim.projectiles, sim.pickups);
     const c2 = now === undefined ? 0 : now();
     phaseMs[PhaseIndex.cast] = (phaseMs[PhaseIndex.cast] ?? 0) + (c1 - c0);
     phaseMs[PhaseIndex.typeset] = (phaseMs[PhaseIndex.typeset] ?? 0) + (c2 - c1);
@@ -375,6 +405,9 @@ export function createSession(cfg: SessionConfig): Session {
     phaseMs,
     get overlay() {
       return overlay;
+    },
+    get activeWarnings() {
+      return activeWarnings(sim.act.warn);
     },
     step(intents, opts) {
       const mode = opts?.render ?? 'last';

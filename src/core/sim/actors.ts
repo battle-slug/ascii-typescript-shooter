@@ -19,18 +19,22 @@
 //        for good;
 //      - an alerted creature with line of sight and no cooldown starts its
 //        attack: the wind-up, one clear state (CreatureState.attacking,
-//        AlertState.attacking in the ActorView). The gunner's lasts WARN_TICKS,
-//        then its hitscan shot lands; the spitter's SPITTER_WINDUP_TICKS, then
-//        it throws a dodgeable projectile at where the player is. Losing line of
-//        sight cancels a wind-up. Then a cooldown, during which it chases.
-//        (Task 1.5 adds warn slots, the FIFO and the cancel rules on top.)
+//        AlertState.attacking in the ActorView). The spitter's lasts
+//        SPITTER_WINDUP_TICKS, then it throws a dodgeable projectile at where
+//        the player is; losing line of sight cancels it. The gunner's wind-up
+//        is its hitscan warning (sim/warn.ts, task 1.5): it asks for one of
+//        WARN_MAX warn slots and waits, chasing, in the FIFO until it gets one;
+//        the warning lasts WARN_TICKS, then its shot lands (recorded in
+//        hitBy); losing sight, or dying, cancels it, with a REWARN_COOLDOWN.
+//        Then a cooldown, during which it chases.
 //      - otherwise it chases: towards the neighbour cell one step nearer on the
 //        flow field, or straight at the player in the player's cell (or when it
 //        sees the player but the field does not reach it), keeping
 //        CREATURE_KEEP_GAP off the player's circle;
-//      then separation: overlapping creatures push each other apart (half the
-//      overlap each, through moveBody), and off the player, so a horde never
-//      stacks in one cell.
+//      then the warnings resolve (sim/warn.ts: cancels and shots free their
+//      slots, then the FIFO head is granted), then separation: overlapping
+//      creatures push each other apart (half the overlap each, through
+//      moveBody), and off the player, so a horde never stacks in one cell.
 //   6. takePickups: health, ammo and armor when the player can use them (up to
 //      their caps), keys always; a key sets its Tag bit in sim.keys.
 //
@@ -45,7 +49,7 @@
 import type { Level } from '../level/format.ts';
 import { BAM_TURN, type SimYaw } from '../math/angle.ts';
 import { detSinCos } from '../math/detrig.ts';
-import { AlertState, Species, Tag, type ActorView, type SpeciesId, type WorldGrid } from '../render/contracts.ts';
+import { AlertState, PickupKind, Species, Tag, TRAIL_SLOTS, type ActorView, type PickupKindId, type PickupView, type ProjectileView, type SpeciesId, type WorldGrid } from '../render/contracts.ts';
 import {
   AMMO_MAX,
   AMMO_PICKUP,
@@ -84,10 +88,12 @@ import {
   SPITTER_HEALTH,
   SPITTER_SPEED,
   SPITTER_WINDUP_TICKS,
+  WARN_MAX,
   WARN_TICKS,
 } from '../tuning.ts';
 import { buildFlowField, createFlowField, FLOW_UNREACHED, flowStep, type FlowField } from './flow.ts';
 import { lineOfSight, LOS_SLOTS, LOS_X0, LOS_X1, LOS_Y0, LOS_Y1, LOS_Z0, LOS_Z1 } from './los.ts';
+import { checkWarn, createWarnState, decodeWarn, encodeWarn, leaveQueue, requestWarn, resolveWarnings, Warn, warnStateBytes, type WarnState } from './warn.ts';
 import { floorUnder, moveBody, type Body, type World } from './world.ts';
 
 export const CreatureState = Object.freeze({
@@ -98,15 +104,7 @@ export const CreatureState = Object.freeze({
 } as const);
 export type CreatureStateId = (typeof CreatureState)[keyof typeof CreatureState];
 
-export const PickupKind = Object.freeze({
-  health: 0,
-  ammo: 1,
-  armor: 2,
-  key1: 3,
-  key2: 4,
-  key3: 5,
-} as const);
-export type PickupKindId = (typeof PickupKind)[keyof typeof PickupKind];
+export { PickupKind, type PickupKindId };
 
 /** Pickup kind names by id (the level's thing kinds). */
 export const PICKUP_NAMES = Object.freeze(['health', 'ammo', 'armor', 'key1', 'key2', 'key3'] as const);
@@ -141,6 +139,14 @@ export interface ActorState {
   /** Ticks into the wind-up while attacking. */
   readonly cAttackT: Int32Array;
   readonly cCooldown: Int32Array;
+  /** This tick's line of sight to the player, and dead bits (sim/warn.ts inputs). */
+  readonly cSees: Uint8Array;
+  readonly cDead: Uint8Array;
+  /** The hitscan warnings (sim/warn.ts). */
+  readonly warn: WarnState;
+  /** This tick's hitscan hits on the player: the attackers' entity ids (derived, never encoded). */
+  readonly hitBy: Uint16Array;
+  hitN: number;
 
   /** Projectile slots (MAX_PROJECTILES); positions in cells, z in 1/16 cell, velocities per tick. */
   readonly pAlive: Uint8Array;
@@ -169,7 +175,8 @@ export interface ActorState {
 
 const SPECIES_OF_KIND = { gunner: Species.hitscan, spitter: Species.projectile } as const;
 
-export function createActorState(level: Level, world: World): ActorState {
+/** `warnTicks` is WARN_TICKS except in the unwarned-hit detector's negative control. */
+export function createActorState(level: Level, world: World, warnTicks: number = WARN_TICKS): ActorState {
   const creatures = level.things.filter((t) => t.kind === 'gunner' || t.kind === 'spitter');
   const pickups = level.things.filter((t) => PICKUP_NAMES.some((k) => k === t.kind));
   const n = creatures.length;
@@ -190,6 +197,11 @@ export function createActorState(level: Level, world: World): ActorState {
     cState: new Uint8Array(n),
     cAttackT: new Int32Array(n),
     cCooldown: new Int32Array(n),
+    cSees: new Uint8Array(n),
+    cDead: new Uint8Array(n),
+    warn: createWarnState(n, warnTicks),
+    hitBy: new Uint16Array(WARN_MAX),
+    hitN: 0,
     pAlive: new Uint8Array(MAX_PROJECTILES),
     pFromPlayer: new Uint8Array(MAX_PROJECTILES),
     pX: new Float64Array(MAX_PROJECTILES),
@@ -495,22 +507,32 @@ function separate(a: ActorState, world: World, p: Body): void {
   }
 }
 
-/** One tick of every creature: awareness, attacks, chasing, then separation (see the header). */
+/** One tick of every creature: awareness, attacks, chasing, the warnings, then separation (see the header). */
 export function stepCreatures(a: ActorState, world: World, p: Body): void {
   const g = world.grid;
   const alive = a.health > 0;
+  const w = a.warn;
   for (let i = 0; i < a.n; i++) {
     let st = a.cState[i] ?? CreatureState.dead;
+    a.cDead[i] = st === CreatureState.dead ? 1 : 0;
+    a.cSees[i] = 0;
     if (st === CreatureState.dead) continue;
     const b = a.cBody[i] as Body;
     const sees = alive && inSight(a, g, b, CREATURE_EYE_HEIGHT, p, EYE_HEIGHT);
+    a.cSees[i] = sees ? 1 : 0;
     if (st === CreatureState.unaware) {
       if (!sees || (p.x - b.x) * (a.cFaceX[i] ?? 0) + (p.y - b.y) * (a.cFaceY[i] ?? 0) < 0) continue;
       st = CreatureState.alerted;
     }
     const sp = a.cSpecies[i] ?? 0;
     if ((a.cCooldown[i] ?? 0) > 0) a.cCooldown[i] = (a.cCooldown[i] ?? 0) - 1;
-    if (st === CreatureState.attacking) {
+    if (sp === Species.hitscan) {
+      // The wind-up is the warning: resolveWarnings grants, cancels and fires it below.
+      if (w.state[i] !== Warn.warning) {
+        if (sees && a.cCooldown[i] === 0) requestWarn(w, i);
+        else leaveQueue(w, i);
+      }
+    } else if (st === CreatureState.attacking) {
       if (!sees) {
         st = CreatureState.alerted; // cancelled
         a.cAttackT[i] = 0;
@@ -518,14 +540,11 @@ export function stepCreatures(a: ActorState, world: World, p: Body): void {
         const t = (a.cAttackT[i] ?? 0) + 1;
         a.cAttackT[i] = t;
         if (t >= (S_WINDUP[sp] ?? 0)) {
-          if (sp === Species.hitscan) damagePlayer(a, GUNNER_DAMAGE);
-          else {
-            const z = b.z + CREATURE_EYE_HEIGHT;
-            const dx = p.x - b.x;
-            const dy = p.y - b.y;
-            const d = Math.sqrt(dx * dx + dy * dy);
-            if (d > 0) spawnProjectile(a, 0, b.x, b.y, z, (dx / d) * SPIT_SPEED, (dy / d) * SPIT_SPEED, ((p.z + PLAYER_HEIGHT / 2 - z) * SPIT_SPEED) / d, SPIT_DAMAGE);
-          }
+          const z = b.z + CREATURE_EYE_HEIGHT;
+          const dx = p.x - b.x;
+          const dy = p.y - b.y;
+          const d = Math.sqrt(dx * dx + dy * dy);
+          if (d > 0) spawnProjectile(a, 0, b.x, b.y, z, (dx / d) * SPIT_SPEED, (dy / d) * SPIT_SPEED, ((p.z + PLAYER_HEIGHT / 2 - z) * SPIT_SPEED) / d, SPIT_DAMAGE);
           st = CreatureState.alerted;
           a.cAttackT[i] = 0;
           a.cCooldown[i] = S_COOLDOWN[sp] ?? 0;
@@ -536,7 +555,20 @@ export function stepCreatures(a: ActorState, world: World, p: Body): void {
       a.cAttackT[i] = 0;
     }
     a.cState[i] = st;
-    if (st === CreatureState.alerted && alive) chase(a, world, i, p, sees);
+    if (st === CreatureState.alerted && alive && w.state[i] !== Warn.warning) chase(a, world, i, p, sees);
+  }
+  resolveWarnings(w, a.cSees, a.cDead);
+  a.hitN = 0;
+  for (let f = 0; f < w.nFired; f++) {
+    const i = w.fired[f] ?? 0;
+    damagePlayer(a, GUNNER_DAMAGE);
+    a.hitBy[a.hitN++] = a.cId[i] ?? 0;
+    a.cCooldown[i] = S_COOLDOWN[Species.hitscan] ?? 0;
+  }
+  // The render flags: a gunner is attacking exactly while it warns.
+  for (let i = 0; i < a.n; i++) {
+    if (a.cSpecies[i] !== Species.hitscan || a.cState[i] === CreatureState.dead || a.cState[i] === CreatureState.unaware) continue;
+    a.cState[i] = w.state[i] === Warn.warning ? CreatureState.attacking : CreatureState.alerted;
   }
   separate(a, world, p);
 }
@@ -594,6 +626,58 @@ export function fillActorView(a: ActorState, v: ActorView): void {
     v.species[k] = a.cSpecies[i] ?? 0;
     v.alert[k] = ALERT_OF[st] ?? AlertState.unaware;
     v.entity[k] = a.cId[i] ?? 0;
+    v.warn[k] = a.warn.state[i] === Warn.warning ? 1 : 0;
+    k++;
+  }
+  v.count = k;
+}
+
+/**
+ * Writes the live projectiles into the ProjectileView (slot order), with their
+ * world-space history: a projectile flies straight at its velocity, so the
+ * position j ticks ago is its position less j velocities, for the ticks it has
+ * flown (PROJECTILE_TTL_TICKS − ttl), up to TRAIL_SLOTS.
+ */
+export function fillProjectileView(a: ActorState, v: ProjectileView): void {
+  let k = 0;
+  for (let s = 0; s < MAX_PROJECTILES && k < v.capacity; s++) {
+    if (a.pAlive[s] !== 1) continue;
+    const x = a.pX[s] ?? 0;
+    const y = a.pY[s] ?? 0;
+    const z = a.pZ[s] ?? 0;
+    const vx = a.pVX[s] ?? 0;
+    const vy = a.pVY[s] ?? 0;
+    const vz = a.pVZ[s] ?? 0;
+    v.x[k] = x;
+    v.y[k] = y;
+    v.z[k] = z / 16;
+    const age = PROJECTILE_TTL_TICKS - (a.pTtl[s] ?? 0);
+    const hn = age < TRAIL_SLOTS ? (age > 0 ? age : 0) : TRAIL_SLOTS;
+    for (let j = 1; j <= hn; j++) {
+      const o = k * TRAIL_SLOTS + j - 1;
+      v.hx[o] = x - j * vx;
+      v.hy[o] = y - j * vy;
+      v.hz[o] = (z - j * vz) / 16;
+    }
+    v.hn[k] = hn;
+    v.entity[k] = projectileId(a, s);
+    k++;
+  }
+  v.count = k;
+}
+
+/** Writes the pickups still in the world into the PickupView (index order), on the floor under each. */
+export function fillPickupView(a: ActorState, world: World, v: PickupView): void {
+  let k = 0;
+  for (let j = 0; j < a.nPickups && k < v.capacity; j++) {
+    if (a.kTaken[j] === 1) continue;
+    const x = a.kX[j] ?? 0;
+    const y = a.kY[j] ?? 0;
+    v.x[k] = x;
+    v.y[k] = y;
+    v.z[k] = floorUnder(world, x, y, PICKUP_RADIUS) / 16;
+    v.kind[k] = (a.kKind[j] ?? PickupKind.health) as PickupKindId;
+    v.entity[k] = pickupId(a, j);
     k++;
   }
   v.count = k;
@@ -610,7 +694,7 @@ export const CREATURE_STATE_AT = 36;
 /** Per projectile slot: alive, fromPlayer (u8), ttl, damage (i32), x, y, z, vx, vy, vz (f64). */
 const PROJECTILE_BYTES = 64;
 
-export const actorStateBytes = (a: ActorState): number => ACTOR_HEADER_BYTES + a.n * CREATURE_BYTES + MAX_PROJECTILES * PROJECTILE_BYTES + a.nPickups + a.flow.dist.length * 2;
+export const actorStateBytes = (a: ActorState): number => ACTOR_HEADER_BYTES + a.n * CREATURE_BYTES + warnStateBytes(a.warn) + MAX_PROJECTILES * PROJECTILE_BYTES + a.nPickups + a.flow.dist.length * 2;
 
 /** Writes the actor state at offset o; returns the offset after it. */
 export function encodeActors(a: ActorState, v: DataView, o: number): number {
@@ -632,6 +716,7 @@ export function encodeActors(a: ActorState, v: DataView, o: number): number {
     v.setInt32(o + 32, a.cAttackT[i] ?? 0, true);
     v.setUint8(o + CREATURE_STATE_AT, a.cState[i] ?? 0);
   }
+  o = encodeWarn(a.warn, v, o);
   for (let k = 0; k < MAX_PROJECTILES; k++, o += PROJECTILE_BYTES) {
     v.setUint8(o, a.pAlive[k] ?? 0);
     v.setUint8(o + 1, a.pFromPlayer[k] ?? 0);
@@ -657,10 +742,14 @@ export function checkActors(a: ActorState, v: DataView, o: number): string | nul
   if (weapon !== 1 && weapon !== 2) return 'bad weapon';
   if (v.getInt32(o + 4, true) < 0 || v.getInt32(o + 8, true) < 0 || v.getInt32(o + 12, true) < 0) return 'bad combat state';
   o += ACTOR_HEADER_BYTES;
+  const c0 = o;
   for (let i = 0; i < a.n; i++, o += CREATURE_BYTES) {
     if (!Number.isFinite(v.getFloat64(o, true)) || !Number.isFinite(v.getFloat64(o + 8, true)) || !Number.isFinite(v.getFloat64(o + 16, true))) return `bad creature ${i} position`;
     if (v.getUint8(o + CREATURE_STATE_AT) > CreatureState.dead || v.getInt32(o + 28, true) < 0 || v.getInt32(o + 32, true) < 0) return `bad creature ${i} state`;
   }
+  const warnBad = checkWarn(a.warn, v, o, (i) => v.getUint8(c0 + i * CREATURE_BYTES + CREATURE_STATE_AT) === CreatureState.dead);
+  if (warnBad !== null) return warnBad;
+  o += warnStateBytes(a.warn);
   for (let k = 0; k < MAX_PROJECTILES; k++, o += PROJECTILE_BYTES) {
     if (v.getUint8(o) > 1 || v.getUint8(o + 1) > 1) return `bad projectile ${k}`;
     for (let f = 16; f < PROJECTILE_BYTES; f += 8) if (!Number.isFinite(v.getFloat64(o + f, true))) return `bad projectile ${k}`;
@@ -690,6 +779,8 @@ export function decodeActors(a: ActorState, v: DataView, o: number, player: Body
     a.cState[i] = v.getUint8(o + CREATURE_STATE_AT);
     if (a.cState[i] !== CreatureState.dead) bodies.push(b);
   }
+  o = decodeWarn(a.warn, v, o);
+  a.hitN = 0;
   for (let k = 0; k < MAX_PROJECTILES; k++, o += PROJECTILE_BYTES) {
     a.pAlive[k] = v.getUint8(o);
     a.pFromPlayer[k] = v.getUint8(o + 1);

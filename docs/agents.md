@@ -20,7 +20,7 @@ s.frame('annotated');  // JSON: text rows, fg as family.shade, reverse cells, en
 s.frame('golden');     // golden frame v1 (header, glyph, fg and semantic planes)
 s.frame('cells');      // the CellView (typed arrays)
 s.state();             // debug truth: player (health, armor, ammo, weapon, keys), doors and lifts,
-                       // creatures, projectiles and pickups (warnings arrive with task 1.5)
+                       // creatures, projectiles, pickups, hitscan warnings, the warn queue and this tick's hits
 s.setOptions({ mono: true, degradeStep: 1 });     // render only; never touches the sim
 s.setLayout('pixel4a-landscape');                 // or { devW, devH } in device pixels
 const snap = s.snapshot(); s.restore(snap);       // deterministic bytes: sim + render state
@@ -73,7 +73,11 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
   informational. `options=` also takes `degradeStep:N`.
 - Committed replays: `turn-sweep` (turning in place), `walk-route` (lit room to
   the corridor), `door-use` (the mech-room door), `lift-ride` (through the door,
-  ride the mech-room lift up, walk off at z 16). Their per-tick hashes are in
+  ride the mech-room lift up, walk off at z 16), `warn-at-tick-100` (the
+  dim-room gunner's warning begins at tick 100, its shot lands at 115) and
+  `crowd-alert` (fight to the crowd pen, then one shot alerts all 7 penned
+  creatures on one tick; 1,080 ticks, recorded by an aim-and-walk script).
+  Their per-tick hashes are in
   `tests/golden/hashes/<replay>.json`, one tick per line:
   `[tick, sim, glyph, fg, semantic, entity, depth]`. On a mismatch the test names
   the first divergence (tick and layer) and writes the frames there to `tests/.out/`.
@@ -210,8 +214,32 @@ the three keys are pickups; a dead player stops moving, using and firing.
 Dev and preview builds show a debug health readout over the stage
 (`src/web/debug-hud.ts`, compiled out of production).
 
+## Combat readability (task 1.5)
+
+- **Hitscan warnings** (`src/core/sim/warn.ts`): a gunner that sees the player
+  asks for one of `WARN_MAX` warn slots and waits, chasing, in a FIFO. A granted
+  warning lasts exactly `WARN_TICKS`, then the shot lands. Losing sight or dying
+  cancels it, with no shot, and the attacker may not ask again for
+  `REWARN_COOLDOWN` ticks. `state().warnings` lists the warnings in progress
+  (`id`, `attacker`, `ticks`, `slot`), `state().warnQueue` the queue, and
+  `state().hits` this tick's hitscan hits. The attacker's letter cell alone draws
+  in reverse video (`frame('annotated').reverse`): `SIGNAL_WHITE` ground and
+  threat shade-0 ink, the brightest cell on screen. `Session.activeWarnings` is
+  the browser degrade latch's hold input.
+- **The unwarned-hit detector** (`src/core/replay/warn-check.ts`): feed it each
+  tick's warnings and hits; a hit whose attacker was not warning for all of the
+  `WARN_TICKS` ticks before it counts as unwarned. `createSim(level, seed, {
+  warnTicks: 0 })` plants unwarned shots (its negative control).
+- **Projectiles**: one head cell, `*`, or `@` while it closes with lateral screen
+  motion under `APPROACH_ENTER_CELLS_PER_S` (back to `*` above
+  `APPROACH_EXIT_CELLS_PER_S`). Its trail is `- | / \` strokes through its
+  world-space history. Self-lit, depth-clipped, never drawn inside the player's
+  radius.
+- **Pickups**: `{+}` once wide enough (`PICKUP_FORM_ENTER_COLS`), else `$`, with
+  hysteresis; key pickups show their door glyph, `{!}` `{?}` `{&}`, in key colour.
+
 ## What is not here yet
 
-Hitscan warnings (`state().warnings`, reverse-video cells), projectile and
-pickup drawing, the stress, warn-at-tick-100 and crowd-alert replays,
+The Stage 1 debug edge mark for a warning whose letter is off-grid, the
+per-warning presented-frame log in `?perf=1`, the stress replay,
 `tools/flash-check.ts` and the `gate:stageN` scripts.

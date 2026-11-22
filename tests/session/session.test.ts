@@ -255,7 +255,7 @@ describe('snapshot and restore', () => {
 });
 
 describe('state', () => {
-  it('summarises the player, doors and lifts, the creatures, projectiles and pickups; no warnings before task 1.5', () => {
+  it('summarises the player, doors and lifts, the creatures, projectiles, pickups and the hitscan warnings', () => {
     const s = open();
     s.step(intent({ turnBam: BAM_QUARTER }));
     const st = s.state();
@@ -273,7 +273,13 @@ describe('state', () => {
     expect(new Set(st.actors.map((a) => a.id)).size).toBe(st.actors.length);
     expect(st.pickups.map((p) => p.kind).sort()).toEqual(['ammo', 'armor', 'health', 'key1', 'key2', 'key3']);
     expect(st.projectiles).toEqual([]);
-    expect(st.warnings).toEqual([]);
+    // The lit-room gunner sees the player at the start: its warning begins on tick 1, in slot 0.
+    const gunner = st.actors.find((a) => a.kind === 'gunner' && a.state === 'attacking')!;
+    expect(st.warnings).toEqual([{ id: 1, attacker: gunner.id, ticks: 0, slot: 0 }]);
+    expect(gunner.windup).toBe(0);
+    expect(st.warnQueue).toEqual([]);
+    expect(st.hits).toEqual([]);
+    expect(s.activeWarnings).toBe(1);
     expect(JSON.parse(JSON.stringify(st))).toEqual(st);
   });
 });
@@ -285,12 +291,18 @@ describe('frame formats', () => {
     const a = s.frame('annotated');
     expect(a.text.join('\n')).toBe(s.frame('text'));
     expect(a.tick).toBe(25);
-    // The creatures in view: every entity is a creature from state(), drawn with its identity letter.
+    // The actors in view: every entity is a creature, projectile or pickup from state(); a creature
+    // is drawn with its identity letter, a projectile with its head.
     expect(a.entities.length).toBeGreaterThan(0);
-    const actors = new Map(s.state().actors.map((c) => [c.id, c]));
+    const st = s.state();
+    const actors = new Map(st.actors.map((c) => [c.id, c]));
+    const others = new Set([...st.projectiles.map((p) => p.id), ...st.pickups.map((p) => p.id)]);
     for (const e of a.entities) {
       const c = actors.get(e.id);
-      expect(c, `entity ${e.id}`).toBeDefined();
+      if (c === undefined) {
+        expect(others.has(e.id), `entity ${e.id}`).toBe(true);
+        continue;
+      }
       if (e.role !== 'creatureLetter') continue;
       expect(e.glyph.toLowerCase()).toBe(c!.letter);
       expect(e.case).toBe(c!.state === 'unaware' ? 'lower' : 'upper');

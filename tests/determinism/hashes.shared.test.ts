@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { runReplay } from '../../src/core/replay/run.ts';
-import { divergenceMessage, engine, expectSharedHashes, HASHES, level, REPLAY_NAMES, replay as readReplay } from './shared.ts';
+import { divergenceMessage, engine, expectSharedHashes, HASHES, level, REPLAY_NAMES, REPLAY_TIMEOUT_MS, replay as readReplay } from './shared.ts';
 
 const LEVEL = level('typesetter-test');
 
@@ -19,7 +19,7 @@ describe.each(REPLAY_NAMES)('%s hashes', (name) => {
     // The state and the frame move, and so do the entity and depth planes: creatures are in view (task 1.6).
     for (const p of ['sim', 'glyph', 'fg', 'entity', 'depth'] as const) expect(new Set(hashes.ticks.map((t) => t[p])).size, p).toBeGreaterThan(1);
     await expectSharedHashes(name, replay, LEVEL, hashes, import.meta.url);
-  });
+  }, REPLAY_TIMEOUT_MS);
 });
 
 describe('a mismatch against the committed set', () => {
