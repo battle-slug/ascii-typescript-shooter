@@ -67,7 +67,7 @@ import { createLoopState, medianPeriod, pace, resume, selectTier, type PacingTie
 import { createPauseMask, frameStarted, kick, Pause, setPause, type FrameScheduler, type PauseBit } from '../core/sim/pause.ts';
 import { createBakeoff, type Bakeoff } from '../core/trial/bakeoff.ts';
 import { DEFAULT_TRIAL_SEED } from '../core/trial/trials.ts';
-import { PACE_MEASURE_MS } from '../core/tuning.ts';
+import { PACE_MEASURE_MS, WARN_MAX } from '../core/tuning.ts';
 import { installAgentHook } from './agent-hook.ts';
 import { mountDebugHud } from './debug-hud.ts';
 import { mountCredits } from './credits.ts';
@@ -277,6 +277,8 @@ function boot(): void {
   let pDone = false;
   let prevT = -1;
   let lastDropped = 0;
+  /** ?perf=1: the warning ids of a tick or a frame (Session.firedWarnIds, warnIds). */
+  const warnIds = new Uint32Array(WARN_MAX);
 
   const sched: FrameScheduler = {
     request: () => {
@@ -332,6 +334,7 @@ function boot(): void {
       if (__DEV_TOOLS__) rec?.record(x);
       s.step(x, { render: 'none' });
       simMs += s.phaseMs[PhaseIndex.sim] ?? 0;
+      if (recorder !== null) recorder.warnFired(warnIds, s.firedWarnIds(warnIds));
     }
     let castMs = 0;
     let typesetMs = 0;
@@ -364,6 +367,7 @@ function boot(): void {
       disturbed = false;
     }
     if (recorder !== null) {
+      recorder.warnFrame(warnIds, s.warnIds(warnIds), r.typeset && r.present);
       const smp = recorder.sample;
       smp.t = t;
       smp.delta = delta;

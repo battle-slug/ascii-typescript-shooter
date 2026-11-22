@@ -130,6 +130,29 @@ export function resolveWarnings(w: WarnState, sees: Uint8Array, dead: Uint8Array
   }
 }
 
+/** The warn slot creature i's warning holds, or NO_SLOT. */
+export function warnSlotOf(w: WarnState, i: number): number {
+  for (let s = 0; s < WARN_MAX; s++) if (w.slot[s] === i) return s;
+  return NO_SLOT;
+}
+
+/** The ids of the warnings in progress, in slot order, into out; returns how many. */
+export function activeWarnIds(w: WarnState, out: Uint32Array): number {
+  let k = 0;
+  for (let s = 0; s < WARN_MAX && k < out.length; s++) {
+    const i = w.slot[s] ?? NO_SLOT;
+    if (i !== NO_SLOT) out[k++] = w.id[i] ?? 0;
+  }
+  return k;
+}
+
+/** The ids of the warnings that fired on the last resolve (their shots), into out; returns how many. */
+export function firedWarnIds(w: WarnState, out: Uint32Array): number {
+  let k = 0;
+  for (let f = 0; f < w.nFired && k < out.length; f++) out[k++] = w.id[w.fired[f] ?? 0] ?? 0;
+  return k;
+}
+
 /** Warnings in progress. */
 export function activeWarnings(w: WarnState): number {
   let k = 0;

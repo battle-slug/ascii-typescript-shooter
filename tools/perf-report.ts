@@ -32,6 +32,7 @@ function main(argv: readonly string[]): number {
     ...v.reasons.map((r) => `  - ${r}`),
     `  P ${ms(v.P)}, ${v.frames} frames after warm-up, on time ${(v.onTime * 100).toFixed(2)}%, work p${v.workPct} ${ms(v.workP)}, dropped ticks ${v.droppedTicks}`,
     `  windows: ${v.windows.map((w) => (w.pass ? 'ok' : 'FAIL')).join(' ')}`,
+    `  warnings: ${v.warnings.logged} logged, ${v.warnings.fired} fired, ${v.warnings.short.length} presented on too few frames${v.warnings.short.length > 0 ? ` (ids ${v.warnings.short.slice(0, 8).join(', ')})` : ''}`,
     `  phases${v.coarseTimer ? ' (coarse timer: means only)' : ''}: ${PHASES.map((p) => `${p} ${ms(v.phases[p].mean)}${v.phases[p].p === null ? '' : ` p${v.workPct} ${ms(v.phases[p].p)}`}`).join(', ')}`,
   ];
   emit(args.json, { ok: true, file, ...v }, lines.join('\n'));

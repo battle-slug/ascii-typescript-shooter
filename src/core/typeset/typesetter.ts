@@ -15,11 +15,13 @@
 //      letters spread, outlines are drawn, and the claimed texels replace the
 //      surface result. A dev-only ProbeView (the font-trial harness) claims
 //      its glyphs there too, and blanks the view outside its reveal.
+//   Overlay (typeset/edge-mark.ts): with an OverlayBuffer, the Stage 1 debug
+//      edge marks of the warnings whose letter is off-grid or in a spare column.
 // The spare columns are written too. A cell no span covers is an empty space.
 // Allocation-free per frame except the FrameMeta, which is replaced whole.
 // typeset/* never imports sim/* or render/caster.ts values (the R21 library build).
 
-import { createFrameMeta, writeCell, type CellBuffer } from '../cells/buffer.ts';
+import { createFrameMeta, writeCell, type CellBuffer, type OverlayBuffer } from '../cells/buffer.ts';
 import { Role } from '../cells/roles.ts';
 import type { RenderYaw } from '../math/angle.ts';
 import { leverActive } from '../options.ts';
@@ -27,6 +29,7 @@ import type { Caster } from '../render/caster.ts';
 import { BEYOND, createPickupView, createProjectileView, SpanKind, type ActorView, type PickupView, type Pose, type ProbeView, type ProjectileView, type WorldGrid } from '../render/contracts.ts';
 import type { LightEvent } from '../sim/lights.ts';
 import { actorPass, createActorPass, NO_PROBES, type ActorPass } from './actor-pass.ts';
+import { createEdgeMarks, drawEdgeMarks, type EdgeMarks } from './edge-mark.ts';
 import { createLightPass, lightFrame, type LightPass } from './light.ts';
 import { Family } from './palette.gen.ts';
 import { TONE_FG, TONE_GLYPH } from './tone.ts';
@@ -40,10 +43,12 @@ export interface Typesetter {
   readonly light: LightPass;
   /** The claim buffer, footprint scratch and the crowd's sticky offsets (render state). */
   readonly actors: ActorPass;
+  /** The overlay cells the edge marks wrote last frame. */
+  readonly edge: EdgeMarks;
 }
 
 /** The typesetter's per-layout state, sized for the caster's rays and cells. */
-export const createTypesetter = (c: Caster): Typesetter => ({ light: createLightPass(c.samples.rays), actors: createActorPass(c.proj.N, c.proj.rows) });
+export const createTypesetter = (c: Caster): Typesetter => ({ light: createLightPass(c.samples.rays), actors: createActorPass(c.proj.N, c.proj.rows), edge: createEdgeMarks() });
 
 /** The palette family of a cell from its sample counts per surface kind. */
 const surfaceFamily = (walls: number, floors: number, ceils: number): number =>
@@ -55,7 +60,8 @@ const surfaceFamily = (walls: number, floors: number, ceils: number): number =>
  * `count` of `events` as the frame's dynamic lights, `actors` as its
  * creatures and `projectiles` and `pickups` (and the font-trial harness's
  * `probes`, dev only), and replaces buf.meta whole. `options` is FrameMeta.options
- * (core/options.ts optionBits).
+ * (core/options.ts optionBits). With `overlay` (cols = c.proj.N, rows =
+ * c.proj.rows) it also draws the warnings' edge marks there.
  */
 export function typesetFrame(
   ts: Typesetter,
@@ -74,6 +80,7 @@ export function typesetFrame(
   projectiles: ProjectileView = NO_PROJECTILES,
   pickups: PickupView = NO_PICKUPS,
   probes: ProbeView = NO_PROBES,
+  overlay: OverlayBuffer | null = null,
 ): void {
   const { N, rows, SR, M } = c.proj;
   lightFrame(ts.light, c, g, pose, ry, events, count, leverActive(degradeStep, 'degrade.cellLight'));
@@ -113,6 +120,7 @@ export function typesetFrame(
     }
   }
   actorPass(ts.actors, c, g, pose, ry, actors, projectiles, pickups, buf, probes, tick);
+  if (overlay !== null) drawEdgeMarks(ts.edge, ts.actors, c, pose, ry, actors, overlay);
   buf.meta = createFrameMeta({ cols: N, rows, M, col0: ry.col0, frac: ry.frac, tick, layoutId, options });
 }
 

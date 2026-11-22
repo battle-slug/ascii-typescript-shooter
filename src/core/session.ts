@@ -42,7 +42,7 @@ import { createProjection, renderYawFor } from './render/projection.ts';
 import { PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
 import type { TickIntent } from './sim/input.ts';
 import { poseInto } from './sim/player.ts';
-import { activeWarnings, NO_SLOT } from './sim/warn.ts';
+import { activeWarnIds, activeWarnings, firedWarnIds, NO_SLOT } from './sim/warn.ts';
 import { createSim, decodeSimInto, encodeSim, simHash, stepSim, type Sim } from './sim/state.ts';
 import { MAX_RANGE, MAX_RANGE_CUT, TUNING } from './tuning.ts';
 import { GEN_HASH as RAMP_HASH } from './typeset/tone-ramp.gen.ts';
@@ -198,6 +198,10 @@ export interface Session {
   readonly overlay: OverlayView;
   /** Hitscan warnings in progress (no allocation: the browser's degrade latch reads it every frame). */
   readonly activeWarnings: number;
+  /** The ids of the hitscan warnings in progress, in slot order (at most WARN_MAX), into out; returns how many. No allocation (the ?perf=1 warning log). */
+  warnIds(out: Uint32Array): number;
+  /** The ids of the warnings whose shot landed on the last sim tick, into out; returns how many. No allocation. */
+  firedWarnIds(out: Uint32Array): number;
   step(intents: readonly TickIntent[] | TickIntent, opts?: StepOptions): void;
   /** Typesets the current tick again (no sim tick). */
   render(): void;
@@ -385,7 +389,7 @@ export function createSession(cfg: SessionConfig): Session {
       count = governor.count;
     }
     untypeset = 0;
-    typesetFrame(typesetter, caster, sim.world.grid, pose, ry, events, count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors, sim.projectiles, sim.pickups, probe);
+    typesetFrame(typesetter, caster, sim.world.grid, pose, ry, events, count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors, sim.projectiles, sim.pickups, probe, overlay);
     const c2 = now === undefined ? 0 : now();
     phaseMs[PhaseIndex.cast] = (phaseMs[PhaseIndex.cast] ?? 0) + (c1 - c0);
     phaseMs[PhaseIndex.typeset] = (phaseMs[PhaseIndex.typeset] ?? 0) + (c2 - c1);
@@ -451,6 +455,8 @@ export function createSession(cfg: SessionConfig): Session {
     get activeWarnings() {
       return activeWarnings(sim.act.warn);
     },
+    warnIds: (out) => activeWarnIds(sim.act.warn, out),
+    firedWarnIds: (out) => firedWarnIds(sim.act.warn, out),
     step(intents, opts) {
       const mode = opts?.render ?? 'last';
       if (mode !== 'every' && mode !== 'last' && mode !== 'none') throw new SessionError(`render must be 'every', 'last' or 'none'`);

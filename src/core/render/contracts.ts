@@ -216,6 +216,8 @@ export interface ActorView {
   readonly entity: Uint16Array;
   /** 1 while the creature's hitscan warning is active (sim/warn.ts): its letter draws in reverse video. */
   readonly warn: Uint8Array;
+  /** The warning's warn slot (0..WARN_MAX−1) while warn is 1: the row of its edge mark (typeset/edge-mark.ts). */
+  readonly warnSlot: Uint8Array;
 }
 
 export function createActorView(capacity: number = MAX_ACTORS): ActorView {
@@ -232,6 +234,7 @@ export function createActorView(capacity: number = MAX_ACTORS): ActorView {
     alert: new Uint8Array(capacity),
     entity: new Uint16Array(capacity),
     warn: new Uint8Array(capacity),
+    warnSlot: new Uint8Array(capacity),
   };
 }
 

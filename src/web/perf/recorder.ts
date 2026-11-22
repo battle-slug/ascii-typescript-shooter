@@ -2,10 +2,15 @@
 // only). Allocation-free per frame: every column is a preallocated Float32Array
 // ring sized for 10 minutes at 120 Hz. The run header records the timer
 // granularity (the smallest positive step over 2,000 back-to-back
-// performance.now() reads) and crossOriginIsolated. Export is JSON, by a copy
+// performance.now() reads) and crossOriginIsolated. Per warning id it also
+// logs the frames presented while the warning was active and whether its shot
+// landed (core/perf/warn-log.ts, a preallocated ring), exported as the run's
+// `warnings`; the summary flags any fired warning presented on fewer than
+// WARN_MIN_PRESENTED frames. Export is JSON, by a copy
 // button or a file download; there is no upload endpoint. The verdict uses
 // core/perf/stats.ts, the same code as tools/perf-report.ts.
 
+import { createWarnLog, exportWarnLog, logWarnFired, logWarnFrame, type WarnLog } from '../../core/perf/warn-log.ts';
 import { evaluateRun, FRAME_COLUMNS, PERF_FORMAT, probeTimerGranularity, type FrameColumn, type PerfEvent, type PerfHeader, type PerfRun, type Profile } from '../../core/perf/stats.ts';
 
 /** 10 minutes at 120 Hz. */
@@ -31,6 +36,10 @@ export interface Recorder {
   /** A reusable sample: fill it, then call commit(). */
   readonly sample: FrameSample;
   commit(): void;
+  /** After a sim tick: the first n of ids fired (Session.firedWarnIds). */
+  warnFired(ids: Uint32Array, n: number): void;
+  /** Once a frame: the first n of ids are in progress (Session.warnIds); presented when the frame typeset and presented. */
+  warnFrame(ids: Uint32Array, n: number, presented: boolean): void;
   event(t: number, kind: PerfEvent['kind'], value: number): void;
   /** The run so far, oldest frame first (allocates: export only). */
   toRun(): PerfRun;
@@ -79,6 +88,7 @@ export function createRecorder(h: RecorderHeader, capacity: number = RECORDER_FR
   const evKind = new Uint8Array(EVENT_CAPACITY);
   const evValue = new Float32Array(EVENT_CAPACITY);
   let events = 0;
+  const warnLog: WarnLog = createWarnLog();
   const sample: FrameSample = { t: 0, delta: 0, work: 0, sim: 0, cast: 0, typeset: 0, upload: 0, submit: 0, ticks: 0, dropped: 0, tier: 0 };
 
   const event = (t: number, kind: PerfEvent['kind'], value: number): void => {
@@ -116,6 +126,8 @@ export function createRecorder(h: RecorderHeader, capacity: number = RECORDER_FR
       head = head + 1 === capacity ? 0 : head + 1;
       if (n < capacity) n++;
     },
+    warnFired: (ids, n) => logWarnFired(warnLog, ids, n),
+    warnFrame: (ids, n, presented) => logWarnFrame(warnLog, ids, n, presented),
     event,
     toRun() {
       const start = n < capacity ? 0 : head;
@@ -125,7 +137,7 @@ export function createRecorder(h: RecorderHeader, capacity: number = RECORDER_FR
       const ev: PerfEvent[] = [];
       for (let k = 0; k < events; k++) ev.push({ t: evT[k] ?? 0, kind: EVENT_KINDS[evKind[k] ?? 0] ?? 'hitch', value: evValue[k] ?? 0 });
       const g = header.timerGranularityMs;
-      return { format: PERF_FORMAT, header: { ...header, timerGranularityMs: Number.isFinite(g) ? g : (null as unknown as number) }, events: ev, frames };
+      return { format: PERF_FORMAT, header: { ...header, timerGranularityMs: Number.isFinite(g) ? g : (null as unknown as number) }, events: ev, frames, warnings: exportWarnLog(warnLog) };
     },
     dispose() {
       loaf?.disconnect();
@@ -137,7 +149,7 @@ export function createRecorder(h: RecorderHeader, capacity: number = RECORDER_FR
 export function exportRun(r: Recorder, profile: Profile): string {
   const run = r.toRun();
   const verdict = evaluateRun({ ...run, header: { ...run.header, timerGranularityMs: run.header.timerGranularityMs ?? Infinity } }, profile);
-  return JSON.stringify({ ...run, pageVerdict: { profile, verdict: verdict.verdict, reasons: verdict.reasons } });
+  return JSON.stringify({ ...run, pageVerdict: { profile, verdict: verdict.verdict, reasons: verdict.reasons, warnings: verdict.warnings } });
 }
 
 /** Copy and download buttons (styles through the CSSOM: the CSP has no 'unsafe-inline'). */

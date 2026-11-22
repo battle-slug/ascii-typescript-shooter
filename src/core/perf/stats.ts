@@ -15,10 +15,13 @@
 //   Mode, thermal mitigation, an untouched iframe, Energy Saver); a framed page;
 //   a visibility, DPR or size change mid-run; a dev-server build; the floor
 //   profile without ?tier=30.
+// - Warnings (the run's optional `warnings` log, core/perf/warn-log.ts): a
+//   warning whose shot landed after fewer than WARN_MIN_PRESENTED presented
+//   frames FAILs the run (plan: "Actor channel"); a cancelled one is not judged.
 // - Timer granularity ≥ COARSE_TIMER_MS: per-phase results are means only, over
 //   ≥ MIN_PHASE_FRAMES frames. Total work and deltas keep their percentile gates.
 
-import { PACE_MEASURE_MS, PACE_TIER_TOLERANCE } from '../tuning.ts';
+import { PACE_MEASURE_MS, PACE_TIER_TOLERANCE, WARN_MIN_PRESENTED } from '../tuning.ts';
 
 export const PERF_FORMAT = 'perf-v1';
 /** The warm-up that measures P (the pacing loop's own measurement window). */
@@ -59,11 +62,28 @@ export interface PerfEvent {
 
 export type PerfFrames = { readonly n: number } & { readonly [K in FrameColumn]: readonly number[] };
 
+/** The per-warning log, by warning id (ascending): presented frames, and 1 if its shot landed. */
+export interface PerfWarnings {
+  readonly id: readonly number[];
+  readonly presented: readonly number[];
+  readonly fired: readonly number[];
+}
+
 export interface PerfRun {
   readonly format: typeof PERF_FORMAT;
   readonly header: PerfHeader;
   readonly events: readonly PerfEvent[];
   readonly frames: PerfFrames;
+  /** Absent in runs exported before the warning log. */
+  readonly warnings?: PerfWarnings;
+}
+
+/** The ids of the warnings whose shot landed after fewer than `min` presented frames. */
+export function shortWarnings(w: PerfWarnings | undefined, min: number = WARN_MIN_PRESENTED): number[] {
+  const out: number[] = [];
+  if (w === undefined) return out;
+  for (let k = 0; k < w.id.length; k++) if (w.fired[k] === 1 && (w.presented[k] ?? 0) < min) out.push(w.id[k] ?? 0);
+  return out;
 }
 
 export interface Gate {
@@ -183,6 +203,8 @@ export interface PerfVerdict {
   readonly phases: { readonly [K in Phase]: PhaseResult };
   readonly coarseTimer: boolean;
   readonly droppedTicks: number;
+  /** The warning log's summary: warnings logged, fired, and the fired ones presented on fewer than WARN_MIN_PRESENTED frames. */
+  readonly warnings: { readonly logged: number; readonly fired: number; readonly short: readonly number[] };
 }
 
 const onTimeFraction = (delta: readonly number[], P: number, from: number, to: number): number => {
@@ -263,6 +285,10 @@ export function evaluateRun(run: PerfRun, profile: Profile): PerfVerdict {
       }
     }
   }
+  const short = shortWarnings(run.warnings);
+  if (short.length > 0) fails.push(`${short.length} warning(s) presented on fewer than ${WARN_MIN_PRESENTED} frames before the shot (ids ${short.slice(0, 8).join(', ')}${short.length > 8 ? ', …' : ''})`);
+  let firedN = 0;
+  for (const x of run.warnings?.fired ?? []) firedN += x === 1 ? 1 : 0;
   const verdict = reasons.length > 0 ? 'INVALID' : fails.length > 0 ? 'FAIL' : 'PASS';
   return {
     verdict,
@@ -277,6 +303,7 @@ export function evaluateRun(run: PerfRun, profile: Profile): PerfVerdict {
     phases,
     coarseTimer: coarse,
     droppedTicks: dropped,
+    warnings: { logged: run.warnings?.id.length ?? 0, fired: firedN, short },
   };
 }
 
@@ -317,7 +344,21 @@ export function parsePerfRun(text: string): PerfParse {
     const col = f[c];
     if (!Array.isArray(col) || col.length !== f['n'] || !col.every(isNum)) return { ok: false, reason: `frames.${c} must be ${String(f['n'])} numbers` };
   }
+  const w = (v as { warnings?: unknown }).warnings;
+  if (w !== undefined) {
+    const wl = w as Record<string, unknown> | null;
+    const isCount = (x: unknown): boolean => isNum(x) && Number.isInteger(x) && x >= 0;
+    if (typeof wl !== 'object' || wl === null) return { ok: false, reason: 'warnings' };
+    const id = wl['id'];
+    if (!Array.isArray(id) || !id.every(isCount)) return { ok: false, reason: 'warnings.id' };
+    for (const k of ['presented', 'fired']) {
+      const col = wl[k];
+      if (!Array.isArray(col) || col.length !== id.length || !col.every(isCount) || (k === 'fired' && !col.every((x) => x === 0 || x === 1))) return { ok: false, reason: `warnings.${k}` };
+    }
+  }
   // JSON has no Infinity: a probe that never saw the clock move exports null.
   const header = { ...(h as unknown as PerfHeader), timerGranularityMs: isNum(h['timerGranularityMs']) ? h['timerGranularityMs'] : Infinity };
-  return { ok: true, run: { format: PERF_FORMAT, header, events: o.events as PerfEvent[], frames: f as unknown as PerfFrames } };
+  const frames = f as unknown as PerfFrames;
+  const run: PerfRun = w === undefined ? { format: PERF_FORMAT, header, events: o.events as PerfEvent[], frames } : { format: PERF_FORMAT, header, events: o.events as PerfEvent[], frames, warnings: w as PerfWarnings };
+  return { ok: true, run };
 }

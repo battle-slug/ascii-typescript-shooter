@@ -166,7 +166,13 @@ production build compiles it out (`tests/dist/dist.test.ts` checks).
 - `?perf=1` records every frame (delta, work, sim, cast, typeset, upload, submit,
   ticks, dropped ticks, tier) into preallocated rings, with copy and save buttons
   for the JSON. `tools/perf-report.ts` gives the same verdict as the page. Perf
-  runs use preview builds; a dev-server run is INVALID.
+  runs use preview builds; a dev-server run is INVALID. Per warning id it also
+  logs the frames presented while the warning was active and whether its shot
+  landed (`src/core/perf/warn-log.ts`, a ring keyed by id, fed from
+  `Session.firedWarnIds` after every tick and `Session.warnIds` every frame),
+  exported as the run's `warnings` (`id`, `presented`, `fired`); a fired
+  warning presented on fewer than `WARN_MIN_PRESENTED` frames FAILs the run
+  (`stats.ts shortWarnings`, `verdict.warnings`).
 - Dev keys: Shift+L loses or restores the WebGL context; F6, F7 and F8 toggle
   `mono`, `reducedFlash` and `reducedMotion`; F9 steps `threatPreset` and F10
   `cvd` through their values. A change shows on the next frame, no reload.
@@ -288,6 +294,15 @@ Dev and preview builds show a debug health readout over the stage
   in reverse video (`frame('annotated').reverse`): `SIGNAL_WHITE` ground and
   threat shade-0 ink, the brightest cell on screen. `Session.activeWarnings` is
   the browser degrade latch's hold input.
+- **The debug edge mark** (`src/core/typeset/edge-mark.ts`, every build): a
+  warning whose letter is not drawn in a fully visible column (behind the
+  player, beside or above the view, or in a spare column, the one the
+  sub-cell pan shows in part) puts `<` in overlay column 0 or `>` in column
+  `cols − 1`, on the side of the attacker's bearing, role `marker`, marker
+  shade 3, flags overlay | debug, on row `edgeMarkRow(rows, slot)` of its warn
+  slot, from the grant tick's typeset until the cancel or the shot. The overlay
+  never pans; an actor in the scene cell below shows through. Copy text,
+  goldens and the flash checker include it. #4's bearing ring replaces it.
 - **The unwarned-hit detector** (`src/core/replay/warn-check.ts`): feed it each
   tick's warnings and hits; a hit whose attacker was not warning for all of the
   `WARN_TICKS` ticks before it counts as unwarned. `createSim(level, seed, {
@@ -369,5 +384,4 @@ Dev and preview builds show a debug health readout over the stage
 
 ## What is not here yet
 
-The Stage 1 debug edge mark for a warning whose letter is off-grid, the
-per-warning presented-frame log in `?perf=1`, and the `gate:stageN` scripts.
+The `gate:stageN` scripts.

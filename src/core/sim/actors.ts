@@ -102,7 +102,7 @@ import {
 } from '../tuning.ts';
 import { buildFlowField, createFlowField, FLOW_UNREACHED, flowStep, type FlowField } from './flow.ts';
 import { lineOfSight, LOS_SLOTS, LOS_X0, LOS_X1, LOS_Y0, LOS_Y1, LOS_Z0, LOS_Z1 } from './los.ts';
-import { checkWarn, createWarnState, decodeWarn, encodeWarn, leaveQueue, requestWarn, resolveWarnings, Warn, warnStateBytes, type WarnState } from './warn.ts';
+import { checkWarn, createWarnState, decodeWarn, encodeWarn, leaveQueue, requestWarn, resolveWarnings, Warn, warnSlotOf, warnStateBytes, type WarnState } from './warn.ts';
 import { floorUnder, moveBody, type Body, type World } from './world.ts';
 
 export const CreatureState = Object.freeze({
@@ -673,6 +673,7 @@ export function fillActorView(a: ActorState, v: ActorView): void {
     v.alert[k] = ALERT_OF[st] ?? AlertState.unaware;
     v.entity[k] = a.cId[i] ?? 0;
     v.warn[k] = a.warn.state[i] === Warn.warning ? 1 : 0;
+    v.warnSlot[k] = v.warn[k] === 1 ? warnSlotOf(a.warn, i) : 0;
     k++;
   }
   v.count = k;
