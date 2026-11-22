@@ -34,10 +34,22 @@ const LV = load();
 const EYE = 0.625;
 const start = LV.things.find((t) => t.kind === 'player')!;
 
-const LAYOUTS = {
-  portrait: createProjection(52, 44, 70),
-  landscape: createProjection(160, 45, 90),
-} as const;
+const projFor = (preset: string): Projection => {
+  const l = presetLayout(preset);
+  if (l === undefined) throw new Error(`no preset ${preset}`);
+  return createProjection(l.cols, l.rows, fovFor(l));
+};
+
+/**
+ * The caster-level layouts, by preset: the Pixel 4a portrait and landscape
+ * grids (the goldens' and replays' layouts) and the widest preset grid,
+ * iPhone 11 landscape (the most columns per turn of M).
+ */
+const LAYOUTS: Readonly<Record<string, Projection>> = Object.freeze({
+  'pixel4a-portrait': projFor('pixel4a-portrait'),
+  'pixel4a-landscape': projFor('pixel4a-landscape'),
+  'iphone11-landscape': projFor('iphone11-landscape'),
+});
 
 /** True when ray ra of caster a and ray rb of caster b hold identical spans and samples. */
 function sameRay(a: Caster, ra: number, b: Caster, rb: number): boolean {
@@ -83,6 +95,17 @@ function checkShift(p: Projection, pose: Pose, c: number, k: number, maxRange: n
   expect(compared).toBe(2 * Math.max(0, p.N + 2 - Math.abs(k)));
 }
 
+describe('the caster-level layouts', () => {
+  it('are the grids (columns, rows, M) of current layout presets', () => {
+    for (const [id, p] of Object.entries(LAYOUTS)) {
+      const l = presetLayout(id);
+      expect(l, id).toBeDefined();
+      const q = createProjection(l!.cols, l!.rows, fovFor(l!));
+      expect([p.N, p.rows, p.M], id).toEqual([q.N, q.rows, q.M]);
+    }
+  });
+});
+
 describe('turn property on col0', () => {
   const pose: Pose = { x: start.x, y: start.y, eyeZ: floorUnder(createWorld(LV), start.x, start.y, PLAYER_RADIUS) / 16 + EYE };
 
@@ -112,7 +135,7 @@ describe('turn property on col0', () => {
   }
 
   it('a full turn (k = M) is the identity', () => {
-    const p = LAYOUTS.portrait;
+    const p = LAYOUTS['pixel4a-portrait']!;
     const ra = renderYawFor(p, bamForCol256(p, 1234));
     const rb = renderYawFor(p, bamForCol256(p, 1234 + p.M * 256));
     expect(rb).toEqual(ra);
@@ -120,7 +143,7 @@ describe('turn property on col0', () => {
 });
 
 describe('the test level renders within MAX_SPANS', () => {
-  it('from the player start, 16 headings, both layouts: stats.spanOverflow stays 0', () => {
+  it('from the player start, 16 headings, every caster-level layout: stats.spanOverflow stays 0', () => {
     const pose: Pose = { x: start.x, y: start.y, eyeZ: EYE };
     for (const p of Object.values(LAYOUTS)) {
       const c = createCaster(p);
@@ -186,12 +209,6 @@ const SCENERY_TEXT = (() => {
   const kept = lines.slice(at + 1, end).filter((l) => l.startsWith('player ') || l.startsWith('lamp '));
   return [...lines.slice(0, at + 1), ...kept, ...lines.slice(end)].join('\n');
 })();
-
-const projFor = (preset: string): Projection => {
-  const l = presetLayout(preset);
-  if (l === undefined) throw new Error(`no preset ${preset}`);
-  return createProjection(l.cols, l.rows, fovFor(l));
-};
 
 const ROTATE_AT = 30;
 

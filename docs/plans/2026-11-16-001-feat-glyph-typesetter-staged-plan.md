@@ -1344,11 +1344,11 @@ A three-area review with adversarial verification found two real bugs, both fixe
 - ~~**Task 0.3 harness.** Build `?font=`, the 15-tick reveal key and per-trial glyph assignment before the font trials.~~ Built (task 0.3: `levels/bakeoff.txt`, `src/core/trial/`, `src/web/font-trial.ts`).
 - **Identity letters (task 1.1).** `letter-screen` shows that only `p r m` pass every provisional gate, and `t` fails against `|` and `?`. The reserved look-alikes `{ } ^ ~ @ &` sit near their thresholds.
 - **Low-severity review items, not fixed:**
-  - `tools/play.ts --record` keeps the wrong intents across branching restores.
-  - `Session.setLayout` should validate input, throw `SessionError` and regrid atomically.
+  - ~~`tools/play.ts --record` keeps the wrong intents across branching restores.~~ Done in Stage 1: a restore goes back to the intents taken up to its snapshot, and with `--record` only a snapshot the REPL took can be restored (`tests/tools/play.test.ts`).
+  - ~~`Session.setLayout` should validate input, throw `SessionError` and regrid atomically.~~ Done in Stage 1: `layout/solve.ts layoutError` (and `LAYOUT_MAX_ROWS`), everything built before anything is replaced (`tests/session/session.test.ts`).
   - ~~The renderer should handle context loss during its own initialization.~~ Done in Stage 1: a sink lost during `createRenderer` comes back lost and finishes on the restore (`tests/gl/boot-loss.browser.test.ts`; Integration Scenario 2's boot-compile and hidden cases in `tests/gl/harness.browser.test.ts`).
-  - Add a test that recomputes the CSP hashes from the stamped `dist/index.html`.
-  - Strengthen the "near lit room is brighter" golden test.
+  - ~~Add a test that recomputes the CSP hashes from the stamped `dist/index.html`.~~ Done in Stage 1: `tools/dist-check.ts checkCsp`, run by `dist-check` after the build and by `tests/build/dist.test.ts` on stamped builds.
+  - ~~Strengthen the "near lit room is brighter" golden test.~~ Done in Stage 1: it compared only the number of distinct glyphs on the centre row; it now orders the lit room's wall cells above the dim and dark rooms' by cell luminance, with a swapped-light negative control (`tests/session/golden.test.ts`).
 - ~~**Lift headroom.** A rising lift does not check the ceiling of a neighbouring cell that the body also overlaps.~~ Fixed in task 1.6 (`returnBlocked` scans every overlapped cell at the post-step z; `tests/sim/invariants.test.ts`, `lift-ride` replay).
 - **Input.**
   - Decide whether input queued while paused should be dropped.

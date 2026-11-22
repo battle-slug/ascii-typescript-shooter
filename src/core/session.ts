@@ -13,8 +13,9 @@
 // - setOptions and setLayout re-render at the current tick and never touch the
 //   sim. The degradation latch is off here: the degrade step is set explicitly.
 // - snapshot() is the sim state (sim/state.ts) plus the render state (options,
-//   degrade step, the flash governor), as deterministic bytes; restore()
-//   validates before it changes anything.
+//   degrade step, the flash governor, the actor pass's state between frames),
+//   as deterministic bytes; restore() validates before it changes anything,
+//   and a run on from it is the uninterrupted run, frame for frame.
 // - The flash governor (render/flash-governor.ts) scales the sim's LightEvents
 //   before every typeset, advanced by the ticks since the last one; it lives
 //   for the session, so a layout change keeps its envelope.
@@ -30,7 +31,7 @@ import { planeHashes, type PlaneHashes } from './cells/planes.ts';
 import { serializeFrame, toClipboardText, type GoldenHeader } from './cells/text.ts';
 import { GEN_HASH as FONT_HASH } from './font/glyphs.gen.ts';
 import { presetLayout } from './layout/presets.ts';
-import { fovFor, solveLayout, type Layout, type LayoutRequest } from './layout/solve.ts';
+import { fovFor, layoutError, solveLayout, type Layout, type LayoutRequest } from './layout/solve.ts';
 import { parseLevel } from './level/format.ts';
 import { BAM_TURN, INT32_MAX, INT32_MIN } from './math/angle.ts';
 import { fnv1a32, hex32 } from './math/hash.ts';
@@ -48,6 +49,7 @@ import { MAX_RANGE, MAX_RANGE_CUT, TUNING } from './tuning.ts';
 import { GEN_HASH as RAMP_HASH } from './typeset/tone-ramp.gen.ts';
 import { SPECIES_LETTERS } from './typeset/classes.ts';
 import { paletteTexture } from './typeset/palette.ts';
+import { actorRenderValid, decodeActorRender, encodeActorRender, resetActorRender } from './typeset/actor-pass.ts';
 import { createTypesetter, typesetFrame, type Typesetter } from './typeset/typesetter.ts';
 
 /** A LAYOUT_PRESETS id (layout/presets.ts). */
@@ -299,12 +301,18 @@ function resolveLayout(l: LayoutPresetId | LayoutInput): { layout: Layout; name:
     return { layout, name: l };
   }
   if (typeof l !== 'object' || l === null) throw new SessionError('layout must be a preset id or { devW, devH }');
-  if ('cols' in l) return { layout: l, name: 'custom' };
-  try {
-    return { layout: solveLayout(l), name: 'custom' };
-  } catch (err) {
-    throw new SessionError(`bad layout size: ${err instanceof Error ? err.message : String(err)}`);
+  let layout: Layout;
+  if ('cols' in l) layout = l;
+  else {
+    try {
+      layout = solveLayout(l);
+    } catch (err) {
+      throw new SessionError(`bad layout size: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
+  const bad = layoutError(layout);
+  if (bad !== null) throw new SessionError(`bad layout: ${bad}`);
+  return { layout, name: 'custom' };
 }
 
 const isAxis = (v: unknown): boolean => v === -1 || v === 0 || v === 1;
@@ -322,12 +330,19 @@ function checkIntent(x: TickIntent, i: number): void {
 
 /**
  * Snapshot layout: "GSES", version, sim length, sim bytes, option bits, degrade
- * step, ticks since the last typeset, governor length, governor bytes (0 without one).
+ * step, ticks since the last typeset, governor length, governor bytes (0
+ * without one), render length, render bytes. The render section is the actor
+ * pass's state between frames (typeset/actor-pass.ts encodeActorRender: the
+ * crowd's sticky offsets, the approach and pickup-form latches) behind the
+ * grid it was typeset on (u16 cols, rows, M). Restored into another grid it
+ * starts afresh, as a layout change does. Version 3 added the render section.
  */
+export const SNAPSHOT_VERSION = 3;
 const SNAP_MAGIC = [0x47, 0x53, 0x45, 0x53] as const;
-const SNAP_VERSION = 2;
 const SNAP_HEAD = 12;
 const SNAP_TAIL = 13;
+/** The render section's grid prefix: cols, rows, M. */
+const RENDER_GRID = 6;
 
 export function createSession(cfg: SessionConfig): Session {
   const parsed = parseLevel(cfg.level);
@@ -357,17 +372,27 @@ export function createSession(cfg: SessionConfig): Session {
   const probe = cfg.probe;
   const phaseMs = new Float64Array(3);
 
-  /** A column, row or FOV change rebuilds M, the direction table and the column-keyed buffers. */
+  /**
+   * A column, row or FOV change rebuilds M, the direction table and the
+   * column-keyed buffers. Everything is built before anything is replaced, so
+   * a throw leaves the session as it was.
+   */
   function regrid(next: Layout, force: boolean): void {
-    const same = !force && next.cols === layout.cols && next.rows === layout.rows && fovFor(next) === fovFor(layout);
+    if (!force && next.cols === layout.cols && next.rows === layout.rows && fovFor(next) === fovFor(layout)) {
+      layout = next;
+      return;
+    }
+    let built: { caster: Caster; typesetter: Typesetter; buf: CellBuffer; overlay: OverlayBuffer };
+    try {
+      const proj = createProjection(next.cols, next.rows, fovFor(next));
+      const c = createCaster(proj);
+      built = { caster: c, typesetter: createTypesetter(c), buf: createCellBuffer({ cols: next.cols, rows: next.rows, M: proj.M }), overlay: createOverlayBuffer(next.cols, next.rows) };
+    } catch (err) {
+      throw new SessionError(`bad layout: ${err instanceof Error ? err.message : String(err)}`);
+    }
     layout = next;
-    if (same) return;
     layoutId = (layoutId + 1) & 0xffff;
-    const proj = createProjection(next.cols, next.rows, fovFor(next));
-    caster = createCaster(proj);
-    typesetter = createTypesetter(caster);
-    buf = createCellBuffer({ cols: next.cols, rows: next.rows, M: proj.M });
-    overlay = createOverlayBuffer(next.cols, next.rows);
+    ({ caster, typesetter, buf, overlay } = built);
   }
 
   const pose = { x: 0.5, y: 0.5, eyeZ: 0.5 };
@@ -500,17 +525,19 @@ export function createSession(cfg: SessionConfig): Session {
     },
     setLayout(l) {
       const next = resolveLayout(l);
-      layoutName = next.name;
       regrid(next.layout, false);
+      layoutName = next.name;
       render();
     },
     snapshot() {
       const s = encodeSim(sim);
       const gv = governor === null ? new Uint8Array(0) : encodeGovernor(governor);
-      const out = new Uint8Array(SNAP_HEAD + s.length + SNAP_TAIL + gv.length);
+      const ar = encodeActorRender(typesetter.actors);
+      const rn = RENDER_GRID + ar.length;
+      const out = new Uint8Array(SNAP_HEAD + s.length + SNAP_TAIL + gv.length + 4 + rn);
       const v = new DataView(out.buffer);
       out.set(SNAP_MAGIC, 0);
-      v.setUint32(4, SNAP_VERSION, true);
+      v.setUint32(4, SNAPSHOT_VERSION, true);
       v.setUint32(8, s.length, true);
       out.set(s, SNAP_HEAD);
       const t = SNAP_HEAD + s.length;
@@ -519,29 +546,43 @@ export function createSession(cfg: SessionConfig): Session {
       v.setUint32(t + 5, untypeset, true);
       v.setUint32(t + 9, gv.length, true);
       out.set(gv, t + SNAP_TAIL);
+      const r = t + SNAP_TAIL + gv.length;
+      v.setUint32(r, rn, true);
+      v.setUint16(r + 4, caster.proj.N, true);
+      v.setUint16(r + 6, caster.proj.rows, true);
+      v.setUint16(r + 8, caster.proj.M, true);
+      out.set(ar, r + 4 + RENDER_GRID);
       return out;
     },
     restore(bytes) {
       if (!(bytes instanceof Uint8Array) || bytes.length < SNAP_HEAD + SNAP_TAIL) throw new SessionError('not a session snapshot (too short)');
       const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       for (let i = 0; i < SNAP_MAGIC.length; i++) if (bytes[i] !== SNAP_MAGIC[i]) throw new SessionError('not a session snapshot (bad magic)');
-      if (v.getUint32(4, true) !== SNAP_VERSION) throw new SessionError('unsupported snapshot version');
+      if (v.getUint32(4, true) !== SNAPSHOT_VERSION) throw new SessionError('unsupported snapshot version');
       const n = v.getUint32(8, true);
       if (bytes.length < SNAP_HEAD + n + SNAP_TAIL) throw new SessionError('snapshot length does not match its header');
       const t = SNAP_HEAD + n;
       const gn = v.getUint32(t + 9, true);
-      if (bytes.length !== t + SNAP_TAIL + gn) throw new SessionError('snapshot length does not match its header');
+      const r = t + SNAP_TAIL + gn;
+      if (bytes.length < r + 4) throw new SessionError('snapshot length does not match its header');
+      const rn = v.getUint32(r, true);
+      if (bytes.length !== r + 4 + rn || rn < RENDER_GRID) throw new SessionError('snapshot length does not match its header');
       const bits = v.getUint32(t, true);
       const step = v.getUint8(t + 4);
       const waiting = v.getUint32(t + 5, true);
-      const gv = bytes.subarray(t + SNAP_TAIL, t + SNAP_TAIL + gn);
+      const gv = bytes.subarray(t + SNAP_TAIL, r);
       if (governor === null ? gn !== 0 : !decodeGovernor(createFlashGovernor(governor.sources), gv)) throw new SessionError('snapshot has a bad flash governor state');
+      const ar = bytes.subarray(r + 4 + RENDER_GRID, r + 4 + rn);
+      if (!actorRenderValid(ar)) throw new SessionError('snapshot has a bad render state');
       if (!isDegradeStep(step)) throw new SessionError('snapshot has a bad degrade step');
       const restored = optionsFromBits(bits);
       if (restored === null) throw new SessionError('snapshot has unknown option bits');
-      const r = decodeSimInto(sim, bytes.subarray(SNAP_HEAD, SNAP_HEAD + n));
-      if (!r.ok) throw new SessionError(`snapshot: ${r.reason}`);
+      const res = decodeSimInto(sim, bytes.subarray(SNAP_HEAD, SNAP_HEAD + n));
+      if (!res.ok) throw new SessionError(`snapshot: ${res.reason}`);
       if (governor !== null) decodeGovernor(governor, gv);
+      const p = caster.proj;
+      if (v.getUint16(r + 4, true) === p.N && v.getUint16(r + 6, true) === p.rows && v.getUint16(r + 8, true) === p.M) decodeActorRender(typesetter.actors, ar);
+      else resetActorRender(typesetter.actors);
       options = restored;
       degradeStep = step;
       untypeset = waiting;

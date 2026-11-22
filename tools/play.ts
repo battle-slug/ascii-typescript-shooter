@@ -19,7 +19,9 @@
 //     {"cmd":"state"}
 //   Answers are { ok: true, tick, ... } or { ok: false, error }. A bad command does
 //   not end the REPL. --record writes every tick taken (from tick 0) as a replay
-//   when stdin closes; a restore truncates the recording to the restored tick.
+//   when stdin closes; a restore takes the recording back to the intents taken
+//   up to its snapshot (across branches), and with --record only a snapshot
+//   this REPL took can be restored.
 //
 // Exit codes: 0 success; 1 an unreadable or invalid replay or level; 2 usage,
 // or (REPL) at least one bad command. Errors are JSON with --json or in the
@@ -41,8 +43,10 @@ type FrameKind = (typeof FRAMES)[number];
 interface Started {
   readonly session: Session;
   /** The intents run so far, one per tick from tick 0. */
-  readonly taken: TickIntent[];
+  taken: TickIntent[];
   readonly header: Replay['header'];
+  /** With --record: the intents taken up to each snapshot this REPL took, by its base64 (snapshot bytes are deterministic). */
+  readonly snapshots: Map<string, readonly TickIntent[]> | null;
 }
 
 function start(args: Args): Started {
@@ -62,13 +66,13 @@ function start(args: Args): Started {
       }
     }
     session.step(taken, { render: 'last' });
-    return { session, taken, header: { ...replay.header, layout: layout ?? replay.header.layout, build: null } };
+    return { session, taken, header: { ...replay.header, layout: layout ?? replay.header.layout, build: null }, snapshots: args.values.has('record') ? new Map() : null };
   }
   const levelId = args.values.get('level') ?? 'typesetter-test';
   const seed = intValue(args, 'seed', 42);
   const preset = layout ?? 'pixel4a-portrait';
   const session = wrap(() => createSession({ level: readLevel(levelId), seed, layout: preset }), 2);
-  return { session, taken: [], header: { level: levelId, seed, layout: preset, options: optionPairs(session.options, session.options.degradeStep), build: null } };
+  return { session, taken: [], header: { level: levelId, seed, layout: preset, options: optionPairs(session.options, session.options.degradeStep), build: null }, snapshots: args.values.has('record') ? new Map() : null };
 }
 
 function wrap<T>(f: () => T, code: number): T {
@@ -145,13 +149,20 @@ function command(st: Started, line: string): Record<string, unknown> {
       s.setLayout(l as Parameters<Session['setLayout']>[0]);
       return { tick: s.tick, layout: { name: s.layoutName, cols: s.layout.cols, rows: s.layout.rows, s: s.layout.s } };
     }
-    case 'snapshot':
-      return { tick: s.tick, snapshot: Buffer.from(s.snapshot()).toString('base64') };
+    case 'snapshot': {
+      const b64 = Buffer.from(s.snapshot()).toString('base64');
+      st.snapshots?.set(b64, st.taken.slice());
+      return { tick: s.tick, snapshot: b64 };
+    }
     case 'restore': {
       const b = m['snapshot'];
       if (typeof b !== 'string' || !RE_BASE64.test(b)) throw new BadCommand('snapshot must be base64');
-      s.restore(new Uint8Array(Buffer.from(b, 'base64')));
-      st.taken.length = Math.min(st.taken.length, s.tick);
+      const bytes = Buffer.from(b, 'base64');
+      // A recording goes back to the intents taken up to the snapshot, whatever branch ran since.
+      const taken = st.snapshots?.get(bytes.toString('base64'));
+      if (st.snapshots !== null && taken === undefined) throw new BadCommand('--record can only restore a snapshot this REPL took (the intents before it are unknown)');
+      s.restore(new Uint8Array(bytes));
+      if (taken !== undefined) st.taken = taken.slice();
       return { tick: s.tick };
     }
     case 'state':

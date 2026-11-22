@@ -102,6 +102,36 @@ export function placeLayout(L: Layout, devW: number, devH: number): Layout {
   return build(checkSize('devW', devW), checkSize('devH', devH), L.portrait, L.s, L.cols, L.rows, L.belowMin);
 }
 
+/**
+ * The most rows a grid may have: far above any device's (the tallest preset
+ * has 74), and low enough that a bad size cannot make the caster and the cell
+ * buffers allocate without bound. Not a tuning value (it changes no frame).
+ */
+export const LAYOUT_MAX_ROWS = 512;
+
+const isSize = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+const isCount = (v: unknown, max: number): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= max;
+
+/**
+ * Why `L` is not a usable Layout (a solved or held grid from outside, such as
+ * Session.setLayout's argument), or null: integer stage sizes and margins, a
+ * positive integer scale with its 6s × 12s cell, boolean flags, 1..maxCols
+ * columns for its orientation and 1..LAYOUT_MAX_ROWS rows.
+ */
+export function layoutError(L: unknown): string | null {
+  if (typeof L !== 'object' || L === null) return 'a layout must be an object';
+  const o = L as Record<string, unknown>;
+  for (const k of ['devW', 'devH', 'marginX', 'marginY'] as const) if (!isSize(o[k])) return `${k} must be an integer ≥ 0`;
+  for (const k of ['portrait', 'belowMin', 'hint'] as const) if (typeof o[k] !== 'boolean') return `${k} must be a boolean`;
+  if (!isCount(o['s'], Number.MAX_SAFE_INTEGER)) return 's must be a positive integer';
+  const s = o['s'] as number;
+  if (o['cellW'] !== FONT_CELL_W * s || o['cellH'] !== FONT_CELL_H * s) return `the cell must be ${FONT_CELL_W}s × ${FONT_CELL_H}s`;
+  const maxCols = o['portrait'] === true ? LAYOUT_MAX_COLS_PORTRAIT : LAYOUT_MAX_COLS_LANDSCAPE;
+  if (!isCount(o['cols'], maxCols)) return `cols must be an integer in 1..${maxCols}`;
+  if (!isCount(o['rows'], LAYOUT_MAX_ROWS)) return `rows must be an integer in 1..${LAYOUT_MAX_ROWS}`;
+  return null;
+}
+
 /** The provisional target FOV (plan P7) for a layout: 70° in portrait, 85° otherwise. */
 export const fovFor = (L: Layout): number => (L.portrait ? FOV_PORTRAIT_DEG : FOV_LANDSCAPE_DEG);
 

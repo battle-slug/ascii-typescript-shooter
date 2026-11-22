@@ -5,7 +5,19 @@
 // below. Accept a reviewed change with `npm run golden:accept`.
 
 import { describe, expect, it } from 'vitest';
+import { cellIndex, FG, FLAGS, GLYPH, ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
+import { Role } from '../../src/core/cells/roles.ts';
 import { parseFrame } from '../../src/core/cells/text.ts';
+import { fovFor } from '../../src/core/layout/solve.ts';
+import { parseLevel } from '../../src/core/level/format.ts';
+import { castFrame, createCaster } from '../../src/core/render/caster.ts';
+import { BEYOND, SpanKind } from '../../src/core/render/contracts.ts';
+import { createProjection, renderYawFor } from '../../src/core/render/projection.ts';
+import { cellLuminance } from '../../src/core/replay/flash-check.ts';
+import { createSession, type Session } from '../../src/core/session.ts';
+import { poseInto } from '../../src/core/sim/player.ts';
+import { createSim } from '../../src/core/sim/state.ts';
+import { MAX_RANGE } from '../../src/core/tuning.ts';
 import { DEFAULT_RENDER_OPTIONS, optionBits, withOptions, type RenderOptions } from '../../src/core/options.ts';
 import { presetLayout } from '../../src/core/layout/presets.ts';
 import { expandReplay } from '../../src/core/replay/format.ts';
@@ -17,6 +29,59 @@ import { expectFrameGolden } from '../golden.ts';
 
 const LEVEL = readLevel('typesetter-test');
 const REPLAY = readReplay(replayPath('turn-sweep'));
+
+/** The level text with static light digits a and b swapped in its [light] grid (the lit room is 'z', the dark room '3'). */
+function swapLight(text: string, a: string, b: string): string {
+  const lines = text.split('\n');
+  for (let i = lines.indexOf('[light]') + 1; i < lines.length && !lines[i]!.startsWith('['); i++) {
+    lines[i] = lines[i]!.replace(new RegExp(`[${a}${b}]`, 'g'), (ch) => (ch === a ? b : a));
+  }
+  return lines.join('\n');
+}
+
+/**
+ * The luminance of the centre-row wall cells (architecture role: no actor or
+ * outline) of the session's frame, by the room the wall belongs to: `near` the
+ * lit room, `far` the dim and dark rooms (scene rectangles plus their walls).
+ * The wall of each cell is the one the cast hits at the cell's first sample.
+ */
+function roomLuminance(s: Session, levelText: string): { near: number[]; far: number[] } {
+  const lv = parseLevel(levelText);
+  if (!lv.ok) throw new Error(lv.reason);
+  const scene = (name: string) => {
+    const r = lv.level.scenes.find((x) => x.name === name)!;
+    return (x: number, y: number): boolean => x >= r.x0 - 1 && x <= r.x1 + 1 && y >= r.y0 - 1 && y <= r.y1 + 1;
+  };
+  const lit = scene('lit');
+  const dim = scene('dim');
+  const dark = scene('dark');
+  const L = s.layout;
+  const proj = createProjection(L.cols, L.rows, fovFor(L));
+  const c = createCaster(proj);
+  const sim = createSim(lv.level, 42);
+  castFrame(c, sim.world.grid, poseInto(sim.player, { x: 0, y: 0, eyeZ: 0 }), renderYawFor(proj, sim.player.yaw), MAX_RANGE);
+  const cells = s.frame('cells');
+  expect(cells.meta.tick).toBe(0);
+  const row = L.rows >> 1;
+  const w = lv.level.grid.w;
+  const near: number[] = [];
+  const far: number[] = [];
+  for (let col = 0; col < L.cols; col++) {
+    const ray = 2 * (col + 1);
+    const si = c.samples.spanIdx[ray * proj.SR + 4 * row] ?? BEYOND;
+    const o = cellIndex(cells.meta.stride, col, row) * TEXEL_BYTES;
+    if (si === BEYOND || cells.gpu[o + ROLE] !== Role.architecture) continue;
+    const k = ray * c.spans.maxSpans + si;
+    if (c.spans.kind[k] !== SpanKind.wall) continue;
+    const cell = (c.spans.surf[k] ?? 0) >>> 3;
+    const x = cell % w;
+    const y = Math.floor(cell / w);
+    const lum = cellLuminance(cells.gpu[o + GLYPH]!, cells.gpu[o + FG]!, cells.gpu[o + FLAGS]!);
+    if (lit(x, y)) near.push(lum);
+    else if (dim(x, y) || dark(x, y)) far.push(lum);
+  }
+  return { near, far };
+}
 
 describe.each(['pixel4a-portrait', 'pixel4a-landscape'])('start view, %s', (layout) => {
   const s = sessionForReplay(REPLAY, LEVEL, { name: 'turn-sweep', layout });
@@ -31,10 +96,21 @@ describe.each(['pixel4a-portrait', 'pixel4a-landscape'])('start view, %s', (layo
   });
 
   it('the near lit room is brighter than the far rooms at the centre row', () => {
-    // The view east runs through the lit, dim and dark rooms: ink falls off with
-    // distance and light, so the frame's middle row is not one flat tone.
-    const row = s.frame('annotated').text[s.layout.rows >> 1]!;
-    expect(new Set(row).size).toBeGreaterThan(1);
+    // The view east runs through the lit, dim and dark rooms. Every centre-row
+    // wall cell of the lit room is brighter than every one of the dim and dark
+    // rooms (cell luminance from glyph coverage and palette, as the flash
+    // checker measures it).
+    const { near, far } = roomLuminance(s, LEVEL);
+    expect(near.length).toBeGreaterThanOrEqual(4);
+    expect(far.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...near)).toBeGreaterThan(Math.max(...far));
+  });
+
+  it('negative control: with the lit and dark rooms’ static light swapped, the lit room is no longer brighter', () => {
+    const swapped = swapLight(LEVEL, 'z', '3');
+    const { near, far } = roomLuminance(createSession({ level: swapped, seed: 42, layout }), swapped);
+    expect(near.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...near)).not.toBeGreaterThan(Math.max(...far));
   });
 
   it('shows the stand-in creatures in view at tick 0, unaware: lowercase identity letters', () => {

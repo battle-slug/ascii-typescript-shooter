@@ -393,6 +393,21 @@ describe('the actor pass: outlines and the composite (R4, R5a)', () => {
     for (const o of outlines(w.buf)) expect(owned.has(`${o.col},${o.row}`)).toBe(false);
   });
 
+  it('a frame never reads last frame’s claims: a creature gone from a cell does not block an outline there', () => {
+    // Frame 1 has creatures at columns 20 and 22, so column 21 is between them.
+    // Frame 2 has only the one at 20: its east neighbour (21) gets an outline,
+    // as in a fresh pass. The claim buffer still holds frame 1's roles in the
+    // cells frame 2 did not claim; reading them would keep 21 blank of outline.
+    const fresh = world();
+    const one = [{ ...at(fresh, 20, FAR), ent: 1 }];
+    const want = cells(render(fresh, one));
+    expect(outlines(fresh.buf).some((o) => o.col === 21)).toBe(true);
+    const w = world();
+    render(w, [...one, { ...at(w, 22, FAR), ent: 2 }]);
+    expect(cellAt(w.buf, 21, letters(w.buf)[0]!.row).role).toBe(Role.architecture);
+    expect(cells(render(w, one))).toEqual(want);
+  });
+
   it('the composite: claimed texels over the surface result, Flag.actor on actor cells only, entity and depth planes; everything else untouched', () => {
     const w = world();
     const empty = cells(render(w, []));

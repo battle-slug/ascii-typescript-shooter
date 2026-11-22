@@ -304,6 +304,112 @@ export function createActorPass(N: number, rows: number, maxActors: number = MAX
   };
 }
 
+// ---------------------------------------------------------------------------
+// Render state between frames (the Session snapshot's render section)
+
+/**
+ * The state one frame leaves for the next: the crowd's sticky offsets, then
+ * the BANDS.approach and BANDS.pickupForm latches. Little-endian:
+ * u16 n, n × (u16 entity, i32 key, u8 dir); then per latch u16 n, n × (u16 entity, u8 on).
+ * Allocates (snapshots only, never the frame path).
+ */
+export function encodeActorRender(ap: ActorPass): Uint8Array<ArrayBuffer> {
+  const latches = [ap.approach, ap.pickupForm];
+  let len = 2 + 7 * ap.nSticky;
+  for (const l of latches) len += 2 + 3 * l.n;
+  const out = new Uint8Array(len);
+  const v = new DataView(out.buffer);
+  let o = 0;
+  v.setUint16(o, ap.nSticky, true);
+  o += 2;
+  for (let s = 0; s < ap.nSticky; s++) {
+    v.setUint16(o, ap.sEnt[s] ?? 0, true);
+    v.setInt32(o + 2, ap.sKey[s] ?? 0, true);
+    v.setUint8(o + 6, ap.sDir[s] ?? 0);
+    o += 7;
+  }
+  for (const l of latches) {
+    v.setUint16(o, l.n, true);
+    o += 2;
+    for (let k = 0; k < l.n; k++) {
+      v.setUint16(o, l.ent[k] ?? 0, true);
+      v.setUint8(o + 2, l.on[k] ?? 0);
+      o += 3;
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether `bytes` are encodeActorRender's: exact length, entities ≥ 1, keys
+ * ≥ 0, directions in SPREAD_DIRS, latch states 0 or 1.
+ */
+export function actorRenderValid(bytes: Uint8Array): boolean {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let o = 0;
+  const count = (size: number): number => {
+    if (o + 2 > bytes.length) return -1;
+    const n = v.getUint16(o, true);
+    o += 2;
+    return o + n * size > bytes.length ? -1 : n;
+  };
+  const ns = count(7);
+  if (ns < 0) return false;
+  for (let s = 0; s < ns; s++, o += 7) {
+    if (v.getUint16(o, true) === 0 || v.getInt32(o + 2, true) < 0 || v.getUint8(o + 6) >= SPREAD_DIRS.length) return false;
+  }
+  for (let q = 0; q < 2; q++) {
+    const n = count(3);
+    if (n < 0) return false;
+    for (let k = 0; k < n; k++, o += 3) if (v.getUint16(o, true) === 0 || v.getUint8(o + 2) > 1) return false;
+  }
+  return o === bytes.length;
+}
+
+/** Sets a latch's last-frame states (growing its arrays when needed). */
+function setLatch(l: Latch, v: DataView, o: number): number {
+  const n = v.getUint16(o, true);
+  o += 2;
+  if (n > l.ent.length) {
+    l.ent = new Uint16Array(n);
+    l.on = new Uint8Array(n);
+  }
+  for (let k = 0; k < n; k++, o += 3) {
+    l.ent[k] = v.getUint16(o, true);
+    l.on[k] = v.getUint8(o + 2);
+  }
+  l.n = n;
+  l.nNext = 0;
+  return o;
+}
+
+/** Restores encodeActorRender's bytes; false (and no change) unless actorRenderValid. */
+export function decodeActorRender(ap: ActorPass, bytes: Uint8Array): boolean {
+  if (!actorRenderValid(bytes)) return false;
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const ns = v.getUint16(0, true);
+  if (ns > ap.sEnt.length) growLetters(ap, ns);
+  let o = 2;
+  for (let s = 0; s < ns; s++, o += 7) {
+    ap.sEnt[s] = v.getUint16(o, true);
+    ap.sKey[s] = v.getInt32(o + 2, true);
+    ap.sDir[s] = v.getUint8(o + 6);
+  }
+  ap.nSticky = ns;
+  o = setLatch(ap.approach, v, o);
+  setLatch(ap.pickupForm, v, o);
+  return true;
+}
+
+/** Forgets the state between frames, as a fresh pass would (a restore into another grid). */
+export function resetActorRender(ap: ActorPass): void {
+  ap.nSticky = 0;
+  for (const l of [ap.approach, ap.pickupForm]) {
+    l.n = 0;
+    l.nNext = 0;
+  }
+}
+
 /** Grows the letter arrays to n rows, keeping the sticky offsets (only when an ActorView outgrows them). */
 function growLetters(ap: ActorPass, n: number): void {
   const next = createActorPass(0, 1, n);
@@ -820,11 +926,16 @@ export function spreadCrowd(ap: ActorPass, c: Caster): void {
 // ---------------------------------------------------------------------------
 // 3. Outlines
 
-/** The entity of the creature cell at (col, row), or 0. */
+/**
+ * The entity of the creature cell at (col, row) this frame, or 0. An unclaimed
+ * cell keeps the role of whatever claimed it last (resetClaims only drops the
+ * priority), so the priority is checked first.
+ */
 function creatureAt(ap: ActorPass, col: number, row: number): number {
   if (col < -1 || col > ap.N || row < 0 || row >= ap.rows) return 0;
   const i = cellIndex(ap.stride, col, row);
-  return isCreature(ap.claims.role[i] ?? 0) ? (ap.claims.ent[i] ?? 0) : 0;
+  const cb = ap.claims;
+  return cb.prio[i] !== PRIORITY_NONE && isCreature(cb.role[i] ?? 0) ? (cb.ent[i] ?? 0) : 0;
 }
 
 /** Whether cell (col, row) has two different creatures on opposite sides. */

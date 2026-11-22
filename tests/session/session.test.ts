@@ -7,8 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { cellIndex, createCellBuffer, GLYPH, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
 import { parseFrame, toClipboardText } from '../../src/core/cells/text.ts';
 import { GEN_HASH as FONT_HASH } from '../../src/core/font/glyphs.gen.ts';
-import { presetLayout } from '../../src/core/layout/presets.ts';
-import { fovFor, solveLayout } from '../../src/core/layout/solve.ts';
+import { LAYOUT_PRESET_IDS, presetLayout } from '../../src/core/layout/presets.ts';
+import { fovFor, LAYOUT_MAX_ROWS, solveLayout } from '../../src/core/layout/solve.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { BAM_QUARTER } from '../../src/core/math/angle.ts';
 import { DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, optionBits, withOptions } from '../../src/core/options.ts';
@@ -20,7 +20,7 @@ import { GEN_HASH as RAMP_HASH } from '../../src/core/typeset/tone-ramp.gen.ts';
 import { createTypesetter, typesetFrame } from '../../src/core/typeset/typesetter.ts';
 import { poseInto } from '../../src/core/sim/player.ts';
 import { createSim } from '../../src/core/sim/state.ts';
-import { KEY_TURN_BAM_PER_TICK, MAX_RANGE, PLAYER_MAX_HEALTH, PLAYER_START_AMMO } from '../../src/core/tuning.ts';
+import { KEY_TURN_BAM_PER_TICK, LAYOUT_MAX_COLS_LANDSCAPE, MAX_RANGE, PLAYER_MAX_HEALTH, PLAYER_START_AMMO } from '../../src/core/tuning.ts';
 import { SPECIES_LETTERS } from '../../src/core/typeset/classes.ts';
 
 const LEVEL = readFileSync(fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url)), 'utf8');
@@ -155,6 +155,58 @@ describe('setLayout', () => {
     const s = open();
     expect(() => s.setLayout('pager')).toThrow(SessionError);
     expect(s.layoutName).toBe(PORTRAIT);
+  });
+
+  // A failed setLayout changes nothing: the layout, its name, the frame (and its
+  // layoutId), the typeset count, and the frames of the run that follows, which
+  // equal a twin session's that never saw the call.
+  const BAD_LAYOUTS: readonly [string, unknown][] = [
+    ['an unknown preset', 'pager'],
+    ['a prototype key', '__proto__'],
+    ['null', null],
+    ['a number', 42],
+    ['a negative size', { devW: -1, devH: 700 }],
+    ['a NaN size', { devW: Number.NaN, devH: 700 }],
+    ['an infinite size', { devW: 1000, devH: Number.POSITIVE_INFINITY }],
+    ['a stage too tall for any grid', { devW: 1000, devH: 1e7 }],
+    ['a layout with no columns', { ...solveLayout({ devW: 1000, devH: 700 }), cols: 0 }],
+    ['a layout with fractional rows', { ...solveLayout({ devW: 1000, devH: 700 }), rows: 30.5 }],
+    ['a layout with too many rows', { ...solveLayout({ devW: 1000, devH: 700 }), rows: LAYOUT_MAX_ROWS + 1 }],
+    ['a layout wider than its orientation allows', { ...solveLayout({ devW: 1000, devH: 700 }), cols: LAYOUT_MAX_COLS_LANDSCAPE + 1 }],
+    ['a layout whose cell size is not its scale', { ...solveLayout({ devW: 1000, devH: 700 }), cellW: 7 }],
+    ['a layout with a non-boolean orientation', { ...solveLayout({ devW: 1000, devH: 700 }), portrait: 'yes' }],
+  ];
+  for (const [what, bad] of BAD_LAYOUTS) {
+    it(`rejects ${what} with a SessionError and changes nothing`, () => {
+      const s = open();
+      const twin = open();
+      s.step(walkTicks(20));
+      twin.step(walkTicks(20));
+      const before = { layout: s.layout, name: s.layoutName, golden: s.frame('golden'), meta: s.frame('cells').meta, typesets: s.typesets };
+      expect(() => s.setLayout(bad as Parameters<Session['setLayout']>[0])).toThrow(SessionError);
+      expect(s.layout).toBe(before.layout);
+      expect(s.layoutName).toBe(before.name);
+      expect(s.frame('golden')).toBe(before.golden);
+      expect(s.frame('cells').meta).toEqual(before.meta);
+      expect(s.typesets).toBe(before.typesets);
+      for (const x of walkTicks(40).slice(20)) {
+        s.step(x);
+        twin.step(x);
+        expect(s.frame('golden')).toBe(twin.frame('golden'));
+      }
+    });
+  }
+
+  it('accepts every preset and a solved layout object (the browser path)', () => {
+    const s = open();
+    for (const id of LAYOUT_PRESET_IDS) {
+      s.setLayout(id);
+      expect(s.layout).toEqual(presetLayout(id));
+    }
+    const L = solveLayout({ devW: 777, devH: 1500 });
+    s.setLayout(L);
+    expect(s.layout).toBe(L);
+    expect(s.frame('cells').meta).toMatchObject({ cols: L.cols, rows: L.rows });
   });
 });
 

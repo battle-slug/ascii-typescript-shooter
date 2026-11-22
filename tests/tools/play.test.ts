@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { parseReplay } from '../../src/core/replay/format.ts';
+import { expandReplay, parseReplay } from '../../src/core/replay/format.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
+import { createSession } from '../../src/core/session.ts';
+import { IDLE_INTENT } from '../../src/core/sim/input.ts';
 import { readLevel, readReplay, replayPath } from '../../tools/lib/files.ts';
 
 const TOOL = fileURLToPath(new URL('../../tools/play.ts', import.meta.url));
@@ -113,5 +115,58 @@ describe('play.ts --repl', () => {
     const end = runReplay(parsed.replay, LEVEL).session;
     const live = lines(play(['--repl', '--replay', DOOR, '--to', '100'], `${input}\n${JSON.stringify({ cmd: 'state' })}`).out);
     expect(end.state()).toEqual(live[2]!['state']);
+  });
+
+  it('--record keeps the right intents across branching restores: a restore goes back to the intents taken up to its snapshot', () => {
+    const A = { ...IDLE_INTENT, move: 1 } as const;
+    const X = { ...IDLE_INTENT, strafe: 1 } as const;
+    // The REPL's snapshots are deterministic bytes: the same steps in process give the same base64.
+    const s = createSession({ level: LEVEL, seed: 42, layout: 'pixel4a-portrait' });
+    s.step(Array(10).fill(A));
+    const s1 = Buffer.from(s.snapshot()).toString('base64');
+    s.step(Array(5).fill(X));
+    const s2 = Buffer.from(s.snapshot()).toString('base64');
+    const dir = mkdtempSync(join(tmpdir(), 'play-'));
+    const rec = join(dir, 'branch.replay.txt');
+    const cmds = [
+      { cmd: 'step', intent: { move: 1 }, repeat: 10 },
+      { cmd: 'snapshot' },
+      { cmd: 'step', intent: { strafe: 1 }, repeat: 5 },
+      { cmd: 'snapshot' },
+      { cmd: 'restore', snapshot: s1 }, // back to tick 10, then a second branch
+      { cmd: 'step', intent: { strafe: -1, turnBam: 5_000_000 }, repeat: 10 },
+      { cmd: 'restore', snapshot: s2 }, // tick 15 of the first branch
+      { cmd: 'state' },
+    ];
+    const r = play(['--repl', '--level', 'typesetter-test', '--record', rec], cmds.map((c) => JSON.stringify(c)).join('\n'));
+    expect(r.code).toBe(0);
+    const out = lines(r.out);
+    expect([out[1]!['snapshot'], out[3]!['snapshot']]).toEqual([s1, s2]);
+    expect(out[6]).toMatchObject({ ok: true, tick: 15 });
+    const parsed = parseReplay(readFileSync(rec, 'utf8'));
+    if (!parsed.ok) throw new Error(parsed.reason);
+    expect(expandReplay(parsed.replay)).toEqual([...Array(10).fill(A), ...Array(5).fill(X)]);
+    expect(runReplay(parsed.replay, LEVEL).session.state()).toEqual(out[7]!['state']);
+  });
+
+  it('--record refuses a restore of a snapshot this REPL did not take (its intents are unknown), and changes nothing', () => {
+    const s = createSession({ level: LEVEL, seed: 42, layout: 'pixel4a-portrait' });
+    s.step(Array(7).fill({ ...IDLE_INTENT, move: 1 }));
+    const foreign = Buffer.from(s.snapshot()).toString('base64');
+    const dir = mkdtempSync(join(tmpdir(), 'play-'));
+    const rec = join(dir, 'foreign.replay.txt');
+    const cmds = [{ cmd: 'step', intent: { strafe: 1 }, repeat: 3 }, { cmd: 'restore', snapshot: foreign }, { cmd: 'state' }];
+    const r = play(['--repl', '--level', 'typesetter-test', '--record', rec], cmds.map((c) => JSON.stringify(c)).join('\n'));
+    expect(r.code).toBe(2);
+    const out = lines(r.out);
+    expect(out[1]).toMatchObject({ ok: false });
+    expect(out[1]!['error']).toMatch(/record/);
+    expect((out[2]!['state'] as { tick: number }).tick).toBe(3);
+    const parsed = parseReplay(readFileSync(rec, 'utf8'));
+    if (!parsed.ok) throw new Error(parsed.reason);
+    expect(parsed.replay.ticks).toBe(3);
+    // The control: without --record the same restore is allowed.
+    const free = lines(play(['--repl', '--level', 'typesetter-test'], cmds.map((c) => JSON.stringify(c)).join('\n')).out);
+    expect(free[1]).toMatchObject({ ok: true, tick: 7 });
   });
 });

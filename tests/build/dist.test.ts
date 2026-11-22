@@ -5,6 +5,7 @@
 // is the control (it must contain what production must not).
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FONT_CREDITS } from '../../src/core/font/credits.ts';
 import { CVD_RGB, ENTRIES } from '../../src/core/typeset/palette.gen.ts';
-import { checkDist, FORBIDDEN, REQUIRED } from '../../tools/dist-check.ts';
+import { stampCsp } from '../../tools/csp.ts';
+import { checkCsp, checkDist, FORBIDDEN, REQUIRED } from '../../tools/dist-check.ts';
 
 /** The ?cvd= rows' creature entries under each simulation, as the minifier prints them (dev and preview only). */
 const CVD_MARKS = [0, 1, 2].map((k) => [...CVD_RGB.subarray((k * ENTRIES + 28) * 3, (k * ENTRIES + 40) * 3)].join(','));
@@ -27,11 +29,57 @@ const TRIAL_MARKS = ['glyph-trial-ui', 'font-trial-v1', 'id=bakeoff'];
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VITE = join(ROOT, 'node_modules/vite/bin/vite.js');
 
+/** Builds as `npm run build` does: vite, then the CSP stamp (tools/csp.ts) on the page. */
 function build(mode: 'production' | 'preview'): string {
   const out = mkdtempSync(join(tmpdir(), `glyph-${mode}-`));
   execFileSync(process.execPath, [VITE, 'build', '--mode', mode, '--outDir', out, '--emptyOutDir', '--logLevel', 'error'], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'] });
+  execFileSync(process.execPath, [join(ROOT, 'tools/csp.ts'), join(out, 'index.html')], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'] });
   return readFileSync(join(out, 'index.html'), 'utf8');
 }
+
+// An independent sha256 (node:crypto here, not tools/csp.ts hashSource).
+const sha = (text: string): string => `'sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}'`;
+
+const PAGE = [
+  '<!doctype html><html><head><meta charset="utf-8" /><title>t</title>',
+  '<style>body{margin:0}</style><script type="module">console.log(1)</script>',
+  '</head><body><script>let a = 2;</script></body></html>',
+].join('\n');
+
+describe('checkCsp', () => {
+  const stamped = (): string => {
+    const r = stampCsp(PAGE);
+    if (!r.ok) throw new Error(JSON.stringify(r.errors));
+    return r.html;
+  };
+
+  it('a stamped page passes: every inline script and style hash, and only those, is in its policy', () => {
+    const html = stamped();
+    expect(checkCsp(html)).toEqual({ ok: true, errors: [] });
+    expect(html).toContain(sha('console.log(1)'));
+    expect(html).toContain(sha('let a = 2;'));
+    expect(html).toContain(sha('body{margin:0}'));
+  });
+
+  it('negative controls: an edited body, a dropped or extra hash, no policy, two policies, or a policy after a script each fail', () => {
+    const html = stamped();
+    const cases: [string, string, RegExp][] = [
+      ['an edited script', html.replace('console.log(1)', 'console.log(2)'), /script.*not in script-src/],
+      ['an edited style', html.replace('body{margin:0}', 'body{margin:1px}'), /style.*not in style-src/],
+      ['a dropped hash', html.replace(` ${sha('let a = 2;')}`, ''), /not in script-src/],
+      ['an extra hash', html.replace("script-src ", `script-src ${sha('alert(1)')} `), /unused/],
+      ['no policy', html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, ''), /no CSP meta/],
+      ['two policies', html.replace(/(<meta http-equiv="Content-Security-Policy"[^>]*>)/, '$1$1'), /more than one/],
+      ['a policy after a script', html.replace(/(<meta http-equiv="Content-Security-Policy"[^>]*>)([\s\S]*?<\/script>)/, '$2$1'), /before/],
+      ['an unsafe source', html.replace("script-src ", "script-src 'unsafe-inline' "), /unsafe/],
+    ];
+    for (const [what, page, why] of cases) {
+      const r = checkCsp(page);
+      expect(r.ok, what).toBe(false);
+      expect(r.errors.join('\n'), what).toMatch(why);
+    }
+  });
+});
 
 describe('checkDist', () => {
   it('forbids the dev-only strings and requires the font notice', () => {
@@ -60,6 +108,11 @@ describe('the built page', () => {
 
   it('production: no agent hook, perf recorder, debug context loss, debug health readout or font-trial harness; the BSD-2 notice ships', () => {
     expect(checkDist(production)).toEqual({ ok: true, forbidden: [], missing: [] });
+  });
+
+  it('production and preview, stamped: the CSP hashes recomputed from the page are exactly its policy', () => {
+    expect(checkCsp(production)).toEqual({ ok: true, errors: [] });
+    expect(checkCsp(preview)).toEqual({ ok: true, errors: [] });
   });
 
   it('production: the ?cvd= debug rows are compiled out; preview (the control) carries them', () => {

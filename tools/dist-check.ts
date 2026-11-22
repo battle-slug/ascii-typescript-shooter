@@ -4,11 +4,15 @@
 // readout's and the ?record=1 export bar's element ids, the font-trial
 // harness's bar id, log format and bakeoff level, an unreplaced __DEV_TOOLS__),
 // and must carry the full Spleen BSD-2 notice (font/credits.ts),
-// so a single-file distribution keeps it.
+// so a single-file distribution keeps it. Its CSP (stamped by tools/csp.ts) is
+// checked from the page itself: the hashes recomputed from every inline script
+// and style are exactly the policy's, one policy meta precedes them all, and
+// nothing is 'unsafe-*'.
 //
 // Usage: node tools/dist-check.ts [dist/index.html] [--json]
-// Exit codes: 0 clean, 1 a forbidden string present or a notice missing, 2 an unreadable file.
+// Exit codes: 0 clean, 1 a forbidden string present, a notice missing or a CSP mismatch, 2 an unreadable file.
 
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { emit, parseArgs, runTool, ToolError } from './lib/cli.ts';
@@ -37,6 +41,50 @@ export function checkDist(html: string): DistCheck {
   return { ok: forbidden.length === 0 && missing.length === 0, forbidden, missing };
 }
 
+export interface CspCheck {
+  readonly ok: boolean;
+  readonly errors: readonly string[];
+}
+
+const RE_CSP_META = /<meta\s[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi;
+const RE_CONTENT = /\bcontent\s*=\s*"([^"]*)"/i;
+const RE_INLINE = /<(script|style)\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi;
+
+/** sha256 of an inline body as the browser hashes it (CRLF normalized to LF). Computed here, not with tools/csp.ts. */
+const inlineHash = (body: string): string => `'sha256-${createHash('sha256').update(body.replace(/\r\n?/g, '\n'), 'utf8').digest('base64')}'`;
+
+/** Recomputes the page's CSP hashes and checks them against its policy meta (see the header). */
+export function checkCsp(html: string): CspCheck {
+  const errors: string[] = [];
+  const metas = [...html.matchAll(RE_CSP_META)];
+  if (metas.length === 0) return { ok: false, errors: ['no CSP meta'] };
+  if (metas.length > 1) errors.push(`more than one CSP meta (${metas.length})`);
+  const meta = metas[0]!;
+  const content = RE_CONTENT.exec(meta[0])?.[1] ?? '';
+  const directives = new Map<string, string[]>();
+  for (const d of content.split(';')) {
+    const [name, ...sources] = d.trim().split(/\s+/);
+    if (name !== undefined && name !== '') directives.set(name.toLowerCase(), sources);
+  }
+  if (/'unsafe-/i.test(content)) errors.push(`the policy has an unsafe source: ${content}`);
+  const used = { script: new Set<string>(), style: new Set<string>() };
+  for (const m of html.matchAll(RE_INLINE)) {
+    const kind = (m[1] ?? '').toLowerCase() as 'script' | 'style';
+    if ((m.index ?? 0) < (meta.index ?? 0)) errors.push(`a ${kind} comes before the CSP meta`);
+    if (kind === 'script' && /(?:^|\s)src\s*=/i.test(m[2] ?? '')) {
+      errors.push(`an external script: <script${m[2] ?? ''}>`);
+      continue;
+    }
+    const h = inlineHash(m[3] ?? '');
+    used[kind].add(h);
+    if (!(directives.get(`${kind}-src`) ?? []).includes(h)) errors.push(`an inline ${kind} hashes to ${h}, which is not in ${kind}-src`);
+  }
+  for (const kind of ['script', 'style'] as const) {
+    for (const src of directives.get(`${kind}-src`) ?? []) if (src.startsWith("'sha256-") && !used[kind].has(src)) errors.push(`${kind}-src has an unused hash ${src}`);
+  }
+  return { ok: errors.length === 0, errors };
+}
+
 function main(argv: readonly string[]): number {
   const args = parseArgs(argv, []);
   if (args.positional.length > 1) throw new ToolError('usage: node tools/dist-check.ts [dist/index.html] [--json]', 2);
@@ -48,12 +96,16 @@ function main(argv: readonly string[]): number {
     throw new ToolError(`cannot read ${file} (run \`npm run build\` first)`, 2);
   }
   const r = checkDist(html);
+  const csp = checkCsp(html);
+  const clean = r.ok && csp.ok;
   emit(
     args.json,
-    { ok: true, file, clean: r.ok, forbidden: r.forbidden, missing: r.missing },
-    r.ok ? `dist-check: ${file} is clean and carries the font notice` : [`dist-check: ${file}`, ...r.forbidden.map((s) => `  forbidden: ${s}`), ...r.missing.map((s) => `  missing: ${s}`)].join('\n'),
+    { ok: true, file, clean, forbidden: r.forbidden, missing: r.missing, csp: csp.errors },
+    clean
+      ? `dist-check: ${file} is clean, carries the font notice, and its CSP hashes match the page`
+      : [`dist-check: ${file}`, ...r.forbidden.map((s) => `  forbidden: ${s}`), ...r.missing.map((s) => `  missing: ${s}`), ...csp.errors.map((s) => `  csp: ${s}`)].join('\n'),
   );
-  return r.ok ? 0 : 1;
+  return clean ? 0 : 1;
 }
 
 runTool(import.meta.url, main);

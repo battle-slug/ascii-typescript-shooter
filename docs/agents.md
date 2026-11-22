@@ -23,7 +23,7 @@ s.state();             // debug truth: player (health, armor, ammo, weapon, keys
                        // creatures, projectiles, pickups, hitscan warnings, the warn queue and this tick's hits
 s.setOptions({ mono: true, degradeStep: 1 });     // render only; never touches the sim
 s.setLayout('pixel4a-landscape');                 // or { devW, devH } in device pixels
-const snap = s.snapshot(); s.restore(snap);       // deterministic bytes: sim + render state
+const snap = s.snapshot(); s.restore(snap);       // deterministic bytes: sim + render state (below)
 s.simHash(); s.planeHashes();                     // what replay/run.ts records per tick
 ```
 
@@ -34,7 +34,20 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
 - **Errors.** A bad level, layout, option, intent or snapshot throws
   `SessionError` and changes nothing.
 - **Layouts** are the presets in `src/core/layout/presets.ts` (one per device row
-  of the plan's layout table), or a size the solver turns into a grid.
+  of the plan's layout table), or a size the solver turns into a grid, or a
+  solved `Layout` (the browser's). A layout object must pass
+  `layout/solve.ts layoutError` (integer sizes, a 6s × 12s cell, 1..maxCols
+  columns, 1..`LAYOUT_MAX_ROWS` rows); `setLayout` builds the new caster and
+  buffers before it replaces anything, so a failed call leaves the session as
+  it was.
+- **Snapshots** (version `SNAPSHOT_VERSION`, 3) hold the sim, the options, the
+  degrade step, the flash governor and the actor pass's render state: the
+  crowd's sticky offsets and the approach-cue and pickup-form latches
+  (`typeset/actor-pass.ts encodeActorRender`), behind the grid they were
+  typeset on. A restore re-renders the frame of the snapshot tick, and the run
+  on from it is the uninterrupted run's, frame for frame
+  (`tests/session/snapshot.test.ts`); restored into another grid, the render
+  state starts afresh, as after a layout change. Another version is rejected.
 - **Options** (`src/core/options.ts`, `OPTION_DEFS`) are `mono`, `reducedFlash`,
   `reducedMotion` (booleans), `threatPreset` (`'default'`, `'deutan'`,
   `'protan'`, `'tritan'`: palette row 2) and `cvd` (`null`, `'p'`, `'d'`, `'t'`:
@@ -127,7 +140,9 @@ REPL commands (an optional `"id"` is echoed back; missing intent fields are 0):
 Answers are `{"ok":true,"tick":N,...}` or `{"ok":false,"error":"..."}`; a bad
 command never ends the REPL. `--replay <file> --to <tick>` starts the REPL from a
 replay. `--record` writes every tick taken (from tick 0) as a replay when stdin
-closes; a `restore` truncates the recording to the restored tick.
+closes; a `restore` takes the recording back to the intents taken up to its
+snapshot, across branches, and with `--record` only a snapshot this REPL took
+can be restored (any other has unknown intents before it).
 
 ## The --json tools
 
@@ -140,7 +155,8 @@ unreadable input.
 | `tools/play.ts` | `play` | 0 ok; 1 bad replay or level; 2 usage, or a bad REPL command |
 | `tools/frame-diff.ts a b` | `frame-diff` | 0 equal; 1 different (side by side, `^` under changed cells); 2 |
 | `tools/size.ts` | `size` | 0 within budget; 1 over budget or a node_modules module; 2 |
-| `tools/dist-check.ts` | `dist-check` | 0 clean; 1 a dev-only string or a missing font notice; 2 |
+| `tools/dist-check.ts` | `dist-check` | 0 clean; 1 a dev-only string, a missing font notice, or a CSP mismatch (the sha256 of every inline script and style, recomputed from the page, must be exactly its policy's, one policy meta before them, no `'unsafe-*'`); 2 |
+| `tools/bots/crowd-alert.ts`, `tools/bots/stress-arena.ts` `[--out f] [--check]` | | 0 written, or identical to the committed replay; 1 `--check` and different; 2 |
 | `tools/alloc-check.ts` | `alloc-check` | 0 pass; 1 a minor GC or heap growth over 64 KB; 2 (needs `--expose-gc`) |
 | `tools/bench.ts` | `bench` | 0 (advisory); 1 only with `--strict` and a regression; 2 |
 | `tools/perf-report.ts run.json` | `perf-report` | 0 valid PASS; 1 FAIL; 4 INVALID; 2 |
@@ -149,6 +165,26 @@ unreadable input.
 | `tools/letter-screen.ts [--letters set \| --chosen]` | `letter-screen`, `letter-screen:gate` (`--chosen`: the shipped identity letters, `typeset/classes.ts`) | 0 report (and the chosen set passes the provisional gates); 1 the chosen set fails a gate; 2 usage or a non-candidate letter |
 
 `gate:stageN` still prints "not yet implemented" (exit 3).
+
+## The replay-recording bots (tools/bots/)
+
+Two committed replays were recorded by scripts, not by hand; each bot prints
+its replay (or writes it with `--out`), and `--check` compares it byte for byte
+with the committed file (`tests/tools/bots.test.ts` does both, with negative
+controls). To change one of these replays, change its bot and re-record.
+
+- `crowd-alert.ts` (`CROWD_BOT`): the bare sim on the test level, seed 42.
+  Each tick it aims at the nearest awake creature in line of sight (40 cells
+  while west of x 40, else 14, never one in the crowd pen) and fires; with
+  none it walks to the next waypoint ((7, 6.5), (7, 14.6), (58.5, 14.6),
+  (58.5, 17)); then it faces south over the pen sill, waits 29 ticks and
+  fires once. 1,080 ticks, the two marks at the turn and the shot.
+- `stress-arena.ts` (`STRESS_BOT`): a Session on `levels/stress-arena.txt`.
+  Standing still, it locks on one creature (awake ones first, by bearing,
+  distance, gunners and attackers first), turns by 0.35 of the bearing error a
+  tick, at most twice `KEY_TURN_BAM_PER_TICK` (the replay's comment says the
+  keyboard rate; `turnFactor` 1 does not reproduce it), and holds fire; with
+  all dead it fires bursts, taps, pauses, then holds fire. 900 ticks.
 
 ## In the browser: window.__glyph
 
