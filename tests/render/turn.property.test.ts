@@ -2,7 +2,8 @@
 // turning math" invariants):
 // - the turn property on col0: two poses at the same position whose col0 differ
 //   by k give frames that are exact k-column shifts, across the 0/360° seam,
-//   in a portrait and a landscape layout;
+//   in a portrait and a landscape layout, and (task 1.7) on whole Session
+//   frames after a mid-run rotation, with the rebuilt M;
 // - layout independence: the sim keeps its yaw in BAM, so casting in any layout
 //   (or switching layout mid-run) never changes sim state.
 // The sim is the real one (sim/state.ts through the Session, task 0.9).
@@ -11,7 +12,10 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parseLevel, type Level } from '../../src/core/level/format.ts';
-import { BAM_TURN, simYaw } from '../../src/core/math/angle.ts';
+import { BAM_TURN, simYaw, yawDiff } from '../../src/core/math/angle.ts';
+import { TEXEL_BYTES, type CellView } from '../../src/core/cells/buffer.ts';
+import { presetLayout } from '../../src/core/layout/presets.ts';
+import { fovFor } from '../../src/core/layout/solve.ts';
 import { nextBelow, nextU32, stream } from '../../src/core/math/rng.ts';
 import { castFrame, createCaster, type Caster, type Pose } from '../../src/core/render/caster.ts';
 import { bamForCol256, createProjection, renderYawFor, type Projection } from '../../src/core/render/projection.ts';
@@ -164,4 +168,124 @@ describe('layout independence', () => {
     expect(run(T, () => 'pixel4a-landscape')).toEqual(none);
     expect(run(T, (t) => (Math.floor(t / 25) % 2 === 0 ? 'pixel4a-portrait' : 'pixel4a-landscape'))).toEqual(none);
   }, 30_000);
+});
+
+// ---------------------------------------------------------------------------
+// The turn property after a rotation (task 1.7): a Session that changes layout
+// mid-run rebuilds M and the direction table, and whole typeset frames (glyph,
+// fg, role, flags, entity and depth, every view row) then shift by exactly k
+// columns for a k-bearing turn in the new M, across the 0/360° seam too. The
+// level is the test level with only the player and the lamp, so no actor's
+// render state (sticky offsets, hysteresis) is in play.
+
+const SCENERY_TEXT = (() => {
+  const lines = LEVEL_TEXT.split('\n');
+  const at = lines.indexOf('[things]');
+  let end = at + 1;
+  while (end < lines.length && !(lines[end] ?? '').startsWith('[')) end++;
+  const kept = lines.slice(at + 1, end).filter((l) => l.startsWith('player ') || l.startsWith('lamp '));
+  return [...lines.slice(0, at + 1), ...kept, ...lines.slice(end)].join('\n');
+})();
+
+const projFor = (preset: string): Projection => {
+  const l = presetLayout(preset);
+  if (l === undefined) throw new Error(`no preset ${preset}`);
+  return createProjection(l.cols, l.rows, fovFor(l));
+};
+
+const ROTATE_AT = 30;
+
+/**
+ * Walks and turns in portrait, rotates at ROTATE_AT, walks on in the new
+ * layout, then one last standing tick turns to the yaw whose col256 is c
+ * (picked with the new layout's M).
+ */
+function rotatedFrame(c: number, from: string, to: string): { s: ReturnType<typeof createSession>; yaw: number } {
+  const s = createSession({ level: SCENERY_TEXT, seed: 42, layout: from });
+  const rng = stream(0x6c796870, 'test/turn-after-rotation');
+  for (let t = 0; t < 2 * ROTATE_AT; t++) {
+    if (t === ROTATE_AT) s.setLayout(to);
+    s.step({ move: t % 3 === 0 ? 0 : 1, strafe: 0, turnBam: (nextU32(rng) | 0) >> 7, fire: 0, use: 0, weapon: 0 }, { render: 'every' });
+  }
+  const yaw = bamForCol256(projFor(to), c);
+  s.step({ move: 0, strafe: 0, turnBam: yawDiff(simYaw(s.state().player.yaw), yaw), fire: 0, use: 0, weapon: 0 }, { render: 'every' });
+  expect(s.state().player.yaw).toBe(yaw);
+  return { s, yaw };
+}
+
+/** Cells where B's column j and A's column j + k disagree (view rows, columns −1..N). */
+function shiftMismatches(a: CellView, b: CellView, k: number): { compared: number; mismatched: number } {
+  const { stride, cols, viewRow0, viewRows } = a.meta;
+  let compared = 0;
+  let mismatched = 0;
+  for (let r = viewRow0; r < viewRow0 + viewRows; r++) {
+    for (let j = -1; j <= cols; j++) {
+      const ja = j + k;
+      if (ja < -1 || ja > cols) continue;
+      const ib = r * stride + j + 1;
+      const ia = r * stride + ja + 1;
+      let same = a.entity[ia] === b.entity[ib] && a.depth[ia] === b.depth[ib];
+      for (let q = 0; q < TEXEL_BYTES; q++) same &&= a.gpu[ia * TEXEL_BYTES + q] === b.gpu[ib * TEXEL_BYTES + q];
+      compared++;
+      if (!same) mismatched++;
+    }
+  }
+  return { compared, mismatched };
+}
+
+describe('turn property on col0 after a rotation (Session, task 1.7)', () => {
+  for (const [from, to] of [
+    ['pixel4a-portrait', 'pixel4a-landscape'],
+    ['pixel4a-landscape', 'pixel4a-portrait'],
+  ] as const) {
+    const p = projFor(to);
+    const turn = p.M * 256;
+
+    it(`${from} → ${to}: the Session rebuilds M and maps the yaw with the new layout`, () => {
+      expect(projFor(from).M).not.toBe(p.M); // the rotation really changes M
+      const c = 5 * 256 + 77;
+      const { s, yaw } = rotatedFrame(c, from, to);
+      const m = s.frame('cells').meta;
+      const ry = renderYawFor(p, simYaw(yaw));
+      expect(m.M).toBe(p.M);
+      expect(m.cols).toBe(p.N);
+      expect(ry.colLeft256).toBe((c - p.N * 128 + turn) % turn);
+      expect(m.col0).toBe(ry.col0);
+      expect(m.frac).toBe(ry.frac);
+    });
+
+    it(`${from} → ${to}: a k-bearing turn shifts col0 by k and the whole frame by k columns, across the seam`, () => {
+      const rng = stream(0x6c796870, `test/turn-after-rotation/${to}`);
+      const cases: [number, number][] = [
+        [0, 1],
+        [0, -1],
+        [turn - 1, 3],
+        [p.N * 128, -p.N],
+        [7 * 256 + 200, -11],
+      ];
+      for (let n = 0; n < 3; n++) cases.push([nextBelow(rng, turn), (nextBelow(rng, p.N) + 1) * ((nextU32(rng) & 1) === 0 ? 1 : -1)]);
+      let controls = 0;
+      for (const [c, k] of cases) {
+        const a = rotatedFrame(c, from, to).s;
+        const b = rotatedFrame((((c + 256 * k) % turn) + turn) % turn, from, to).s;
+        const pa = a.state().player;
+        const pb = b.state().player;
+        expect([pb.x, pb.y, pb.z]).toEqual([pa.x, pa.y, pa.z]);
+        const fa = a.frame('cells');
+        const fb = b.frame('cells');
+        expect(fb.meta.col0).toBe((((fa.meta.col0 + k) % p.M) + p.M) % p.M);
+        expect(fb.meta.frac).toBe(fa.meta.frac);
+        const { compared, mismatched } = shiftMismatches(fa, fb, k);
+        expect(compared).toBe(fa.meta.viewRows * Math.max(0, p.N + 2 - Math.abs(k)));
+        if (mismatched !== 0) throw new Error(`c=${c} k=${k}: ${mismatched} of ${compared} cells differ from the ${k}-column shift`);
+        // Negative control: with a wide overlap, the same frames are not a (k ± 1)-column shift.
+        if (Math.abs(k) <= p.N / 2) {
+          expect(shiftMismatches(fa, fb, k + 1).mismatched, `c=${c} k=${k}`).toBeGreaterThan(0);
+          expect(shiftMismatches(fa, fb, k - 1).mismatched, `c=${c} k=${k}`).toBeGreaterThan(0);
+          controls++;
+        }
+      }
+      expect(controls).toBeGreaterThanOrEqual(3);
+    }, 60_000);
+  }
 });

@@ -1395,7 +1395,7 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
   - 2 placeholder weapons with no art: one rapid-fire hitscan, one projectile.
   - 3 pickups; doors, switch and lift; 3 keys.
   - A debug health readout (dev and preview only).
-- [ ] **1.7 Turning:**
+- [x] **1.7 Turning:**
   - BAM → `col256` → `colLeft256` derivation (centred, bearing increasing to screen-right); M and the direction table rebuilt per layout.
   - Turn property tests on `col0` (portrait and landscape, wrap seam, after a rotation), and the layout-independence `simHash` test.
 - [ ] **1.8 Flash safety, test-first:**
