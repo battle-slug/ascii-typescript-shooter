@@ -251,7 +251,18 @@ one; `npx playwright install chromium webkit` once):
   and `tests/gl/harness.browser.test.ts` (lockstep ticks, context loss, and
   Integration Scenario 2: `warn-at-tick-100` fed to tick 105, the context lost
   for 30 no-op `stepTicks` calls with the warning frozen, the restored frame
-  equal to the pre-loss one as text and pixels, and the shot at `WARN_TICKS`).
+  equal to the pre-loss one as text and pixels, and the shot at `WARN_TICKS`;
+  then the loss during the boot compile, where the first frame presented after
+  the restore is the tick-0 frame, and the loss while the page is hidden, in
+  both orders of unhide and restore). The harness gates `stepTicks` with the
+  product's pause mask (`pauseMask`: `Pause.ctxLost`, and `Pause.hidden` from
+  `src/web/visibility.ts`, as in main.ts); a test hides the page by defining
+  `document.hidden` and dispatching `visibilitychange`.
+- `tests/gl/boot-loss.browser.test.ts`: a context lost during `createRenderer`
+  (in front of its shader compile, link or first texture upload, through
+  `loseDuringBoot` in `tests/gl/util.ts`) gives a sink with `isLost()` true and
+  no event from inside `createRenderer`; nothing is drawn until the restore,
+  which finishes the build. A compile error on a live context still fails.
 
 ## Allocation check
 

@@ -80,6 +80,7 @@ import { createPaletteSync, paletteFor } from './render-options.ts';
 import { mountReplayUi } from './replay-ui.ts';
 import { mountCopy, presentedFrame } from './ui/copy.ts';
 import { readUrlOptions } from './url.ts';
+import { watchVisibility } from './visibility.ts';
 
 /** The ?record=1 header's layout when the grid was measured, not a preset. */
 const RECORD_LAYOUT = 'pixel4a-portrait';
@@ -194,6 +195,11 @@ function boot(): void {
     renderer = r.renderer;
     if (layout !== null) renderer.setLayout(layout);
     uploadCurrent();
+    if (renderer.isLost()) {
+      // Lost again while it started: its restore presents and resumes.
+      armWatchdog();
+      return;
+    }
     presentCurrent();
     pause(Pause.ctxLost, false);
   }
@@ -390,23 +396,20 @@ function boot(): void {
   // Lifecycle: visibility, bfcache (no unload handlers), debug context loss
 
   let wasHidden = document.hidden;
-  const onVisibility = (): void => {
-    pause(Pause.hidden, document.hidden);
-    // pageshow calls this too: only a real change counts against a perf run.
-    if (document.hidden !== wasHidden) recorder?.event(performance.now(), 'visibility', document.hidden ? 0 : 1);
-    wasHidden = document.hidden;
-    if (document.hidden) cancelWatchdog();
-    else if (renderer.isLost()) armWatchdog();
-  };
-  document.addEventListener('visibilitychange', onVisibility);
-  window.addEventListener('pagehide', () => {
-    pause(Pause.hidden, true);
-    cancelWatchdog();
-  });
-  window.addEventListener('pageshow', () => {
-    measurer.remeasure();
-    onVisibility();
-  });
+  // visibilitychange, pagehide (hidden) and pageshow (after a re-measure): visibility.ts.
+  watchVisibility(
+    document,
+    window,
+    (hidden) => {
+      pause(Pause.hidden, hidden);
+      // pageshow and pagehide call this too: only a real change counts against a perf run.
+      if (document.hidden !== wasHidden) recorder?.event(performance.now(), 'visibility', document.hidden ? 0 : 1);
+      wasHidden = document.hidden;
+      if (hidden) cancelWatchdog();
+      else if (renderer.isLost()) armWatchdog();
+    },
+    () => measurer.remeasure(),
+  );
   // Input. Release on blur and hide lives in devices.ts; lock loss pauses here.
   attachDevices(stage, controls, (change) => pause(Pause.lockLost, change === 'lost'));
   // Copy as text: the frame on screen; the fallback textarea pauses (modal) and frees the cursor.
@@ -495,6 +498,8 @@ function boot(): void {
   }
 
   if (document.hidden) pause(Pause.hidden, true);
+  // Lost during createRenderer: paused, with the watchdog, until the restore presents the frame uploaded meanwhile.
+  if (renderer.isLost()) events.lost();
   kick(pm, sched);
 }
 

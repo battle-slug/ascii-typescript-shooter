@@ -75,3 +75,74 @@ export async function pixelMismatch(name: string, w: number, h: number, expected
   const files = [await writePng(`${tag}.mirror`, w, h, expected), await writePng(`${tag}.gl`, w, h, actual)];
   return `${tag}: ${count} of ${w * h} pixels differ; first at (${first % w}, ${Math.floor(first / w)}): mirror ${rgba(expected)}, shader ${rgba(actual)} (${files.join(', ')})`;
 }
+
+/** A GL call during createRenderer that a boot-loss probe loses the context in front of. */
+export type BootLossPoint = 'compileShader' | 'linkProgram' | 'texSubImage2D';
+
+/** What a boot-loss probe saw on the canvas's context. */
+export interface BootLossProbe {
+  /** The context was lost in front of the chosen call. */
+  fired: boolean;
+  /** drawArrays calls made so far, on a live or a lost context. */
+  draws: number;
+  /** Called after every drawArrays, in the same task (the drawing buffer still holds the draw). */
+  afterDraw: ((gl: WebGL2RenderingContext) => void) | null;
+}
+
+/**
+ * Loses the context of `canvas` (WEBGL_lose_context) in front of the first
+ * `at` call made on it, once: a loss during createRenderer's shader compile,
+ * link or first texture upload. Must be called before createRenderer. The
+ * context's draws are counted, so a test can assert that nothing was
+ * presented while it was lost.
+ */
+export function loseDuringBoot(canvas: HTMLCanvasElement, at: BootLossPoint): BootLossProbe {
+  const probe: BootLossProbe = { fired: false, draws: 0, afterDraw: null };
+  const getContext = canvas.getContext.bind(canvas) as (id: string, attrs?: unknown) => RenderingContext | null;
+  let patched = false;
+  const patchedGetContext = (id: string, attrs?: unknown): RenderingContext | null => {
+    const ctx = getContext(id, attrs);
+    if (patched || !(ctx instanceof WebGL2RenderingContext)) return ctx;
+    patched = true;
+    const gl = ctx;
+    const ext = gl.getExtension('WEBGL_lose_context');
+    const real = (gl[at] as (...a: unknown[]) => void).bind(gl);
+    Object.defineProperty(gl, at, {
+      configurable: true,
+      value: (...a: unknown[]): void => {
+        if (!probe.fired) {
+          probe.fired = true;
+          ext?.loseContext();
+        }
+        real(...a);
+      },
+    });
+    const draw = gl.drawArrays.bind(gl);
+    Object.defineProperty(gl, 'drawArrays', {
+      configurable: true,
+      value: (mode: number, first: number, count: number): void => {
+        draw(mode, first, count);
+        probe.draws++;
+        probe.afterDraw?.(gl);
+      },
+    });
+    return gl;
+  };
+  Object.defineProperty(canvas, 'getContext', { configurable: true, value: patchedGetContext });
+  return probe;
+}
+
+/** Reads the drawing buffer (devW × devH) top row first, in the task of the draw. */
+export function readDrawingBuffer(gl: WebGL2RenderingContext, w: number, h: number): Uint8Array {
+  const out = new Uint8Array(w * h * 4);
+  gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, out);
+  const row = w * 4;
+  const tmp = new Uint8Array(row);
+  for (let a = 0, b = h - 1; a < b; a++, b--) {
+    tmp.set(out.subarray(a * row, a * row + row));
+    out.copyWithin(a * row, b * row, b * row + row);
+    out.set(tmp, b * row);
+  }
+  return out;
+}

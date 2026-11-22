@@ -1346,7 +1346,7 @@ A three-area review with adversarial verification found two real bugs, both fixe
 - **Low-severity review items, not fixed:**
   - `tools/play.ts --record` keeps the wrong intents across branching restores.
   - `Session.setLayout` should validate input, throw `SessionError` and regrid atomically.
-  - The renderer should handle context loss during its own initialization.
+  - ~~The renderer should handle context loss during its own initialization.~~ Done in Stage 1: a sink lost during `createRenderer` comes back lost and finishes on the restore (`tests/gl/boot-loss.browser.test.ts`; Integration Scenario 2's boot-compile and hidden cases in `tests/gl/harness.browser.test.ts`).
   - Add a test that recomputes the CSP hashes from the stamped `dist/index.html`.
   - Strengthen the "near lit room is brighter" golden test.
 - ~~**Lift headroom.** A rising lift does not check the ceiling of a neighbouring cell that the body also overlaps.~~ Fixed in task 1.6 (`returnBlocked` scans every overlapped cell at the post-step z; `tests/sim/invariants.test.ts`, `lift-ride` replay).

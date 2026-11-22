@@ -14,6 +14,12 @@
 //   layout and uploaded buffers). RenderState is not ours and is never touched.
 //   A compile or link failure checks isContextLost() first: a lost context is
 //   not an error, it waits for the restore.
+// - A loss during createRenderer itself (the shader compile, the link or the
+//   first texture upload) is not a failure either: the sink comes back lost
+//   (isLost() true, so the caller pauses), draws nothing, and finishes building
+//   on the restore like any other. The listeners are on the canvas before the
+//   first GL call, so the loss is always preventDefault()ed and restorable;
+//   events.lost() is never called from inside createRenderer.
 
 import { createOverlayBuffer, type ReadonlyU8 } from '../../core/cells/buffer.ts';
 import type { Layout } from '../../core/layout/solve.ts';
@@ -32,7 +38,10 @@ export const CONTEXT_ATTRIBUTES: WebGLContextAttributes = Object.freeze({
 });
 
 export interface RendererEvents {
-  /** The context was lost (set PAUSE_CTX_LOST). */
+  /**
+   * The context was lost (set PAUSE_CTX_LOST). Never called from inside
+   * createRenderer: a sink that comes back lost says so through isLost().
+   */
   lost(): void;
   /** GL objects are rebuilt; draw once, then clear PAUSE_CTX_LOST. */
   restored(): void;
@@ -54,6 +63,7 @@ export interface Renderer {
   readonly paletteRow: number;
   /** Replaces the palette texture (PAL_W × PAL_ROWS RGBA8: a threat preset or ?cvd= change). Survives a context restore. */
   setPalette(bytes: ReadonlyU8): void;
+  /** The context is lost, or was lost during createRenderer and not yet restored: pause, nothing is drawn. */
   isLost(): boolean;
   /**
    * Test seam, dev and preview only (a no-op returning false in production),
@@ -179,25 +189,25 @@ function build(gl: WebGL2RenderingContext, atlasBytes: Uint8Array<ArrayBuffer>, 
  * Creates the sink on `canvas` with an RGBA8 palette of PAL_W × PAL_ROWS and
  * the glyph atlas of `fontRows` (font/registry.ts FontSource rows; the
  * production font by default). Fails (no WebGL2, or a compile error on a live
- * context) with a reason the caller shows as the text screen.
+ * context) with a reason the caller shows as the text screen. A context lost
+ * during it is not a failure: the sink comes back with isLost() true (the
+ * caller pauses), and its restore finishes the build and reports `restored`.
  */
 export function createRenderer(canvas: HTMLCanvasElement, initialPalette: ReadonlyU8, events: RendererEvents, fontRows?: Uint8Array): RendererResult {
   let paletteBytes = initialPalette;
   const gl = canvas.getContext('webgl2', CONTEXT_ATTRIBUTES);
   if (gl === null) return { ok: false, reason: 'WebGL2 is not available in this browser.' };
   const atlasBytes = buildAtlas(fontRows);
-  const first = build(gl, atlasBytes, paletteBytes);
-  if (typeof first === 'string') {
-    // A context lost during creation is not a compile error; report it as unavailable.
-    return { ok: false, reason: gl.isContextLost() ? 'The WebGL2 context was lost during start-up.' : first };
-  }
-  let gpu: Gpu | null = first;
+  let gpu: Gpu | null = null;
   let lost = false;
+  /** Inside createRenderer: a loss is reported through isLost(), not events.lost(). */
+  let booting = true;
   let layout: Layout | null = null;
   // CPU copies of the last upload, for a rebuild after a restore.
   let lastScene: ReadonlyU8 | null = null;
   let lastOverlay: ReadonlyU8 | null = null;
-  let loseExt: WEBGL_lose_context | null = null;
+  // getExtension returns null once the context is lost: fetch it before the first GL call can lose it.
+  let loseExt: WEBGL_lose_context | null = __DEV_TOOLS__ ? gl.getExtension('WEBGL_lose_context') : null;
   let palRow: number = PaletteRow.color;
 
   const allocateCells = (g: Gpu, L: Layout): void => {
@@ -230,24 +240,45 @@ export function createRenderer(canvas: HTMLCanvasElement, initialPalette: Readon
     e.preventDefault();
     lost = true;
     gpu = null; // every object died with the context
-    events.lost();
+    if (!booting) events.lost();
   };
-  const onRestored = (): void => {
+  /** Builds every GL object, then the cells and the last frame. False when the context was lost meanwhile. */
+  const rebuild = (): boolean => {
     const g = build(gl, atlasBytes, paletteBytes);
+    // A build on a context lost part-way through holds dead objects, or failed for that reason alone.
+    if (gl.isContextLost()) return false;
     if (typeof g === 'string') {
-      if (!gl.isContextLost()) events.failed(g);
-      return; // lost again: wait for the next restore
+      events.failed(g);
+      return false;
     }
-    gpu = g;
-    lost = false;
     if (layout !== null) {
       allocateCells(g, layout);
       if (lastScene !== null && lastOverlay !== null) uploadTo(g, layout, lastScene, lastOverlay);
+      if (gl.isContextLost()) return false;
     }
-    events.restored();
+    gpu = g;
+    lost = false;
+    return true;
+  };
+  const onRestored = (): void => {
+    // Lost again, or a compile error (reported): wait for the next restore, or stay down.
+    if (rebuild()) events.restored();
   };
   canvas.addEventListener('webglcontextlost', onLost);
   canvas.addEventListener('webglcontextrestored', onRestored);
+
+  const first = build(gl, atlasBytes, paletteBytes);
+  if (gl.isContextLost()) {
+    // Lost during the compile, the link or the first upload: not an error. Draw nothing until the restore.
+    lost = true;
+  } else if (typeof first === 'string') {
+    canvas.removeEventListener('webglcontextlost', onLost);
+    canvas.removeEventListener('webglcontextrestored', onRestored);
+    return { ok: false, reason: first };
+  } else {
+    gpu = first;
+  }
+  booting = false;
 
   const renderer: Renderer = {
     canvas,
@@ -318,7 +349,6 @@ export function createRenderer(canvas: HTMLCanvasElement, initialPalette: Readon
     },
     debugContext(op) {
       if (!__DEV_TOOLS__) return;
-      // getExtension returns null once the context is lost: keep the one fetched before the loss.
       loseExt ??= gl.getExtension('WEBGL_lose_context');
       const ext = loseExt;
       if (ext === null) return;

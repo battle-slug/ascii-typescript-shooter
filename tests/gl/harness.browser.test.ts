@@ -12,6 +12,16 @@
 // after the warning began. Its negative controls: the same calls without the
 // loss let the shot land and change the frame, and a restore without the
 // re-upload presents different pixels.
+//
+// The scenario's other two cases. (a) The context is lost during the boot
+// compile: the harness comes up lost and paused, presents nothing, and the
+// first frame presented after the restore is the tick-0 frame (the mirror's,
+// with the committed tick-0 hashes); the replay then runs to its committed
+// hashes and the warning still fires WARN_TICKS after it began. (b) The
+// context is lost while the page is hidden (PAUSE_HIDDEN, from
+// visibilitychange as in main.ts): neither the unhide nor the restore alone
+// resumes the sim; after both it resumes at the same tick, the frame is the
+// pre-hide frame, and the warning fires WARN_TICKS sim ticks after it began.
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { createMirrorScratch, renderMirror } from '../../src/core/render/frag-mirror.ts';
@@ -19,19 +29,33 @@ import { buildAtlas, PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { panPxFor } from '../../src/core/render/pixel-map.ts';
 import { firstDivergence, parseHashes, type TickHashes } from '../../src/core/replay/run.ts';
 import type { TickIntent } from '../../src/core/sim/input.ts';
+import { Pause } from '../../src/core/sim/pause.ts';
 import { WARN_TICKS } from '../../src/core/tuning.ts';
 import { paletteTexture } from '../../src/core/typeset/palette.ts';
 import { createRenderer } from '../../src/web/gl/renderer.ts';
 import { createHarness, type Harness } from '../../src/web/harness.ts';
 import { HASHES, level, replay } from '../determinism/shared.ts';
-import { pixelMismatch } from './util.ts';
+import { loseDuringBoot, pixelMismatch, readDrawingBuffer } from './util.ts';
 
 const LEVEL = level('typesetter-test');
 let harness: Harness | null = null;
 afterEach(() => {
   harness?.dispose();
   harness = null;
+  showPage();
 });
+
+/** Fakes the page's visibility as the browser reports it: document.hidden, then visibilitychange. */
+function setHidden(hidden: boolean): void {
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+/** Drops the fake: document.hidden is the browser's again. */
+function showPage(): void {
+  if (Object.getOwnPropertyDescriptor(document, 'hidden') === undefined) return;
+  delete (document as { hidden?: boolean }).hidden;
+  document.dispatchEvent(new Event('visibilitychange'));
+}
 
 function start(seed: number): { h: Harness; canvas: HTMLCanvasElement } {
   const canvas = document.createElement('canvas');
@@ -43,17 +67,24 @@ function start(seed: number): { h: Harness; canvas: HTMLCanvasElement } {
 
 const record = (h: Harness): TickHashes => ({ tick: h.session.tick, sim: h.session.simHash(), ...h.session.planeHashes() });
 
-/** The presented frame, redrawn at its own pan through the test seam, against the mirror. */
-async function presentedMatchesMirror(h: Harness, name: string): Promise<string | null> {
+/** The mirror's pixels for the Session's current frame at its own pan. */
+function mirrorOf(h: Harness): Uint8Array {
   const L = h.layout;
   const cells = h.session.frame('cells');
   const panPx = panPxFor(cells.meta.frac, L.cellW);
-  const shader = new Uint8Array(L.devW * L.devH * 4);
   const mirror = new Uint8Array(L.devW * L.devH * 4);
-  if (!h.renderer.renderAndRead({ panPx, shakeX: 0, shakeY: 0, palRow: PaletteRow.color }, shader)) return `${name}: renderAndRead failed`;
   const f = { grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: h.session.overlay.gpu, atlas: buildAtlas(), palette: paletteTexture(), paletteRow: PaletteRow.color, panPx, shakeX: 0, shakeY: 0 };
   renderMirror(f, mirror, createMirrorScratch());
-  return pixelMismatch(name, L.devW, L.devH, mirror, shader);
+  return mirror;
+}
+
+/** The presented frame, redrawn at its own pan through the test seam, against the mirror. */
+async function presentedMatchesMirror(h: Harness, name: string): Promise<string | null> {
+  const L = h.layout;
+  const panPx = panPxFor(h.session.frame('cells').meta.frac, L.cellW);
+  const shader = new Uint8Array(L.devW * L.devH * 4);
+  if (!h.renderer.renderAndRead({ panPx, shakeX: 0, shakeY: 0, palRow: PaletteRow.color }, shader)) return `${name}: renderAndRead failed`;
+  return pixelMismatch(name, L.devW, L.devH, mirrorOf(h), shader);
 }
 
 /**
@@ -291,4 +322,118 @@ describe('Integration Scenario 2: context loss during a hitscan warning', () => 
       bare.dispose();
     }
   });
+});
+
+describe('Integration Scenario 2, the other cases: a loss during the boot compile, and while hidden', () => {
+  it('(a) lost during the boot compile: paused and nothing presented until the restore; the first presented frame is the tick-0 frame', async () => {
+    const rp = replay(WARN_REPLAY);
+    const committed = parseHashes(HASHES.get(WARN_REPLAY) ?? '');
+    if (!committed.ok) throw new Error(committed.reason);
+    const intents = intentsOf(WARN_REPLAY);
+    const canvas = document.createElement('canvas');
+    const probe = loseDuringBoot(canvas, 'compileShader');
+    const lost = after(canvas, 'webglcontextlost');
+    const r = createHarness(canvas, { level: LEVEL, seed: rp.header.seed, layout: 'pixel4a-portrait' });
+    expect(probe.fired, 'the context was lost in the boot compile').toBe(true);
+    expect(r.ok, r.ok ? '' : r.reason).toBe(true);
+    if (!r.ok) return;
+    const h = (harness = r.harness);
+    expect(h.renderer.isLost()).toBe(true);
+    expect(h.pauseMask & Pause.ctxLost).toBe(Pause.ctxLost);
+    expect(h.stepTicks(1, intents[0])).toBe(0); // paused from the start, before the loss event
+    await lost;
+    for (let i = 0; i < PAUSED_CALLS; i++) expect(h.stepTicks(1, intents[0])).toBe(0);
+    expect(h.session.tick).toBe(0);
+    expect(probe.draws, 'presented before the context was ready').toBe(0);
+
+    let first: Uint8Array | null = null;
+    probe.afterDraw = (gl) => {
+      first ??= readDrawingBuffer(gl, h.layout.devW, h.layout.devH);
+    };
+    const restored = after(canvas, 'webglcontextrestored');
+    h.restoreContext();
+    await restored;
+    expect(h.renderer.isLost()).toBe(false);
+    expect(h.pauseMask).toBe(0);
+    expect(h.session.tick).toBe(0);
+    expect(record(h), 'the tick-0 frame').toEqual(committed.hashes.ticks[0]);
+    expect(first, 'presented on the restore').not.toBeNull();
+    expect(await pixelMismatch('scenario2a-first-present', h.layout.devW, h.layout.devH, mirrorOf(h), first ?? new Uint8Array(0))).toBeNull();
+
+    // The run goes on as if nothing happened: the committed hashes on every tick, and the tick-100 warning's shot WARN_TICKS after it began.
+    const ticks: TickHashes[] = [record(h)];
+    let attacker = -1;
+    let shotAfter = -1;
+    for (const intent of intents) {
+      expect(h.stepTicks(1, intent)).toBe(1);
+      ticks.push(record(h));
+      if (h.session.tick === WARN_BEGINS) attacker = h.session.state().warnings.find((x) => x.ticks === 0)?.attacker ?? -1;
+      if (attacker >= 0 && shotAfter < 0 && h.session.state().hits.includes(attacker)) shotAfter = h.session.tick - WARN_BEGINS;
+    }
+    const d = firstDivergence(committed.hashes, { ...committed.hashes, ticks });
+    expect(d, d === null ? '' : `first divergence: tick ${d.tick}, layer ${d.layer}`).toBeNull();
+    expect(attacker, `a warning began on tick ${WARN_BEGINS}`).toBeGreaterThanOrEqual(0);
+    expect(shotAfter).toBe(WARN_TICKS);
+  });
+
+  for (const order of ['unhide, then restore', 'restore, then unhide'] as const) {
+    it(`(b) lost while hidden (${order}): the sim resumes at the same tick with the pre-hide frame, and the shot lands WARN_TICKS after the warning began`, async () => {
+      const intents = intentsOf(WARN_REPLAY);
+      const { h, canvas } = start(replay(WARN_REPLAY).header.seed);
+      const w = driveIntoWarning(h, intents);
+      const tick = h.session.tick;
+      const text = h.frameText();
+      const reverse = h.session.frame('annotated').reverse;
+      const warnings = h.session.state().warnings;
+      const sim = h.session.simHash();
+      const planes = h.session.planeHashes();
+      expect(reverse.length, 'the warning cell is on screen').toBeGreaterThan(0);
+      const pixels = readPresented(h);
+
+      const frozen = (): void => {
+        expect(h.stepTicks(1, intents[h.session.tick])).toBe(0);
+        expect(h.session.tick).toBe(tick);
+        expect(h.session.state().warnings).toEqual(warnings);
+      };
+      setHidden(true);
+      expect(h.pauseMask).toBe(Pause.hidden);
+      frozen();
+      const lost = after(canvas, 'webglcontextlost');
+      h.loseContext();
+      await lost;
+      expect(h.renderer.isLost()).toBe(true);
+      expect(h.pauseMask).toBe(Pause.hidden | Pause.ctxLost);
+      for (let i = 0; i < PAUSED_CALLS; i++) frozen();
+
+      const restore = async (): Promise<void> => {
+        const restored = after(canvas, 'webglcontextrestored');
+        h.restoreContext();
+        await restored;
+        expect(h.renderer.isLost()).toBe(false);
+      };
+      if (order === 'unhide, then restore') {
+        setHidden(false);
+        expect(h.pauseMask, 'the unhide alone does not resume a lost context').toBe(Pause.ctxLost);
+        frozen();
+        await restore();
+      } else {
+        await restore();
+        expect(h.pauseMask, 'the restore alone does not resume a hidden page').toBe(Pause.hidden);
+        frozen();
+        setHidden(false);
+      }
+      expect(h.pauseMask).toBe(0);
+      expect(h.session.tick).toBe(tick);
+      expect(h.session.simHash()).toBe(sim);
+      expect(h.session.planeHashes()).toEqual(planes);
+      expect(h.frameText()).toBe(text);
+      expect(h.session.frame('annotated').reverse).toEqual(reverse);
+      expect(await pixelMismatch('scenario2b-restored-vs-pre-hide', h.layout.devW, h.layout.devH, pixels, readPresented(h))).toBeNull();
+      expect(await presentedMatchesMirror(h, 'scenario2b-restored')).toBeNull();
+
+      expect(warnings.map((x) => x.attacker)).toContain(w.attacker);
+      const shots = ticksToShots(h, intents, warnings);
+      expect(Object.fromEntries(shots)).toEqual(Object.fromEntries(warnings.map((x) => [x.attacker, WARN_TICKS])));
+    });
+  }
 });
