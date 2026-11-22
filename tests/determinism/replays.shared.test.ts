@@ -1,11 +1,9 @@
 // The committed Phase 0 replays (tests/replays/*.replay.txt), run through the
 // Session in lockstep: behavior assertions per replay. Their per-tick hashes,
 // recorded after these pass, are checked in hashes.shared.test.ts.
-// Shared: the browser projects will run this file too (Chromium, WebKit).
+// Shared: Node and the browser projects (Chromium, WebKit) run this file.
 // The warn-at-tick-100, crowd-alert and stress replays need Phase 1 actors.
 
-import { readdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { cellIndex, ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
@@ -13,17 +11,12 @@ import { isClosed } from '../../src/core/render/contracts.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
 import type { Session } from '../../src/core/session.ts';
 import { PLAYER_RADIUS } from '../../src/core/tuning.ts';
-import { readLevel, readReplay, replayPath } from '../../tools/lib/files.ts';
+import { level, REPLAY_NAMES as NAMES, replay as readReplay } from './shared.ts';
 
-const LEVEL = readLevel('typesetter-test');
-const DIR = fileURLToPath(new URL('../replays/', import.meta.url));
-const NAMES = readdirSync(DIR)
-  .filter((f) => f.endsWith('.replay.txt'))
-  .map((f) => f.replace(/\.replay\.txt$/, ''))
-  .sort();
+const LEVEL = level('typesetter-test');
 
 /** Runs a replay, calling `each` after every tick. */
-const run = (name: string, each: (s: Session) => void) => runReplay(readReplay(replayPath(name)), LEVEL, { name, onTick: each });
+const run = (name: string, each: (s: Session) => void) => runReplay(readReplay(name), LEVEL, { name, onTick: each });
 
 /** The glyph plane only (meta lines differ by tick). */
 const glyphs = (s: Session): string => s.frame('text');
@@ -34,7 +27,7 @@ it('the Phase 0 replays are committed', () => {
 
 describe('turn-sweep', () => {
   it('a keyboard turn moves col0 right by 1 or 2 columns a tick; turning back and a whole mouse turn restore the start frame', () => {
-    const replay = readReplay(replayPath('turn-sweep'));
+    const replay = readReplay('turn-sweep');
     const at = new Map<number, string>();
     const col0: number[] = [];
     let M = 0;
@@ -71,7 +64,7 @@ describe('walk-route', () => {
   });
 
   it('every tick: the player circle overlaps only open cells (no door or lift on the route)', () => {
-    const replay = readReplay(replayPath('walk-route'));
+    const replay = readReplay('walk-route');
     const lv = parseLevel(LEVEL);
     if (!lv.ok) throw new Error(lv.reason);
     const snapGrid = lv.level.grid;
@@ -107,7 +100,7 @@ describe('door-use', () => {
   });
 
   it('the open door shows in the frame: the start frame differs from the frame at the door with it open', () => {
-    const replay = readReplay(replayPath('door-use'));
+    const replay = readReplay('door-use');
     const before = runReplay(replay, LEVEL, { to: 186 }).session;
     const open = runReplay(replay, LEVEL, { to: 205 }).session;
     expect(open.frame('text')).not.toBe(before.frame('text'));

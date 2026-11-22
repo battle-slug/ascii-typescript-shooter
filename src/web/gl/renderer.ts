@@ -6,7 +6,8 @@
 //   any other filter samples as black.
 // - Cell textures: texStorage2D once per layout, then one texSubImage2D per
 //   layer when a new tick frame exists. A present without a new frame only draws.
-// - Never in the loop: getError, getParameter, readPixels or finish.
+// - Never in the loop: getError, getParameter, readPixels or finish. The one
+//   readPixels is renderAndRead, a dev-only test seam (tests/gl/sink.browser.test.ts).
 // - Context loss: `webglcontextlost` calls preventDefault() and reports; on
 //   `webglcontextrestored` every GL object is rebuilt from CPU state (the last
 //   layout and uploaded buffers). RenderState is not ours and is never touched.
@@ -48,11 +49,28 @@ export interface Renderer {
   draw(frac: number): void;
   isLost(): boolean;
   /**
+   * Test seam, dev and preview only (a no-op returning false in production),
+   * never called from the game loop: draws the last uploaded frame with these
+   * pan and shake offsets (device px; the shader clamps them) and palette row,
+   * then reads the canvas back in the same task (preserveDrawingBuffer is
+   * false) into `out`, devW·devH·4 RGBA bytes, top row first. The uniforms go
+   * back to the defaults afterwards. False when lost, unlaid or `out` is short.
+   */
+  renderAndRead(shot: RenderShot, out: Uint8Array): boolean;
+  /**
    * Dev and preview only (compiled out of production): WEBGL_lose_context, to
    * exercise loss and restore. 'toggle' loses a live context and restores a lost one.
    */
   debugContext(op: 'lose' | 'restore' | 'toggle'): void;
   dispose(): void;
+}
+
+/** One renderAndRead draw. */
+export interface RenderShot {
+  readonly panPx: number;
+  readonly shakeX: number;
+  readonly shakeY: number;
+  readonly palRow: number;
 }
 
 export type RendererResult = { readonly ok: true; readonly renderer: Renderer } | { readonly ok: false; readonly reason: string };
@@ -246,6 +264,32 @@ export function createRenderer(canvas: HTMLCanvasElement, paletteBytes: Readonly
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
     isLost: () => lost,
+    renderAndRead(shot, out) {
+      if (!__DEV_TOOLS__) return false;
+      if (gpu === null || lost || layout === null) return false;
+      const { devW, devH } = layout;
+      const row = devW * 4;
+      if (out.length < row * devH) return false;
+      gl.viewport(0, 0, devW, devH);
+      gl.useProgram(gpu.program);
+      gl.uniform1i(gpu.u.panPx, shot.panPx);
+      gl.uniform2i(gpu.u.shakePx, shot.shakeX, shot.shakeY);
+      gl.uniform1i(gpu.u.palRow, shot.palRow);
+      gl.bindVertexArray(gpu.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+      gl.readPixels(0, 0, devW, devH, gl.RGBA, gl.UNSIGNED_BYTE, out);
+      gl.uniform2i(gpu.u.shakePx, 0, 0);
+      gl.uniform1i(gpu.u.palRow, PaletteRow.color);
+      // readPixels returns the bottom row first: flip to top-down.
+      const tmp = new Uint8Array(row);
+      for (let a = 0, b = devH - 1; a < b; a++, b--) {
+        tmp.set(out.subarray(a * row, a * row + row));
+        out.copyWithin(a * row, b * row, b * row + row);
+        out.set(tmp, b * row);
+      }
+      return true;
+    },
     debugContext(op) {
       if (!__DEV_TOOLS__) return;
       // getExtension returns null once the context is lost: keep the one fetched before the loss.

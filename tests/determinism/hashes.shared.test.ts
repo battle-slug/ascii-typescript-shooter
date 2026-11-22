@@ -2,29 +2,40 @@
 // characterizations of the behavior asserted in replays.shared.test.ts.
 // On a mismatch the message names the first divergence (tick and layer) and
 // the actual frames around it are written to tests/.out/.
-// Shared: the browser projects will run this file too (Chromium, WebKit).
+// Shared: Node and the browser projects (Chromium, WebKit) run this file
+// against the one committed hash set; only Node may rewrite it (shared.ts).
 
-import { readdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { runReplay } from '../../src/core/replay/run.ts';
-import { readLevel, readReplay, replayPath } from '../../tools/lib/files.ts';
-import { expectReplayHashes } from '../golden.ts';
+import { divergenceMessage, engine, expectSharedHashes, HASHES, level, REPLAY_NAMES, replay as readReplay } from './shared.ts';
 
-const LEVEL = readLevel('typesetter-test');
-const DIR = fileURLToPath(new URL('../replays/', import.meta.url));
-const NAMES = readdirSync(DIR)
-  .filter((f) => f.endsWith('.replay.txt'))
-  .map((f) => f.replace(/\.replay\.txt$/, ''))
-  .sort();
+const LEVEL = level('typesetter-test');
 
-describe.each(NAMES)('%s hashes', (name) => {
+describe.each(REPLAY_NAMES)('%s hashes', (name) => {
   it('per-tick sim and plane hashes match tests/golden/hashes', async () => {
-    const replay = readReplay(replayPath(name));
+    const replay = readReplay(name);
     const { hashes } = runReplay(replay, LEVEL, { name });
     expect(hashes.ticks).toHaveLength(replay.ticks + 1);
     // The state and the frame move; entity and depth stay flat until Phase 1 actors.
     for (const p of ['sim', 'glyph', 'fg'] as const) expect(new Set(hashes.ticks.map((t) => t[p])).size, p).toBeGreaterThan(1);
-    await expectReplayHashes(name, replay, LEVEL, hashes, import.meta.url);
+    await expectSharedHashes(name, replay, LEVEL, hashes, import.meta.url);
+  });
+});
+
+describe('a mismatch against the committed set', () => {
+  it('fails naming the engine, the first divergent tick and the layer', async () => {
+    const name = 'door-use';
+    const replay = readReplay(name);
+    const { hashes } = runReplay(replay, LEVEL, { name, to: 60 });
+    const committed = HASHES.get(name)!;
+    // Corrupt tick 50's fg hash, then tick 55's sim hash: the first one wins.
+    const tampered = committed
+      .replace(/^( {4}\[50, "[0-9a-f]{8}", "[0-9a-f]{8}", )"[0-9a-f]{8}"/m, '$1"00000000"')
+      .replace(/^( {4}\[55, )"[0-9a-f]{8}"/m, '$1"00000000"');
+    expect(tampered).not.toBe(committed);
+    // The committed run is longer than 60 ticks: that alone diverges, in length, after the last tick run.
+    expect(await divergenceMessage(name, replay, LEVEL, hashes, committed, false)).toMatch(/first divergence: tick 61, layer length$/);
+    const msg = await divergenceMessage(name, replay, LEVEL, hashes, tampered, false);
+    expect(msg).toBe(`${await engine()}: first divergence: tick 50, layer fg`);
   });
 });

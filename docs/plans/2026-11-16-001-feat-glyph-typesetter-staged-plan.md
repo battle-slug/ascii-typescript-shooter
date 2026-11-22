@@ -1354,7 +1354,7 @@ A three-area review with adversarial verification found two real bugs, both fixe
 Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, crowds), R5, R5a, R6, R8 (including dynamic lights and the placeholder muzzle light), R10, R11, R12, R14 (default flash limits), R15–R17, R18 (desktop shortcut), R19, R20, R21.
 
 **Tasks** (1.11 runs first)
-- [ ] **1.11 Browser test projects** (do first in Phase 1).
+- [x] **1.11 Browser test projects** (do first in Phase 1).
   - Vitest browser mode through Playwright: Chromium on a Linux runner (SwiftShader) and WebKit on a macOS runner.
   - `tests/gl/backend.browser.test.ts` runs first. It fails loudly without WebGL2 and records the renderer string.
   - The shared replay-hash tests run in Node, Chromium and WebKit against one committed hash set.

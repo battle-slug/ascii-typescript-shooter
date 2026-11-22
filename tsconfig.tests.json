@@ -2,11 +2,11 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ES2023"],
-    "types": ["node"],
+    "types": ["node", "vite/client"],
     "outDir": ".tsbuild/tests"
   },
   "include": ["tests/**/*.ts"],
-  "exclude": ["tests/fixtures/**"],
+  "exclude": ["tests/fixtures/**", "tests/gl/**"],
   "references": [
     { "path": "./tsconfig.core-base.json" },
     { "path": "./tsconfig.core-sim.json" },

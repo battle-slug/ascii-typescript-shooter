@@ -40,3 +40,59 @@ jobs:
       # Advisory only: CI posts the numbers, never gates on timing.
       - run: npm run bench -- --runs 3
         continue-on-error: true
+
+  # Browser projects (task 1.11): the WebGL2 backend check, the shader against
+  # its mirror at zero tolerance, the layout adapter, the lockstep harness and
+  # the shared replay-hash tests against the one committed hash set.
+  chromium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install --with-deps chromium
+      # Software GL (SwiftShader through ANGLE) on a CPU-only runner; the first
+      # test fails loudly if WebGL2 is gone. Never skip it.
+      - run: npm run test:browser -- --browser=chromium
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: chromium-out
+          path: tests/.out/
+          if-no-files-found: ignore
+
+  webkit:
+    # Never macos-13, where WebGL is broken.
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install webkit
+      - run: npm run test:browser -- --browser=webkit
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: webkit-out
+          path: tests/.out/
+          if-no-files-found: ignore

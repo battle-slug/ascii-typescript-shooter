@@ -148,6 +148,24 @@ production build compiles it out (`tests/dist/dist.test.ts` checks).
 - `src/web/harness.ts` is the same lockstep loop for browser tests
   (`createHarness(canvas, { level, seed, layout })`, then `stepTicks(n)`).
 
+## Browser tests
+
+`npm test` is Node only (the `unit` and `determinism-node` Vitest projects).
+`npm run test:browser` runs the `browser` project headless in Chromium and
+WebKit through Playwright (`-- --browser=chromium` or `-- --browser=webkit` for
+one; `npx playwright install chromium webkit` once):
+
+- `tests/gl/backend.browser.test.ts` runs first and fails if WebGL2 is missing;
+  the renderer string is a test annotation (`--reporter=verbose` prints it).
+- `tests/determinism/*.shared.test.ts` run in Node and both browsers against the
+  one committed hash set. Only Node writes it (`golden:accept`); a browser
+  mismatch fails with `<engine>: first divergence: tick T, layer L`.
+- `tests/gl/sink.browser.test.ts` compares the real shader with
+  `render/frag-mirror.ts` at zero tolerance through `Renderer.renderAndRead`
+  (a dev-only readPixels seam); a mismatch writes both buffers as PNGs to `tests/.out/`.
+- `tests/gl/layout.browser.test.ts` (the `devicePixels()` adapter per device row)
+  and `tests/gl/harness.browser.test.ts` (lockstep ticks, context loss).
+
 ## Allocation check
 
 `npm run alloc-check` drives the Session at one tick and one typeset per frame
