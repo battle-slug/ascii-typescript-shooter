@@ -76,7 +76,11 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
   ride the mech-room lift up, walk off at z 16), `warn-at-tick-100` (the
   dim-room gunner's warning begins at tick 100, its shot lands at 115) and
   `crowd-alert` (fight to the crowd pen, then one shot alerts all 7 penned
-  creatures on one tick; 1,080 ticks, recorded by an aim-and-walk script).
+  creatures on one tick; 1,080 ticks, recorded by an aim-and-walk script) and
+  `stress-arena` (the flash-safety stress replay, on `levels/stress-arena.txt`:
+  12 creatures, 20 projectile spawners, 4 point lights, rapid fire held for
+  seconds, then bursts, taps and pauses; 900 ticks). A replay runs on the level
+  its header names.
   Their per-tick hashes are in
   `tests/golden/hashes/<replay>.json`, one tick per line:
   `[tick, sim, glyph, fg, semantic, entity, depth]`. On a mismatch the test names
@@ -128,9 +132,10 @@ unreadable input.
 | `tools/bench.ts` | `bench` | 0 (advisory); 1 only with `--strict` and a regression; 2 |
 | `tools/perf-report.ts run.json` | `perf-report` | 0 valid PASS; 1 FAIL; 4 INVALID; 2 |
 | `tools/generated.ts check` | `gen:check` | 0 up to date; 1 drift; 2 |
+| `tools/flash-check.ts [--replay f]... [--layout id] [--mode color\|mono\|reduced] [--cells all\|surfaces] [--headroom] [--no-governor]` | `flash` (no `--replay`: the gate, below) | 0 PASS; 1 FAIL, or a negative control that passed; 3 WARN; 2 |
 | `tools/letter-screen.ts [--letters set \| --chosen]` | `letter-screen`, `letter-screen:gate` (`--chosen`: the shipped identity letters, `typeset/classes.ts`) | 0 report (and the chosen set passes the provisional gates); 1 the chosen set fails a gate; 2 usage or a non-candidate letter |
 
-`flash-check` and `gate:stageN` still print "not yet implemented" (exit 3).
+`gate:stageN` still prints "not yet implemented" (exit 3).
 
 ## In the browser: window.__glyph
 
@@ -241,8 +246,40 @@ Dev and preview builds show a debug health readout over the stage
 - **Pickups**: `{+}` once wide enough (`PICKUP_FORM_ENTER_COLS`), else `$`, with
   hysteresis; key pickups show their door glyph, `{!}` `{?}` `{&}`, in key colour.
 
+## Flash safety (task 1.8)
+
+- **The checker** (`src/core/replay/flash-check.ts`, CLI `tools/flash-check.ts`):
+  per-cell linear luminance from glyph coverage and the palette row (colour or
+  mono; reverse video on `SIGNAL_WHITE`), an IRIS-style accumulator per cell,
+  summed-area tables over every 10° window, the one threshold `N_THR_MIN`
+  (`layout/flash-area.ts`, 19 cells) and per-window counts over every sliding
+  second: FAIL above 6 large transitions, WARN from 4 or on the 5-second rule
+  (a WARN passes the gate). A cell only counts towards a window once it has
+  itself made that many transitions in the last second (the rate gate), so an
+  actor moving across a cell is not a flash.
+- **Two gains.** With the shipped palette no surface cell can move by 0.1
+  (the brightest is about 0.05), so `runFlashCheck` judges every run twice: at
+  gain 1 and at `headroomGain`, as if the brightest lit surface were white.
+- **`cells: 'surfaces'`** counts only changes of a cell that shows a surface
+  on both frames: scene lighting, the governor's job.
+- **The gate** (`npm run flash`): every committed replay on every preset in
+  colour, mono and reduced-flash, every cell at gain 1; the stress replay on its
+  surfaces at both gains (its crowd fight's actor shimmer FAILs the strict
+  threshold in some landscape presets: reported as `allCells`, not gated); and
+  the negative control, the stress replay with no governor, which must FAIL at
+  the headroom gain.
+- **The governor** (`src/core/render/flash-governor.ts`): the Session keeps one
+  per session and runs it before every typeset, so the light pass sees governed
+  LightEvents. Large rises (by predicted area) take one global token, 24 ticks
+  apart (30 after 5 s of them); sustained fire is a held firing glow; a
+  re-render after `setLayout` or `setOptions` advances nothing. Its state is in
+  the snapshot. `createSession({ governor: false })` turns it off for the
+  negative control only; no option, key or URL can.
+- **Spawners** (`sim/actors.ts stepSpawners`): each `spawner` thing throws a
+  creature-side projectile along its facing every `SPAWNER_PERIOD_TICKS` while
+  it sees the live player within `SPAWNER_RANGE`. They hold no state.
+
 ## What is not here yet
 
 The Stage 1 debug edge mark for a warning whose letter is off-grid, the
-per-warning presented-frame log in `?perf=1`, the stress replay,
-`tools/flash-check.ts` and the `gate:stageN` scripts.
+per-warning presented-frame log in `?perf=1`, and the `gate:stageN` scripts.

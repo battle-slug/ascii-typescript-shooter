@@ -150,6 +150,18 @@ export const SPITTER_WINDUP_TICKS = 20;
 export const SPITTER_COOLDOWN_TICKS = 90;
 export const SPIT_SPEED = 0.12;
 export const SPIT_DAMAGE = 8;
+/**
+ * Projectile spawners (`spawner` things, the stress arena): a creature-side
+ * projectile along the spawner's facing every SPAWNER_PERIOD_TICKS, spawner k
+ * offset by k·SPAWNER_STAGGER_TICKS, while the player is alive, within
+ * SPAWNER_RANGE cells and in its line of sight; thrown from SPAWNER_Z (1/16 cell) above the floor.
+ */
+export const SPAWNER_PERIOD_TICKS = 150;
+export const SPAWNER_STAGGER_TICKS = 7;
+export const SPAWNER_RANGE = 24;
+export const SPAWNER_SPEED = 0.15;
+export const SPAWNER_DAMAGE = 4;
+export const SPAWNER_Z = 10;
 
 // ---------------------------------------------------------------------------
 // Caster (render/caster.ts, task 0.6)
@@ -238,6 +250,46 @@ export const PICKUP_FORM_ENTER_COLS = 3;
 export const PICKUP_FORM_EXIT_COLS = 2.25;
 
 // ---------------------------------------------------------------------------
+// Flash safety (origin R14; plan: "Flash safety"). The checker is
+// src/core/replay/flash-check.ts, the governor src/core/render/flash-governor.ts.
+
+/** WCAG 2.2 SC 2.3.1: 25% of a 10° visual field, 341 × 256 CSS px at 1024 × 768. */
+export const FLASH_WINDOW_CSS_W = 341;
+export const FLASH_WINDOW_CSS_H = 256;
+export const FLASH_AREA_CSS_PX2 = 21824;
+/** A transition: the cell's accumulated luminance change reaches this, with the darker side below FLASH_DARK_MAX. */
+export const FLASH_DELTA = 0.1;
+export const FLASH_DARK_MAX = 0.8;
+/** Transitions within ± this many ticks of each other count as concurrent. */
+export const FLASH_CONCURRENT_TICKS = 2;
+/** Verdict, per sliding second (TICK_HZ ticks): FAIL above FAIL_TRANSITIONS (3 flashes), WARN from WARN_TRANSITIONS. */
+export const FLASH_FAIL_TRANSITIONS = 6;
+export const FLASH_WARN_TRANSITIONS = 4;
+/** The sustained rule: more than SUSTAINED_TRANSITIONS a second (2 flashes) for SUSTAINED_TICKS (5 s) is a WARN. */
+export const FLASH_SUSTAINED_TICKS = 300;
+export const FLASH_SUSTAINED_TRANSITIONS = 4;
+
+// The governor (render/flash-governor.ts). Times in ticks, intensities 0–255.
+/** Large onsets take one global token: at least this many ticks apart (400 ms, 2.5 a second). */
+export const FLASH_ONSET_GAP_TICKS = 24;
+/** Onsets closer than this keep a streak going; a streak of FLASH_SUSTAINED_TICKS widens the gap. */
+export const FLASH_STREAK_GAP_TICKS = 60;
+/** The onset gap once a streak has lasted FLASH_SUSTAINED_TICKS (2 a second). */
+export const FLASH_SUSTAINED_GAP_TICKS = 30;
+/**
+ * The smallest light change (0–255) the governor treats as able to move a
+ * surface cell by FLASH_DELTA: at the headroom gain a one-level change can
+ * cross a ladder step (tests/replay/flash-check.test.ts derives it).
+ */
+export const FLASH_LIGHT_DELTA = 1;
+/** The firing glow: its held intensity, how long it holds after a shot, and its fade's time constant. */
+export const GLOW_INTENSITY = 112;
+export const GLOW_HOLD_TICKS = 12;
+export const GLOW_TAU_TICKS = 16;
+/** A shot after this many idle ticks (or the first) gets the full muzzle relight. */
+export const GLOW_IDLE_TICKS = 24;
+
+// ---------------------------------------------------------------------------
 // Degradation latch (perf/degrade.ts; plan: "Performance")
 
 /** The rolling window the work-time percentile is taken over (ms of rAF time). */
@@ -322,6 +374,12 @@ export const TUNING = Object.freeze({
   SPITTER_COOLDOWN_TICKS,
   SPIT_SPEED,
   SPIT_DAMAGE,
+  SPAWNER_PERIOD_TICKS,
+  SPAWNER_STAGGER_TICKS,
+  SPAWNER_RANGE,
+  SPAWNER_SPEED,
+  SPAWNER_DAMAGE,
+  SPAWNER_Z,
   MAX_RANGE,
   MAX_RANGE_CUT,
   NEAR,
@@ -358,6 +416,24 @@ export const TUNING = Object.freeze({
   PICKUP_DRAW_HEIGHT,
   PICKUP_FORM_ENTER_COLS,
   PICKUP_FORM_EXIT_COLS,
+  FLASH_WINDOW_CSS_W,
+  FLASH_WINDOW_CSS_H,
+  FLASH_AREA_CSS_PX2,
+  FLASH_DELTA,
+  FLASH_DARK_MAX,
+  FLASH_CONCURRENT_TICKS,
+  FLASH_FAIL_TRANSITIONS,
+  FLASH_WARN_TRANSITIONS,
+  FLASH_SUSTAINED_TICKS,
+  FLASH_SUSTAINED_TRANSITIONS,
+  FLASH_ONSET_GAP_TICKS,
+  FLASH_STREAK_GAP_TICKS,
+  FLASH_SUSTAINED_GAP_TICKS,
+  FLASH_LIGHT_DELTA,
+  GLOW_INTENSITY,
+  GLOW_HOLD_TICKS,
+  GLOW_TAU_TICKS,
+  GLOW_IDLE_TICKS,
   DEGRADE_WINDOW_MS,
   DEGRADE_PERCENTILE,
   DEGRADE_BUDGET_MS,

@@ -1398,7 +1398,7 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
 - [x] **1.7 Turning:**
   - BAM → `col256` → `colLeft256` derivation (centred, bearing increasing to screen-right); M and the direction table rebuilt per layout.
   - Turn property tests on `col0` (portrait and landscape, wrap seam, after a rotation), and the layout-independence `simHash` test.
-- [ ] **1.8 Flash safety, test-first:**
+- [x] **1.8 Flash safety, test-first:**
   1. RED: write all synthetic fixtures against a stub checker that always returns PASS. The fixtures that expect FAIL fail.
   2. GREEN: implement `tools/flash-check.ts` until every fixture matches.
   3. RED (negative control): the stress replay with the governor off must FAIL. If it passes, strengthen the stress scene first.

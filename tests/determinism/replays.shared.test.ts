@@ -16,13 +16,16 @@ import { parseLevel } from '../../src/core/level/format.ts';
 import { isClosed } from '../../src/core/render/contracts.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
 import type { Session } from '../../src/core/session.ts';
-import { CREATURE_RADIUS, GUNNER_DAMAGE, GUNNER_SPEED, LIFT_SPEED, PLAYER_RADIUS, SPITTER_SPEED, WARN_MAX, WARN_TICKS } from '../../src/core/tuning.ts';
+import { CREATURE_RADIUS, GUNNER_DAMAGE, GUNNER_SPEED, LIFT_SPEED, PLAYER_RADIUS, RIFLE_PERIOD_TICKS, SPITTER_SPEED, WARN_MAX, WARN_TICKS } from '../../src/core/tuning.ts';
 import { level, REPLAY_NAMES as NAMES, REPLAY_TIMEOUT_MS, replay as readReplay } from './shared.ts';
 
 const LEVEL = level('typesetter-test');
 
-/** Runs a replay, calling `each` after every tick. */
-const run = (name: string, each: (s: Session) => void) => runReplay(readReplay(name), LEVEL, { name, onTick: each });
+/** Runs a replay on its own level, calling `each` after every tick. */
+const run = (name: string, each: (s: Session) => void) => {
+  const rp = readReplay(name);
+  return runReplay(rp, level(rp.header.level), { name, onTick: each });
+};
 
 /** The glyph plane only (meta lines differ by tick). */
 const glyphs = (s: Session): string => s.frame('text');
@@ -55,7 +58,45 @@ const overlapsCell = (x: number, y: number, r: number, cx: number, cy: number): 
 };
 
 it('the replays are committed', () => {
-  expect(NAMES).toEqual(['crowd-alert', 'door-use', 'lift-ride', 'turn-sweep', 'walk-route', 'warn-at-tick-100']);
+  expect(NAMES).toEqual(['crowd-alert', 'door-use', 'lift-ride', 'stress-arena', 'turn-sweep', 'walk-route', 'warn-at-tick-100']);
+});
+
+describe('stress-arena', () => {
+  it('12 creatures, about 20 projectiles in flight at the peak, 4 point lights, and rapid fire held for seconds at a time', () => {
+    const replay = readReplay('stress-arena');
+    expect(replay.header.level).toBe('stress-arena');
+    const lv = parseLevel(level('stress-arena'));
+    if (!lv.ok) throw new Error(lv.reason);
+    expect(lv.level.things.filter((t) => t.kind === 'gunner' || t.kind === 'spitter')).toHaveLength(12);
+    expect(lv.level.things.filter((t) => t.kind === 'spawner')).toHaveLength(20);
+    expect(lv.level.things.filter((t) => t.kind === 'light')).toHaveLength(4);
+    let peak = 0;
+    let shots = 0;
+    let runStart = -1;
+    let lastShot = -1e9;
+    let longest = 0;
+    let lastAmmo = -1;
+    let alerted = 0;
+    runReplay(replay, level('stress-arena'), {
+      onTick: (s) => {
+        const st = s.state();
+        peak = Math.max(peak, st.projectiles.filter((p) => !p.fromPlayer).length);
+        alerted = Math.max(alerted, st.actors.filter((a) => a.state !== 'unaware').length);
+        const fired = lastAmmo >= 0 && st.player.ammo < lastAmmo;
+        lastAmmo = st.player.ammo;
+        if (!fired) return;
+        shots++;
+        if (s.tick - lastShot > RIFLE_PERIOD_TICKS) runStart = s.tick;
+        lastShot = s.tick;
+        longest = Math.max(longest, s.tick - runStart);
+      },
+    });
+    expect(alerted).toBe(12);
+    expect(peak).toBeGreaterThanOrEqual(16);
+    expect(shots).toBeGreaterThanOrEqual(100);
+    // Rapid fire: one shot every RIFLE_PERIOD_TICKS for at least 5 seconds without a break.
+    expect(longest).toBeGreaterThanOrEqual(300);
+  }, REPLAY_TIMEOUT_MS);
 });
 
 describe('turn-sweep', () => {

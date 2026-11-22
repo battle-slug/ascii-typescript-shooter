@@ -80,7 +80,7 @@ describe('R3 lint: every replayed tick', () => {
   it.each(REPLAY_NAMES)('%s', (name) => {
     let ticks = 0;
     const violations: string[] = [];
-    runReplay(replay(name), level('typesetter-test'), {
+    runReplay(replay(name), level(replay(name).header.level), {
       name,
       onTick: (s, tick) => {
         ticks++;

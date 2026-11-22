@@ -89,9 +89,10 @@ describe('zero unwarned hits on the committed replays', () => {
 
   it.each(REPLAY_NAMES)('%s', (name) => {
     const c = createWarnCheck();
-    const { session } = runReplay(replay(name), LEVEL, { to: 0 });
+    const rp = replay(name);
+    const { session } = runReplay(rp, level(rp.header.level), { to: 0 });
     observeSession(c, session);
-    runReplay(replay(name), LEVEL, { onTick: (s) => observeSession(c, s) });
+    runReplay(rp, level(rp.header.level), { onTick: (s) => observeSession(c, s) });
     expect(c.unwarned, c.first === null ? '' : `tick ${c.first.tick}, attacker ${c.first.attacker}`).toBe(0);
     expect(c.hits).toBeGreaterThan(0); // the test level's creatures shoot in every replay: the check is not vacuous
   }, REPLAY_TIMEOUT_MS);

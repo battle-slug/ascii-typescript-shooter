@@ -14,11 +14,12 @@ const LEVEL = level('typesetter-test');
 describe.each(REPLAY_NAMES)('%s hashes', (name) => {
   it('per-tick sim and plane hashes match tests/golden/hashes', async () => {
     const replay = readReplay(name);
-    const { hashes } = runReplay(replay, LEVEL, { name });
+    const lv = level(replay.header.level);
+    const { hashes } = runReplay(replay, lv, { name });
     expect(hashes.ticks).toHaveLength(replay.ticks + 1);
     // The state and the frame move, and so do the entity and depth planes: creatures are in view (task 1.6).
     for (const p of ['sim', 'glyph', 'fg', 'entity', 'depth'] as const) expect(new Set(hashes.ticks.map((t) => t[p])).size, p).toBeGreaterThan(1);
-    await expectSharedHashes(name, replay, LEVEL, hashes, import.meta.url);
+    await expectSharedHashes(name, replay, lv, hashes, import.meta.url);
   }, REPLAY_TIMEOUT_MS);
 });
 

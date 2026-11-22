@@ -12,8 +12,12 @@
 //   degrade step and content hashes.
 // - setOptions and setLayout re-render at the current tick and never touch the
 //   sim. The degradation latch is off here: the degrade step is set explicitly.
-// - snapshot() is the sim state (sim/state.ts) plus the render state, as
-//   deterministic bytes; restore() validates before it changes anything.
+// - snapshot() is the sim state (sim/state.ts) plus the render state (options,
+//   degrade step, the flash governor), as deterministic bytes; restore()
+//   validates before it changes anything.
+// - The flash governor (render/flash-governor.ts) scales the sim's LightEvents
+//   before every typeset, advanced by the ticks since the last one; it lives
+//   for the session, so a layout change keeps its envelope.
 // - Every input from outside (level text, layout, options, intents, snapshot
 //   bytes) is validated; a bad one throws SessionError and changes nothing.
 
@@ -30,6 +34,7 @@ import { fnv1a32, hex32 } from './math/hash.ts';
 import { DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, isDegradeStep, leverActive, optionBits, optionsFromBits, withOptions, type RenderOptions } from './options.ts';
 import { castFrame, createCaster, type Caster } from './render/caster.ts';
 import { Species } from './render/contracts.ts';
+import { createFlashGovernor, decodeGovernor, encodeGovernor, governLights, type FlashGovernor } from './render/flash-governor.ts';
 import { createProjection, renderYawFor } from './render/projection.ts';
 import { PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
 import type { TickIntent } from './sim/input.ts';
@@ -62,6 +67,12 @@ export interface SessionConfig {
    * Never read by the sim; without it phaseMs stays 0.
    */
   readonly now?: () => number;
+  /**
+   * false runs without the flash governor (render/flash-governor.ts): the flash
+   * checker's negative control only. Not a render option: no URL, key or
+   * setOptions call can reach it.
+   */
+  readonly governor?: boolean;
 }
 
 /** Indices into Session.phaseMs. */
@@ -296,11 +307,14 @@ function checkIntent(x: TickIntent, i: number): void {
   if (x.weapon !== 0 && x.weapon !== 1 && x.weapon !== 2) throw new SessionError(`intent ${i}: weapon must be 0, 1 or 2`);
 }
 
-/** Snapshot layout: "GSES", version, sim length, sim bytes, option bits, degrade step. */
+/**
+ * Snapshot layout: "GSES", version, sim length, sim bytes, option bits, degrade
+ * step, ticks since the last typeset, governor length, governor bytes (0 without one).
+ */
 const SNAP_MAGIC = [0x47, 0x53, 0x45, 0x53] as const;
-const SNAP_VERSION = 1;
+const SNAP_VERSION = 2;
 const SNAP_HEAD = 12;
-const SNAP_TAIL = 5;
+const SNAP_TAIL = 13;
 
 export function createSession(cfg: SessionConfig): Session {
   const parsed = parseLevel(cfg.level);
@@ -314,6 +328,10 @@ export function createSession(cfg: SessionConfig): Session {
   let { layout, name: layoutName } = resolveLayout(cfg.layout);
 
   const sim: Sim = createSim(parsed.level, cfg.seed);
+  // The flash governor is render state that survives layout changes; it scales the sim's lights before the light pass.
+  const governor: FlashGovernor | null = cfg.governor === false ? null : createFlashGovernor(sim.lights.sources.length);
+  /** Sim ticks since the last typeset (the governor's elapsed ticks; 0 for a re-render). */
+  let untypeset = 0;
   let layoutId = 0;
   let caster: Caster = createCaster(createProjection(1, 1, 90)); // replaced by regrid()
   let typesetter: Typesetter = createTypesetter(caster);
@@ -337,6 +355,7 @@ export function createSession(cfg: SessionConfig): Session {
   }
 
   const pose = { x: 0.5, y: 0.5, eyeZ: 0.5 };
+  const governView = { proj: caster.proj, pose, col0: 0 };
 
   function render(): void {
     const c0 = now === undefined ? 0 : now();
@@ -344,7 +363,17 @@ export function createSession(cfg: SessionConfig): Session {
     poseInto(sim.player, pose);
     castFrame(caster, sim.world.grid, pose, ry, leverActive(degradeStep, 'degrade.rangeCut') ? MAX_RANGE_CUT : MAX_RANGE);
     const c1 = now === undefined ? 0 : now();
-    typesetFrame(typesetter, caster, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors, sim.projectiles, sim.pickups);
+    let events = sim.lights.events;
+    let count = sim.lights.count;
+    if (governor !== null) {
+      governView.proj = caster.proj;
+      governView.col0 = ry.col0;
+      governLights(governor, events, count, governView, untypeset);
+      events = governor.events;
+      count = governor.count;
+    }
+    untypeset = 0;
+    typesetFrame(typesetter, caster, sim.world.grid, pose, ry, events, count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors, sim.projectiles, sim.pickups);
     const c2 = now === undefined ? 0 : now();
     phaseMs[PhaseIndex.cast] = (phaseMs[PhaseIndex.cast] ?? 0) + (c1 - c0);
     phaseMs[PhaseIndex.typeset] = (phaseMs[PhaseIndex.typeset] ?? 0) + (c2 - c1);
@@ -355,6 +384,7 @@ export function createSession(cfg: SessionConfig): Session {
   function tick(intent: TickIntent): void {
     const s0 = now === undefined ? 0 : now();
     stepSim(sim, intent);
+    untypeset += 1;
     const s1 = now === undefined ? 0 : now();
     phaseMs[PhaseIndex.sim] = (phaseMs[PhaseIndex.sim] ?? 0) + (s1 - s0);
   }
@@ -431,6 +461,7 @@ export function createSession(cfg: SessionConfig): Session {
       }
       const s0 = now === undefined ? 0 : now();
       for (let i = 0; i < list.length; i++) stepSim(sim, list[i] as TickIntent);
+      untypeset += list.length;
       const s1 = now === undefined ? 0 : now();
       phaseMs[PhaseIndex.sim] = s1 - s0;
       if (mode === 'last' && list.length > 0) render();
@@ -461,14 +492,19 @@ export function createSession(cfg: SessionConfig): Session {
     },
     snapshot() {
       const s = encodeSim(sim);
-      const out = new Uint8Array(SNAP_HEAD + s.length + SNAP_TAIL);
+      const gv = governor === null ? new Uint8Array(0) : encodeGovernor(governor);
+      const out = new Uint8Array(SNAP_HEAD + s.length + SNAP_TAIL + gv.length);
       const v = new DataView(out.buffer);
       out.set(SNAP_MAGIC, 0);
       v.setUint32(4, SNAP_VERSION, true);
       v.setUint32(8, s.length, true);
       out.set(s, SNAP_HEAD);
-      v.setUint32(SNAP_HEAD + s.length, optionBits(options), true);
-      v.setUint8(SNAP_HEAD + s.length + 4, degradeStep);
+      const t = SNAP_HEAD + s.length;
+      v.setUint32(t, optionBits(options), true);
+      v.setUint8(t + 4, degradeStep);
+      v.setUint32(t + 5, untypeset, true);
+      v.setUint32(t + 9, gv.length, true);
+      out.set(gv, t + SNAP_TAIL);
       return out;
     },
     restore(bytes) {
@@ -477,16 +513,24 @@ export function createSession(cfg: SessionConfig): Session {
       for (let i = 0; i < SNAP_MAGIC.length; i++) if (bytes[i] !== SNAP_MAGIC[i]) throw new SessionError('not a session snapshot (bad magic)');
       if (v.getUint32(4, true) !== SNAP_VERSION) throw new SessionError('unsupported snapshot version');
       const n = v.getUint32(8, true);
-      if (bytes.length !== SNAP_HEAD + n + SNAP_TAIL) throw new SessionError('snapshot length does not match its header');
-      const bits = v.getUint32(SNAP_HEAD + n, true);
-      const step = v.getUint8(SNAP_HEAD + n + 4);
+      if (bytes.length < SNAP_HEAD + n + SNAP_TAIL) throw new SessionError('snapshot length does not match its header');
+      const t = SNAP_HEAD + n;
+      const gn = v.getUint32(t + 9, true);
+      if (bytes.length !== t + SNAP_TAIL + gn) throw new SessionError('snapshot length does not match its header');
+      const bits = v.getUint32(t, true);
+      const step = v.getUint8(t + 4);
+      const waiting = v.getUint32(t + 5, true);
+      const gv = bytes.subarray(t + SNAP_TAIL, t + SNAP_TAIL + gn);
+      if (governor === null ? gn !== 0 : !decodeGovernor(createFlashGovernor(governor.sources), gv)) throw new SessionError('snapshot has a bad flash governor state');
       if (!isDegradeStep(step)) throw new SessionError('snapshot has a bad degrade step');
       const restored = optionsFromBits(bits);
       if (restored === null) throw new SessionError('snapshot has unknown option bits');
       const r = decodeSimInto(sim, bytes.subarray(SNAP_HEAD, SNAP_HEAD + n));
       if (!r.ok) throw new SessionError(`snapshot: ${r.reason}`);
+      if (governor !== null) decodeGovernor(governor, gv);
       options = restored;
       degradeStep = step;
+      untypeset = waiting;
       render();
     },
     state: () => summarise(sim),

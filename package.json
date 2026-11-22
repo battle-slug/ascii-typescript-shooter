@@ -25,7 +25,7 @@
     "perf-report": "node tools/perf-report.ts",
     "letter-screen": "node tools/letter-screen.ts",
     "letter-screen:gate": "node tools/letter-screen.ts --chosen",
-    "flash": "node tools/not-yet.ts flash",
+    "flash": "node tools/flash-check.ts",
     "play": "node tools/play.ts",
     "frame-diff": "node tools/frame-diff.ts",
     "gate:stage1": "node tools/not-yet.ts gate:stage1",

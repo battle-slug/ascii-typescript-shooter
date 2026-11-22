@@ -1,0 +1,222 @@
+#level format=v1 id=stress-arena
+; The stress arena (task 1.8): the typesetter-test level's `stress` scene (cells 50..77 x 32..57)
+; cropped with its north entrance, the same 12 creatures, 20 projectile spawners and 4 point
+; lights at the same offsets (x - 48, y - 27), and the player just inside the entrance facing
+; south with ammo, armor and health pickups under its feet (a health pickup is taken only when
+; it helps, so the stack is a reserve), for the rapid-fire
+; flash-safety stress replay (tests/replays/stress-arena.replay.txt).
+[plan]
+################################
+############..##################
+############..##################
+############..##################
+############..##################
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+##............................##
+################################
+[floor]
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+00000000000000000000000000000000
+[ceil]
+00000000000000000000000000000000
+00000000000088000000000000000000
+00000000000088000000000000000000
+00000000000088000000000000000000
+00000000000088000000000000000000
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+00000000000000000000000000000000
+[light]
+00000000000000000000000000000000
+0p00ppppppppkkpppp00000000000000
+00000000000kkkk00000000000000000
+00000000000kkkk00000000000000000
+00kkkkkkkkkkkkkkkkkkkkkkkkkkkk00
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+0kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk0
+00000000000000000000000000000000
+[tags]
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+................................
+[things]
+player 13 6.5 90
+ammo 13 6.5
+ammo 13 6.5
+ammo 13 6.5
+ammo 13 6.5
+armor 13 6.5
+armor 13 6.5
+health 13 6.5
+health 13 6.5
+health 13 6.5
+health 13 6.5
+spawner 6.5 5.5 90
+spawner 6.5 30.5 270
+spawner 11.5 5.5 90
+spawner 11.5 30.5 270
+spawner 16.5 5.5 90
+spawner 16.5 30.5 270
+spawner 21.5 5.5 90
+spawner 21.5 30.5 270
+spawner 26.5 5.5 90
+spawner 26.5 30.5 270
+spawner 2.5 8.5 0
+spawner 29.5 8.5 180
+spawner 2.5 12.5 0
+spawner 29.5 12.5 180
+spawner 2.5 17.5 0
+spawner 29.5 17.5 180
+spawner 2.5 22.5 0
+spawner 29.5 22.5 180
+spawner 2.5 27.5 0
+spawner 29.5 27.5 180
+gunner 8.5 11.5 90
+spitter 14.5 11.5 180
+gunner 20.5 11.5 270
+spitter 26.5 11.5 0
+gunner 8.5 18.5 90
+spitter 14.5 18.5 180
+gunner 20.5 18.5 270
+spitter 26.5 18.5 0
+gunner 8.5 25.5 90
+spitter 14.5 25.5 180
+gunner 20.5 25.5 270
+spitter 26.5 25.5 0
+light 9.5 10.5
+light 22.5 10.5
+light 9.5 25.5
+light 22.5 25.5
+[scenes]
+stress 2 5 29 30

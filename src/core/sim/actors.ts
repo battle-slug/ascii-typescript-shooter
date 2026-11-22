@@ -35,7 +35,10 @@
 //      slots, then the FIFO head is granted), then separation: overlapping
 //      creatures push each other apart (half the overlap each, through
 //      moveBody), and off the player, so a horde never stacks in one cell.
-//   6. takePickups: health, ammo and armor when the player can use them (up to
+//   6. stepSpawners: each spawner thing throws a creature-side projectile
+//      along its facing every SPAWNER_PERIOD_TICKS (staggered), while it sees
+//      the live player within SPAWNER_RANGE. Spawners hold no state.
+//   7. takePickups: health, ammo and armor when the player can use them (up to
 //      their caps), keys always; a key sets its Tag bit in sim.keys.
 //
 // Damage: armor takes 1/ARMOR_ABSORB_DIVISOR of a hit (floored) while it lasts.
@@ -82,6 +85,12 @@ import {
   RIFLE_AMMO,
   RIFLE_DAMAGE,
   RIFLE_PERIOD_TICKS,
+  SPAWNER_DAMAGE,
+  SPAWNER_PERIOD_TICKS,
+  SPAWNER_RANGE,
+  SPAWNER_SPEED,
+  SPAWNER_STAGGER_TICKS,
+  SPAWNER_Z,
   SPIT_DAMAGE,
   SPIT_SPEED,
   SPITTER_COOLDOWN_TICKS,
@@ -167,6 +176,15 @@ export interface ActorState {
   readonly kY: Float64Array;
   readonly kTaken: Uint8Array;
 
+  /**
+   * Projectile spawners (the level's spawner things in order): position, eye
+   * (a body for line of sight) and facing. Constant: a spawner has no state.
+   */
+  readonly nSpawners: number;
+  readonly sBody: readonly Body[];
+  readonly sDirX: Float64Array;
+  readonly sDirY: Float64Array;
+
   readonly flow: FlowField;
   /** Line-of-sight endpoints (sim/los.ts) and [sin, cos] scratch. */
   readonly los: Float64Array;
@@ -179,6 +197,7 @@ const SPECIES_OF_KIND = { gunner: Species.hitscan, spitter: Species.projectile }
 export function createActorState(level: Level, world: World, warnTicks: number = WARN_TICKS): ActorState {
   const creatures = level.things.filter((t) => t.kind === 'gunner' || t.kind === 'spitter');
   const pickups = level.things.filter((t) => PICKUP_NAMES.some((k) => k === t.kind));
+  const spawners = level.things.filter((t) => t.kind === 'spawner');
   const n = creatures.length;
   const sc = new Float64Array(2);
   const a: ActorState = {
@@ -217,6 +236,10 @@ export function createActorState(level: Level, world: World, warnTicks: number =
     kX: Float64Array.from(pickups, (t) => t.x),
     kY: Float64Array.from(pickups, (t) => t.y),
     kTaken: new Uint8Array(pickups.length),
+    nSpawners: spawners.length,
+    sBody: spawners.map((t) => ({ x: t.x, y: t.y, z: floorUnder(world, t.x, t.y, PROJECTILE_RADIUS), radius: PROJECTILE_RADIUS, height: SPAWNER_Z })),
+    sDirX: new Float64Array(spawners.length),
+    sDirY: new Float64Array(spawners.length),
     flow: createFlowField(world.grid.w, world.grid.h),
     los: new Float64Array(LOS_SLOTS),
     sc,
@@ -229,6 +252,11 @@ export function createActorState(level: Level, world: World, warnTicks: number =
     detSinCos(t.deg, 360, sc);
     a.cFaceX[k] = sc[1] ?? 0;
     a.cFaceY[k] = sc[0] ?? 0;
+  });
+  spawners.forEach((t, k) => {
+    detSinCos(t.deg, 360, sc);
+    a.sDirX[k] = sc[1] ?? 0;
+    a.sDirY[k] = sc[0] ?? 0;
   });
   return a;
 }
@@ -378,6 +406,24 @@ export function stepProjectiles(a: ActorState, world: World, player: Body, bodie
     a.pX[k] = x;
     a.pY[k] = y;
     a.pZ[k] = z;
+  }
+}
+
+/**
+ * The spawners for the tick that has just become `tick`: spawner k throws when
+ * (tick + k·SPAWNER_STAGGER_TICKS) is a multiple of SPAWNER_PERIOD_TICKS and
+ * the live player is within SPAWNER_RANGE and in its line of sight.
+ */
+export function stepSpawners(a: ActorState, world: World, p: Body, tick: number): void {
+  if (a.health <= 0) return;
+  const r2 = SPAWNER_RANGE * SPAWNER_RANGE;
+  for (let k = 0; k < a.nSpawners; k++) {
+    if ((tick + k * SPAWNER_STAGGER_TICKS) % SPAWNER_PERIOD_TICKS !== 0) continue;
+    const b = a.sBody[k] as Body;
+    const dx = p.x - b.x;
+    const dy = p.y - b.y;
+    if (dx * dx + dy * dy > r2 || !inSight(a, world.grid, b, SPAWNER_Z, p, EYE_HEIGHT)) continue;
+    spawnProjectile(a, 0, b.x, b.y, b.z + SPAWNER_Z, (a.sDirX[k] ?? 0) * SPAWNER_SPEED, (a.sDirY[k] ?? 0) * SPAWNER_SPEED, 0, SPAWNER_DAMAGE);
   }
 }
 
