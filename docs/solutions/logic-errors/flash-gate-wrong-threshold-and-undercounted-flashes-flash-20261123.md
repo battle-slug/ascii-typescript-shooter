@@ -1,0 +1,376 @@
+---
+module: Flash Safety (checker, area threshold and governor)
+date: 2026-11-23
+problem_type: logic_error
+component: testing_framework
+symptoms:
+  - "Task 1.8 judged every layout against one threshold, N_THR_MIN = 19 cells, in the 57 x 22-cell window of a 6 x 12 CSS cell: a threshold exact only for desktop-2560's CSS cell (whose own window is 15 x 6 cells), and 7 to 16 times stricter than WCAG 2.3.1 on phones, whose own N_thr is 131 to 304"
+  - "The governed stress replay's every-cell check FAILed at iphone11-landscape, iphone11-landscape-safe and a51-landscape-nav on the crowd's motion, so the stress gate was narrowed to surface cells and ignored actors and the overlay"
+  - "Three strips at 1.5 Hz, a third of a period apart in one 10-degree window (9 transitions a second; FAIL is above 6), gave PASS with 0 transitions under the per-cell rate gate"
+  - "A 1 s full-view burst at 4, 5 or 6 Hz gave WARN, not FAIL, because the rate gate never counted a burst's first six transitions, and a WARN passes the gate"
+  - "A 10 Hz full-view edge from 0 to about 0.16 luminance, split by counter-steps of about 0.015, registered no transition, because the accumulator restarted its run at every sign change"
+root_cause: logic_error
+resolution_type: code_fix
+severity: high
+related_components:
+  - tooling
+  - service_object
+tags: [flash-safety, photosensitivity, wcag-2-3-1, area-threshold, device-pixel-ratio, rate-gate, motion-exclusion, test-masking]
+---
+
+# Troubleshooting: The flash gate judged every layout by one threshold, and its workarounds let real flashes through
+
+## Problem
+
+Stage 1's photosensitive-flash gate (`npm run flash`, task 1.8) first judged every screen layout against one area threshold, `N_THR_MIN` = 19 cells. That number, the plan's, matches WCAG 2.3.1's "25% of any 10 degree visual field on the screen" only in `desktop-2560`'s 24 × 48 CSS cell, and it is 7 to 16 times too strict on phones. It turned crowd motion into FAILs. Two workarounds silenced them: a per-cell rate gate, which let real flashes through, and a stress gate on surface cells only, which could not see an actor, overlay or reverse-video flash. An accumulator that jitter could split, and counts that restarted at every layout change, let flashes through too. The render-side governor had matching gaps.
+
+## Environment
+
+- **Project:** glyph, an original Doom-style ASCII shooter for the browser. `src/core` has no DOM and is deterministic. Branch `feat/glyph-typesetter`; TypeScript 7.0.2, Vitest 5.1.0, Node 22.21.1.
+- **Code:**
+  - `src/core/layout/flash-area.ts`: the area math (`flashArea`, `windowCellsFor`, `N_THR_MIN`, `governorNThr`).
+  - `src/core/layout/presets.ts`: each preset's `dpr`.
+  - `src/core/replay/flash-check.ts`: the checker. `tools/flash-check.ts` is its CLI (`npm run flash`), and `tools/gate.ts` runs it as the gate's `flash-check` step.
+  - `src/core/render/flash-governor.ts`: the governor. `src/core/session.ts` gives it the live layout's threshold.
+  - `src/core/tuning.ts`: the WCAG constants and the governor's timings.
+- **Commits** (2026-11-22 and 2026-11-23):
+  - `f1ddf06`, task 1.8: the checker, the governor and the stress replay, all against one threshold. Its message lists three deviations: the per-cell rate gate, the headroom gain, and the stress replay gated on surfaces.
+  - `1edb522`, 26 minutes later: each layout is judged against its own threshold, on every cell. The single threshold becomes an advisory `strict` verdict.
+  - `ebd761c`: corrects the bound in the WARN_MAX area test.
+  - `55235de`: fixes the governor (review findings flash-3, flash-5, flash-6 and flash-8).
+  - `021ca77`: fixes the checker (flash-1, flash-2, flash-4 and flash-7).
+  - `cc642cc` follows on. It fixes a restore into another grid, and it also bumps `SNAPSHOT_VERSION` to 4, because `55235de` grew the governor's snapshot bytes.
+- **How it was found:**
+  - The threshold, right after task 1.8, when its results were reviewed. `f1ddf06` ticks task 1.8 done with the single threshold in place, and `1edb522`, the first commit of the next batch, replaced it 26 minutes later. The code and the plan mark the change "revised in Stage 1 execution".
+  - The counting and the governor, in the adversarial review of Stage 1. It rated flash-1 and flash-2 high; flash-3, flash-4 and flash-5 medium; and flash-6, flash-7 and flash-8 low.
+
+## Symptoms
+
+1. **Phones were judged 7 to 16 times stricter than WCAG:** 19 cells, against their own N_thr of 131 to 304 (see the table below).
+2. **The governed stress replay FAILed on crowd motion.** Its every-cell check FAILed at three landscape presets on the crowd's "shimmer" (`f1ddf06`'s message). So task 1.8 judged that replay on surface cells only (`cells: 'surfaces'`) and only reported the every-cell verdict. `npm run flash` passed with WARN.
+3. **flash-1.** Three strips at 1.5 Hz, a third of a period apart in one 10° window, make 9 transitions a second, and FAIL is above 6. The checker said PASS, with 0 transitions.
+4. **flash-2.** A 1 s full-view burst at 4, 5 or 6 Hz came out WARN, not FAIL, and a WARN passes the gate.
+5. **flash-4.** A 10 Hz full-view edge from 0 to about 0.16 luminance, split by counter-steps of about 0.015 (0, 0.090, 0.075, 0.161, 0.075, 0.090, repeating), registered no transition: PASS, with 0 transitions. Every step is under `FLASH_DELTA` (0.1), but the swing is over it.
+6. **flash-7.** A change of flash area, or a rotation, restarted every count. Flashes on either side of it never counted in the same second.
+7. **The governor (`55235de`):**
+   - Its predicted area ignored the light pass's round-half-up, so it could be too small (flash-3).
+   - It classified against 19 on every layout, but a 4K monitor at DPR 1 has an N_thr of 9 (flash-5).
+   - It summed small rises within one typeset only, while the checker treats changes within ±2 ticks as concurrent (flash-6).
+   - It let falls pass at once, so on/off timing could put more than 6 large changes in one second (flash-8).
+
+## What Didn't Work
+
+**(a) One threshold for every layout.** This was the plan's rule (item 4, "Area, with one threshold"), and `f1ddf06` implemented it. The plan's reasoning, which `f1ddf06`'s code repeats, was "A smaller threshold is always stricter, so one threshold covers every layout". The presets had no DPR, so task 1.8 sized the window in the smallest CSS cell, a deviation of its own. The code thus paired the largest CSS cell's threshold (19) with the smallest CSS cell's window (57 × 22 cells), a pairing no device has:
+- In an iPhone's 6 × 12 CSS cell, the window is right and the threshold is 16 times too small.
+- On `desktop-2560`, the threshold is right and the window is 1,368 × 1,056 CSS px, about 16.5 times the 10° field.
+
+Being too strict was not safe. It turned crowd motion into FAILs, and each workaround for those FAILs, (b) and (c), made the gate blind somewhere.
+
+**(b) The per-cell rate gate** (`f1ddf06`; it survived `1edb522`, and `021ca77` removed it). It was meant as a motion filter: "A creature or a projectile moving across a cell changes it once each way, which is not a flash". A cell counted towards a window only after it had made k transitions of its own in the last second:
+```ts
+// f1ddf06:src/core/replay/flash-check.ts:193
+const GATE_K = Int32Array.of(FLASH_FAIL_TRANSITIONS + 1, FLASH_WARN_TRANSITIONS, FLASH_SUSTAINED_TRANSITIONS + 1);
+```
+That is k = 7 for FAIL, 4 for WARN and 5 for the 5-second rule. WCAG counts the flashes in a window, not each cell's, so the gate hid two kinds of flash:
+- *Flashes spread over several cells never added up.* Each strip at 1.5 Hz makes 3 transitions a second, under every k, so a window that saw 9 a second counted none (flash-1).
+- *Every burst lost its first six transitions.* At the FAIL gate a burst of n transitions counted n − 6. A 1 s burst therefore FAILed only from 13 transitions (6.5 Hz), where the gate's own rule fails at 7 (more than 6 transitions, or three flashes), and a burst at 4 to 6 Hz (8 to 12 transitions) came out WARN (flash-2).
+
+None of task 1.8's FAIL fixtures could see this. Each one flashed every one of its cells at 4 Hz or more, so at least 8 transitions a second, which clears every k.
+
+**(c) Gating the stress replay on surface cells only** (`f1ddf06`). This kept the gate green while the crowd FAILed every-cell checks. `cells: 'surfaces'` counted only cells that show a surface on both frames: "everything scene lighting can do, and nothing an actor coming or going does". It ignored actors and the overlay, so no creature, warning or reverse-video cell could fail the stress gate, and its negative control was surfaces-only too. The "shimmer" was in fact motion. Once an identity rule excluded motion (Solution, part 2), even the strict verdict on the stress replay stopped FAILing.
+
+**(d) Restarting a run at any counter-step.** Task 1.8's accumulator started a new sum whenever a change had the other sign (`f1ddf06:src/core/replay/flash-check.ts:419`). A jittered edge then split into two halves, each too small to count (flash-4).
+
+**(e) Restarting at layout changes.** At a rotation, task 1.8 restarted the per-cell runs, "never inventing transitions", and it also threw away every window's counted ticks. `resize` reallocated `wCounted` and `wRing`, so only the run's maxima carried over, although its comment says it "keeps the second-by-second count". `1edb522`'s `setFlashArea` did the same at a change of flash area (flash-7).
+
+**(f) Governor shortcuts.**
+- It let falls pass at once (flash-8).
+- It classified every layout against `N_THR_MIN`, as "the lower bound of every layout's own threshold … so this only ever dims more". That holds for the presets, but not for a large monitor at DPR 1 (flash-5).
+- Its reach stopped one whole light level before rounding (flash-3).
+- Small rises added up within one typeset only (flash-6).
+
+**(g) A test looser than the plan.** The WARN_MAX check compared the warnings' area with the whole flash area, not with half of it as the plan requires. A WARN_MAX of up to 18 would have passed (`ebd761c`).
+
+## Solution
+
+### 1. Each layout is judged in its own CSS cells (`1edb522`)
+
+Each preset carries its device's DPR from `docs/testing/device-matrix.md`:
+- 2 for the iPhones and the floor phones;
+- 2.75 for the Pixel 4a, and 2.625 for the Galaxy A51;
+- 1 for desktops. That is the conservative end of the matrix's 1–2, because it gives the largest CSS cell and so the strictest threshold.
+
+A layout's CSS cell is its device cell divided by its DPR, and N_thr comes from that cell (`src/core/layout/flash-area.ts:42-52`):
+```ts
+export function flashArea(L: { readonly cellW: number; readonly cellH: number }, dpr: number): FlashArea {
+  const d = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  return Object.freeze({
+    cellW: L.cellW,
+    cellH: L.cellH,
+    dpr: d,
+    cssCellW: L.cellW / d,
+    cssCellH: L.cellH / d,
+    nThr: ceilish((FLASH_AREA_CSS_PX2 * d * d) / (L.cellW * L.cellH)),
+  });
+}
+```
+- `windowCellsFor` gives the 10° window in those cells: ceil(341·dpr / cellW) × ceil(256·dpr / cellH), clipped to the grid.
+- `runFlashCheck` judges each frame in the session's layout at its preset's DPR, and again after every `setLayout`. A layout that is not a preset is taken at DPR 1, the strictest case.
+- The old threshold survives as `STRICT_FLASH_AREA`. It is reported as an advisory `strict` verdict that never sets the exit code.
+- No gate judges surface cells alone. `--cells surfaces` remains as a diagnostic.
+
+### 2. Every large transition in a window counts, and an identity rule excludes motion (`021ca77`)
+
+The window test lost its k. Before (`f1ddf06:src/core/replay/flash-check.ts:362`):
+```ts
+      if (c.lastSign[i] === sign && (c.lastTick[i] ?? NEVER) >= since && (c.recent[i] ?? 0) >= k) run++;
+```
+After (`src/core/replay/flash-check.ts:475`):
+```ts
+      if (c.lastSign[i] === sign && (c.lastTick[i] ?? NEVER) >= since) run++;
+```
+A cell now counts towards a window if its last transition has the window's sign and came in the last `FLASH_CONCURRENT_TICKS` + 1 ticks, so any two transitions within ±2 ticks are concurrent, however few transitions the cell has made itself. The window counts every large transition in it, whichever cells made it, and one count serves FAIL, WARN and the 5-second rule.
+
+Motion is excluded where it happens. Each actor cell has an identity, its entity and role. Every outline cell shares one identity, the outline role, because outline cells carry entity 0. Every other cell has identity 0 (`src/core/replay/flash-check.ts:455`):
+```ts
+  c.whoNow = src === g && ((flags & Flag.actor) !== 0 || role === OUTLINE_ROLE) ? ((view.entity[ci] ?? 0) * 32 + role + 1) >>> 0 : 0;
+```
+A change across identities restarts the cell's run instead of feeding it (`src/core/replay/flash-check.ts:540-543`):
+```ts
+      if (L !== prev) {
+        if (wasWho !== c.whoNow || (c.surfacesOnly && (wasSurf === 0 || c.surfNow === 0))) {
+          // Motion: an actor (or its outline) came, went or gave way to another; or, surfaces only, not a surface on both frames.
+          restart(c, i, L);
+```
+An actor flashing in place keeps its identity, so it counts. Surfaces and the overlay have identity 0 on both frames, so they always count. A reverse-video cell is a warning's letter cell: it carries `Flag.actor` and the attacker's identity, so a warning that starts or ends in place counts, as an actor flashing in place does, while a letter that moves or gives way restarts the run. The rule is needed even with the right thresholds. Without it, "the crowd's motion FAILs the desktop presets at gain 1" (`021ca77`'s message).
+
+### 3. Edges run from extreme to extreme, with hysteresis (`021ca77`)
+
+A run now extends its extreme, and it reverses only after coming `FLASH_DELTA` (0.1) back from that extreme. It emits once, when it spans `FLASH_DELTA` and its darker end is under `FLASH_DARK_MAX` (0.8). The core (`src/core/replay/flash-check.ts:562-575`):
+```ts
+          } else if (dir > 0 ? L > ext : L < ext) c.ext[i] = L;
+          else if (dir > 0 ? ext - L >= FLASH_DELTA : L - ext >= FLASH_DELTA) {
+            c.dir[i] = dir > 0 ? -1 : 1;
+            c.base[i] = ext;
+            c.ext[i] = L;
+            c.emitted[i] = 0;
+          }
+          const d = c.dir[i] ?? 0;
+          const a = (c.ext[i] ?? 0) - (c.base[i] ?? 0);
+          if (d !== 0 && c.emitted[i] === 0 && (a >= FLASH_DELTA || a <= -FLASH_DELTA) && Math.min(c.base[i] ?? 0, c.ext[i] ?? 0) < FLASH_DARK_MAX) {
+            c.emitted[i] = 1;
+            c.lastTick[i] = tick;
+            c.lastSign[i] = d;
+          }
+```
+So the jittered edge of symptom 5 counts one transition each way, as a clean edge does.
+
+### 4. Counts carry across layout and area changes (`021ca77`)
+
+- A new flash area keeps the per-cell runs.
+- A new grid restarts them, since they have no history on that grid.
+- Either way, `relayWindows` gives every new window the counted ticks of the old window that counted the most in the last second, plus the longest sustained run of any old window. The carry is deliberately conservative: a rotation can no longer reset a second.
+
+### 5. The governor never assumes less than the checker sees (`55235de`)
+
+- **Predicted area (flash-3).** The reach loop now breaks at `FALLOFF[i] * delta <= 255 * (FLASH_LIGHT_DELTA - 1)`, where it used to break at `< 255 * FLASH_LIGHT_DELTA`. The light pass rounds half up, so with `FLASH_LIGHT_DELTA` = 1 any falloff above zero can move a sample by one level. A property test compares the prediction with the cells `lightFrame` really changes.
+- **Live threshold (flash-5).** `governorNThr(L, dpr)` is the smaller of `N_THR_MIN` and the layout's own N_thr, and at least 1. The Session sets it at creation and on every `setLayout`, and the governor classifies rises and falls against it.
+- **Area budget (flash-6).** Small changes of one sign passed in the `FLASH_CONCURRENT_TICKS` ticks before a typeset add up with that typeset's own. Together they can count as large and take the token. The budget is part of the snapshot bytes.
+- **Fall spacing (flash-8).** Large falls are spaced like onsets, `FALL_GAP_TICKS` (20) apart. A second therefore holds at most 3 onsets and 3 falls, which is `FLASH_FAIL_TRANSITIONS` (6). A held fall keeps the presented level and later falls straight to the wanted one (`src/core/render/flash-governor.ts:328-343`). The constants (`src/core/render/flash-governor.ts:77-82`):
+```ts
+/** Onsets the token allows in any TICK_HZ ticks. */
+const ONSETS_PER_SECOND = Math.ceil(TICK_HZ / FLASH_ONSET_GAP_TICKS);
+/** Typesets with a large fall allowed in any TICK_HZ ticks: with the onsets, FLASH_FAIL_TRANSITIONS large changes a second at most. */
+export const LARGE_FALLS_PER_SECOND = FLASH_FAIL_TRANSITIONS - ONSETS_PER_SECOND;
+/** The least ticks between typesets with a large fall. */
+export const FALL_GAP_TICKS = Math.ceil(TICK_HZ / LARGE_FALLS_PER_SECOND);
+```
+
+## N_thr for every layout preset
+
+These values were printed from the code with `presetLayout`, `presetFlashArea` and `windowCellsFor` over `LAYOUT_PRESET_IDS`.
+
+| Preset | dpr | Device cell (px) | CSS cell (px) | CSS cell area (px²) | N_thr | 10° window (cells) | Grid |
+|---|---|---|---|---|---|---|---|
+| `iphone11-portrait` | 2 | 12 × 24 | 6 × 12 | 72 | 304 | 57 × 22 | 69 × 74 |
+| `iphone11-landscape` | 2 | 12 × 24 | 6 × 12 | 72 | 304 | 57 × 22 | 149 × 34 |
+| `iphone11-landscape-safe` | 2 | 12 × 24 | 6 × 12 | 72 | 304 | 57 × 22 | 133 × 34 |
+| `iphonese2-portrait` | 2 | 12 × 24 | 6 × 12 | 72 | 304 | 57 × 22 | 62 × 55 |
+| `iphonese2-landscape` | 2 | 12 × 24 | 6 × 12 | 72 | 304 | 57 × 22 | 111 × 31 |
+| `pixel4a-portrait` | 2.75 | 18 × 36 | 6.545 × 13.091 | 85.69 | 255 | 53 × 20 | 60 × 65 |
+| `pixel4a-landscape` | 2.75 | 18 × 36 | 6.545 × 13.091 | 85.69 | 255 | 53 × 20 | 130 × 30 |
+| `a51-portrait` | 2.625 | 18 × 36 | 6.857 × 13.714 | 94.04 | 233 | 50 × 19 | 60 × 66 |
+| `a51-landscape` | 2.625 | 24 × 48 | 9.143 × 18.286 | 167.18 | 131 | 38 × 14 | 100 × 22 |
+| `a51-landscape-nav` | 2.625 | 18 × 36 | 6.857 × 13.714 | 94.04 | 233 | 50 × 19 | 133 × 30 |
+| `motog7play-portrait` | 2 | 12 × 24 | 6 × 12 | 72 | 304 | 57 × 22 | 60 × 63 |
+| `motog7play-landscape` | 2 | 12 × 24 | 6 × 12 | 72 | 304 | 57 × 22 | 126 × 30 |
+| `a10-portrait` | 2 | 12 × 24 | 6 × 12 | 72 | 304 | 57 × 22 | 60 × 63 |
+| `a10-landscape` | 2 | 12 × 24 | 6 × 12 | 72 | 304 | 57 × 22 | 126 × 30 |
+| `desktop-1366` | 1 | 12 × 24 | 12 × 24 | 288 | 76 | 29 × 11 | 113 × 32 |
+| `desktop-1920` | 1 | 18 × 36 | 18 × 36 | 648 | 34 | 19 × 8 | 106 × 30 |
+| `desktop-2560` | 1 | 24 × 48 | 24 × 48 | 1,152 | 19 | 15 × 6 | 106 × 30 |
+| `STRICT_FLASH_AREA` (task 1.8's threshold, now advisory) | 1 | 6 × 12 | 6 × 12 | 72 | 19 | 57 × 22 | any |
+
+- No preset's grid clips its window.
+- The governor's threshold is 19 at every preset, because every preset's own N_thr is at least `N_THR_MIN`. Off the presets, a 4K monitor at DPR 1 (a 36 × 72 cell) gets 9.
+- Two rows by hand:
+  - `iphone11-portrait`: a 12 × 24 device cell at DPR 2 is a 6 × 12 CSS cell of 72 px². 21,824 / 72 = 303.1, so N_thr = 304. The window is ceil(341/6) × ceil(256/12) = 57 × 22 cells, or 1,254, and 304 is about a quarter of it.
+  - `desktop-2560`: a 24 × 48 cell at DPR 1 is 1,152 px². 21,824 / 1,152 = 18.94, so N_thr = 19. The window is ceil(341/24) × ceil(256/48) = 15 × 6 cells.
+
+## Where 21,824 comes from
+
+`src/core/tuning.ts:256-259` defines `FLASH_WINDOW_CSS_W = 341`, `FLASH_WINDOW_CSS_H = 256` and `FLASH_AREA_CSS_PX2 = 21824`. The Key Terms of W3C's [Understanding SC 2.3.1](https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html) give the threshold in two passages:
+- "the combined area of flashes occurring concurrently occupies no more than a total of .006 steradians within any 10 degree visual field on the screen (25% of any 10 degree visual field on the screen) at typical viewing distance";
+- a note measures that field "using a 341 x 256 pixel rectangle anywhere on the displayed screen area when the content is viewed at 1024 x 768 pixels".
+
+341 × 256 = 87,296 px², and 25% of that is 21,824 px². The same page's Intent section reads differently: "the combined area of flashing becomes 341 x 256 CSS pixels, or a flashing area of 87,296 CSS pixels", the whole field. The code follows the definition's 25%, the stricter reading. W3C's technique [G176](https://www.w3.org/WAI/WCAG22/Techniques/general/G176) states it outright: "any single flashing event on a screen (there is no other flashing on screen) that is smaller than a contiguous area of 21,824 sq pixels (any shape), would pass the General and Red Flash Thresholds". No test derives 21,824 from 341 × 256 / 4. The Understanding page also says content "should be analyzed at the largest scale at which a user may view the content". That supports taking desktops, and any layout that is not a preset, at DPR 1.
+
+## The headroom gain
+
+- **What it is.** `surfaceGain` multiplies the luminance of surface cells, clamped at 1. `headroomGain(row) = 1 / maxSurfaceLuminance(row)` makes the brightest surface cell white. That gain is 18.13 in colour and 17.86 in mono, for a brightest surface cell of 0.0552 and 0.0560.
+- **Why there are two gains.** With the shipped palette, scene lighting can never move a surface cell by `FLASH_DELTA`, so gain 1 cannot test the governor on surfaces. The headroom gain judges the scene "as if lit surfaces could reach full white". The stress replay's verdict is the worse of its two gains. The gate also fails unless the stress replay without the governor FAILs at the headroom gain at every preset.
+- **Only the stress replay is judged at the headroom gain.** On 2026-11-23 the six other replays were measured in colour, 102 runs. At the headroom gain, 20 runs exceed 6 transitions a second, from walking, turning and riding the lift over lit surfaces:
+  - turn-sweep reaches 11 on `desktop-1920` and `desktop-2560`, and 7 on `desktop-1366`;
+  - walk-route reaches 8 on `desktop-1920` and `desktop-2560`;
+  - lift-ride reaches 7 on all eight landscape phone layouts, 8 on `desktop-1366` and 7 on the other two desktops;
+  - crowd-alert and door-use reach 7 on `desktop-1920` and `desktop-2560`.
+
+  At gain 1, every one of those runs is 0. The command was `node tools/flash-check.ts --replay tests/replays/<name>.replay.txt … --mode color --headroom --json`. This corrects the Phase 1 status, which gave the figure as 7 a second on two desktops.
+
+## Why This Works
+
+WCAG's unit is area in the viewer's visual field. A flash counts when the area flashing together covers 25% of any 10° field (21,824 CSS px²), and more than three flashes, 6 transitions, in any second fail. A threshold in grid cells therefore depends on each layout's CSS cell, its device cell over its DPR: 72 px² and 304 cells on an iPhone, 1,152 px² and 19 cells on `desktop-2560`. With no DPR on the presets, task 1.8 could only bound the threshold. The bound, 19 cells, is exact only for `desktop-2560`, and it was paired with the 6 × 12 cell's 57 × 22-cell window, a pairing no device has.
+
+WCAG also counts every flash in a field, whichever part of the field flashed. Counting per cell misses flashes spread over several cells, and the start of every burst. So each 10° window now counts every large transition inside it. Edges are measured from extreme to extreme, so jitter cannot split them, and window counts survive layout changes, so a rotation cannot reset a second. The governor follows the same rules and is never laxer:
+- its predicted area is at least what the light pass changes;
+- its threshold is never above the drawn layout's own: it is the smaller of `N_THR_MIN` and the layout's N_thr (19 at every preset, 9 on a 4K monitor at DPR 1);
+- its budget spans the checker's ±2 ticks;
+- its onsets and falls together stay within 6 a second.
+
+Motion and flashing differ by identity, not by rate. A moving actor changes a cell once as it arrives and once as it leaves, and the cell's occupant changes with it. A flashing actor changes luminance while the same actor stays in the cell. Restarting a cell's run when its occupant changes excludes actor motion at any speed. It still counts an actor flashing in place, a warning's reverse-video letter among them, and every surface and overlay cell. It does not exclude camera motion over surfaces, whose cells keep identity 0 (gap 4 below). The rate gate and the surfaces-only gate were crude stand-ins for this rule, one filtering by rate and the other by role.
+
+## Prevention
+
+### Practices
+
+1. **Derive each threshold from the standard's unit, for every output configuration, and test the table.**
+   - Convert 21,824 CSS px² through each configuration's device cell and DPR. Test one row per preset (`tests/replay/flash-check.test.ts:100`) and the solver's open range (`tests/layout/flash-area.test.ts:13, 25`).
+   - Never assemble a threshold from the strictest value of each factor, because no configuration has that combination. Here it was wrong both ways: 7 to 16 times too strict on phones, while the governor's 19 was too lax for a 4K monitor at DPR 1, whose N_thr is 9.
+   - *Stage 2:* the damage ring (task 2.6) must stay under the threshold in every 10° window, not in total. By the window arithmetic, a full one-cell border ring puts 15 + 6 − 1 = 20 cells into `desktop-2560`'s corner window (N_thr 19), and 13 cells into a 4K monitor's 10 × 4 window (N_thr 9). Test the ring's worst window against each layout's own N_thr, and test the reduced-flash indicator that replaces it the same way.
+2. **Never narrow a gate to silence a false positive. Name the cause, give it a rule of its own, and test the rule both ways.**
+   - The model is `tests/replay/flash-check.test.ts:227`: an actor block moving across the view PASSes, and the same actor cells blinking in place FAIL.
+   - Keep the gate's whole scope. `cells: 'surfaces'` survives only as a diagnostic.
+   - One narrowing remains: only the stress replay is judged at the headroom gain (see above). Stage 2's pain frames and glitch (2.2) and debris (2.4), and Stage 3's textures (3.1), will each raise "is this a flash?". Answer each with a named rule and fixtures both ways, never by leaving out a role or a replay.
+3. **Count in the unit the standard counts in.**
+   - That unit is opposing changes of at least 0.1 whose darker side is under 0.8, in any one-second period, over the area flashing concurrently in any 10° field. The checker takes changes within ±2 ticks (`FLASH_CONCURRENT_TICKS`) as concurrent; that number is the plan's, not WCAG's.
+   - A heuristic that changes the unit (per cell, per step, per layout segment, onsets only) is a deviation, and it needs a fixture built to defeat it.
+   - State a limiter's rate in transitions, both edges counted. The ring's "at most once per 30 ticks" is 4 transitions a second, which is already `FLASH_WARN_TRANSITIONS`.
+4. **Make the gate prove it can fail against the likely wrong implementations, not only against a stub.**
+   - What worked: task 1.8 wrote its fixtures red against a stub that always said PASS, and the gate fails if a negative control passes.
+   - What that missed: every FAIL fixture flashed every cell at 4 Hz or more, which the rate gate also passed. The ungoverned stress replay FAILs with the rate gate and without it, so it could not tell the two counters apart either.
+   - For each counting rule, add a fixture just over the line that a named simplification gets wrong:
+     - out-of-phase strips defeat per-cell counting;
+     - a short burst defeats a warm-up;
+     - a split edge defeats step counting;
+     - area flips and rotations defeat count resets;
+     - N_thr(L) − 1 cells against N_thr(L) cells defeats a wrong threshold.
+   - Report the margin as well as the verdict. The gate's JSON lists only the names of the first 10 WARN runs, with no counts, so it cannot show that `desktop-2560` sits at 6 of 6: its colour stress run is listed, but only as a WARN. `npm run flash -- --json` gives each run's `maxPerSecond`.
+5. **A governor that shares the checker's assumptions shares its blind spots.**
+   - Test it against the real light pass: the property test over random poses (`tests/render/flash-governor.test.ts:153`). Mirror the checker's ±2 ticks, and limit falls as well as rises.
+   - Still blind:
+     - The governor reads only `LightEvent`s, so Stage 2's muzzle art (2.5), the ring (2.6) and debris (2.4) need a budget of their own or a route through the token.
+     - The property test lights with `perCell` false only.
+     - `maxSurfaceLuminance`, and with it the headroom gain, reads only the tone ramp's densest glyph. Re-derive both over the edge glyphs (2.1) and the textures (3.1).
+
+### The fixtures that guard each failure
+
+The `021ca77` fixtures were written red first. All of these run in `npm test`.
+
+| Failure | Test | Where |
+|---|---|---|
+| One threshold for all layouts | `%s: its own CSS cell (device cell / DPR), its own 10° window and N_thr = ceil(FLASH_AREA_CSS_PX2 / CSS cell area)` | `tests/replay/flash-check.test.ts:100` |
+| | `%s: N_thr(L) − 1 cells at 10 Hz PASS; N_thr(L) cells FAIL (the negative control)` | `tests/replay/flash-check.test.ts:269` |
+| | `the intended change: a near creature body (6 × 8 cells) blinking at 5 Hz FAILs the old single threshold, and PASSes a phone layout under its own; on desktop-2560 it still FAILs` | `tests/replay/flash-check.test.ts:280` |
+| | `%s: a full-view flash at 4 Hz FAILs under its own threshold; at 2.5 Hz it does not` | `tests/replay/flash-check.test.ts:294` |
+| The strict verdict deciding | `judges each frame against its layout preset's own threshold, reports the strict verdict too, and never lets the strict verdict decide` | `tests/replay/flash-check.test.ts:323` |
+| The gate narrowed to surfaces | `%s: no FAIL at gain 1 or at the headroom gain` (every cell) | `tests/replay/flash-stress.ts:23` |
+| | `%s: FAILs at the headroom gain` (the governor off, every preset) | `tests/replay/flash-stress-control.test.ts:10` |
+| Motion, named | `actor motion is not a flash (an actor came, went or gave way to another); the same actor cells flashing in place at 5 Hz FAIL` | `tests/replay/flash-check.test.ts:227` |
+| flash-1 | `phase-interleaved strips FAIL: %s` (2 × 2 Hz, 3 × 1.5 Hz, 4 × 1 Hz) | `tests/replay/flash-check.test.ts:191` |
+| flash-2 | `a 1 s full-view burst at %s Hz after half a second of dark FAILs` (4, 5, 6) | `tests/replay/flash-check.test.ts:202` |
+| flash-4 | `a 10 Hz full-view edge split by small counter-steps still counts, as a clean edge does (extreme to extreme)` | `tests/replay/flash-check.test.ts:209` |
+| flash-7 | `a 4 Hz full-view strobe FAILs although the flash area changes every 30 ticks`, and the same with the grid rotating | `tests/replay/flash-check.test.ts:304, 312` |
+| WARN_MAX bound | `WARN_MAX hitscan warnings, even in the largest CSS cell, stay under half the flash area (the plan’s bound)` | `tests/replay/flash-check.test.ts:122` |
+| flash-3 | `never underestimates the cells a lamp or point light changes (random poses and lights, the real lamp levels)` | `tests/render/flash-governor.test.ts:153` |
+| flash-5 | `classifies against the live layout's own N_thr when it is under N_THR_MIN (a 4K monitor at DPR 1: 9)` | `tests/render/flash-governor.test.ts:266` |
+| | `a 4K, an ultrawide and a 5K-wide monitor at DPR 1 have their own N_thr under N_THR_MIN, and the governor uses it` | `tests/layout/flash-area.test.ts:13` |
+| flash-6 | `small rises a tick apart that add up to N_THR_MIN within ±FLASH_CONCURRENT_TICKS count as large: they take the token` | `tests/render/flash-governor.test.ts:285` |
+| flash-8 | `adversarial on/off timing never puts more than FLASH_FAIL_TRANSITIONS large changes in any second` | `tests/render/flash-governor.test.ts:316` |
+| The CLI contract | `the governed stress replay passes the gate (0 or 3); ungoverned at the headroom gain it FAILs (1)` | `tests/tools/flash-check.test.ts:24` |
+
+### Gaps that remain
+
+These are the flash follow-ups in the plan's Phase 1 status, with a way to close each.
+
+1. **Blinking by vanishing counts as motion.** Any change of identity restarts a cell's run, including an actor that vanishes and then reappears in place.
+   - *To close:* treat a change as motion only when the entity's footprint moved between frames.
+   - *Fixture:* the block from `tests/replay/flash-check.test.ts:227`, with entity 0 on its off frames at 5 Hz, should FAIL (it passes today).
+   - *Hit first by:* task 2.2's pain frames and glitch, which act on creature bodies.
+2. **A transition on the first frame after a grid change goes unseen.**
+   - *To close:* seed the new grid's runs from the old frame, resampled, instead of restarting them.
+   - *Fixture:* a 4 Hz strobe whose grid rotates on its rises, at t % 30 = 0. It should FAIL; today it reaches 6, a WARN. The existing fixture rotates between transitions on purpose.
+   - *Hit first by:* task 2.5, whose weapon art changes size with orientation.
+3. **There is no margin at `desktop-2560`'s headroom.** By construction, 3 onsets and 3 falls a second make exactly 6.
+   - *To close:* derive the onset and fall gaps from a named budget below the line, such as 5. Assert that the stress replay's headroom maxPerSecond stays within it; today `tests/replay/flash-stress.ts` asserts only "not FAIL".
+   - *Trade-off:* 2 falls a second means 30 ticks between fade steps, which makes fades feel worse (gap 5).
+   - *Hit first by:* task 2.5's muzzle frames, which are overlay transitions the governor does not count.
+4. **Camera motion at the headroom gain** reaches up to 11 a second (measured above).
+   - *To close:* a surface cell that changes because the camera moved, so that it now shows a different surface sample, restarts its run, as the actor rule does. A light change on the same sample still counts.
+   - *Fixtures:* a textured wall panning under steady light should PASS, and a still camera with a lamp at 4 Hz should FAIL. Then judge every replay at both gains.
+   - *A tripwire to add now:* assert that `maxSurfaceLuminance` stays under `FLASH_DELTA` in colour and in mono.
+   - *Hit first by:* task 2.1, since edge glyphs move with the camera. It is hardest at 3.1.
+5. **Spaced falls may feel stepped.** Large falls, such as the muzzle glow's and a near lamp's, now come at most every 20 ticks (`FALL_GAP_TICKS`); small ones still pass at once.
+   - *To close:* add a fade item to `docs/playtests/typesetter-protocol.md` for the 2.7 gate: a burst's glow tail and a lamp dimming, in colour and in reduced-flash.
+
+### Checklist
+
+- **Changing the palette, the glyph ramps or the surface art:**
+  - Re-derive `maxSurfaceLuminance` and `headroomGain`.
+  - Rerun the `FLASH_LIGHT_DELTA` test in colour and mono.
+  - If a surface can reach `FLASH_DELTA` at gain 1, build gap 4's rule first.
+- **Changing the lights, their reach or the light pass's rounding:**
+  - Every dynamic light must go through the governor.
+  - Extend the predicted-area property test, with `perCell` both ways.
+  - Rerun the adversarial on/off test, and check that all 17 negative controls still FAIL.
+- **Adding or changing a layout preset:**
+  - Take its `dpr` from `docs/testing/device-matrix.md`.
+  - A larger CSS cell lowers `N_THR_MIN`. That moves the governor's threshold, the strict area and the WARN_MAX bound, so check all three.
+- **Changing the checker or the governor:**
+  - Ship each counting change with a fixture that defeats its simplification, written red first.
+  - Exclude nothing from scope without a named rule and fixtures both ways.
+  - Keep `strict` advisory and keep the negative controls in the gate.
+  - Read each run's maxPerSecond and its margin, not only the verdict.
+
+## Verification
+
+The last full verification ran at `c48b006`; HEAD `b3d0bf7` changes only the plan.
+- **`npm run flash`**, run as the gate's `flash-check` step: WARN, exit 3, which the gate treats as a pass with a warning.
+  - 357 runs (7 replays × 17 presets × 3 modes), with no FAIL.
+  - All 17 negative controls FAILed, as they must.
+  - Every WARN in the gate's list (capped at 10) is a stress-arena run.
+- **`npm test`:** 105 files, 1,276 tests.
+
+## Related Issues
+
+- See also [moving-lift-floor-not-carrying-bodies-sim-20261116.md](./moving-lift-floor-not-carrying-bodies-sim-20261116.md). The root cause is different but the shape is the same: a check was green because it carried a workaround. There, a test synced `z` by hand; here, a rate gate and a surfaces-only gate. Task 1.8's own follow-up, `1edb522`, dropped the surfaces-only gate. As with the lift, an adversarial review caught the rate gate, and its fix, `021ca77`, removed it and added red fixtures in the hidden shape.
+- **The same Stage 1 review found more gates that could not fail, or that measured the wrong thing:**
+  - `3098eb1`: the CI gate job stayed green when the gate failed. GitHub's bash ran `gate:stage1 --json | tee gate.json` without `pipefail`.
+  - `4c9b1f8`: a partial `--only` gate run reported the scriptable pass.
+  - `23068d3`: `?perf=1` runs measured the debug HUD, which production does not run.
+- **Plan:** [the staged plan](../../plans/2026-11-16-001-feat-glyph-typesetter-staged-plan.md):
+  - "Flash safety (origin R14)" holds the checker's rules, the fixture table and the governor;
+  - "Phase 1 status and follow-ups" holds the review fixes and the open flash items.
+- **Agent guide:** [docs/agents.md](../../agents.md), "Flash safety (task 1.8)".
+- **W3C:**
+  - [Understanding SC 2.3.1: Three Flashes or Below Threshold](https://www.w3.org/WAI/WCAG22/Understanding/three-flashes-or-below-threshold.html);
+  - [G176: Keeping the flashing area small enough](https://www.w3.org/WAI/WCAG22/Techniques/general/G176).
