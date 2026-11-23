@@ -229,13 +229,18 @@ controls). To change one of these replays, change its bot and re-record.
   - **The copy fallback comes first:** while it is open (`Pause.modal`), the
     dialog leaves every key to it and nothing pauses, so the fallback's Escape
     closes the fallback only.
+  - **It lists the keys** in both states, between its intro and its prompt:
+    the key legend strip's player entries (`ui/legend.ts playerEntries`),
+    rendered by the strip's own function, so the two never disagree, and
+    never the dev keys.
   - It is an overlay in `#view` (over the 3D view, never the key legend below
     it; under the dev bars, the copy fallback and its status line), not a
     native `<dialog>`: Chromium's close watcher lets Esc, or Android back,
     dismiss a modal `<dialog>` before any user activation. Its text is
-    printable ASCII (`tests/input/dialog.test.ts`), and it fits a small
-    landscape phone's view (`tests/gl/dialog.browser.test.ts`, with real keys
-    and clicks through Vitest's `userEvent`).
+    printable ASCII (`tests/input/dialog.test.ts`), and its box, button
+    included, fits without scrolling in the view of every layout preset at
+    its CSS size, less the strip (`tests/gl/dialog.browser.test.ts`, with real
+    keys and clicks through Vitest's `userEvent`).
 - **The key legend** (`src/web/ui/legend.ts`, its table
   `src/core/input/legend.ts`) is `#legend`, a strip below `#view` in `#shell`,
   for the whole session: `W/Up forward`, `S/Down back`, `A/D strafe`,

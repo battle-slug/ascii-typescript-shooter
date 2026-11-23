@@ -154,7 +154,7 @@ describe('the built page', () => {
   });
 
   it('production ships the page shell and the start and pause dialog: its id and every string of its text', () => {
-    const strings = Object.values(DIALOG_TEXT).flatMap((t) => [t.title, ...t.lines, t.button]);
+    const strings = Object.values(DIALOG_TEXT).flatMap((t) => [t.title, ...t.intro, t.prompt, t.button]);
     for (const s of ['<div id="shell">', '<div id="view">', '<div id="stage" hidden>', DIALOG_ID, ...strings]) expect(production, s).toContain(s);
     expect(FORBIDDEN.filter((f) => DIALOG_ID.includes(f) || 'shell view'.includes(f))).toEqual([]);
   });

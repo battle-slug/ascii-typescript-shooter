@@ -2,6 +2,8 @@
 // every key the player has (index.html #legend, below #view in #shell). Thin
 // DOM glue: the player's table is core/input/legend.ts, tested in Node; this
 // module renders it and, in dev and preview builds only, adds the dev group.
+// The start and pause dialog lists the same player entries (playerEntries)
+// with the same renderer (renderLegend), so the two never disagree.
 //
 // - Static: built once at mount, with no DOM write after it, so it adds no
 //   per-frame work. main.ts mounts it at boot, before the stage is first
@@ -65,6 +67,11 @@ export function legendGroups(run: LegendRun): readonly LegendGroup[] {
   const player: LegendGroup = { kind: 'player', entries: playerLegend({ gameKeys: !run.bakeoff }) };
   const dev = devLegend(run);
   return dev.length === 0 ? [player] : [player, { kind: 'dev', entries: dev }];
+}
+
+/** The player's entries of the strip's groups: what the start and pause dialog lists (never the dev keys). */
+export function playerEntries(groups: readonly LegendGroup[]): readonly LegendEntry[] {
+  return groups.find((g) => g.kind === 'player')?.entries ?? [];
 }
 
 /** A key's box: the surrounding font at its size (a kbd defaults to a smaller monospace) and a thin border, kept tight (the strip's height is grid rows). */

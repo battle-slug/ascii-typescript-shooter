@@ -12,7 +12,8 @@
 //   shows behind it, and layout changes, option changes and context restores
 //   re-present it with no tick. Start is a resume like any other. Esc, a window
 //   blur or a hidden page reopens it in 'paused' (a blur or a hide not in
-//   lockstep), and the game stays paused until Resume.
+//   lockstep), and the game stays paused until Resume. It lists the key
+//   legend's player keys, from the same groups as the strip.
 // - Tick pacing is core/sim/loop.ts pace(); P is the median rAF delta over the
 //   first PACE_MEASURE_MS after Start (the accumulator tier runs until then).
 // - Layout: layout/measure.ts reports device pixels; core/layout/solve.ts solves
@@ -103,7 +104,7 @@ import { createPaletteSync, paletteFor } from './render-options.ts';
 import { mountReplayUi } from './replay-ui.ts';
 import { mountCopy, presentedFrame } from './ui/copy.ts';
 import { mountDialog, type DialogUi } from './ui/dialog.ts';
-import { legendGroups, mountLegend } from './ui/legend.ts';
+import { legendGroups, mountLegend, playerEntries } from './ui/legend.ts';
 import { readUrlOptions } from './url.ts';
 import { watchVisibility } from './visibility.ts';
 
@@ -158,7 +159,9 @@ function boot(): void {
   }
   stage.removeAttribute('hidden');
   // The key legend, for the whole session: before the stage is first measured, so its height is in the first layout and never resizes the stage later.
-  if (legend !== null) mountLegend(legend, legendGroups({ record: rec !== null, bakeoff: bakeoff !== null }));
+  // The dialog lists the same groups' player entries.
+  const keyGroups = legendGroups({ record: rec !== null, bakeoff: bakeoff !== null });
+  if (legend !== null) mountLegend(legend, keyGroups);
 
   // ---------------------------------------------------------------------------
   // The Session (created at the first layout) and the perf recorder
@@ -502,6 +505,8 @@ function boot(): void {
     modalOpen: () => (pm.mask & Pause.modal) !== 0,
     // In lockstep the agent owns the clock: a blur or a hidden page does not pause.
     pauseOnLeave: !lockstep,
+    // The strip's player keys, never its dev keys.
+    keys: playerEntries(keyGroups),
   });
 
   if (__DEV_TOOLS__) {

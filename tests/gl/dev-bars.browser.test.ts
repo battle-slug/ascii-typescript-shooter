@@ -13,6 +13,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { createControls } from '../../src/core/input/controls.ts';
+import { PLAYER_LEGEND } from '../../src/core/input/legend.ts';
 import { DEFAULT_RENDER_OPTIONS } from '../../src/core/options.ts';
 import { createIntentRecorder, recordingHeader } from '../../src/core/replay/recorder.ts';
 import { Button } from '../../src/core/sim/input.ts';
@@ -69,7 +70,7 @@ function viewWithDialog(): { view: HTMLElement; below: HTMLElement } {
   Object.assign(below.style, { flex: 'none', height: '30px' });
   page.append(view, below);
   document.body.append(page);
-  const dialog = mountDialog(view, { opened: () => {}, closed: () => {}, modalOpen: () => false, pauseOnLeave: false });
+  const dialog = mountDialog(view, { opened: () => {}, closed: () => {}, modalOpen: () => false, pauseOnLeave: false, keys: PLAYER_LEGEND });
   cleanups.push(() => {
     dialog.dispose();
     page.remove();

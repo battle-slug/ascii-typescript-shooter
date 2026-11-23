@@ -13,23 +13,24 @@ const key = (code: string, over: Partial<DialogKey> = {}): DialogKey => ({ code,
 const PRINTABLE = /^[\x20-\x7E]+$/;
 const CHORDS: readonly Partial<DialogKey>[] = [{ ctrlKey: true }, { metaKey: true }, { altKey: true }];
 
-describe('the dialog text', () => {
-  it('start: the working name, keyboard only, how to start', () => {
+describe('the dialog text (the key list goes between the intro and the prompt)', () => {
+  it('start: the working name, keyboard only and where the keys stay, then (after the keys) how to start', () => {
     expect(DIALOG_TEXT.start).toEqual({
       title: 'glyph',
-      lines: ['Keyboard only. The keys are listed at the bottom of the screen.', 'Press Enter or Space, or click Start.'],
+      intro: ['Keyboard only. These keys stay listed at the bottom of the screen.'],
+      prompt: 'Press Enter or Space, or click Start.',
       button: 'Start',
     });
   });
 
-  it('paused: how to resume', () => {
-    expect(DIALOG_TEXT.paused).toEqual({ title: 'Paused', lines: ['Press Esc, Enter or Space, or click Resume.'], button: 'Resume' });
+  it('paused: no intro, then (after the keys) how to resume', () => {
+    expect(DIALOG_TEXT.paused).toEqual({ title: 'Paused', intro: [], prompt: 'Press Esc, Enter or Space, or click Resume.', button: 'Resume' });
   });
 
   it('every string is printable ASCII (negative control: a dash or an ellipsis is not)', () => {
     for (const state of ['start', 'paused'] as const) {
       const t = DIALOG_TEXT[state];
-      for (const s of [t.title, ...t.lines, t.button]) expect(s, `${state}: ${s}`).toMatch(PRINTABLE);
+      for (const s of [t.title, ...t.intro, t.prompt, t.button]) expect(s, `${state}: ${s}`).toMatch(PRINTABLE);
     }
     expect('glyph — press Start').not.toMatch(PRINTABLE);
     expect('Paused…').not.toMatch(PRINTABLE);
@@ -38,8 +39,9 @@ describe('the dialog text', () => {
   it('is frozen', () => {
     expect(Object.isFrozen(DIALOG_TEXT)).toBe(true);
     expect(Object.isFrozen(DIALOG_TEXT.start)).toBe(true);
-    expect(Object.isFrozen(DIALOG_TEXT.start.lines)).toBe(true);
-    expect(Object.isFrozen(DIALOG_TEXT.paused.lines)).toBe(true);
+    expect(Object.isFrozen(DIALOG_TEXT.start.intro)).toBe(true);
+    expect(Object.isFrozen(DIALOG_TEXT.paused)).toBe(true);
+    expect(Object.isFrozen(DIALOG_TEXT.paused.intro)).toBe(true);
   });
 });
 

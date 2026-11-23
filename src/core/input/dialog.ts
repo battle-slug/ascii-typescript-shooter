@@ -12,7 +12,9 @@
 //   resumes it. Every other key passes: Shift+C still copies the frame behind
 //   it, and the dev keys still work.
 // - The text is printable ASCII. The title is the working name; the public
-//   name is undecided.
+//   name is undecided. In both states the box lists the player's keys (the key
+//   legend's player entries, input/legend.ts) between the intro and the
+//   prompt: title, intro (start only), the keys, prompt, button.
 
 /** The pause key's physical key (KeyboardEvent.code); the legend lists it. */
 export const PAUSE_KEY_CODE = 'Escape';
@@ -21,19 +23,24 @@ export type DialogState = 'start' | 'paused';
 
 export interface DialogText {
   readonly title: string;
-  readonly lines: readonly string[];
+  /** The lines above the key list. */
+  readonly intro: readonly string[];
+  /** The line below the key list: how to close the dialog. */
+  readonly prompt: string;
   readonly button: string;
 }
 
 export const DIALOG_TEXT: { readonly [K in DialogState]: DialogText } = Object.freeze({
   start: Object.freeze({
     title: 'glyph',
-    lines: Object.freeze(['Keyboard only. The keys are listed at the bottom of the screen.', 'Press Enter or Space, or click Start.']),
+    intro: Object.freeze(['Keyboard only. These keys stay listed at the bottom of the screen.']),
+    prompt: 'Press Enter or Space, or click Start.',
     button: 'Start',
   }),
   paused: Object.freeze({
     title: 'Paused',
-    lines: Object.freeze(['Press Esc, Enter or Space, or click Resume.']),
+    intro: Object.freeze([]),
+    prompt: 'Press Esc, Enter or Space, or click Resume.',
     button: 'Resume',
   }),
 });

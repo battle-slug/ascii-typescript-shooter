@@ -19,18 +19,30 @@
 //   'paused', and it stays up when the page is back; not with pauseOnLeave
 //   false (lockstep). While the copy fallback is open (Pause.modal), the
 //   dialog leaves every key to it: the fallback's Escape closes the fallback only.
+// - The key list, in both states: exactly the strip's player entries, the
+//   same text in the same order (one renderer), never the dev entries the
+//   strip has in this dev build (negative control: a list built from another
+//   table fails the same check); between the intro and the prompt, named by
+//   aria-describedby after the intro; not selectable while the text is;
+//   nothing focusable, so Tab stays on the button.
 // - It covers its host (the 3D view) and nothing else, never moves the stage,
-//   and fits a small landscape phone's view without scrolling.
+//   and the box, button included, fits without scrolling in the view of every
+//   layout preset, at its CSS size less the key legend strip (the page's own
+//   layout, tests/gl/page.ts), in both states.
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { createControls, dropControls, releaseControls, type Controls } from '../../src/core/input/controls.ts';
 import { DIALOG_TEXT, type DialogState } from '../../src/core/input/dialog.ts';
+import { PLAYER_LEGEND, playerLegend, type LegendEntry } from '../../src/core/input/legend.ts';
+import { LAYOUT_PRESETS } from '../../src/core/layout/presets.ts';
 import { IDLE_INTENT, takeIntent } from '../../src/core/sim/input.ts';
 import { createPauseMask, kick, Pause, setPause, type FrameScheduler, type PauseBit, type PauseMask } from '../../src/core/sim/pause.ts';
 import { attachDevices } from '../../src/web/input/devices.ts';
 import { COPY_FALLBACK_ID, mountCopy } from '../../src/web/ui/copy.ts';
 import { DIALOG_ID, mountDialog, type DialogDeps, type DialogUi } from '../../src/web/ui/dialog.ts';
+import { legendGroups, mountLegend, playerEntries, type LegendGroup, type LegendRun } from '../../src/web/ui/legend.ts';
+import { mountPage, restoreFrame } from './page.ts';
 
 interface Rig {
   readonly host: HTMLElement;
@@ -47,18 +59,23 @@ interface Rig {
 }
 
 const cleanups: (() => void)[] = [];
-afterEach(() => {
+afterEach(async () => {
   for (const f of cleanups.splice(0).reverse()) f();
+  await restoreFrame();
 });
 
-/** A view-sized host with a stage, the keyboard and the dialog, wired as in main.ts, then main.ts's first kick. */
-function mount(over: Partial<DialogDeps> = {}, size: { w: number; h: number } = { w: 640, h: 360 }): Rig {
-  const host = document.createElement('div');
-  Object.assign(host.style, { position: 'fixed', left: '0', top: '0', width: `${size.w}px`, height: `${size.h}px` });
-  const stage = document.createElement('div');
-  Object.assign(stage.style, { position: 'absolute', inset: '0', background: '#123' });
-  host.append(stage);
-  document.body.append(host);
+const PLAIN: LegendRun = { record: false, bakeoff: false };
+
+/** A view-sized host with a stage (or the page's own #view), the keyboard and the dialog, wired as in main.ts, then main.ts's first kick. */
+function mount(over: Partial<DialogDeps> = {}, size: { w: number; h: number } = { w: 640, h: 360 }, view?: { host: HTMLElement; stage: HTMLElement }): Rig {
+  const host = view?.host ?? document.createElement('div');
+  const stage = view?.stage ?? document.createElement('div');
+  if (view === undefined) {
+    Object.assign(host.style, { position: 'fixed', left: '0', top: '0', width: `${size.w}px`, height: `${size.h}px` });
+    Object.assign(stage.style, { position: 'absolute', inset: '0', background: '#123' });
+    host.append(stage);
+    document.body.append(host);
+  }
   const controls = createControls();
   const pm = createPauseMask();
   const log: string[] = [];
@@ -85,6 +102,7 @@ function mount(over: Partial<DialogDeps> = {}, size: { w: number; h: number } = 
       pause(Pause.user, false);
     },
     modalOpen: () => (pm.mask & Pause.modal) !== 0,
+    keys: playerEntries(legendGroups(PLAIN)),
     ...over,
   });
   const clicks = { n: 0 };
@@ -93,7 +111,7 @@ function mount(over: Partial<DialogDeps> = {}, size: { w: number; h: number } = 
   cleanups.push(() => {
     ui.dispose();
     devices.dispose();
-    host.remove();
+    if (view === undefined) host.remove();
   });
   return { host, stage, ui, controls, pm, log, clicks, pause };
 }
@@ -109,13 +127,26 @@ const button = (): HTMLButtonElement => {
   return b;
 };
 const shown = (): boolean => getComputedStyle(overlay()).display !== 'none';
-/** The dialog's text: its title (by aria-labelledby), its lines (by aria-describedby) and its button. */
-function text(): { title: string; lines: string[]; button: string } {
-  const title = document.getElementById(overlay().getAttribute('aria-labelledby') ?? '');
-  const desc = document.getElementById(overlay().getAttribute('aria-describedby') ?? '');
-  return { title: title?.textContent ?? '', lines: [...(desc?.children ?? [])].map((p) => p.textContent ?? ''), button: button().textContent ?? '' };
+/** An entry as the strip prints it: its key labels joined by '/', then its action. */
+const line = (e: LegendEntry): string => `${e.keys.map((k) => k.label).join('/')} ${e.action}`;
+/** The elements aria-describedby names, in order: the intro, the key list, the prompt. */
+const described = (): HTMLElement[] => (overlay().getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id) ?? document.createElement('missing'));
+/** The dialog's list items as the strip prints them. */
+const listed = (): string[] => [...(described()[1]?.querySelectorAll('li') ?? [])].map((li) => li.textContent ?? '');
+interface Shown {
+  title: string;
+  intro: string[];
+  keys: string[];
+  prompt: string;
+  button: string;
 }
-const asText = (s: DialogState): { title: string; lines: string[]; button: string } => ({ ...DIALOG_TEXT[s], lines: [...DIALOG_TEXT[s].lines] });
+/** What the dialog shows: its title (by aria-labelledby), its intro, key list and prompt (by aria-describedby, in that order) and its button. */
+function text(): Shown {
+  const title = document.getElementById(overlay().getAttribute('aria-labelledby') ?? '');
+  const [intro, , prompt] = described();
+  return { title: title?.textContent ?? '', intro: [...(intro?.children ?? [])].map((p) => p.textContent ?? ''), keys: listed(), prompt: prompt?.textContent ?? '', button: button().textContent ?? '' };
+}
+const asText = (s: DialogState): Shown => ({ title: DIALOG_TEXT[s].title, intro: [...DIALOG_TEXT[s].intro], keys: PLAYER_LEGEND.map(line), prompt: DIALOG_TEXT[s].prompt, button: DIALOG_TEXT[s].button });
 const firstTick = (r: Rig) => takeIntent(r.controls.pending, true);
 const keydown = (code: string, over: KeyboardEventInit = {}): KeyboardEvent => new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true, ...over });
 
@@ -432,38 +463,146 @@ describe('resume, pause and dispose', () => {
   });
 });
 
-describe('layout', () => {
-  /** A small landscape phone's view (an iPhone SE's 568 x 320, less the browser bar and the key legend), a portrait phone's, and a desktop's. */
-  const SIZES = [
-    { w: 568, h: 200 },
-    { w: 320, h: 480 },
-    { w: 1280, h: 720 },
-  ];
-  for (const size of SIZES) {
-    it(`${size.w}x${size.h}: it covers its host and nothing else, never moves the stage, and fits without scrolling in both states`, () => {
-      const r = mount({}, size);
-      const before = r.stage.getBoundingClientRect().toJSON();
-      const hostRect = r.host.getBoundingClientRect().toJSON();
+describe('the key list', () => {
+  /** The strip and the dialog as main.ts mounts them: one set of groups; the strip takes them all, the dialog its player entries (or `keys`). */
+  function withStrip(run: LegendRun, keys?: readonly LegendEntry[]): { rig: Rig; strip: HTMLElement } {
+    const groups = legendGroups(run);
+    const strip = document.createElement('div');
+    document.body.append(strip);
+    const ui = mountLegend(strip, groups);
+    cleanups.push(() => {
+      ui.dispose();
+      strip.remove();
+    });
+    return { rig: mount({ keys: keys ?? playerEntries(groups) }), strip };
+  }
+  const stripItems = (strip: HTMLElement, group: LegendGroup['kind']): string[] => [...strip.querySelectorAll(`li[data-group="${group}"]`)].map((li) => li.textContent ?? '');
+
+  const RUNS: readonly LegendRun[] = [PLAIN, { record: true, bakeoff: false }, { record: false, bakeoff: true }];
+  for (const run of RUNS) {
+    it(`${JSON.stringify(run)}: exactly the strip's player entries, the same text in the same order, in both states; never its dev entries`, () => {
+      const { rig, strip } = withStrip(run);
+      const dev = stripItems(strip, 'dev');
+      expect(dev.length, 'the strip has dev entries in this dev build').toBeGreaterThan(0);
       for (const state of ['start', 'paused'] as const) {
         if (state === 'paused') {
-          r.ui.resume();
-          r.ui.pause();
+          rig.ui.resume();
+          rig.ui.pause();
         }
-        const el = overlay();
-        expect(el.getBoundingClientRect().toJSON(), state).toEqual(hostRect);
-        const box = el.firstElementChild?.getBoundingClientRect();
-        const b = button().getBoundingClientRect();
-        for (const rect of [box, b]) {
-          expect(rect, state).toBeDefined();
-          if (rect === undefined) continue;
-          expect(rect.top >= hostRect.top && rect.bottom <= hostRect.bottom && rect.left >= hostRect.left && rect.right <= hostRect.right, `${state}: ${JSON.stringify(rect)}`).toBe(true);
-        }
-        expect(el.scrollHeight, state).toBeLessThanOrEqual(el.clientHeight);
-        expect(el.scrollWidth, state).toBeLessThanOrEqual(el.clientWidth);
-        expect(r.stage.getBoundingClientRect().toJSON(), state).toEqual(before);
+        expect(rig.ui.state).toBe(state);
+        expect(listed(), state).toEqual(stripItems(strip, 'player'));
+        for (const t of dev) expect(listed(), `${state}: ${t}`).not.toContain(t);
+        expect(described()[1]?.querySelectorAll('li:not([data-group="player"])').length, state).toBe(0);
       }
-      r.ui.resume();
-      expect(r.stage.getBoundingClientRect().toJSON()).toEqual(before);
     });
+  }
+
+  it('negative control: a list built from another table fails the same check (a stale action, or the ?bakeoff=1 table)', () => {
+    const stale = PLAYER_LEGEND.map((e) => (e.action === 'use' ? { ...e, action: 'open' } : e));
+    const { strip } = withStrip(PLAIN, stale);
+    expect(listed()).not.toEqual(stripItems(strip, 'player'));
+    expect(listed().filter((t, i) => t !== stripItems(strip, 'player')[i])).toEqual(['E open']);
+    expect(playerLegend({ gameKeys: false }).map(line)).not.toEqual(stripItems(strip, 'player'));
+  });
+
+  it('sits between the intro and the prompt: title, intro (start only), keys, prompt, button; aria-describedby names the intro, the list, then the prompt', () => {
+    const r = mount();
+    const box = overlay().firstElementChild;
+    const order = (): string[] => [...(box?.children ?? [])].filter((c) => getComputedStyle(c).display !== 'none').map((c) => c.id || c.tagName.toLowerCase());
+    expect(order()).toEqual(['glyph-dialog-title', 'glyph-dialog-text', 'glyph-dialog-keys', 'glyph-dialog-prompt', 'button']);
+    expect(overlay().getAttribute('aria-describedby')).toBe('glyph-dialog-text glyph-dialog-keys glyph-dialog-prompt');
+    expect(described().map((el) => el.id)).toEqual(['glyph-dialog-text', 'glyph-dialog-keys', 'glyph-dialog-prompt']);
+    r.ui.resume();
+    r.ui.pause();
+    expect(order(), 'paused: no intro').toEqual(['glyph-dialog-title', 'glyph-dialog-keys', 'glyph-dialog-prompt', 'button']);
+    expect(text()).toEqual(asText('paused'));
+  });
+
+  it('cannot be selected while the text can; nothing in it is focusable, so Tab never leaves the button', async () => {
+    mount();
+    const [intro, list, prompt] = described();
+    if (list === undefined || intro === undefined || prompt === undefined) throw new Error('no list');
+    expect(getComputedStyle(list).userSelect).toBe('none');
+    for (const el of [document.getElementById('glyph-dialog-title'), ...intro.children, prompt]) expect(el === null ? 'missing' : getComputedStyle(el).userSelect, el?.textContent ?? '').not.toBe('none');
+    expect(list.querySelectorAll('kbd').length).toBe(PLAYER_LEGEND.flatMap((e) => e.keys).length);
+    for (const el of list.querySelectorAll('*')) expect((el as HTMLElement).tabIndex, el.tagName).toBe(-1);
+    for (let i = 0; i < 3; i++) {
+      await userEvent.tab();
+      expect(document.activeElement, `tab ${i + 1}`).toBe(button());
+    }
+    await userEvent.tab({ shift: true });
+    expect(document.activeElement).toBe(button());
+  });
+
+  it("a key and its action never split across lines, in a narrow phone's box", () => {
+    mount({}, { w: 320, h: 640 });
+    const items = [...(described()[1]?.querySelectorAll('li') ?? [])];
+    expect(items.length).toBe(PLAYER_LEGEND.length);
+    const lh = parseFloat(getComputedStyle(items[0] ?? overlay()).lineHeight);
+    expect(new Set(items.map((li) => Math.round(li.getBoundingClientRect().top))).size, 'the list wraps').toBeGreaterThan(1);
+    for (const li of items) expect(li.getBoundingClientRect().height, li.textContent ?? '').toBeLessThan(1.5 * lh);
+  });
+});
+
+describe('layout', () => {
+  it('it covers its host and nothing else and never moves the stage, in both states', () => {
+    const r = mount();
+    const before = r.stage.getBoundingClientRect().toJSON();
+    const hostRect = r.host.getBoundingClientRect().toJSON();
+    for (const state of ['start', 'paused'] as const) {
+      if (state === 'paused') {
+        r.ui.resume();
+        r.ui.pause();
+      }
+      expect(overlay().getBoundingClientRect().toJSON(), state).toEqual(hostRect);
+      expect(r.stage.getBoundingClientRect().toJSON(), state).toEqual(before);
+    }
+    r.ui.resume();
+    expect(r.stage.getBoundingClientRect().toJSON()).toEqual(before);
+  });
+
+  const inside = (r: DOMRect, v: DOMRect): boolean => r.top >= v.top && r.bottom <= v.bottom && r.left >= v.left && r.right <= v.right;
+  /**
+   * Every layout preset at its CSS size (device px / dpr, rounded down), on the page's own layout: the view is that size less the
+   * key legend strip below it. The smallest landscape views are among them: iphonese2-landscape (667x375) and motog7play- and
+   * a10-landscape (756x360 and 760x360). The strip: production's (the player's keys) and this dev build's (the dev group too, taller).
+   */
+  const STRIPS: readonly [string, readonly LegendGroup[]][] = [
+    ['the production strip', [{ kind: 'player', entries: PLAYER_LEGEND }]],
+    ['the dev strip', legendGroups(PLAIN)],
+  ];
+  for (const [id, p] of Object.entries(LAYOUT_PRESETS)) {
+    const w = Math.floor(p.devW / p.dpr);
+    const h = Math.floor(p.devH / p.dpr);
+    for (const [name, groups] of STRIPS) {
+      it(`${id}, ${w}x${h} CSS px less ${name}: the box, button included, fits in the view without scrolling, in both states`, async () => {
+        const page = await mountPage(w, h);
+        const strip = mountLegend(page.legend, groups);
+        cleanups.push(() => {
+          strip.dispose();
+          page.dispose();
+        });
+        const r = mount({}, undefined, { host: page.view, stage: page.stage });
+        const v = page.view.getBoundingClientRect();
+        expect(page.legend.getBoundingClientRect().top, 'the strip is below the view').toBe(v.bottom);
+        const before = page.stage.getBoundingClientRect().toJSON();
+        for (const state of ['start', 'paused'] as const) {
+          if (state === 'paused') {
+            r.ui.resume();
+            r.ui.pause();
+          }
+          const el = overlay();
+          expect(el.getBoundingClientRect().toJSON(), state).toEqual(v.toJSON());
+          const box = el.firstElementChild?.getBoundingClientRect();
+          const b = button().getBoundingClientRect();
+          expect(box, state).toBeDefined();
+          if (box !== undefined) expect(inside(box, v), `${state}: the box ${JSON.stringify(box)} in the view ${JSON.stringify(v)}`).toBe(true);
+          expect(inside(b, v), `${state}: the button ${JSON.stringify(b)} in the view ${JSON.stringify(v)}`).toBe(true);
+          expect(el.scrollHeight, `${state}: no scrolling`).toBeLessThanOrEqual(el.clientHeight);
+          expect(el.scrollWidth, `${state}: no scrolling`).toBeLessThanOrEqual(el.clientWidth);
+          expect(page.stage.getBoundingClientRect().toJSON(), state).toEqual(before);
+        }
+      });
+    }
   }
 });

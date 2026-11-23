@@ -25,15 +25,26 @@
 //   with deps.pauseOnLeave false (lockstep, where the agent owns the clock).
 // - The button takes clicks and taps. Opening focuses it; closing blurs it, so
 //   the keys go back to the page. pause() and resume() are idempotent.
+// - The box lists the player's keys in both states, between the intro and the
+//   prompt: title, intro (start only), keys, prompt, button. deps.keys is the
+//   key legend strip's player entries (main.ts), rendered by the strip's own
+//   function (ui/legend.ts renderLegend), so the two never disagree; never the
+//   dev keys. Built once at mount: kbd keys, user-select: none (the text
+//   lines stay selectable), nothing focusable, so Tab stays on the button.
+//   aria-describedby names the intro, the list, then the prompt.
 // - dispose() removes it and its listeners without resuming (main.ts: the
 //   text screen).
 
 import { DIALOG_TEXT, dialogKeyAction, isPauseKey, type DialogState } from '../../core/input/dialog.ts';
+import type { LegendEntry } from '../../core/input/legend.ts';
+import { renderLegend } from './legend.ts';
 
 /** The overlay's element id (production UI: never on tools/dist-check.ts's FORBIDDEN list). */
 export const DIALOG_ID = 'glyph-dialog';
 const TITLE_ID = 'glyph-dialog-title';
 const TEXT_ID = 'glyph-dialog-text';
+const KEYS_ID = 'glyph-dialog-keys';
+const PROMPT_ID = 'glyph-dialog-prompt';
 /** Over the stage and the hint; under the bottom dev bars (25, so they stay usable), the copy fallback (30) and its status line (40). */
 const DIALOG_Z = '20';
 
@@ -46,6 +57,8 @@ export interface DialogDeps {
   readonly modalOpen: () => boolean;
   /** A blur or a hidden page pauses (default true; main.ts passes false in lockstep). */
   readonly pauseOnLeave?: boolean;
+  /** The keys the box lists: the key legend strip's player entries (ui/legend.ts playerEntries), never the dev keys. */
+  readonly keys: readonly LegendEntry[];
 }
 
 export interface DialogUi {
@@ -72,7 +85,7 @@ export function mountDialog(host: HTMLElement, deps: DialogDeps): DialogUi {
   overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
   overlay.setAttribute('aria-labelledby', TITLE_ID);
-  overlay.setAttribute('aria-describedby', TEXT_ID);
+  overlay.setAttribute('aria-describedby', `${TEXT_ID} ${KEYS_ID} ${PROMPT_ID}`);
   Object.assign(overlay.style, {
     position: 'absolute', inset: '0', zIndex: DIALOG_Z, display: 'none', overflow: 'auto', padding: '8px', boxSizing: 'border-box',
     background: 'rgba(0, 0, 0, 0.5)',
@@ -89,10 +102,16 @@ export function mountDialog(host: HTMLElement, deps: DialogDeps): DialogUi {
   const text = doc.createElement('div');
   text.id = TEXT_ID;
   Object.assign(text.style, { display: 'flex', flexDirection: 'column', gap: '4px' });
+  // The player's keys: the strip's renderer, once; it never changes with the state.
+  const keys = renderLegend(doc, [{ kind: 'player', entries: deps.keys }]);
+  keys.id = KEYS_ID;
+  const prompt = doc.createElement('p');
+  prompt.id = PROMPT_ID;
+  prompt.style.margin = '0';
   const button = doc.createElement('button');
   button.type = 'button';
   Object.assign(button.style, { font: 'inherit', color: '#000', background: '#ccc', border: '1px solid #ccc', padding: '4px 16px', minWidth: '8em' });
-  box.append(title, text, button);
+  box.append(title, text, keys, prompt, button);
   overlay.append(box);
   host.append(overlay);
 
@@ -100,13 +119,16 @@ export function mountDialog(host: HTMLElement, deps: DialogDeps): DialogUi {
     const t = DIALOG_TEXT[s];
     title.textContent = t.title;
     text.replaceChildren(
-      ...t.lines.map((line) => {
+      ...t.intro.map((line) => {
         const p = doc.createElement('p');
         p.style.margin = '0';
         p.textContent = line;
         return p;
       }),
     );
+    // No intro (paused): no empty row in the box.
+    text.style.display = t.intro.length === 0 ? 'none' : 'flex';
+    prompt.textContent = t.prompt;
     button.textContent = t.button;
   }
 

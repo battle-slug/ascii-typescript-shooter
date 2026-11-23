@@ -20,8 +20,7 @@
 //   by the same double-click, and the copy is left to the browser).
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { page, userEvent } from 'vitest/browser';
-import pageHtml from '../../index.html?raw';
+import { userEvent } from 'vitest/browser';
 import { createControls, dropControls, releaseControls } from '../../src/core/input/controls.ts';
 import { PLAYER_LEGEND, type LegendEntry } from '../../src/core/input/legend.ts';
 import { DEFAULT_RENDER_OPTIONS, OPTION_DEFS } from '../../src/core/options.ts';
@@ -35,16 +34,15 @@ import { attachDevices } from '../../src/web/input/devices.ts';
 import { mountReplayUi, REPLAY_UI_ID } from '../../src/web/replay-ui.ts';
 import { COPY_FALLBACK_ID, mountCopy } from '../../src/web/ui/copy.ts';
 import { DIALOG_ID, mountDialog, type DialogUi } from '../../src/web/ui/dialog.ts';
-import { legendGroups, LEGEND_LABEL, mountLegend, type LegendGroup, type LegendRun } from '../../src/web/ui/legend.ts';
+import { legendGroups, LEGEND_LABEL, mountLegend, playerEntries, type LegendGroup, type LegendRun } from '../../src/web/ui/legend.ts';
 import { level } from '../determinism/shared.ts';
+import { mountPage as mountPageLayout, restoreFrame, type PageLayout } from './page.ts';
 
 const cleanups: (() => void)[] = [];
-/** The test frame's own size, given back after each test. */
-const FRAME_SIZE = { w: innerWidth, h: innerHeight };
 afterEach(async () => {
   for (const f of cleanups.splice(0).reverse()) f();
   document.getSelection()?.removeAllRanges();
-  await page.viewport(FRAME_SIZE.w, FRAME_SIZE.h);
+  await restoreFrame();
 });
 
 const PLAIN: LegendRun = { record: false, bakeoff: false };
@@ -52,36 +50,13 @@ const FRAME = { text: 'the tick-0 frame\n', cols: 16, rows: 1 };
 /** An entry as the strip prints it: its key labels joined by '/', then its action. */
 const line = (e: LegendEntry): string => `${e.keys.map((k) => k.label).join('/')} ${e.action}`;
 
-interface Page {
-  readonly shell: HTMLElement;
-  readonly view: HTMLElement;
-  readonly stage: HTMLElement;
-  readonly hint: HTMLElement;
-  readonly legend: HTMLElement;
-}
+type Page = Omit<PageLayout, 'dispose'>;
 
-/** index.html's style and #shell in a w x h CSS px frame: the page as main.ts finds it (with the stage unhidden, as boot() does). */
+/** index.html's style and #shell in a w x h CSS px frame (tests/gl/page.ts), removed after the test. */
 async function mountPage(w: number, h: number): Promise<Page> {
-  await page.viewport(w, h);
-  const parsed = new DOMParser().parseFromString(pageHtml, 'text/html');
-  const shell = parsed.getElementById('shell');
-  if (shell === null) throw new Error('index.html has no #shell');
-  const style = document.createElement('style');
-  style.textContent = parsed.querySelector('style')?.textContent ?? '';
-  document.head.append(style);
-  document.body.prepend(document.adoptNode(shell));
-  cleanups.push(() => {
-    shell.remove();
-    style.remove();
-  });
-  const get = (id: string): HTMLElement => {
-    const el = document.getElementById(id);
-    if (el === null) throw new Error(`index.html has no #${id}`);
-    return el;
-  };
-  const stage = get('stage');
-  stage.removeAttribute('hidden');
-  return { shell, view: get('view'), stage, hint: get('hint'), legend: get('legend') };
+  const p = await mountPageLayout(w, h);
+  cleanups.push(() => p.dispose());
+  return p;
 }
 
 interface Rig extends Page {
@@ -98,13 +73,15 @@ function wire(p: Page, run: LegendRun = PLAIN): Rig {
     if (on) releaseControls(controls);
     setPause(pm, sched, bit, on);
   };
-  const strip = mountLegend(p.legend, legendGroups(run));
+  const groups = legendGroups(run);
+  const strip = mountLegend(p.legend, groups);
   const devices = attachDevices(controls, () => pm.mask === 0);
   const copy = mountCopy(document, { frame: () => FRAME, modal: (open) => pause(Pause.modal, open), host: p.view });
   const dialog = mountDialog(p.view, {
     opened: () => pause(Pause.user, true),
     closed: () => pause(Pause.user, false),
     modalOpen: () => (pm.mask & Pause.modal) !== 0,
+    keys: playerEntries(groups),
   });
   kick(pm, sched);
   cleanups.push(() => {
