@@ -3,7 +3,9 @@
 // projectiles and pickups (sim/actors.ts, task 1.6). The Session,
 // replay/run.ts and src/web/main.ts all step it through stepSim.
 //
-// Per tick, in order (a dead player skips 0 to 3):
+// Per tick, in order (a dead player skips 0 to 3), after clearing the last
+// tick's shot report (sim/actors.ts clearShotReport, before the alive gate, so
+// it holds this tick's shot and shell stops only, a dead player's ticks too):
 //   0. immortal mode, toggled on the rising edge of intent.toggleImmortal (a
 //      tick with 1 after one with 0, as use is): first in the tick, so every
 //      hit later in it (steps 5 and 7) already sees the new mode; a dead
@@ -32,11 +34,12 @@
 // Session snapshot and simHash read them): the header, the movers, the grid's
 // heights, then the actor state (sim/actors.ts). decodeSimInto validates and
 // restores them, and never throws. No wall clock, no Math.random. The light
-// events and the ActorView are derived: only the muzzle tick count is light
-// state, in byte 55, which stays 0 for a sim that never fires. The header's
-// flags: byte 52 the previous tick's use, 53 the keys held, 54 the previous
-// tick's immortal toggle (0 in a stream that never toggles, so the state and
-// its hash are unchanged there, and a state from before it restores as 0).
+// events, the ActorView and the shot report are derived (decodeSimInto clears
+// the report): only the muzzle tick count is light state, in byte 55, which
+// stays 0 for a sim that never fires. The header's flags: byte 52 the previous
+// tick's use, 53 the keys held, 54 the previous tick's immortal toggle (0 in a
+// stream that never toggles, so the state and its hash are unchanged there, and
+// a state from before it restores as 0).
 
 import type { Level } from '../level/format.ts';
 import { createActorView, createPickupView, createProjectileView, MAX_ACTORS, type ActorView, type PickupView, type ProjectileView } from '../render/contracts.ts';
@@ -48,6 +51,7 @@ import {
   ACTOR_HEADER_BYTES,
   actorStateBytes,
   checkActors,
+  clearShotReport,
   createActorState,
   CREATURE_BYTES,
   decodeActors,
@@ -165,6 +169,7 @@ export function createSim(level: Level, seed: number, test: SimTestOverrides = {
 export function stepSim(sim: Sim, intent: TickIntent): void {
   const pl = sim.player;
   const act = sim.act;
+  clearShotReport(act);
   let fired: 0 | 1 = 0;
   if (act.health > 0) {
     if (intent.toggleImmortal === 1 && sim.immortalHeld === 0) act.immortal = act.immortal === 1 ? 0 : 1;

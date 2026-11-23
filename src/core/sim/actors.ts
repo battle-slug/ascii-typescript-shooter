@@ -5,8 +5,11 @@
 //   1. playerFire: the selected weapon fires while fire is held, once per
 //      period, if there is ammo. Weapon 1 (rapid-fire hitscan) damages the
 //      nearest creature on the aim line that the player can see; weapon 2
-//      launches a projectile (aimed vertically at that creature, if any). A
-//      shot is a noise: unaware creatures within NOISE_RANGE are alerted.
+//      launches a projectile (aimed vertically at that creature, if any), and
+//      only into a free projectile slot: with every slot in use it does not
+//      fire at all (no ammo, no cooldown), so a held fire tries again next
+//      tick. A shot is a noise: unaware creatures within NOISE_RANGE are
+//      alerted.
 //   2. (tickWorld: doors and lifts, sim/world.ts.)
 //   3. stepProjectiles: each projectile moves in substeps of PROJECTILE_STEP,
 //      dies on a wall, floor or ceiling, or hits a body (the player's hit
@@ -47,6 +50,15 @@
 // In immortal mode (ActorState.immortal, toggled by sim/state.ts) a hit on the
 // player lowers neither health nor armor, so the player cannot die, but it
 // still lands: a projectile is consumed and a gunner's hit recorded in hitBy.
+//
+// The shot report (derived, never encoded, like hitBy): this tick's player
+// shot, written by playerFire (the weapon, its aim target, the shell's slot,
+// and where autoaim aimed), and the stops of the player's shells, written by
+// stepProjectiles (the slot and the stop point, whatever stopped it). sim/
+// state.ts clears it first in every tick, and decodeActors on a restore; the
+// Session's shot record (render/shot-record.ts) reads it after every tick. Only
+// these two steps know it: later in the tick the creatures move, a kill takes
+// the target out of `bodies`, and a creature's projectile may take a freed slot.
 //
 // Entity ids: creature k is 1 + k; projectile slot s is 1 + n + s; pickup j is
 // 1 + n + MAX_PROJECTILES + j (n = creatures). The ActorView rows are the live
@@ -162,6 +174,22 @@ export interface ActorState {
   readonly hitBy: Uint16Array;
   hitN: number;
 
+  /**
+   * This tick's player shot (derived, never encoded; cleared first in every tick and on decode, see the header): the
+   * weapon that fired (0 none, 1 the rifle, 2 the launcher), its aim target's creature index (−1 for none), the
+   * launcher shell's projectile slot (−1 for the rifle), and in shotAt (SHOT_X..SHOT_TARGET_Z) the shooter's x, y and
+   * eye z, the target's distance along the aim and its mid-height, where autoaim aimed (z in 1/16 cell; 0 and 0
+   * without a target).
+   */
+  shotWeapon: 0 | 1 | 2;
+  shotTarget: number;
+  shotSlot: number;
+  readonly shotAt: Float64Array;
+  /** This tick's stops of the player's shells (derived, never encoded): endN of them, their slots and per stop [x, y, z] (z in 1/16 cell). */
+  readonly endSlot: Uint8Array;
+  readonly endAt: Float64Array;
+  endN: number;
+
   /** Projectile slots (MAX_PROJECTILES); positions in cells, z in 1/16 cell, velocities per tick. */
   readonly pAlive: Uint8Array;
   readonly pFromPlayer: Uint8Array;
@@ -196,6 +224,14 @@ export interface ActorState {
   readonly sc: Float64Array;
 }
 
+/** Slots of ActorState.shotAt: the shooter's x, y and eye z, the target's distance along the aim, its mid-height. */
+export const SHOT_X = 0;
+export const SHOT_Y = 1;
+export const SHOT_EYE_Z = 2;
+export const SHOT_ALONG = 3;
+export const SHOT_TARGET_Z = 4;
+export const SHOT_AT_SLOTS = 5;
+
 const SPECIES_OF_KIND = { gunner: Species.hitscan, spitter: Species.projectile } as const;
 
 /** `warnTicks` is WARN_TICKS except in the unwarned-hit detector's negative control. */
@@ -227,6 +263,13 @@ export function createActorState(level: Level, world: World, warnTicks: number =
     warn: createWarnState(n, warnTicks),
     hitBy: new Uint16Array(WARN_MAX),
     hitN: 0,
+    shotWeapon: 0,
+    shotTarget: -1,
+    shotSlot: -1,
+    shotAt: new Float64Array(SHOT_AT_SLOTS),
+    endSlot: new Uint8Array(MAX_PROJECTILES),
+    endAt: new Float64Array(3 * MAX_PROJECTILES),
+    endN: 0,
     pAlive: new Uint8Array(MAX_PROJECTILES),
     pFromPlayer: new Uint8Array(MAX_PROJECTILES),
     pX: new Float64Array(MAX_PROJECTILES),
@@ -342,8 +385,8 @@ function inSight(a: ActorState, g: WorldGrid, from: Body, za: number, to: Body, 
 // ---------------------------------------------------------------------------
 // Projectiles
 
-/** Spawns a projectile (dropped when every slot is in use). */
-function spawnProjectile(a: ActorState, fromPlayer: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, damage: number): void {
+/** Spawns a projectile into the first free slot; returns the slot, or −1 when every slot is in use (a creature's throw is dropped then). */
+function spawnProjectile(a: ActorState, fromPlayer: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, damage: number): number {
   for (let k = 0; k < MAX_PROJECTILES; k++) {
     if (a.pAlive[k] === 1) continue;
     a.pAlive[k] = 1;
@@ -356,8 +399,28 @@ function spawnProjectile(a: ActorState, fromPlayer: number, x: number, y: number
     a.pVZ[k] = vz;
     a.pTtl[k] = PROJECTILE_TTL_TICKS;
     a.pDamage[k] = damage;
-    return;
+    return k;
   }
+  return -1;
+}
+
+/** Clears the shot report (sim/state.ts, first in every tick; decodeActors). */
+export function clearShotReport(a: ActorState): void {
+  a.shotWeapon = 0;
+  a.shotTarget = -1;
+  a.shotSlot = -1;
+  a.shotAt.fill(0);
+  a.endN = 0;
+}
+
+/** Reports the stop of the player's shell in slot k at its stored position (no double crosses the call). */
+function reportStop(a: ActorState, k: number): void {
+  const n = a.endN;
+  a.endN = n + 1;
+  a.endSlot[n] = k;
+  a.endAt[3 * n] = a.pX[k] ?? 0;
+  a.endAt[3 * n + 1] = a.pY[k] ?? 0;
+  a.endAt[3 * n + 2] = a.pZ[k] ?? 0;
 }
 
 /** Whether a point (x, y, z) is inside body b grown by PROJECTILE_RADIUS. */
@@ -368,7 +431,11 @@ function hits(b: Body, x: number, y: number, z: number): boolean {
   return dx * dx + dy * dy < r * r && z >= b.z && z <= b.z + b.height;
 }
 
-/** Moves every projectile one tick; walls, floors and ceilings stop it, a body takes its damage. */
+/**
+ * Moves every projectile one tick; walls, floors and ceilings stop it, a body takes its damage. A shell of the
+ * player's that stops (its time out, a wall, floor or ceiling, off the grid, a creature) is reported with its slot
+ * and its stop point, the position it keeps (endSlot, endAt).
+ */
 export function stepProjectiles(a: ActorState, world: World, player: Body, bodies: Body[]): void {
   const g = world.grid;
   for (let k = 0; k < MAX_PROJECTILES; k++) {
@@ -377,6 +444,7 @@ export function stepProjectiles(a: ActorState, world: World, player: Body, bodie
     a.pTtl[k] = ttl;
     if (ttl <= 0) {
       a.pAlive[k] = 0;
+      if (a.pFromPlayer[k] === 1) reportStop(a, k);
       continue;
     }
     const vx = a.pVX[k] ?? 0;
@@ -412,6 +480,7 @@ export function stepProjectiles(a: ActorState, world: World, player: Body, bodie
     a.pX[k] = x;
     a.pY[k] = y;
     a.pZ[k] = z;
+    if (a.pAlive[k] === 0 && a.pFromPlayer[k] === 1) reportStop(a, k);
   }
 }
 
@@ -468,8 +537,12 @@ export function selectWeapon(a: ActorState, weapon: number): void {
 
 /**
  * Fires the selected weapon along aim.yaw if `fire` is held, it is ready and
- * there is ammo. Returns 1 when it fired. The yaw is read from its holder (the
- * player): a uint32 passed to a call the JIT does not inline is boxed.
+ * there is ammo, and for the launcher a free projectile slot: with every slot
+ * in use the launcher does not fire (no ammo spent, no cooldown, no report),
+ * so a held fire tries again next tick. Returns 1 when it fired, with this
+ * tick's shot report written (ActorState.shotWeapon..shotAt). The yaw is read
+ * from its holder (the player): a uint32 passed to a call the JIT does not
+ * inline is boxed.
  */
 export function playerFire(a: ActorState, world: World, p: Body, aim: { readonly yaw: SimYaw }, fire: number, bodies: Body[]): 0 | 1 {
   if (a.fireCooldown > 0) a.fireCooldown -= 1;
@@ -477,25 +550,38 @@ export function playerFire(a: ActorState, world: World, p: Body, aim: { readonly
   const rifle = a.weapon === 1;
   const cost = rifle ? RIFLE_AMMO : LAUNCHER_AMMO;
   if (a.ammo < cost) return 0;
-  a.ammo -= cost;
-  a.fireCooldown = rifle ? RIFLE_PERIOD_TICKS : LAUNCHER_PERIOD_TICKS;
   a.sc[0] = aim.yaw;
   detSinCosIn(a.sc, BAM_TURN);
   const s = a.sc[0] ?? 0;
   const c = a.sc[1] ?? 0;
-  const g = world.grid;
-  const target = aimTarget(a, g, p);
-  if (rifle) {
-    if (target >= 0) damageCreature(a, target, RIFLE_DAMAGE, bodies);
-  } else {
-    const z = p.z + EYE_HEIGHT;
+  const target = aimTarget(a, world.grid, p);
+  const z = p.z + EYE_HEIGHT;
+  let slot = -1;
+  if (!rifle) {
     let vz = 0;
     if (target >= 0) {
       const b = a.cBody[target] as Body;
       const d = Math.sqrt((b.x - p.x) * (b.x - p.x) + (b.y - p.y) * (b.y - p.y));
       vz = ((b.z + b.height / 2 - z) * LAUNCHER_SPEED) / d;
     }
-    spawnProjectile(a, 1, p.x, p.y, z, c * LAUNCHER_SPEED, s * LAUNCHER_SPEED, vz, LAUNCHER_DAMAGE);
+    slot = spawnProjectile(a, 1, p.x, p.y, z, c * LAUNCHER_SPEED, s * LAUNCHER_SPEED, vz, LAUNCHER_DAMAGE);
+    if (slot < 0) return 0; // every slot in use: not fired
+  }
+  a.ammo -= cost;
+  a.fireCooldown = rifle ? RIFLE_PERIOD_TICKS : LAUNCHER_PERIOD_TICKS;
+  // The report: where autoaim aimed, before a kill takes the target out of `bodies` (its body keeps its place).
+  a.shotWeapon = a.weapon;
+  a.shotTarget = target;
+  a.shotSlot = slot;
+  const at = a.shotAt;
+  at[SHOT_X] = p.x;
+  at[SHOT_Y] = p.y;
+  at[SHOT_EYE_Z] = z;
+  if (target >= 0) {
+    const b = a.cBody[target] as Body;
+    at[SHOT_ALONG] = (b.x - p.x) * c + (b.y - p.y) * s;
+    at[SHOT_TARGET_Z] = b.z + b.height / 2;
+    if (rifle) damageCreature(a, target, RIFLE_DAMAGE, bodies);
   }
   noise(a, p.x, p.y);
   return 1;
@@ -751,7 +837,8 @@ export function fillPickupView(a: ActorState, world: World, v: PickupView): void
 }
 
 // ---------------------------------------------------------------------------
-// Snapshot bytes (sim/state.ts appends them after the grid)
+// Snapshot bytes (sim/state.ts appends them after the grid). The derived
+// fields (hitBy and the shot report) are never written; decodeActors clears them.
 
 /**
  * The combat header: health, armor, ammo, fire cooldown (int32), weapon (u8 @16), immortal mode (u8 @17, 0 or 1; 0 when
@@ -853,6 +940,7 @@ export function decodeActors(a: ActorState, v: DataView, o: number, player: Body
   }
   o = decodeWarn(a.warn, v, o);
   a.hitN = 0;
+  clearShotReport(a);
   for (let k = 0; k < MAX_PROJECTILES; k++, o += PROJECTILE_BYTES) {
     a.pAlive[k] = v.getUint8(o);
     a.pFromPlayer[k] = v.getUint8(o + 1);
