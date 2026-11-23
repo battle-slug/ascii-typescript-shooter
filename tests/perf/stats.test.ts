@@ -13,6 +13,8 @@ import {
   PERF_EVENT_KINDS,
   percentile,
   probeTimerGranularity,
+  VOIDING_EVENT_KINDS,
+  voidsRun,
   WARMUP_MS,
   WINDOW_MS,
 } from '../../src/core/perf/stats.ts';
@@ -159,6 +161,9 @@ describe('validity rules', () => {
     expect(PERF_EVENT_KINDS).toEqual(['visibility', 'dpr', 'resize', 'tier', 'hitch', 'pause']);
     const voiding = PERF_EVENT_KINDS.filter((kind) => evaluateRun({ ...run(), events: [{ t: WARMUP_MS + 5000, kind, value: 1 }] }, 'mid').verdict === 'INVALID');
     expect(voiding).toEqual(['visibility', 'dpr', 'resize', 'pause']);
+    // The list the recorder keeps apart from its hitch log (src/web/perf/recorder.ts) is exactly what the verdict voids.
+    expect(VOIDING_EVENT_KINDS).toEqual(voiding);
+    expect(PERF_EVENT_KINDS.filter(voidsRun)).toEqual(voiding);
   });
 });
 

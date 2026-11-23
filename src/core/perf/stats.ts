@@ -58,6 +58,15 @@ export interface PerfHeader {
 export const PERF_EVENT_KINDS = Object.freeze(['visibility', 'dpr', 'resize', 'tier', 'hitch', 'pause'] as const);
 export type PerfEventKind = (typeof PERF_EVENT_KINDS)[number];
 
+/**
+ * The kinds that make a run INVALID whenever they come (invalidReasons): a visibility, DPR or size change, and a pause. The
+ * recorder keeps them apart from its hitch log, so a full log never drops one.
+ */
+export const VOIDING_EVENT_KINDS: readonly PerfEventKind[] = Object.freeze(['visibility', 'dpr', 'resize', 'pause']);
+
+/** True for a kind in VOIDING_EVENT_KINDS. */
+export const voidsRun = (kind: PerfEventKind): boolean => VOIDING_EVENT_KINDS.includes(kind);
+
 export interface PerfEvent {
   /** rAF time, ms. */
   readonly t: number;
@@ -229,7 +238,7 @@ export function invalidReasons(run: PerfRun, profile: Profile, P: number, workP5
   if (h.build === 'dev') out.push('a dev-server build (perf runs use preview builds)');
   if (!h.topIsSelf) out.push('the page ran in a frame (top !== self)');
   for (const e of run.events) {
-    if (e.kind === 'visibility' || e.kind === 'dpr' || e.kind === 'resize' || e.kind === 'pause') {
+    if (voidsRun(e.kind)) {
       out.push(e.kind === 'pause' ? `a pause mid-run at ${round3(e.t)} ms` : `a ${e.kind} change mid-run at ${round3(e.t)} ms`);
       break;
     }

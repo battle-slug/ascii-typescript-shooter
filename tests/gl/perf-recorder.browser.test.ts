@@ -5,11 +5,13 @@
 // WARN_MIN_PRESENTED frames (negative control: a short one must be flagged).
 // Its events: every kind (core/perf/stats.ts PERF_EVENT_KINDS) exports by
 // name, and a `pause` mid-run makes the page's verdict INVALID, naming it.
+// The events that void a run have slots of their own, so a log full of
+// hitches never drops one (negative control: the log really is full).
 
 import { describe, expect, it } from 'vitest';
 import { parsePerfRun, PERF_EVENT_KINDS } from '../../src/core/perf/stats.ts';
 import { WARN_MIN_PRESENTED } from '../../src/core/tuning.ts';
-import { createRecorder, exportRun } from '../../src/web/perf/recorder.ts';
+import { createRecorder, EVENT_CAPACITY, exportRun, VOID_EVENT_CAPACITY } from '../../src/web/perf/recorder.ts';
 
 const ids = (...xs: number[]): Uint32Array => Uint32Array.from(xs);
 
@@ -59,5 +61,45 @@ describe('the perf recorder logs every event kind, and a pause voids the run', (
     expect(paused.events).toEqual([{ t: 1234, kind: 'pause', value: 1 }]);
     expect(paused.pageVerdict.verdict).toBe('INVALID');
     expect(paused.pageVerdict.reasons).toContain('a pause mid-run at 1234 ms');
+  });
+});
+
+describe('a full hitch log never drops an event that voids the run', () => {
+  type Exported = { events: { t: number; kind: string; value: number }[]; pageVerdict: { verdict: string; reasons: string[] } };
+  const header = { requestedTier: 60, dpr: 1, devW: 800, devH: 600, layout: 'test' } as const;
+
+  it(`after ${EVENT_CAPACITY} hitches fill the log, a pause and a visibility, DPR or size change are still exported, and the page verdict names the pause`, () => {
+    const r = createRecorder(header, 64);
+    // More hitches than the log holds (Long Animation Frames can come every frame on a slow device): the later ones are dropped.
+    for (let i = 0; i < EVENT_CAPACITY + 10; i++) r.event(1000 + i, 'hitch', 60);
+    const t = 1000 + EVENT_CAPACITY + 100;
+    const voiding = [
+      { t, kind: 'pause', value: 4 },
+      { t: t + 1, kind: 'visibility', value: 0 },
+      { t: t + 2, kind: 'dpr', value: 2 },
+      { t: t + 3, kind: 'resize', value: 1060065 },
+    ] as const;
+    for (const e of voiding) r.event(e.t, e.kind, e.value);
+    const out = JSON.parse(exportRun(r, 'mid')) as Exported;
+    r.dispose();
+    expect(out.events.filter((e) => e.kind === 'hitch'), 'the control: the log is full').toHaveLength(EVENT_CAPACITY);
+    expect(out.events.filter((e) => e.kind !== 'hitch')).toEqual(voiding);
+    expect(out.pageVerdict.verdict).toBe('INVALID');
+    expect(out.pageVerdict.reasons).toContain(`a pause mid-run at ${t} ms`);
+  });
+
+  it(`those events have ${VOID_EVENT_CAPACITY} slots of their own, which keep the first; the export is oldest first`, () => {
+    const r = createRecorder(header, 64);
+    for (let i = 0; i < VOID_EVENT_CAPACITY + 5; i++) r.event(2000 + i, 'resize', i);
+    // A Long Animation Frame is reported after it ends, so it can come in after later events.
+    r.event(1500, 'hitch', 80);
+    const out = JSON.parse(exportRun(r, 'mid')) as Exported;
+    r.dispose();
+    const resizes = out.events.filter((e) => e.kind === 'resize');
+    expect(resizes).toHaveLength(VOID_EVENT_CAPACITY);
+    expect(resizes[0]).toEqual({ t: 2000, kind: 'resize', value: 0 });
+    expect(out.events[0]).toEqual({ t: 1500, kind: 'hitch', value: 80 });
+    expect(out.events.map((e) => e.t)).toEqual(out.events.map((e) => e.t).sort((a, b) => a - b));
+    expect(out.pageVerdict.reasons).toContain('a resize change mid-run at 2000 ms');
   });
 });
