@@ -406,13 +406,19 @@ export function decodeActorRender(ap: ActorPass, bytes: Uint8Array): boolean {
   return true;
 }
 
-/** Forgets the state between frames, as a fresh pass would (a restore into another grid). */
+/**
+ * Forgets the bearing-keyed state (the crowd's sticky offsets), as a layout
+ * change does (a restore into another grid). The BANDS latches persist across
+ * layout changes (plan: State Lifecycle).
+ */
 export function resetActorRender(ap: ActorPass): void {
   ap.nSticky = 0;
-  for (const l of [ap.approach, ap.pickupForm]) {
-    l.n = 0;
-    l.nNext = 0;
-  }
+}
+
+/** Carries `from`'s BANDS latches into `to` (a new layout's pass); `to`'s sticky offsets start afresh. Allocates (layout changes only). */
+export function carryActorRender(from: ActorPass, to: ActorPass): void {
+  decodeActorRender(to, encodeActorRender(from));
+  resetActorRender(to);
 }
 
 /** Grows the letter arrays to n rows, keeping the sticky offsets (only when an ActorView outgrows them). */

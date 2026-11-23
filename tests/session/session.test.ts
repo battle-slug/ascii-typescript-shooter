@@ -20,7 +20,7 @@ import { GEN_HASH as RAMP_HASH } from '../../src/core/typeset/tone-ramp.gen.ts';
 import { createTypesetter, typesetFrame } from '../../src/core/typeset/typesetter.ts';
 import { poseInto } from '../../src/core/sim/player.ts';
 import { createSim } from '../../src/core/sim/state.ts';
-import { KEY_TURN_BAM_PER_TICK, LAYOUT_MAX_COLS_LANDSCAPE, MAX_RANGE, PLAYER_MAX_HEALTH, PLAYER_START_AMMO } from '../../src/core/tuning.ts';
+import { KEY_TURN_BAM_PER_TICK, LAYOUT_MAX_COLS_LANDSCAPE, MAX_RANGE, PICKUP_DRAW_RADIUS, PICKUP_FORM_ENTER_COLS, PICKUP_FORM_EXIT_COLS, PLAYER_MAX_HEALTH, PLAYER_START_AMMO } from '../../src/core/tuning.ts';
 import { SPECIES_LETTERS } from '../../src/core/typeset/classes.ts';
 
 const LEVEL = readFileSync(fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url)), 'utf8');
@@ -207,6 +207,37 @@ describe('setLayout', () => {
     s.setLayout(L);
     expect(s.layout).toBe(L);
     expect(s.frame('cells').meta).toMatchObject({ cols: L.cols, rows: L.rows });
+  });
+});
+
+describe('setLayout keeps the bands (plan: State Lifecycle, "Persists across layout changes")', () => {
+  it('a pickup inside the BANDS.pickupForm hysteresis band keeps `{+}` through a layout change; only the sticky offsets reset', () => {
+    const wall = '#'.repeat(32);
+    const plan = [wall, ...Array.from({ length: 5 }, () => `#${'.'.repeat(30)}#`), wall];
+    const fill = (d: string): string[] => plan.map((r) => [...r].map((c) => (c === '#' ? '0' : d)).join(''));
+    const PX = 22.5;
+    const text = ['#level format=v1 id=bands', '[plan]', ...plan, '[floor]', ...fill('0'), '[ceil]', ...fill('8'), '[things]', 'player 2.5 3.5 0', `health ${PX} 3.5`, ''].join('\n');
+    const s = createSession({ level: text, seed: 1, layout: PORTRAIT });
+    const L = s.layout;
+    const dt = createProjection(L.cols, L.rows, fovFor(L)).dtheta;
+    const dAt = (cols: number): number => (2 * PICKUP_DRAW_RADIUS) / (cols * dt);
+    const dEnter = dAt(PICKUP_FORM_ENTER_COLS);
+    const dExit = dAt(PICKUP_FORM_EXIT_COLS);
+    const dist = (): number => PX - s.state().player.x;
+    const form = (): string => (s.frame('text').includes('{+}') ? '{+}' : s.frame('text').includes('$') ? '$' : '');
+    expect(form()).toBe('$');
+    while (dist() > dEnter - 0.5) s.step(intent({ move: 1 }));
+    expect(form()).toBe('{+}');
+    const mid = (dEnter + dExit) / 2;
+    while (dist() < mid) s.step(intent({ move: -1 }));
+    expect(dist()).toBeLessThan(dExit);
+    expect(form()).toBe('{+}'); // latched inside the band
+    // A rows-only change: the same columns, FOV and projected width.
+    const next = { ...L, rows: L.rows - 1 };
+    expect(createProjection(next.cols, next.rows, fovFor(next)).dtheta).toBe(dt);
+    s.setLayout(next);
+    expect(s.layout.rows).toBe(L.rows - 1);
+    expect(form()).toBe('{+}');
   });
 });
 

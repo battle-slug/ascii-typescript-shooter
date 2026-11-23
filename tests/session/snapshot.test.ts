@@ -222,7 +222,7 @@ describe('the render section', () => {
     expect(later.frame('golden')).toBe(s.frame('golden'));
   });
 
-  it('restored into another grid, the render state starts afresh, as a layout change does', { timeout: 30_000 }, () => {
+  it('restored into another grid, the sticky offsets start afresh and the BANDS latches persist, as a layout change does', { timeout: 30_000 }, () => {
     const s = at(960);
     const snap = s.snapshot();
     s.setLayout('pixel4a-landscape');

@@ -49,7 +49,7 @@ import { MAX_RANGE, MAX_RANGE_CUT, TUNING } from './tuning.ts';
 import { GEN_HASH as RAMP_HASH } from './typeset/tone-ramp.gen.ts';
 import { SPECIES_LETTERS } from './typeset/classes.ts';
 import { paletteTexture } from './typeset/palette.ts';
-import { actorRenderValid, decodeActorRender, encodeActorRender, resetActorRender } from './typeset/actor-pass.ts';
+import { actorRenderValid, carryActorRender, decodeActorRender, encodeActorRender, resetActorRender } from './typeset/actor-pass.ts';
 import { createTypesetter, typesetFrame, type Typesetter } from './typeset/typesetter.ts';
 
 /** A LAYOUT_PRESETS id (layout/presets.ts). */
@@ -390,6 +390,8 @@ export function createSession(cfg: SessionConfig): Session {
       const proj = createProjection(next.cols, next.rows, fovFor(next));
       const c = createCaster(proj);
       built = { caster: c, typesetter: createTypesetter(c, viewCaps), buf: createCellBuffer({ cols: next.cols, rows: next.rows, M: proj.M }), overlay: createOverlayBuffer(next.cols, next.rows) };
+      // The BANDS latches persist across layout changes; only the bearing-keyed sticky offsets reset.
+      carryActorRender(typesetter.actors, built.typesetter.actors);
     } catch (err) {
       throw new SessionError(`bad layout: ${err instanceof Error ? err.message : String(err)}`);
     }
