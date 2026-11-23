@@ -316,6 +316,22 @@ describe('the ring', () => {
     expect(entries(r).every((e) => e.kind === RecordKind.wall)).toBe(true);
   });
 
+  it(`a shell that stops within 39 cells bursts though SHOT_RING − 1 rifle shots followed it (40 ticks of cooldown, then 90)`, () => {
+    // The wall cell at x = 39: the shell reaches it 37.5 cells out, on tick 125 or 126, with the 15th rifle shot (41 + 14·6).
+    const { s, r, step } = recorder(corridor(`${'.'.repeat(38)}#${'.'.repeat(10)}`, PLAYER));
+    step(LAUNCH);
+    step(intent({ weapon: 1 }), LAUNCHER_PERIOD_TICKS - 1);
+    let shots = 0;
+    while (s.act.pAlive[0] === 1) {
+      step(FIRE);
+      if (s.act.shotWeapon === 1) shots++;
+    }
+    expect(shots).toBe(SHOT_RING - 1);
+    const kinds = entries(r).map((e) => e.kind);
+    expect(kinds).toEqual([RecordKind.burst, ...Array.from({ length: SHOT_RING - 1 }, () => RecordKind.wall)]);
+    expect(Math.floor(entries(r)[0]!.at[3]!)).toBe(38 + 1);
+  });
+
   it('a launch overwritten before its shell stops leaves no burst behind', () => {
     // The shell flies 70 cells; 40 ticks of cooldown, then 16 rifle shots, take 130 ticks (39 cells of its flight).
     const { s, r, step } = recorder(corridor('.'.repeat(70), PLAYER));

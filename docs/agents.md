@@ -41,16 +41,29 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   columns, 1..`LAYOUT_MAX_ROWS` rows); `setLayout` builds the new caster and
   buffers before it replaces anything, so a failed call leaves the session as
   it was.
-- **Snapshots** (version `SNAPSHOT_VERSION`, 4) hold the sim, the options, the
-  degrade step, the flash governor and the actor pass's render state: the
-  crowd's sticky offsets and the approach-cue and pickup-form latches
-  (`typeset/actor-pass.ts encodeActorRender`), behind the grid they were
-  typeset on. A restore re-renders the frame of the snapshot tick, and the run
-  on from it is the uninterrupted run's, frame for frame
-  (`tests/session/snapshot.test.ts`); restored into another grid, the
-  snapshot's latches carry and the sticky offsets start afresh, as after a
-  layout change, whatever the session held before. Another version is
-  rejected.
+- **Snapshots** (version `SNAPSHOT_VERSION`, 5) hold the sim, the options, the
+  degrade step, the flash governor, the actor pass's render state (the crowd's
+  sticky offsets and the approach-cue and pickup-form latches,
+  `typeset/actor-pass.ts encodeActorRender`, behind the grid they were typeset
+  on) and, last, the shot record (below, 993 bytes). A restore re-renders the
+  frame of the snapshot tick, and the run on from it is the uninterrupted
+  run's, frame for frame (`tests/session/snapshot.test.ts`); restored into
+  another grid, the snapshot's latches carry and the sticky offsets start
+  afresh, as after a layout change, whatever the session held before, and the
+  shot record (world points) is kept. Another version, version 4 included, is
+  rejected, and so is a bad shot record (`'snapshot has a bad shot record'`).
+- **The shot record** (`src/core/render/shot-record.ts`): the player's last 16
+  shots, render state the Session keeps from the sim's shot report
+  (`sim/actors.ts`: this tick's shot, its aim target and where autoaim aimed,
+  and the stops of the player's shells; derived and never encoded, so `simHash`
+  and every hash file are unchanged), read after every sim tick on every
+  `step()` path, so a list or `render: 'none'` misses no shot. A rifle hit ends
+  where autoaim aimed (the target's distance along the aim, at its
+  mid-height); a miss at the first cell that blocks the aim at eye height, or
+  40 cells out (far; a hit beyond 40 is far too); a launcher shot is a launch
+  until its shell stops, then a burst at the stop point. `fillShotView` turns
+  it into a typeset's `ShotView` (`render/contracts.ts`): traces at ages 0-3,
+  impacts at 0-7.
 - **Options** (`src/core/options.ts`, `OPTION_DEFS`) are `mono`, `reducedFlash`,
   `reducedMotion` (booleans), `threatPreset` (`'default'`, `'deutan'`,
   `'protan'`, `'tritan'`: palette row 2) and `cvd` (`null`, `'p'`, `'d'`, `'t'`:
@@ -600,7 +613,8 @@ Dev and preview builds show a debug health readout over the stage
   motion under `APPROACH_ENTER_CELLS_PER_S` (back to `*` above
   `APPROACH_EXIT_CELLS_PER_S`). Its trail is `- | / \` strokes through its
   world-space history. Self-lit, depth-clipped, never drawn inside the player's
-  radius.
+  radius. `ProjectileView.fromPlayer` is 1 for the player's shells (the
+  launcher's) and 0 for the creatures' projectiles.
 - **Pickups**: `{+}` once wide enough (`PICKUP_FORM_ENTER_COLS`), else `$`, with
   hysteresis; key pickups show their door glyph, `{!}` `{?}` `{&}`, in key colour.
 

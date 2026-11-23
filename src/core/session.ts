@@ -13,12 +13,18 @@
 // - setOptions and setLayout re-render at the current tick and never touch the
 //   sim. The degradation latch is off here: the degrade step is set explicitly.
 // - snapshot() is the sim state (sim/state.ts) plus the render state (options,
-//   degrade step, the flash governor, the actor pass's state between frames),
-//   as deterministic bytes; restore() validates before it changes anything,
-//   and a run on from it is the uninterrupted run, frame for frame.
+//   degrade step, the flash governor, the actor pass's state between frames,
+//   the shot record), as deterministic bytes; restore() validates before it
+//   changes anything, and a run on from it is the uninterrupted run, frame for
+//   frame.
 // - The flash governor (render/flash-governor.ts) scales the sim's LightEvents
 //   before every typeset, advanced by the ticks since the last one; it lives
 //   for the session, so a layout change keeps its envelope.
+// - The shot record (render/shot-record.ts) keeps the player's last shots from
+//   the sim's derived shot report, read after every sim tick on every step()
+//   path (one intent, a list, any render mode), so a batch misses none. It
+//   lives for the session like the governor, and holds world points, so a
+//   layout change keeps it.
 // - A probe view (dev only: the font-trial harness, trial/bakeoff.ts) is a
 //   typesetter input the caller owns and changes between typesets; it never
 //   touches the sim and is not in the snapshot.
@@ -47,6 +53,7 @@ import { castFrame, createCaster, type Caster } from './render/caster.ts';
 import { Species, type ProbeView } from './render/contracts.ts';
 import { createFlashGovernor, decodeGovernor, encodeGovernor, governLights, type FlashGovernor } from './render/flash-governor.ts';
 import { createProjection, renderYawOf } from './render/projection.ts';
+import { createShotRecord, decodeShotRecord, encodeShotRecord, recordShots } from './render/shot-record.ts';
 import { PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
 import type { TickIntent } from './sim/input.ts';
 import { poseInto } from './sim/player.ts';
@@ -350,15 +357,17 @@ function checkIntent(x: TickIntent, i: number): void {
 /**
  * Snapshot layout: "GSES", version, sim length, sim bytes, option bits, degrade
  * step, ticks since the last typeset, governor length, governor bytes (0
- * without one), render length, render bytes. The render section is the actor
- * pass's state between frames (typeset/actor-pass.ts encodeActorRender: the
- * crowd's sticky offsets, the approach and pickup-form latches) behind the
- * grid it was typeset on (u16 cols, rows, M). Restored into another grid, the
- * latches carry and the sticky offsets start afresh, as on a layout change.
+ * without one), render length, render bytes, shot-record length, shot-record
+ * bytes. The render section is the actor pass's state between frames
+ * (typeset/actor-pass.ts encodeActorRender: the crowd's sticky offsets, the
+ * approach and pickup-form latches) behind the grid it was typeset on (u16
+ * cols, rows, M). Restored into another grid, the latches carry and the sticky
+ * offsets start afresh, as on a layout change; the shot record
+ * (render/shot-record.ts encodeShotRecord) holds world points and is kept.
  * Version 3 added the render section; version 4 the governor's area budget and
- * fall spacing.
+ * fall spacing; version 5 the shot record.
  */
-export const SNAPSHOT_VERSION = 4;
+export const SNAPSHOT_VERSION = 5;
 const SNAP_MAGIC = [0x47, 0x53, 0x45, 0x53] as const;
 const SNAP_HEAD = 12;
 const SNAP_TAIL = 13;
@@ -381,6 +390,8 @@ export function createSession(cfg: SessionConfig): Session {
   const sim: Sim = createSim(parsed.level, cfg.seed);
   // The flash governor is render state that survives layout changes; it scales the sim's lights before the light pass.
   const governor: FlashGovernor | null = cfg.governor === false ? null : createFlashGovernor(sim.lights.sources.length);
+  /** The player's last shots (render state like the governor: recorded after every sim tick, in the snapshot). */
+  const shots = createShotRecord();
   /** Sim ticks since the last typeset (the governor's elapsed ticks; 0 for a re-render). */
   let untypeset = 0;
   let layoutId = 0;
@@ -454,10 +465,11 @@ export function createSession(cfg: SessionConfig): Session {
     typesets += 1;
   }
 
-  /** Runs one tick, timing it. */
+  /** Runs one tick and records its shot, timing it. */
   function tick(intent: TickIntent): void {
     const s0 = now === undefined ? 0 : now();
     stepSim(sim, intent);
+    recordShots(shots, sim);
     untypeset += 1;
     const s1 = now === undefined ? 0 : now();
     phaseMs[PhaseIndex.sim] = (phaseMs[PhaseIndex.sim] ?? 0) + (s1 - s0);
@@ -540,7 +552,10 @@ export function createSession(cfg: SessionConfig): Session {
         return;
       }
       const s0 = now === undefined ? 0 : now();
-      for (let i = 0; i < list.length; i++) stepSim(sim, list[i] as TickIntent);
+      for (let i = 0; i < list.length; i++) {
+        stepSim(sim, list[i] as TickIntent);
+        recordShots(shots, sim);
+      }
       untypeset += list.length;
       const s1 = now === undefined ? 0 : now();
       phaseMs[PhaseIndex.sim] = s1 - s0;
@@ -573,7 +588,8 @@ export function createSession(cfg: SessionConfig): Session {
       const gv = governor === null ? new Uint8Array(0) : encodeGovernor(governor);
       const ar = encodeActorRender(typesetter.actors);
       const rn = RENDER_GRID + ar.length;
-      const out = new Uint8Array(SNAP_HEAD + s.length + SNAP_TAIL + gv.length + 4 + rn);
+      const sr = encodeShotRecord(shots);
+      const out = new Uint8Array(SNAP_HEAD + s.length + SNAP_TAIL + gv.length + 4 + rn + 4 + sr.length);
       const v = new DataView(out.buffer);
       out.set(SNAP_MAGIC, 0);
       v.setUint32(4, SNAPSHOT_VERSION, true);
@@ -591,6 +607,9 @@ export function createSession(cfg: SessionConfig): Session {
       v.setUint16(r + 6, caster.proj.rows, true);
       v.setUint16(r + 8, caster.proj.M, true);
       out.set(ar, r + 4 + RENDER_GRID);
+      const q = r + 4 + rn;
+      v.setUint32(q, sr.length, true);
+      out.set(sr, q + 4);
       return out;
     },
     restore(bytes) {
@@ -605,20 +624,27 @@ export function createSession(cfg: SessionConfig): Session {
       const r = t + SNAP_TAIL + gn;
       if (bytes.length < r + 4) throw new SessionError('snapshot length does not match its header');
       const rn = v.getUint32(r, true);
-      if (bytes.length !== r + 4 + rn || rn < RENDER_GRID) throw new SessionError('snapshot length does not match its header');
+      const q = r + 4 + rn;
+      if (bytes.length < q + 4 || rn < RENDER_GRID) throw new SessionError('snapshot length does not match its header');
+      const qn = v.getUint32(q, true);
+      if (bytes.length !== q + 4 + qn) throw new SessionError('snapshot length does not match its header');
       const bits = v.getUint32(t, true);
       const step = v.getUint8(t + 4);
       const waiting = v.getUint32(t + 5, true);
       const gv = bytes.subarray(t + SNAP_TAIL, r);
       if (governor === null ? gn !== 0 : !decodeGovernor(createFlashGovernor(governor.sources), gv)) throw new SessionError('snapshot has a bad flash governor state');
-      const ar = bytes.subarray(r + 4 + RENDER_GRID, r + 4 + rn);
+      const ar = bytes.subarray(r + 4 + RENDER_GRID, q);
       if (!actorRenderValid(ar)) throw new SessionError('snapshot has a bad render state');
+      const sb = bytes.subarray(q + 4);
+      if (!decodeShotRecord(createShotRecord(), sb)) throw new SessionError('snapshot has a bad shot record');
       if (!isDegradeStep(step)) throw new SessionError('snapshot has a bad degrade step');
       const restored = optionsFromBits(bits);
       if (restored === null) throw new SessionError('snapshot has unknown option bits');
       const res = decodeSimInto(sim, bytes.subarray(SNAP_HEAD, SNAP_HEAD + n));
       if (!res.ok) throw new SessionError(`snapshot: ${res.reason}`);
       if (governor !== null) decodeGovernor(governor, gv);
+      // World points: kept on any grid. Typesets read it and never write it, so it needs no second decode below.
+      decodeShotRecord(shots, sb);
       const p = caster.proj;
       const sameGrid = v.getUint16(r + 4, true) === p.N && v.getUint16(r + 6, true) === p.rows && v.getUint16(r + 8, true) === p.M;
       // On another grid the latches carry and the bearing-keyed offsets reset, as on a layout change.
