@@ -52,7 +52,7 @@ origin: docs/brainstorms/2026-11-16-glyph-typesetter-requirements.md
 
 ### Scope cuts
 
-- **The gamepad.** The debug touch scheme is the stand-in that origin R22 allows.
+- **The gamepad.** The keyboard, on every device, is the stand-in that origin R22 allows; a phone needs a paired keyboard (revised before Stage 2: the plan first had the debug touch scheme here, now gone with the mouse).
 - **The service worker and web manifest** move to #6. **Standalone-mode checks** go too.
 - **`navigator.share`** moves to #4's pause-screen copy.
 - **`tools/golden-orphans.ts`.** To rebaseline, regenerate the goldens and review the git diff.
@@ -128,7 +128,7 @@ These were settled by the research and SpecFlow pass on 2026-11-16 and revised b
   - The render options for monochrome, flash and motion.
   - The thin #3/#5/#6 slices of Phase 0.
 - **Out of scope:**
-  - Owned by #4: HUD, menus, the settings UI, the pause screen and its copy button, touch controls, the bearing ring, lock-on behavior, the final field of view per orientation, gamepad support and `navigator.share`.
+  - Owned by #4: HUD, menus, the settings UI, the pause screen and its copy button, touch controls, the bearing ring, lock-on behavior, the final field of view per orientation, gamepad support and `navigator.share`. Until #4 lands, Stage 1 has three user-requested stand-ins for part of this (revised before Stage 2): keyboard-only controls on every device, a key legend strip below the 3D view, and a start and pause dialog (Browser lifecycle and input).
   - Owned by #2: creature species and close-up art, within R4/R4a.
   - Owned by #5/#7: level geometry and generation beyond the test level.
   - Owned by #6: the service worker, the web manifest and standalone mode.
@@ -238,13 +238,15 @@ src/core/                         # NO DOM; tsconfig lib ES2023, types: []
   art/                            # weapon and placeholder creature art, as text constants (Stage 2)
 src/web/                          # DOM (lib ES2023 + DOM, types: [])
   env.d.ts                        # declares __DEV_TOOLS__: boolean (the only build-time global)
-  main.ts                         # boot, rAF owner, pause mask, no-WebGL2 screen; calls sim/loop.ts pace() for tick pacing
+  main.ts                         # boot, rAF owner, pause mask, no-WebGL2 screen; calls sim/loop.ts pace() for tick pacing; opens the start dialog, so no tick runs before Start (revised before Stage 2)
   url.ts                          # the only reader of location; allowlist; safety options on-only
   gl/renderer.ts                  # program, textures, uploads, context loss, restore watchdog
   gl/shader.ts                    # GLSL ES 3.00 sources with #defines injected from gpu-layout.ts
   layout/measure.ts               # ResizeObserver/DPR/safe-area measurement; calls layout/solve.ts
-  input/devices.ts                # keyboard/mouse, pointer-lock state machine, debug touch by pointerId
+  input/devices.ts                # the keyboard only, while the pause mask is 0 (revised before Stage 2: no mouse, pointer lock or debug touch)
   ui/copy.ts                      # copy shortcut, native copy event, fallback textarea, feedback
+  ui/dialog.ts                    # start and pause dialog; its rules and text in core/input/dialog.ts (new before Stage 2)
+  ui/legend.ts                    # key legend strip; its table, from the bindings, in core/input/legend.ts (new before Stage 2)
   perf/recorder.ts                # ?perf=1 allocation-free frame recorder; JSON copy/download (dev/preview only)
   agent-hook.ts                   # window.__glyph (dev/preview only; compiled out of production)
   harness.ts                      # lockstep test harness for browser tests (never in the shipped loop)
@@ -283,7 +285,7 @@ These names are normative in code and prose.
 
 ```mermaid
 flowchart LR
-  I[Input events] --> B[Pending input<br/>latched edges, BAM mouse delta]
+  I[Key events] --> B[Pending input<br/>held keys, latched edges, weapon]
   B --> S[Sim, fixed 60 Hz ticks<br/>AI, warn slots, projectiles,<br/>doors, lamps, LightEvents]
   S --> P[Tick pose<br/>completed tick, no interpolation]
   P --> C[Column caster<br/>spans + samples, geometry only]
@@ -301,7 +303,7 @@ flowchart LR
 - **Tick frame (canonical).** `frame = typeset(cast(world, poseAt(tick)), simView, renderState)`. It runs at a completed tick's pose, with no position or yaw interpolation. `RenderState`, including the flash governor, advances once per typeset. When it advances, it consumes `elapsedTicks`, the number of ticks since the previous typeset (1 to `MAX_TICKS_PER_FRAME`; 0 for a layout re-render), so its timings stay in ticks at every cadence (fixed in verification).
 - **Layout re-render.** The synchronous re-render on resize or DPR change (Layout solver step 6) is a typeset with `elapsedTicks = 0`: the governor and the bands do not advance. It runs after the layout-reset rows of the `RenderState` ownership table are applied (see State Lifecycle Risks).
 - **Display frame (rAF).** It presents the latest tick frame with that tick's sub-cell pan (`frac`). A rAF with no new tick frame re-presents the current textures without uploading.
-- **Tick pacing** (pure, `src/core/sim/loop.ts`: `pace(state, rafT, P, tier) → { ticks, typeset, present }`, with an injected clock; `src/web/main.ts` only calls it). P is the median rAF delta over the 2 s after boot. Primed frames are excluded.
+- **Tick pacing** (pure, `src/core/sim/loop.ts`: `pace(state, rafT, P, tier) → { ticks, typeset, present }`, with an injected clock; `src/web/main.ts` only calls it). P is the median rAF delta over the 2 s after Start (revised before Stage 2: the page opens on the start dialog, and no rAF runs before Start). Primed frames are excluded.
 
   | Display | Rule |
   |---|---|
@@ -313,7 +315,7 @@ flowchart LR
 - **Tier selection** (fixed in verification). `pacingTier` starts at 60, or at 120 or acc by the measured P. It switches to 30 only (a) when the degradation latch has exhausted its levers (one-way, recorded), or (b) via `?tier=30` in preview builds, which the floor gate protocol uses. A mid-tier gate run FAILs if (a) fires.
 - **Catch-up cap.** `MAX_TICKS_PER_FRAME = 3`. Elapsed time beyond that is dropped, not owed (`acc = Math.min(acc, DT)`), and the recorder counts `droppedTicks`. A 15-tick warning therefore spans at least floor(15/3) = 5 presented frames, even when every frame runs the maximum, which meets `WARN_MIN_PRESENTED = 4` (fixed in verification).
 - **Lockstep mode.** A manual clock, with one typeset per tick. The Node goldens, the flash checker, the browser tests and the agent harness all use it. In lockstep, a browser frame is byte-equal to the Node frame for the same replay and tick. `Session.step(n, { render: 'last' })` reproduces the 30 Hz tier's every-other-tick typeset for a second golden set. The degradation latch is disabled in lockstep and in the Session: the degrade step is set explicitly via `Session.setOptions({ degradeStep })` (used by the degrade-step flash fixture) and recorded in the golden header (fixed in verification).
-- **Frame-to-tick input contract.** Event handlers write into `pending`: OR-latched press and release edges, held levels, and the mouse delta in BAM with its remainder carried. The first tick of a rAF takes the edges and the whole mouse delta. Later ticks in the same frame see held levels only. A rAF that runs 0 ticks consumes nothing.
+- **Frame-to-tick input contract** (revised before Stage 2: the keyboard is the only input, so the mouse delta in BAM and its carried remainder are gone). Key handlers write into `pending`: held levels, OR-latched press edges and a latched weapon selection. The first tick of a rAF takes the edges and the weapon. Later ticks in the same frame see held levels only. A rAF that runs 0 ticks consumes nothing. Every resume drops all of it (Browser lifecycle and input, Input release).
 
 ### Research Insights: render cadence
 
@@ -321,7 +323,7 @@ flowchart LR
 - *A single 300 ms hitch on warning tick 1.* With the cap, it costs at most 3 ticks per rAF, and the warning stays on screen for ≥ 4 presented frames. A Node test drives `loop.ts` with a fake clock, injects that frame, and asserts ≥ 4 presents between warning start and shot.
 - *Sustained maximum catch-up* (fixed in verification). A `loop.test.ts` case runs frames of `MAX_TICKS_PER_FRAME` ticks continuously and sweeps every phase alignment (warning start at frame offset 0, 1 and 2). Each must present the warning ≥ `WARN_MIN_PRESENTED` times before the shot.
 - *144 Hz.* A button held down for one frame and released the next must produce exactly one fire edge (fake clock at 144 Hz).
-- *30 Hz with a 2-tick frame.* A 100-unit mouse delta must produce exactly 100 BAM units over the frame's 2 ticks, all of it on the first tick.
+- *30 Hz with a 2-tick frame.* A press and a weapon selection latched over a skipped frame land on the first of the frame's 2 ticks only (revised before Stage 2: this was a 100-unit mouse delta giving exactly 100 BAM, all on the first tick; there is no mouse input).
 
 #### Cell buffer contract (shared with #3) (revised in deepening)
 
@@ -371,7 +373,7 @@ export interface CellBuffer {
 
 1. **Columns per turn.** `M = round(N · 360 / FOV_target)` for N visible columns, and `dθ = 2π / M`. The real FOV is `N · 360 / M`. M is recomputed whenever N changes, for example on rotation. M never enters the sim.
 2. **Yaw.**
-   - **Sim.** `SimYaw` is a `Uint32` binary angle with 2^32 units per turn. It wraps for free with `>>> 0`. `TickIntent.turnBam` is an `Int32` delta, and mouse sensitivity is expressed in BAM per count, so it does not change with layout.
+   - **Sim.** `SimYaw` is a `Uint32` binary angle with 2^32 units per turn. It wraps for free with `>>> 0`. `TickIntent.turnBam` is an `Int32` delta in BAM, so a turn does not change with layout. The keyboard turns `KEY_TURN_BAM_PER_TICK` a tick (120°/s), and a replay or an agent may give any Int32 (revised before Stage 2: the plan first expressed mouse sensitivity in BAM per count; there is no mouse input).
    - **Render.** `col256 = Math.floor(yawBam * (M * 256) / 4294967296)`. This is exact in float64 for M ≤ 1024, because the product stays below 2^53. `col256` is the bearing (in 1/256 column) of the screen centre, which faces the sim yaw. The left edge is then `colLeft256 = (col256 − N·128 + M·256) mod (M·256)`, with `col0 = colLeft256 >> 8` and `frac = colLeft256 & 255`, branded together as `RenderYaw` (fixed in verification).
    - **Sign convention.** Bearing increases to screen-right, so screen column j has bearing `(col0 + j) mod M`.
 3. **Rays.** Columns `j = −1 … N` (the spares) are cast at bearings `(col0 + j) mod M`. There are two rays per column, at global ray index `g = 2·bearing + s` and angle `2π·(2g+1)/(4M)`.
@@ -689,13 +691,13 @@ The pure math lives in `src/core/layout/solve.ts` and is unit-tested in Node. `s
 2. **Orientation.** The view is portrait when width < height. The minimum columns are 50 in portrait and 100 otherwise; the maximums are 75 and 160.
 3. **Scale.** `s` = the largest integer with `floor(devW / (6s)) ≥ minCols`. Then `cols = min(floor(devW/(6s)), maxCols)` and `rows = floor(devH / (12s))`. The remainder is black margin, centered by the shader. Glyph crispness is never traded away.
    - **Fallback when no s ≥ 1 qualifies:** use `s = 1` (the closest scale, origin R15), accept fewer columns, and letterbox. Below 40 columns, show a "rotate or enlarge the window" hint. The result carries `belowMin = true`.
-4. **Safe areas.** `viewport-fit=cover`, and the grid stays inside `env(safe-area-inset-*)`. Page scroll is locked and the stage is sized with `svh`.
+4. **Safe areas.** `viewport-fit=cover`, and the grid stays inside `env(safe-area-inset-*)`. Page scroll is locked and the page's shell is sized with `svh`. The stage is the shell less the key legend strip below it (revised before Stage 2).
 5. **Row hysteresis (asymmetric).** A shrink applies at once. A grow is stored with its rAF timestamp and applied once the same target has held for ≥ 1,000 ms. A different target resets the clock. No `setTimeout` is used. This absorbs iOS toolbar show and hide.
 6. **Apply synchronously.** A ResizeObserver or DPR callback applies the layout and re-renders at the current tick pose *before that paint*, with no sim tick. That re-render is a typeset with `elapsedTicks = 0` (the governor and bands do not advance), run after the layout-reset rows of the `RenderState` ownership table are applied (fixed in verification). `applyLayout` is idempotent, so one DPR change that fires both signals applies once.
 7. **Columns.** Any change to the column count rebuilds M, the direction table and the column-keyed `RenderState` (hysteresis ring, crowd offsets).
 8. **Presets.** `?layout=<preset>` (dev and preview only) and `Session.setLayout()` bypass measurement with a `LAYOUT_PRESETS` entry, letterboxing on larger screens. Goldens and the agent hook use presets.
 
-**Expected grids** (6×12 cell; from research, before HUD, deck and browser chrome). This table is the first, failing `test.each` for `solveLayout`, in `tests/layout/solve.test.ts`.
+**Expected grids** (6×12 cell; from research, before HUD, deck, key legend and browser chrome). This table is the first, failing `test.each` for `solveLayout`, in `tests/layout/solve.test.ts`. The legend strip costs the measured grid at most 3 rows on every preset; the presets and the goldens are unchanged (revised before Stage 2; Phase 1 status, Changes requested before Stage 2).
 
 | Device | Portrait | Landscape |
 |---|---|---|
@@ -886,18 +888,18 @@ export function claim(i: number, prio: number, dq: number,
 
 - **Shortcut:** `Shift+C` (provisional; browsers don't use it). The native `copy` event (Ctrl/Cmd+C with no selection) supplies the same text. Key repeat (`e.repeat`) is ignored.
 - **Synchronous write:** call `navigator.clipboard.writeText` synchronously in the `keydown`, `click` or `pointerup` handler, with no `await` before it, from a string that is already built. Handle the result as `writeText(text).then(ok, openFallback)`. On touch, `pointerdown` does not grant activation.
-- **Content:** the **last presented buffer**, with the `cols`, `rows` and `col0` it was drawn with. It is the scene and overlay composite: `cols` characters per row, `rows` lines of the 3D view band, whole logical columns (pan ignored), no letterbox, no HUD band, weapon art included. Copy never re-renders and never advances state. In lockstep mode it equals that tick's golden frame.
+- **Content:** the **last presented buffer**, with the `cols`, `rows` and `col0` it was drawn with. It is the scene and overlay composite: `cols` characters per row, `rows` lines of the 3D view band, whole logical columns (pan ignored), no letterbox, no HUD band, no key legend (page text outside the frame; revised before Stage 2), weapon art included. Copy never re-renders and never advances state. In lockstep mode it equals that tick's golden frame.
 - **Output invariant:** the text matches `/^[\x20-\x7E\n]*$/`. The serializer maps through a 95-entry table and joins rows with `\n`. The `¦` sentinel is added only by the golden writer.
 - **Native copy handler:** it acts only when the selection is collapsed and the target is not the fallback textarea or a form field. Otherwise it returns without `preventDefault()`, so a user's selection is never replaced.
-- **Fallback and feedback:** if the write is rejected, a readonly overlay `<textarea>` opens, filled through `.value`. Opening it sets `PAUSE_MODAL` and exits pointer lock. A visible success or failure message appears within 200 ms.
+- **Fallback and feedback:** if the write is rejected, a readonly overlay `<textarea>` opens over the 3D view, filled through `.value`. Opening it sets `PAUSE_MODAL`, and closing it clears the bit, so the game resumes at once unless another bit holds it (revised before Stage 2: there is no pointer lock to exit). While it is open, the start and pause dialog leaves every key to it and nothing pauses, so its Escape closes the fallback only. A visible success or failure message appears within 200 ms.
 - **Trailing spaces:** rows keep them so every row has a fixed width, but the frame never *depends* on them, since every row starts at column 0. Golden files add an end-of-row sentinel so editors can't trim them; `.editorconfig` disables trimming.
 
 #### Browser lifecycle and input (new in deepening)
 
 - **One rAF owner, one pause mask** (`src/web/main.ts`).
-  - The bits are `PAUSE_HIDDEN`, `PAUSE_CTX_LOST`, `PAUSE_USER`, `PAUSE_LOCK_LOST` and `PAUSE_MODAL`.
+  - The bits are `PAUSE_HIDDEN`, `PAUSE_CTX_LOST`, `PAUSE_USER` and `PAUSE_MODAL` (revised before Stage 2: `PAUSE_LOCK_LOST` went with pointer lock, and `PAUSE_USER` belongs to the start and pause dialog, below; the copy fallback keeps `PAUSE_MODAL`).
   - Only `setPause(bit, on)` cancels or requests the rAF.
-  - Every resume primes the timestamp: the first frame after a resume runs 0 ticks.
+  - Every resume primes the timestamp: the first frame after a resume runs 0 ticks. Start is a resume like any other (revised before Stage 2).
   - `visibilitychange` and `pagehide`/`pageshow` drive `PAUSE_HIDDEN`, and `pageshow` also re-measures the layout. There are no `unload` handlers, so bfcache keeps working.
   - A test toggles every pair of bits in every order and asserts exactly one pending rAF when the mask is 0, and none otherwise.
 - **Context loss.**
@@ -905,15 +907,23 @@ export function claim(i: number, prio: number, dq: number,
   - A shader compile or link failure checks `gl.isContextLost()` first. A lost context waits for the restore event and is not reported as a compile error.
   - **Restore watchdog:** if the page is visible and `PAUSE_CTX_LOST` has been set for 5 s, replace the `<canvas>` node and call `getContext` again. Show the text screen only if that fails. The watchdog timer is cancelled on restore and on hide.
   - `PAUSE_CTX_LOST` clears only after the rebuild and one successful draw.
-- **Input release.** Release every held input on `blur`, on hide and on pointer-lock loss. Edges already latched for the next tick are kept.
-  - `pointercancel` and `lostpointercapture` drop their pointer.
-  - Debug-touch roles (move or turn) are assigned by `pointerId` at `pointerdown`, then stay fixed for the life of that pointer.
-- **Pointer-lock state machine.**
-  - Request the lock only from a click or `pointerup`.
-  - `requestPointerLock({ unadjustedMovement: true })` may return a Promise that rejects. Fall back to a plain lock only on `NotSupportedError`.
-  - `pointerlockchange` sets or clears `PAUSE_LOCK_LOST`. The game never re-locks without a click.
-  - Drop the first `mousemove` after locking, and clamp `movementX` to ±200 px.
-  - Device checklist: lock, Esc, an immediate click to re-lock, Esc, then wait 2 s and click. The game pauses on every exit and the view never jumps.
+- **Input release** (revised before Stage 2). Release every held key on `blur`, on hide and whenever a pause starts. Edges already latched are kept for the next tick. Every resume (the mask back to 0) drops all queued input: the held keys, the latched edges and the weapon (`core/input/controls.ts dropControls`). That settles the Phase 0 follow-up "input queued while paused": it is dropped, so nothing pressed before or during a pause reaches the first tick after it, and a key still down must be pressed again.
+  - Game keys count only while the mask is 0, and never when aimed at a form field or a button. Otherwise a key latches nothing and keeps its default, so the copy fallback's textarea keeps its arrows. A keyup always releases its key.
+  - ~~`pointercancel` and `lostpointercapture` drop their pointer.~~
+  - ~~Debug-touch roles (move or turn) are assigned by `pointerId` at `pointerdown`, then stay fixed for the life of that pointer.~~ Both went with the debug touch scheme: the keyboard is the only input, on every device.
+- **No pointer lock** (revised before Stage 2; this was the pointer-lock state machine). Nothing captures or hides the cursor: nothing calls `requestPointerLock` or sets `cursor: none`. `tests/lint/page-forbidden.test.ts` checks `src` and `index.html`, and `tools/dist-check.ts` checks both built pages. The page's buttons take clicks and taps as usual.
+  - ~~Request the lock only from a click or `pointerup`.~~
+  - ~~`requestPointerLock({ unadjustedMovement: true })` may return a Promise that rejects. Fall back to a plain lock only on `NotSupportedError`.~~
+  - ~~`pointerlockchange` sets or clears `PAUSE_LOCK_LOST`. The game never re-locks without a click.~~
+  - ~~Drop the first `mousemove` after locking, and clamp `movementX` to ±200 px.~~
+  - ~~Device checklist: lock, Esc, an immediate click to re-lock, Esc, then wait 2 s and click. The game pauses on every exit and the view never jumps.~~
+- **The start and pause dialog** (new before Stage 2: `src/web/ui/dialog.ts`, with its rules and text in `src/core/input/dialog.ts`). It owns `PAUSE_USER`.
+  - The page opens on it in `start`, once the renderer exists and before the first kick, so no tick and no rAF runs before Start. The tick-0 frame shows behind it, and a layout change, an option change or a context restore re-presents it with no tick. The text screen hides it.
+  - While playing, Esc (no Ctrl, Meta, Alt or Shift, not a repeat) opens it in `paused`. So do a window blur and a hidden page (`visibilitychange`, `pagehide`), except in `?lockstep=1`, where the agent owns the clock. The game stays paused when the page is back, until Resume.
+  - While it is open, Enter or Space starts or resumes, Escape resumes when paused and does nothing at the start, and Tab keeps focus on its button. Its capture-phase listener consumes those keys, so the key that starts the game never reaches the sim. Every other key passes: Shift+C copies the frame behind it, and the dev keys work. A click or a tap on the button starts or resumes too. While the copy fallback is open, the dialog leaves every key to it and nothing pauses.
+  - Both states list the player's keys, from the key legend's table and with its renderer, so the two never disagree; never the dev keys. The text is printable ASCII.
+  - It is an overlay in `#view`, over the 3D view and never over the legend, not a native `<dialog>`: Chromium's close watcher lets Esc, or Android back, dismiss a modal `<dialog>` before any user activation. Its box, button included, fits every layout preset's view without scrolling, and still fits in a 568x270 viewport, below the presets (a small phone under Safari's bars).
+- **The key legend** (new before Stage 2: `src/web/ui/legend.ts`, with its table in `src/core/input/legend.ts`). `#legend` is a static strip below `#view`, for the whole session; only the text screen hides it. Its table is generated from the bindings, so it never lists a key the page does not bind nor misses one it does. Its labels name physical keys in printable ASCII (`W/Up forward` … `Esc pause`), and dev and preview builds add the dev keys. It is `user-select: none`, and copy as text never includes it.
 
 #### Session API and agent interfaces (new in deepening)
 
@@ -931,7 +941,7 @@ export function claim(i: number, prio: number, dq: number,
   }
   export function createSession(cfg: { level: string; seed: number; layout: LayoutPresetId; options?: Partial<RenderOptions> }): Session;
   ```
-- **`TickIntent`** (`sim/input.ts`): `{ move: −1|0|1, strafe: −1|0|1, turnBam: Int32, fire, use, weapon: 0|1|2 }`. Keyboard, mouse and touch all reduce to it in `input/devices.ts`, and the sim never reads devices.
+- **`TickIntent`** (`sim/input.ts`): `{ move: −1|0|1, strafe: −1|0|1, turnBam: Int32, fire, use, weapon: 0|1|2 }`. The keyboard reduces to it (`input/devices.ts`, through `core/input/controls.ts`), and the sim never reads devices (revised before Stage 2: there is no mouse or touch input, and `turnBam` stays any Int32, which replays and agents use).
 - **Replay format** (`tests/replays/*.replay.txt`, parsed by `replay/format.ts`):
   ```text
   #replay format=v1 intent=v1 level=typesetter-test seed=42 layout=pixel4a-portrait options=mono:0,reducedFlash:0,reducedMotion:0 build=<hash>
@@ -953,6 +963,7 @@ export function claim(i: number, prio: number, dq: number,
   A test asserts that the URL, debug-key and Session paths produce identical frames for each option. A second test toggles every render option at random ticks during the stress replay and asserts that the per-tick `simHash` is unchanged.
 - **`window.__glyph`** (`src/web/agent-hook.ts`, dev and preview builds only, compiled out of production):
   - `session`;
+  - `start()`, the start and pause dialog's button: Start, or Resume after a pause (revised before Stage 2). Until then `clock.paused` is true and `advance()` returns 0;
   - `clock` (`pause`, `resume`, `advance(ticks)`);
   - `frameText()`;
   - `copy()`, which exercises the real copy path;
@@ -960,8 +971,8 @@ export function claim(i: number, prio: number, dq: number,
   - `layout()`;
   - `perf()`.
 
-  `?agent=1&lockstep=1&layout=<preset>` gives byte-equal frames to Node.
-- **`?record=1`** (dev and preview builds). It records the `TickIntent` stream into an allocation-free ring and exports it as a `.replay.txt` (format and intent versions, level, seed, layout, options, and the build hash for information) by copy or download. Key `N` inserts a `# mark <note>` line at the current tick.
+  `?agent=1&lockstep=1&layout=<preset>`, then `__glyph.start()`, gives byte-equal frames to Node (revised before Stage 2: the page opens on the start dialog, which holds the clock until Start).
+- **`?record=1`** (dev and preview builds). It records the `TickIntent` stream into an allocation-free ring and exports it as a `.replay.txt` (format and intent versions, level, seed, layout, options, and the build hash for information) by copy or download. Key `N` inserts a `# mark <note>` line at the current tick. The header's options are those in force at Start; no tick runs before Start, so the first recorded tick is still tick 0 (revised before Stage 2).
 - **`tools/play.ts`**:
   - `--replay <file> --to <tick> --frame text|annotated|png` prints frames.
   - `--repl` reads JSON lines on stdin (`step`, `frame`, `options`, `layout`, `snapshot`, `restore`, `state`) and answers one JSON line per command. `--record` writes the steps it took.
@@ -985,10 +996,11 @@ export function claim(i: number, prio: number, dq: number,
   - Per rAF it records the delta, the total work time and per-phase work time (sim, cast, typeset, upload, draw-submit), plus `ticksThisFrame`, `droppedTicks`, the pacing tier and the presented-frame count per warning.
   - Data lives in preallocated `Float32Array` rings sized for 10 minutes.
   - On Chromium, a Long Animation Frames hitch log is added.
-  - **Timer granularity.** At boot, `timerGranularityMs` is the smallest positive difference over 2,000 back-to-back `performance.now()` calls. The run header records it, along with `crossOriginIsolated`. If it is ≥ 0.5 ms, per-phase results are reported only as means over ≥ 600 frames. Total work time and rAF deltas keep their percentile gates.
+  - **From Start** (revised before Stage 2). The recorder and its bar are created at Start, not at load, so nothing that happens while the start dialog is up voids the run. A row grow held meanwhile is applied first, so it cannot log a resize in the run's first frames, and the header's `dpr`, `devW` and `devH` are those at Start.
+  - **Timer granularity.** When the recorder is created (at Start, above; at boot before the revision), `timerGranularityMs` is the smallest positive difference over 2,000 back-to-back `performance.now()` calls. The run header records it, along with `crossOriginIsolated`. If it is ≥ 0.5 ms, per-phase results are reported only as means over ≥ 600 frames. Total work time and rAF deltas keep their percentile gates.
   - **Export:** JSON, by a copy button or a file download. There is no upload endpoint. `tools/perf-report.ts` and the page both compute verdicts with `src/core/perf/stats.ts`.
 - **Gates:**
-  - **Mid-tier cadence.** P is the median delta over a 2 s warm-up. A frame is on time when `round(delta/P) − 1 == 0`. Mid-tier passes at ≥ 95% on-time frames at P = 16.7 ms (tier 60).
+  - **Mid-tier cadence.** P is the median delta over a 2 s warm-up, the first 2 s after Start (revised before Stage 2). A frame is on time when `round(delta/P) − 1 == 0`. Mid-tier passes at ≥ 95% on-time frames at P = 16.7 ms (tier 60).
   - **Floor cadence, in vsync units.** The floor runs the 30 Hz pacing tier at P = 33.3 ms. A frame is on time when `round(delta/P) − 1 == 0`, and ≥ 99% must be on time.
   - **Headroom.** Work-time p95 ≤ 11 ms on mid-tier; p99 ≤ 22 ms on the floor (per presented frame, 2 ticks included).
   - **Every 1-minute window** of the 10-minute run must pass.
@@ -997,6 +1009,7 @@ export function claim(i: number, prio: number, dq: number,
   - P ≈ 33 ms while work p50 is under 16 ms **and the requested tier is 60** (Low Power Mode, aggressive thermal mitigation, an untouched iframe, or Energy Saver). A self-paced tier-30 run is never rejected by this rule;
   - `top !== self`;
   - any visibility change, DPR change or size change happens mid-run;
+  - the pause dialog opens mid-run (Esc, a window blur or a hidden page), which logs a `pause` event (revised before Stage 2; `stats.ts PERF_EVENT_KINDS`, and `tools/perf-report.ts` agrees);
   - it is a dev-server build (`vite dev`). Perf runs use preview builds.
 - **Work per frame** (spare columns included; cells = (cols+2) × rows; samples = (cols+2)·2 × rows·4) (Cells fixed in verification):
 
@@ -1090,7 +1103,7 @@ export function claim(i: number, prio: number, dq: number,
 - **Build flavors:**
   - `npm run build` (production): no debug keys, agent hook, perf recorder, `?record`, `?font`, `?cvd`, `?layout` or `?tier`. All of them sit behind `__DEV_TOOLS__`.
   - `npm run build:preview`: the same minified code with `__DEV_TOOLS__ = true`, for perf runs and testers.
-  - A CI test on `dist/index.html` fails if it contains `WEBGL_lose_context`, `__glyph` or `__DEV_TOOLS__`-only strings. It must also contain `Frederic Cambus` and the BSD-2 disclaimer.
+  - A CI test on `dist/index.html` fails if it contains `WEBGL_lose_context`, `__glyph` or `__DEV_TOOLS__`-only strings. It must also contain `Frederic Cambus` and the BSD-2 disclaimer. A second list, kept apart from the dev-only one, fails either build (production or preview) that ships pointer lock, `movementX`, a hidden cursor or "doom" in any case (`tools/dist-check.ts BANNED`; revised before Stage 2).
 - **Size gate (R21).** `vite build --config vite.typeset.config.ts` builds `src/core/typeset/index.ts` in library mode (ES, minified, no externals) to `dist-size/typeset.js`. The barrel re-exports the typesetter, `font/glyphs.gen.ts`, `edge-lut.ts`, textures and `art/`. `tools/size.ts` fails CI if `gzip -9` of that file exceeds **20,480 B** (origin R21). Importing `sim/*` or `render/caster.ts` from `typeset/*` is a lint error; contract types come through `import type`. The whole `dist/index.html` (gzip 9 and brotli 11) is measured separately for #6's whole-page budget (provisionally 60 KB gzipped for Stage 1), and `size` also fails if the bundle includes any module from `node_modules`.
 
 #### Security and supply chain (new in deepening)
@@ -1146,7 +1159,7 @@ export function claim(i: number, prio: number, dq: number,
 - **Annotated serialization** (`frame('annotated')`): JSON derived only from the cell buffer. It holds the text rows, `fg` decoded to `family.shade`, the reverse-video cells, and per entity its id, role, glyph, case, cells and fg. A test checks that `entities` equals the set of non-zero entity ids. An agent-side check confirms that every actor `state()` marks visible-by-rule appears with the right case, as an automated proxy for R5 and R8.
 - **Writing goldens.** `"test": "CI=1 vitest run"`, so a missing snapshot fails. `"golden:accept"` regenerates. To rebaseline at a stage landing, delete `tests/golden/`, run `golden:accept`, and review `git diff --stat tests/golden`; removed files show up as deletions. Every new golden lands in its own commit, naming the assertion tests it backs.
 - **Initial state.** Goldens replay from tick 0 in lockstep with a documented initial state and a fresh `createRenderState(layout)`.
-- **Cross-engine check.** The same `tests/determinism/*.shared.test.ts` replay-hash tests run in the Node project and in the browser projects (Chromium on Linux, WebKit on macOS). On a real iPhone, iOS Safari is a manual spot check at each stage gate, through `window.__glyph` on the preview deploy.
+- **Cross-engine check.** The same `tests/determinism/*.shared.test.ts` replay-hash tests run in the Node project and in the browser projects (Chromium on Linux, WebKit on macOS). On a real iPhone, iOS Safari is a manual spot check at each stage gate, through `window.__glyph` on the preview deploy, with `?agent=1&lockstep=1&layout=<preset>`. It calls `__glyph.start()` first: until then the start dialog holds the clock, and `__glyph.clock.advance()` returns 0 (revised before Stage 2).
 
 ### Research Insights: CI and determinism
 
@@ -1233,7 +1246,7 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
     - 0 ticks on the primed frame after a resume;
     - the 30 Hz tier runs 2 ticks per presented frame;
     - `pace()` tier selection: 30 is entered only by latch exhaustion or `?tier=30`.
-  - `input.test.ts`: a key pressed and released between two ticks is still a press edge on the next tick; a mouse delta is consumed once, on the first tick of the frame.
+  - `input.test.ts`: a key pressed and released between two ticks is still a press edge on the next tick; ~~a mouse delta is consumed once, on the first tick of the frame~~ (removed 2026-11-23, before Stage 2, with the mouse).
 
   Then the code:
   - `math/fixed.ts`, `math/angle.ts`, `math/detrig.ts`, `math/brand.ts`, `math/schmitt.ts`, `math/rng.ts`;
@@ -1283,12 +1296,12 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
   - `src/web/layout/measure.ts`, with the synchronous apply and the DPR re-arm.
   - The pause mask and rAF owner in `main.ts`, calling `sim/loop.ts` `pace()` for tick pacing.
   - A placeholder typesetter that maps mean light to the ramp, so a frame appears.
-- [x] **0.8 Input stand-ins** (`input/devices.ts`):
-  - Keyboard and mouse: WASD, arrow keys to turn, and the pointer-lock state machine.
-  - Debug touch scheme: drag on the left half to move and strafe, drag on the right half to turn, tap to fire. Roles are assigned by `pointerId`.
-  - The release rules (blur, hide, lock loss, `pointercancel`, `lostpointercapture`), with tests.
-  - `touch-action: none` on html, body and canvas, plus a `{passive:false}` 20 px edge guard against the iOS back-swipe (checked in Safari).
-  - No gamepad: the debug touch scheme is the R22 stand-in.
+- [x] **0.8 Input stand-ins** (`input/devices.ts`). *Revised on 2026-11-23, before Stage 2, at the user's request: the keyboard is the only input, on every device (Phase 1 status, Changes requested before Stage 2).*
+  - ~~Keyboard and mouse: WASD, arrow keys to turn, and the pointer-lock state machine.~~ The keyboard only: WASD, the arrows (Left and Right turn, Up and Down move), Space, E, 1 and 2.
+  - ~~Debug touch scheme: drag on the left half to move and strafe, drag on the right half to turn, tap to fire. Roles are assigned by `pointerId`.~~ Removed: a phone needs a paired keyboard.
+  - The release rules (blur, hide, ~~lock loss, `pointercancel`, `lostpointercapture`~~), with tests. Since 2026-11-23 every pause releases the held keys too, and every resume drops all queued input.
+  - ~~`touch-action: none` on html, body and canvas, plus a `{passive:false}` 20 px edge guard against the iOS back-swipe (checked in Safari).~~ Removed with touch input.
+  - No gamepad: ~~the debug touch scheme~~ the keyboard is the R22 stand-in.
 - [x] **0.9 Session, harness and tools.**
   - `src/core/session.ts` lands **before** the golden writer. Frame goldens, flash-check and bench are written against it. (The 0.6 caster goldens and 0.7 pixel-mirror goldens are unit-level characterizations outside the Session.)
   - `replay/run.ts` (per-tick hashes), `tests/replays/` (stress, warn-at-tick-100, turn, crowd-alert), and the hash files.
@@ -1309,7 +1322,7 @@ Effort estimates assume a solo developer with AI pair programming. **AI-generate
     - whether integer textures work, and `MAX_TEXTURE_SIZE`;
     - fullscreen fill time.
   - Measure the device ratio `R_device` for `bench.ts`.
-  - Check whether `keydown` grants clipboard activation on WebKit, and whether the edge-swipe guard works in iOS Safari.
+  - Check whether `keydown` grants clipboard activation on WebKit, ~~and whether the edge-swipe guard works in iOS Safari~~. Check that a paired keyboard drives every key on the legend on each phone (revised before Stage 2: the edge guard went with touch input, and phones play with a paired keyboard).
   - Log DPR and `innerWidth` in both orientations, and confirm the solver against the logged sizes.
 - [x] **0.12 Gate artifacts.**
   - `docs/testing/device-protocol.md`: the 10-minute thermal protocol, the pacing tier, the validity rules and what is collected.
@@ -1357,8 +1370,8 @@ A three-area review with adversarial verification found two real bugs, both fixe
   - ~~Strengthen the "near lit room is brighter" golden test.~~ Done in Stage 1: it compared only the number of distinct glyphs on the centre row; it now orders the lit room's wall cells above the dim and dark rooms' by cell luminance, with a swapped-light negative control (`tests/session/golden.test.ts`).
 - ~~**Lift headroom.** A rising lift does not check the ceiling of a neighbouring cell that the body also overlaps.~~ Fixed in task 1.6 (`returnBlocked` scans every overlapped cell at the post-step z; `tests/sim/invariants.test.ts`, `lift-ride` replay).
 - **Input.**
-  - Decide whether input queued while paused should be dropped.
-  - On macOS, a key released while Cmd is held gets no keyup.
+  - ~~Decide whether input queued while paused should be dropped.~~ Decided on 2026-11-23, before Stage 2: it is dropped, on every resume (`core/input/controls.ts dropControls`).
+  - On macOS, a key released while Cmd is held gets no keyup. Still open, and it matters more now that the keyboard is the only input.
 - **CI.** Verify the pinned GitHub Action SHAs once a remote exists.
 
 #### Phase 1: Stage 1 "Readable at speed". Estimate 12–16 days, plus 1–2 days for the gate (revised in deepening).
@@ -1496,7 +1509,7 @@ Two changes came after the review:
 - `look-check`: against `docs/playtests/reference-stills/`, by the developer plus one tester. In Stage 1's tone-only look, the near ceiling and floor read as dense `#`; Stage 2 edges and Stage 3 textures break that up.
 - `font-trials`: the 0.3 trials, with `?font=` and `?bakeoff=1` (device protocol, section 2).
 - `copy-paste`: `docs/testing/copy-as-text.md`.
-- `ios-replay-hashes`: the iOS Safari spot check of the replay hashes.
+- `ios-replay-hashes`: the iOS Safari spot check of the replay hashes, with `?agent=1&lockstep=1&layout=<preset>` on the preview deploy, calling `__glyph.start()` first (Determinism and golden frames; `docs/agents.md`, "Browser tests").
 - `preview-deploy`: task 0.10, the Cloudflare Pages preview behind an Access policy (`docs/testing/preview-deploy.md`).
 
 **Follow-ups:**
@@ -1516,7 +1529,58 @@ Two changes came after the review:
 - **Copy.** The resolve and reject copy browser tests still assert 200 ms wall-clock windows. Move them to the injected clock if they flake.
 - **Test time.** The Node suite takes about 3 minutes, and `gate:stage1` about 7 minutes locally, mostly the R3 lint, vanish and flash runs. The flash-stress matrix and the every-tick snapshot restores could share runs, and the CI gate job runs the flash gate a second time.
 - **Bots.** The stress-arena replay's comment says it turns at the keyboard rate, but its bot turns up to twice `KEY_TURN_BAM_PER_TICK`. `docs/agents.md` records this.
-- **Still open from Phase 0:** input queued while paused, the missing keyup after Cmd on macOS, and the pinned GitHub Action SHAs.
+- **Still open from Phase 0:** ~~input queued while paused~~ (settled before Stage 2: dropped on every resume), the missing keyup after Cmd on macOS, and the pinned GitHub Action SHAs.
+
+##### Changes requested before Stage 2 (2026-11-23)
+
+**The request.** Before the next stage, the user asked: "never hide the mouse, the coordination only with keyboard; during the full session the legend should be shown on the keyboard keys for all actions; when the page loads, the initial dialog should be shown with a start button, so the game doesn't start immediately after loading and the player could prepare." Asked two questions, the user answered:
+- **Phones:** "Keyboard only everywhere." Touch control goes too, so a phone needs a paired keyboard, and the legend shows keys on every device.
+- **Pause:** "Esc pauses." Esc reopens the start dialog with a Resume button, and Esc again, Enter, Space or the button resumes.
+
+A follow-up came while it was being built: "The keys should be listed on the initial form with the start button."
+
+**What changed.** Each change is also marked "(revised before Stage 2)" where it applies. The origin's R18, R22 and R12 success criterion carry the same changes.
+- **Keyboard only, on every device.** Pointer lock, mouse look, mouse fire and the debug touch scheme are gone, with `core/input/pointer-lock.ts`, `core/input/touch.ts`, the touch edge guard and `touch-action: none`. Nothing captures or hides the cursor. `tests/lint/page-forbidden.test.ts` fails on pointer lock, `movementX` or a cursor set to none in `src` and `index.html`, and on the DOM APIs the built page's CSP rejects (`innerHTML`, `insertAdjacentHTML`, a `style` attribute or element, `adoptedStyleSheets`). `tools/dist-check.ts` fails either built page if it ships pointer lock, `movementX`, a hidden cursor or "doom" in any case. Page buttons take clicks and taps as usual: a phone needs a paired keyboard to play, but Start and Resume also take a tap.
+- **The start and pause dialog** (`ui/dialog.ts`; Browser lifecycle and input). The page opens on it, with the tick-0 frame behind it, and no tick or rAF runs before Start. It owns `PAUSE_USER`, and `PAUSE_LOCK_LOST` is gone. Both states list the player's keys, with the strip's own renderer.
+- **Esc, a blur and a hide pause.** While playing, Esc, a window blur or a hidden page opens the dialog in `paused`, except a blur or a hide in `?lockstep=1`. The game stays paused until Resume. This replaces the pause that losing pointer lock used to give. While the copy fallback is open, its Escape closes the fallback only, and nothing pauses.
+- **Input is dropped on every resume.** A pause releases the held keys, and every resume (the mask back to 0) drops the held keys, the latched edges and the weapon (`controls.ts dropControls`). Game keys count only while the mask is 0, and never when aimed at a form field or a button. This settles the Phase 0 follow-up "input queued while paused" for every pause.
+- **The dev tools.**
+  - `__glyph.start()` is the dialog's button (Start, or Resume after a pause). Until Start, `clock.paused` is true and `advance()` returns 0, so the iOS replay-hash check calls it first.
+  - `?perf=1` creates the recorder and its bar at Start, after applying any row grow held while the dialog was up. Its header's `dpr`, `devW`, `devH` and timer granularity are those at Start. A pause mid-run logs a `pause` event, which makes the run INVALID (`stats.ts PERF_EVENT_KINDS`; `tools/perf-report.ts` exits 4).
+  - `?record=1` takes its header's options at Start; tick 0 is still the first recorded tick. `?bakeoff=1`'s R and T keys and its trial bar wait for Start.
+  - The bottom dev bars (`?record=1`, `?bakeoff=1`) moved into `#view`, above the dialog and clear of the strip. The replay and perf bars blur their buttons after a click, as the trial bar already did, since keys aimed at a button no longer reach the game. Shift+L and N are named constants (`src/web/dev-keys.ts`), which the handler and the legend both read.
+- **The key legend** (`ui/legend.ts`, its table `core/input/legend.ts`). `#legend` is a static strip below `#view`, for the whole session: `W/Up forward`, `S/Down back`, `A/D strafe`, `Left/Right turn`, `Space fire`, `E use`, `1/2 weapon`, `Shift+C copy`, `Esc pause`. The table is generated from the bindings (`KEY_BUTTONS`, `KEY_WEAPONS`, `COPY_KEY_CODE`, `PAUSE_KEY_CODE`). Dev and preview builds add F6 to F10, Shift+L, N with `?record=1` and R and T with `?bakeoff=1`; `?bakeoff=1` leaves out the game keys, which drive nothing there. The dialog, the copy fallback, `#hint` and the bottom dev bars sit in `#view`, so nothing covers the strip, and copy as text never includes it. `html` has `-webkit-text-size-adjust: 100%`, so iOS does not enlarge it on rotation.
+- **What the legend costs.** The 3D view is the shell less the strip, so the measured grid loses rows: at most 3 on every layout preset, whatever the browser's chrome leaves (`tests/gl/legend.browser.test.ts`). Its text is 12 px, 10 px under 480 CSS px wide (a portrait phone) and 9 px under 360 px. The exception, open for the user's sign-off: at scale 1 on a 2x phone under 600 CSS px wide (the 568x320 iPhone SE of 2016), its two lines cost 6 rows. The presets and the goldens are unchanged.
+- **The tuning re-bless.** `MOUSE_BAM_PER_COUNT`, `MOUSE_MAX_COUNTS`, the `TOUCH_*` constants and `EDGE_GUARD_PX` left `TUNING`, so the `tuning=` hash on line 4 of the 4 session goldens went from `9db6f6ca` to `56dbc130`, in a commit of its own. No frame body, replay or hash file changed. The turn accumulator (`mouseBam`, `mouseRemainder`, `addMouse`) went too. `intent=v1` and `format=v1` are unchanged, and `turnBam` is still any Int32.
+- **A boot test.** `tests/gl/main.browser.test.ts` boots `main.ts` itself, for the legend, the dialog's keys, the copy fallback and the dev bars. `main.ts`'s context-loss path still has no browser test (Follow-ups above).
+
+**The commits,** after `82f9a82`, in order:
+- `72bdd88` keyboard only: no pointer lock, mouse look or debug touch;
+- `dea82a8` the session goldens' `tuning=` hash, re-blessed;
+- `13cb80f` a pause mid-run makes a `?perf=1` run INVALID;
+- `7d4de6e` game keys only while playing, and every resume drops queued input;
+- `3b6d27f` the start and pause dialog;
+- `6929de8` the replay and perf bars give the keys back after a click;
+- `2cbebeb` the key legend's table, generated from the bindings;
+- `9683ac6` the copy fallback and the bottom dev bars cover the 3D view only;
+- `c7c4e9a` the key legend strip under the 3D view;
+- `60adc75` the dialog lists the keys;
+- `eb93db2` the key legend takes at most 3 grid rows on a portrait phone;
+- `4fb472b` the browser test that boots `main.ts` on the page;
+- `645d2d6` the key legend takes two lines on a 320 px phone;
+- `b67ee5a` the start dialog fits a 568x270 view without scrolling;
+- then the documentation that records it.
+
+Checks at `b67ee5a`, all passing: typecheck; 1,270 Node tests; 426 browser tests in Chromium and WebKit together; the build, the dist check and the size gate. The typeset library is 14.5 KB gzipped (limit 20 KB) and the page is 51.5 KB (limit 60 KB).
+
+**Follow-ups:**
+- **A slow-turn key.** The keyboard turns at one rate, 120°/s (`KEY_TURN_BAM_PER_TICK`), six times the motion-legibility limit of about 20°/s (Projection and turning math, step 8). Threat calls made while turning sit above that limit, and R12's on-device check and the playtest's "Look" turn at the key rate. A slow-turn modifier was out of scope here. Its rate would go in `tuning.ts`, and so in `TUNING`, which changes the goldens' `tuning=` hash again.
+- **Firefox by hand.** Browser CI runs Chromium and WebKit only, so the dialog's keys are checked in Firefox by hand (`docs/testing/device-matrix.md`).
+- **Keyboard ghosting.** Some laptop keyboards drop a key from a three-key chord such as Up+Left+Space. The playtest protocol has each tester check the keyboard first.
+- **AZERTY labels.** The legend names physical keys by their US-layout names (`KeyboardEvent.code`), as the bindings do, so on AZERTY the keys it calls W and A are marked Z and Q. Naming the player's own keys needs `navigator.keyboard.getLayoutMap`, which only Chromium has.
+- **On the phones.** Nobody has played with a paired keyboard on the reference phones yet. Task 0.11 and the device matrix's week-one log now check that every key on the legend works there.
+- **The 568x320 exception** above waits for the user's sign-off.
+- **The missing keyup after Cmd on macOS** (Phase 0) matters more now that the keyboard is the only input: a key released while Cmd is held stays down until a blur, a pause or its next keyup.
 
 #### Phase 2: Stage 2 "Structure and feedback". Estimate 8–10 days, plus the gate.
 
@@ -1618,8 +1682,8 @@ Origin R22 Stage 3 scope: R1 surface, floor and ceiling textures; R13 (including
 
 ### Interaction Graph (revised in deepening)
 
-1. A key, mouse or touch event writes `pending` input: OR-latched edges, held levels and the BAM mouse delta.
-2. On a rAF, the pacing rule (`sim/loop.ts` `pace()`) decides how many ticks to run (0–3). The first tick takes the edges and the mouse delta.
+1. A key event writes `pending` input while the game runs: held levels, OR-latched press edges and a latched weapon. A pause releases the held keys, and every resume drops all of it (revised before Stage 2: the keyboard is the only input, so there is no mouse or touch event and no BAM mouse delta).
+2. On a rAF, the pacing rule (`sim/loop.ts` `pace()`) decides how many ticks to run (0–3). The first tick takes the edges and the weapon. No rAF runs before Start or while any pause bit is set.
 3. Each tick runs the in-tick order: intent and fire, damage, line of sight, warnings, slot release and grant, render flags. It also moves projectiles (recording their world history), doors and lifts, and emits `LightEvent`s and damage events. The sim never reads layout or render options.
 4. When a new tick frame is due, the caster reads `WorldGrid` and the tick pose and writes spans and samples. The typesetter then runs the light pass with the governor's amplitude scales, the dense pass, claims, the composite and the overlay. It advances `RenderState` once.
 5. The cell buffers are read by:
@@ -1685,7 +1749,7 @@ Document all of them in `docs/architecture/typesetter.md` and `docs/agents.md`.
    - No letter changes cell more than once per whole-cell move of its creature.
    - Outlines never erase a letter.
 4. **Rapid-fire stress replay.** The governor holds, and the checker passes in color, mono and reduced-flash at every layout preset. With the governor off, the checker FAILs. The perf gate passes on the floor device in the 30 Hz tier.
-5. **Copy during a sub-cell pan, with weapon art visible.** In lockstep, the clipboard text equals the golden frame of that tick: fixed widths, weapon included, HUD excluded. A free-running variant asserts only the fixed width, ASCII-only content and the presence of the weapon art.
+5. **Copy during a sub-cell pan, with weapon art visible.** In lockstep, the clipboard text equals the golden frame of that tick: fixed widths, weapon included, HUD and key legend excluded (the legend: revised before Stage 2). A free-running variant asserts only the fixed width, ASCII-only content and the presence of the weapon art.
 6. **Hitch during a warning.** One injected 300 ms frame on warning tick 1: at least 4 presented frames show the warning before the shot.
 7. **Layout independence.** The same replay in `iphone11-portrait` and `floor-landscape` gives identical `simHash` values on every tick.
 
@@ -1707,7 +1771,7 @@ Document all of them in `docs/architecture/typesetter.md` and `docs/agents.md`.
 - [ ] R10 / R11:
   - The palette tests pass: CVD pairs, lightness bands, luminance floors, the red flag and ΔL_cell.
   - Monochrome is a palette-row swap: the color and mono `gpu`, `entity` and `depth` arrays are byte-identical (meta differs only in option bits), and the mono row meets the same floors.
-- [ ] R12: the turn property holds on `col0` in both orientations, across the wrap seam and after a rotation. `simHash` is layout-independent. On device, there is no stepping during slow turns.
+- [ ] R12: the turn property holds on `col0` in both orientations, across the wrap seam and after a rotation. `simHash` is layout-independent. On device, there is no stepping while turning at the key rate, 120°/s (revised before Stage 2: this was "during slow turns", but the keyboard turns at one rate; a slow-turn key is a follow-up).
 - [ ] R14 (default): the flash checker passes on the stress replay in all modes at every layout preset, the governor-off control FAILs, and the synthetic fixtures behave as specified.
 - [ ] R15–R17:
   - The layout table holds on real devices, with crisp glyphs at every DPR.
@@ -1756,9 +1820,10 @@ Document all of them in `docs/architecture/typesetter.md` and `docs/agents.md`.
   - The parser fuzz tests pass.
 - [ ] **Robustness:**
   - Context loss and restore work.
-  - Backgrounding for 60 s on the floor device works: no catch-up burst, and 0 ticks on the primed frame.
+  - Backgrounding for 60 s on the floor device works: no catch-up burst, and 0 ticks on the primed frame. The game comes back paused behind the dialog, until Resume (revised before Stage 2).
   - The pause mask always leaves exactly one rAF pending when unpaused.
-- [ ] **First frame:** the first 3D frame appears within 2 s of navigation on the floor device over Wi-Fi from a preview deploy (provisional target).
+  - No tick runs before Start: the page opens on the start dialog, whose pause bit holds the rAF (revised before Stage 2).
+- [ ] **First frame:** the start dialog, over the tick-0 frame, appears within 2 s of navigation on the floor device over Wi-Fi from a preview deploy (provisional target; revised before Stage 2: this was the first 3D frame, which is now the tick-0 frame behind the dialog).
 
 ### Quality Gates (revised in deepening)
 
@@ -1818,7 +1883,7 @@ These are carried from the origin's Success Criteria, with how each is measured.
 - **CI:** GitHub Actions with a Linux runner (Node and Chromium) and a macOS 15 runner (WebKit).
 - **Slices built in Phase 0 and later expanded by their owners:** #3 (core, cell buffer, Session), #5 (world and caster), #6 (size gate).
 - **Stand-ins until the owning sub-project delivers:**
-  - #4: debug touch, the provisional FOV, URL and key options over `RenderOptions`, and debug edge marks in place of the bearing ring.
+  - #4: keyboard-only controls on every device (a phone needs a paired keyboard), the key legend strip and the start and pause dialog (these three revised before Stage 2, at the user's request, in place of the debug touch scheme), the provisional FOV, URL and key options over `RenderOptions`, and debug edge marks in place of the bearing ring.
   - #2: placeholder species and art.
 
 ## Risk Analysis & Mitigation
@@ -1872,7 +1937,7 @@ These are carried from the origin's Success Criteria, with how each is measured.
   - the art format.
 
   These are the interfaces for #2, #3, #4 and #7.
-- `docs/agents.md`: the Session API, the replay format, the `tools/play.ts` REPL, `window.__glyph` with `?agent=1&lockstep=1&layout=<preset>`, the tool JSON schemas and exit codes, and which gate items need a human.
+- `docs/agents.md`: the Session API, the replay format, the `tools/play.ts` REPL, `window.__glyph` with `?agent=1&lockstep=1&layout=<preset>` (and `__glyph.start()` first, revised before Stage 2), the tool JSON schemas and exit codes, and which gate items need a human.
 - `docs/testing/device-matrix.md` and `docs/testing/device-protocol.md`: the 10-minute thermal protocol, pacing tiers, validity rules, timer granularity, `R_device`, and what is collected.
 - `docs/playtests/typesetter-protocol.md` and `docs/playtests/reference-stills/`: the test level scenes, scripts, reproducible conditions and recording sheet.
 - `docs/accessibility/flash-safety.md`: thresholds, checker design, governor rules, setting names.
@@ -1926,8 +1991,8 @@ These are carried from the origin's Success Criteria, with how each is measured.
   - Playwright browsers. https://playwright.dev/docs/browsers
   - MDN Clipboard.writeText. https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText
   - HTML activation-triggering events. https://html.spec.whatwg.org/multipage/interaction.html#activation-triggering-input-event
-  - MDN requestPointerLock. https://developer.mozilla.org/en-US/docs/Web/API/Element/requestPointerLock
-  - MDN touch-action. https://developer.mozilla.org/en-US/docs/Web/CSS/touch-action
+  - ~~MDN requestPointerLock. https://developer.mozilla.org/en-US/docs/Web/API/Element/requestPointerLock~~ No longer used: there is no pointer lock (revised before Stage 2).
+  - ~~MDN touch-action. https://developer.mozilla.org/en-US/docs/Web/CSS/touch-action~~ No longer used: there is no touch input (revised before Stage 2).
   - TypeScript 7.0 announcement. https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/
 - **Security and hosting:**
   - Cloudflare Pages headers. https://developers.cloudflare.com/pages/configuration/headers/
@@ -1944,6 +2009,6 @@ These are carried from the origin's Success Criteria, with how each is measured.
   - the Moto G7 Play and Galaxy A10 DPR;
   - floor-device ns per cell and per sample;
   - WebKit `keydown` clipboard activation;
-  - iOS 26 edge-swipe behavior.
+  - ~~iOS 26 edge-swipe behavior~~ (moot before Stage 2: there is no touch input).
 - A local LUT experiment during research (Spleen 6x12 and 8x16) found that fully automatic glyph matching gives semantically wrong edge glyphs. That is why the EDGE_LUT is seeded once by analytic rules and then curated by hand under property tests.
 - The CVD distances and legibility angles in this plan come from the researchers' own simulations and BDF measurements. The sRGB values for named hues were guesses, so the numbers show orders of magnitude, and the tests (not the starting values) are the contract.

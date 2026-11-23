@@ -8,7 +8,7 @@ The playtest run at each stage gate. It measures the origin's Success Criteria t
 - **Blocks:** every tester plays every block. One block is the route list below, played once.
   1. **Portrait phone:** the iPhone 11 or SE 2020 is the binding device. A tester without one uses the closest phone and notes it.
   2. **Landscape phone:** the same device.
-  3. **Desktop:** keyboard and mouse, 1366×768 or larger.
+  3. **Desktop:** the keyboard, 1366×768 or larger.
   4. **Monochrome:** the portrait block again with `?mono=1`.
   5. **CVD simulation** (at least one tester per gate): `?cvd=d`, then `?cvd=t`, portrait.
 - **Build:** the preview build of the gate commit. Write the commit hash on the sheet.
@@ -20,7 +20,11 @@ The playtest run at each stage gate. It measures the origin's Success Criteria t
 - **Acuity:** note each tester's glasses or contacts, and the 1 M near-acuity line read at 40 cm before starting.
 - **Binding device:** the iPhone 11 or SE 2020 in portrait.
 - **Recording:** the screen and the tester's voice, for the whole session (the phone's screen recorder plus a microphone, or a video call recording). The game records the session with `?record=1`, so every failed trial can cite `replay + tick`. A failure that reproduces from its replay becomes a regression replay in `tests/replays/`.
-- **Controls:** the debug touch scheme on phones (drag the left half to move and strafe, drag the right half to turn, tap to fire); keyboard and mouse on desktop.
+- **Controls:** the keyboard only, on every device (origin R22's stand-in until #4's controls land). A phone needs a paired hardware keyboard (Bluetooth or USB), with the phone in a stand at the measured distance so both hands are free.
+  - The page opens on the start dialog: press Enter or Space, or tap Start. The keys are listed on that dialog and, for the whole session, in the strip below the 3D view: W/Up forward, S/Down back, A/D strafe, Left/Right turn, Space fire, E use, 1/2 weapon, Shift+C copy, Esc pause.
+  - Esc pauses, and Esc, Enter, Space or Resume resumes. Leaving the page pauses too.
+  - The keys are physical positions, named for a US layout: on AZERTY, the keys the legend calls W and A are marked Z and Q.
+- **Keyboard ghosting:** some laptop keyboards drop a key from a three-key chord, such as Up+Left+Space (move, turn and fire) or A+Right+Space (circle-strafe and fire). Before the first block, hold each chord in the lit room and check that the view moves, turns and fires at once (the preview build's debug readout, top left, shows the ammo `AM` dropping). If a key drops, use another keyboard, and note which one on the sheet.
 
 ## Harness status
 
@@ -50,7 +54,7 @@ From `levels/typesetter-test.txt` (`[scenes]`, in cells; x grows east, y grows s
 
 ## Scripted routes
 
-Every tester plays the same routes in the same order, so the recordings compare. The waypoints are cell centres. "Look" means stop and turn slowly across the room for about 2 s.
+Every tester plays the same routes in the same order, so the recordings compare. The waypoints are cell centres. "Look" means stop and turn across the room for about 2 s at the key rate. The keyboard turns at one rate, 120°/s, so turn in short presses of Left or Right rather than one long one (a slow-turn key is a possible follow-up).
 
 | Route | Path | Notes |
 |---|---|---|
@@ -61,7 +65,7 @@ Every tester plays the same routes in the same order, so the recordings compare.
 | **R5 Heights** | From the corridor south through (19.5, 16.5); climb the stairs (17–24, 24–26) to the ledge (23.5, 20.5); look east through the window (32, 20). | |
 | **R6 Keys** | From the corridor south through (40.5, 16.5); take the keys at (35.5, 20.5), (39.5, 20.5) and (43.5, 20.5); open the key doors on the south wall (row 28, x = 37, 41, 45); walk over the pickups (36–46, 29–31). | Name each key's door before opening it. |
 | **R7 Crowd** | From the corridor south through (58.5, 16.5) to (58.5, 18.5), facing south (yaw 90) over the sill. Look for 5 s, then fire once to alert the pen and look for 5 s more. | Scored separately (below). |
-| **R8 Stress** | From the crowd room south through (60.5, 29.5) into `stress`; circle-strafe around (63.5, 44.5) with continuous turning for 60 s. | Threat calls continue; also the perf route. |
+| **R8 Stress** | From the crowd room south through (60.5, 29.5) into `stress`; circle-strafe around (63.5, 44.5) with continuous turning for 60 s. | Threat calls continue; also the perf route. Holding a strafe key and the opposite turn key (A with Right, or D with Left) circles the point about 2.3 cells ahead; tap the turn key for a wider circle. |
 
 **Perf route** (used by the device protocol's 10-minute run): R3 to (40.5, 14.5), then R7 and R8, looping R8 for the rest of the run.
 
@@ -70,7 +74,7 @@ Every tester plays the same routes in the same order, so the recordings compare.
 ### Threat readability (R1, R3, R7, R8, every block)
 
 - **Task:** the tester names the species and alert state of every *visible* enemy ("small t", "big Y") while moving, including while circle-strafing in R8, without losing track. A visible enemy is one that is alerted, lit, or inside the darkness floor range (origin definition).
-- **Scoring from the recording:** for each enemy, the time from its first visible tick to the first correct call. Record ω (the turn rate in °/s at that moment, from the replay) as a diagnostic.
+- **Scoring from the recording:** for each enemy, the time from its first visible tick to the first correct call. Record ω (the turn rate in °/s at that moment, from the replay) as a diagnostic. With the keyboard, ω is 0 or the key rate, 120°/s, so every call made while turning is above the 20°/s limit below.
 - **Pass:** every visible enemy is called correctly within about 1 s (≤ 1.2 s) by every tester, in every block, monochrome included.
 - If failures cluster above the 20°/s motion-legibility limit, escalate to the user as a criterion question; do not retune glyphs.
 
@@ -87,7 +91,7 @@ Scored separately: the tester names all 7 creatures (species and alert state), f
 
 ### Turning and strafing (all blocks)
 
-After each block, ask: "Did anything make you uncomfortable, dizzy or tired? Did the walls seem to crawl or shimmer while you strafed?" Pass: no tester reports discomfort, and nobody reports crawling walls.
+After each block, ask: "Did anything make you uncomfortable, dizzy or tired? Did the walls seem to crawl or shimmer while you strafed? Did the view step or jump while you turned?" Pass: no tester reports discomfort, nobody reports crawling walls, and nobody sees stepping while turning at the key rate (origin R12).
 
 ### Look check (once per gate)
 
@@ -100,6 +104,7 @@ One sheet per tester per gate.
 Gate: ____  Commit: ______  Date: ______  Tester: ______  (developer? y / n)
 Device and OS: ______  Distance start / mid: ____ / ____ cm  Correction: ______  1 M line at 40 cm: ______  Self-reported CVD: ______
 Display set (50%, auto-brightness off, True Tone and Night Shift off, no Low Power Mode): ☐  Screen and voice recording on: ☐  `?record=1`: ☐
+Keyboard (model, paired or built in): ______  Chord check (Up+Left+Space, A+Right+Space) passed: ☐
 
 **Threat calls** (one row per enemy per block; failed rows cite the replay and tick)
 

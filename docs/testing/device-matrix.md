@@ -9,13 +9,15 @@ The reference devices, what each one is for, and the numbers task 0.11 must log.
 | iPhone 11 or SE 2020 | **Binding device** for legibility (portrait); mid tier | Safari (current iOS), Web Inspector from a Mac | 2 | `mid` (tier 60) | 40 cm, taped | yes, binding |
 | Pixel 4a, or Galaxy A51 | Mid tier, 3× scale | Chrome (current) | 2.75 / 2.625 (scale 3 by the solver) | `mid` (tier 60) | 30 cm | yes |
 | Moto G7 Play, or Galaxy A10 (used) | **Floor** performance device | Chrome (current) | 2 | `floor` (`?tier=30`) | 40 cm, taped | optional |
-| Desktop: 1366×768, 1920×1080, 2560×1440 | Desktop layouts, keyboard and mouse | Chrome, Firefox, Safari | 1–2 | none (no desktop gate) | none | yes (desktop block) |
+| Desktop: 1366×768, 1920×1080, 2560×1440 | Desktop layouts, keyboard only | Chrome, Firefox, Safari | 1–2 | none (no desktop gate) | none | yes (desktop block) |
 
 The exact floor device is chosen in task 0.11. Whichever is chosen, record its model and OS here.
 
+**Keyboard only, on every device** (origin R22's stand-in until #4's controls land): a phone needs a paired hardware keyboard (Bluetooth or USB) to play. The start and pause dialog's button also takes a tap or a click. The keys are listed on the dialog and in the key legend strip below the 3D view.
+
 ## Expected grids
 
-From `solveLayout` on the `LAYOUT_PRESETS` sizes (device px, before HUD, deck and browser chrome). `tests/layout/solve.test.ts` holds the same table. On a device, the solver's `(s, cols, rows)` for the **logged** size must equal the formula (Phase 0 exit criterion); the logged size is smaller than these because of browser chrome.
+From `solveLayout` on the `LAYOUT_PRESETS` sizes (device px, before HUD, deck, key legend and browser chrome). `tests/layout/solve.test.ts` holds the same table. On a device, the solver's `(s, cols, rows)` for the **logged** size must equal the formula (Phase 0 exit criterion). The logged size is the stage's, smaller than these because of browser chrome and the key legend strip below the stage. The strip costs the grid at most 3 rows on every preset (`tests/gl/legend.browser.test.ts`).
 
 | Preset | Device px | s | cols × rows |
 |---|---|---|---|
@@ -76,4 +78,17 @@ Floor device calibration (plan: Performance, closure rule):
 | Fullscreen fill time | | | contingency trigger (half-resolution mode) |
 | `R_device` for `bench.ts` | | | device ns ÷ Node ns on the same replay |
 | WebKit: `keydown` grants clipboard activation | | | iPhone |
-| iOS Safari: the 20 px edge-swipe guard holds | | | iPhone |
+| ~~iOS Safari: the 20 px edge-swipe guard holds~~ | | | removed with touch input (before Stage 2) |
+| A paired keyboard drives every key on the legend | | | each phone; the bindings read `KeyboardEvent.code` |
+
+## Firefox by hand: the start and pause dialog
+
+Browser CI runs Chromium and WebKit only, where `tests/gl/dialog.browser.test.ts` presses the dialog's keys for real. In Firefox they are checked by hand, before each stage gate and after any change to `src/web/ui/dialog.ts` or `src/core/input/dialog.ts`. Use a dev or preview build on the desktop, so the debug readout at the top left shows the ammo (`AM`).
+
+- [ ] The page opens on the start dialog (title `glyph`, the key list, Start), and nothing moves behind it. Esc does nothing, and Tab or Shift+Tab never moves the focus off Start.
+- [ ] Enter starts the game. Reload: Space starts it without firing (`AM` does not drop). Reload: a click on Start starts it.
+- [ ] While playing, Esc opens the dialog as `Paused`. Esc, Enter, Space and a click on Resume each resume the game.
+- [ ] Switching to another window pauses the game, and it stays paused when you come back.
+- [ ] With the dialog up, Shift+C copies the frame behind it (the copy message appears at the top).
+
+Note the Firefox version and the OS in the stage gate notes.

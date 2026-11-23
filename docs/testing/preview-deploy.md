@@ -18,7 +18,7 @@ Device runs and remote playtests use an access-gated **Cloudflare Pages** previe
    - the Access login appears before any page bytes;
    - after login, `curl -sI` with the Access cookie (or DevTools, Network) shows every header from `_headers`;
    - `LICENSES.txt` opens as plain text;
-   - on the page, `?perf=1` shows the recorder, and the run header reports `crossOriginIsolated: true` and `topIsSelf: true`.
+   - on the page, `?perf=1` shows the recorder's bar once Start is pressed (the page opens on the start dialog, and the recorder starts at Start), and the run header reports `crossOriginIsolated: true` and `topIsSelf: true`.
 
 ## Local device runs
 

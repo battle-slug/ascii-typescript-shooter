@@ -153,12 +153,12 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 - **R16. Both orientations and resizes.** The look holds in portrait and landscape and through resizes, including iOS toolbars appearing and disappearing, without blurring or breaking the rules above. The phone-mode work (#4) owns the per-orientation layout and field of view.
 - **R17. GPU canvas display.** The live view is drawn on a canvas from the character grid, with crisp, pixel-exact glyphs at the device's pixel ratio.
 - **R18. Copy as text.**
-  - **Contents.** The current 3D view, including the weapon art but not the HUD or the touch deck, as plain ASCII.
+  - **Contents.** The current 3D view, including the weapon art but not the HUD, the touch deck or the key legend (R22; revised before Stage 2), as plain ASCII.
   - **Format.**
     - Rows of equal width, separated by newlines, built from the whole logical columns (the sub-cell pan is ignored).
     - Copied frames never rely on trailing spaces.
     - Color and reverse video are dropped.
-  - **Trigger.** On every device, from the pause screen (the button belongs to #4's UI). On desktop, a keyboard shortcut also copies instantly, at any moment.
+  - **Trigger.** On every device, from the pause screen (the button belongs to #4's UI). On desktop, a keyboard shortcut also copies instantly, at any moment, even while R22's start and pause dialog is up: it copies the frame behind the dialog (revised before Stage 2).
 - **R19. One embedded bitmap font.** Glyph shapes come from a single bundled bitmap font, identical on every device. It is original or under a verified public-domain or permissive license. No font downloads and no system fonts.
 
 ### Performance and weight
@@ -196,8 +196,12 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
     - Placeholder single-letter creatures, from the R24 inventory.
     - One hand-written #5 test level.
     - A provisional field of view per orientation, set by this work and replaced by #4's.
-    - A full-screen 3D view with no HUD or touch deck until #4 lands.
-    - A minimal debug touch scheme on phones (left-half drag to move and strafe, right-half drag to turn, tap to fire), or a paired gamepad, until #4's controls land.
+    - A 3D view with no HUD or touch deck until #4 lands. It fills the screen above the key legend strip.
+    - **Keyboard only, on every device,** until #4's controls land. There is no mouse, touch or gamepad input, and the cursor is never captured or hidden. A phone needs a paired hardware keyboard to play.
+    - **A key legend:** every action's keys, on screen for the whole session in a strip below the 3D view, never inside it.
+    - **A start and pause dialog.** The page opens on it with a Start button, and nothing runs until Start, so the player can prepare. While playing, Esc (or leaving the page) pauses and reopens it with a Resume button. It lists the keys too.
+
+    *Revised before Stage 2, on 2026-11-23, at the user's request:* keyboard-only control that never hides the mouse, a legend of every action's keys for the whole session, and a start dialog with a Start button. Asked, the user chose the keyboard on every device, phones included, and Esc to pause; a follow-up put the keys on the dialog too. The keyboard replaces the debug touch scheme on phones (left-half drag to move and strafe, right-half drag to turn, tap to fire) and the paired gamepad. All three are Stage 1 stand-ins that #4's controls, HUD, menus and pause screen replace. Until then the legend and the dialog are page text in the browser's monospace font, outside the 3D view, so R19's bitmap font does not cover them.
 - **R23. Tuned by playing.**
   - Look and shimmer are judged on real devices.
   - The core's golden text frames (#3) are re-baselined when a stage lands, and guard against regressions from then on.
@@ -216,7 +220,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 **Playtest protocol** (used for every stage gate):
 - **Level:** the same hand-written test level every time. It has mixed enemies at near, mid and far range, in lit, dim and dark areas, plus one crowd of 6 or more.
 - **Testers:** at least 3, at least 2 of whom are not the developer.
-- **Devices:** a 2020 reference phone at arm's length in portrait and in landscape, and desktop.
+- **Devices:** a 2020 reference phone at arm's length in portrait and in landscape, and desktop. Until #4's controls land, the phone is played with a paired hardware keyboard (R22; revised before Stage 2).
 
 **Criteria:**
 - **Threat readability:** while circle-strafing at full speed, every tester names the species and alert state (unaware or alerted) of every visible enemy within about 1 second. Visible means alerted, lit, or within the darkness floor range. No tester loses track of an alerted enemy against a wall. Monochrome mode passes the same check.
@@ -225,7 +229,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
   - The test scene has no dynamic lights, animation or actors.
   - A scripted turn of exactly k columns must give a 3D-view grid equal to the previous grid shifted by k columns, except for the k entering columns.
   - Glyphs and colors are both compared, with the weapon overlay masked out.
-  - On device, testers see no stepping during slow turns.
+  - On device, testers see no stepping while turning at the key rate, 120°/s. *Revised before Stage 2, on 2026-11-23:* this was "during slow turns", but R22's keyboard turns at that one rate, so there is no slow turn to check. A slow-turn key is a possible follow-up.
 - **Moving and strafing:** a scripted circle-strafe around a target is reviewed on golden frames and on real phones. Provisional bound: no static wall cell changes glyph more than once per whole-column step (calibrated in Stage 3). No tester reports crawling walls.
 - **Performance:** R20's metrics hold.
 - **Flash safety:** with default settings, recorded replays of the stress scene under rapid fire stay within the WCAG 2.3.1 limits.
@@ -236,7 +240,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 
 - **In scope:** the 3D view's visual language and typesetter. That covers walls, floors, ceilings, creature rendering rules, projectiles, pickups, interactive architecture, the lock-on marker's glyph class, lighting, hit and kill effects, the first-person weapon overlay, and the render options for monochrome, flash and motion.
 - **Out of scope, owned elsewhere:**
-  - **#4:** HUD, menus, the settings UI, the pause screen, touch controls, the bearing ring, lock-on behavior, and the layout and field of view per orientation. They share this font, palette and grid.
+  - **#4:** HUD, menus, the settings UI, the pause screen, touch controls, the bearing ring, lock-on behavior, and the layout and field of view per orientation. They share this font, palette and grid. Until #4 lands, R22's Stage 1 stand-ins cover part of this: keyboard-only controls, the key legend, and the start and pause dialog (revised before Stage 2).
   - **#2:** creature species and close-up art, within R4 and R4a.
   - **#5 and #7:** level geometry and generation.
   - Audio, plus story, setting and name.
@@ -261,6 +265,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 - **Grim and visceral tone.**
 - **Approach A (staged, tuned by playing)**, chosen over a Glyph Lab tuning bench.
 - **Alerted enemies are always visible.** Only unaware enemies may hide in total darkness beyond close range, and projectiles always glow. This keeps ambush tension without unfair deaths.
+- **Keyboard only, with a key legend and a start dialog, until #4** (2026-11-23, before Stage 2; R22). The mouse is never hidden, every device plays with the keyboard (a phone needs a paired keyboard), the keys for every action stay on screen all session and on the start dialog, and the page waits on a Start button. Esc pauses.
 
 **Defaults set after the review (veto any):**
 - **Exclusive glyph classes** (R3): projectiles get unique head glyphs, with stroke trails shared with edges, instead of reserving stroke glyphs and taking them away from wall edges. Pickups use `{ }`, or `$` when they shrink to a single cell. The lock-on marker uses `> <`. Locked doors carry a per-key glyph pattern.
@@ -269,7 +274,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 - **Crowd letters spread** (R4): letters that would share a cell move to free neighbors, at most one cell away.
 - **Flash limits on by default** (R14): photosensitivity safety outranks harsher muzzle flashes.
 - **Crispness over column count** (R15): black margins are allowed.
-- **Copy-as-text contents** (R18): 3D view plus weapon art; no HUD and no touch deck; triggered from the pause screen, plus a desktop shortcut.
+- **Copy-as-text contents** (R18): 3D view plus weapon art; no HUD, no touch deck and no key legend (the legend: revised before Stage 2); triggered from the pause screen, plus a desktop shortcut.
 - **Weapon art** (R9): at most about 20% of the rows, never over the center, and it can be lowered or hidden.
 - **Glitch effect** (R4): the renderer applies it to every creature.
 - **Identity-letter constraints** (R4): handed to #2 now, so letter choices can't silently break the alert state or the meaning reservation.
@@ -282,7 +287,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 
 - **#3** (text-native deterministic core): semantic cell buffer, fixed tick, golden text frames.
 - **#5** (heightfield world): its column caster supplies per-cell surface, depth, edge and light samples. One hand-written test level is needed for Stage 1.
-- **#4** (phone mode): the settings menu and pause screen (for the R11, R14 and R18 toggles and the copy button), the bearing ring for off-screen warnings, lock-on behavior, touch controls, and the final field of view per orientation. This work uses stand-ins until then (R22).
+- **#4** (phone mode): the settings menu and pause screen (for the R11, R14 and R18 toggles and the copy button), the bearing ring for off-screen warnings, lock-on behavior, touch controls, and the final field of view per orientation. This work uses stand-ins until then (R22). Since before Stage 2 they include the keyboard on every device, the key legend, and the start and pause dialog.
 - **#2** (identity): species that follow R4 and R4a. Placeholders (R24) are used until then.
 - **#6** (weight budget): the size gate that enforces R21.
 - **Playtesters:** at least 2 people other than the developer can test each stage.

@@ -15,7 +15,7 @@ The verdict rules below are implemented once, in `src/core/perf/stats.ts`. The p
 
 ### Pacing tier
 
-| Profile | Requested tier | P (median rAF delta over the 2 s warm-up) | On time | Headroom | Tier rule |
+| Profile | Requested tier | P (median rAF delta over the 2 s warm-up after Start) | On time | Headroom | Tier rule |
 |---|---|---|---|---|---|
 | `mid` | 60 | 16.7 ms | `round(delta/P) − 1 == 0` for ≥ 95% of frames | work p95 ≤ 11 ms | dropping to tier 30 (the latch exhausting its levers) FAILs the run |
 | `floor` | 30 (`?tier=30`) | 33.3 ms | ≥ 99% of frames | work p99 ≤ 22 ms per presented frame (2 ticks included) | self-paced tier 30 is the intended state |
@@ -34,9 +34,9 @@ The run is 10 minutes because thermal throttling on phones usually appears after
 
 ### During the run
 
-1. Load the page. With `?perf=1` the recorder starts with the page and measures P over the first 2 s; do not touch the page during that warm-up.
-2. Play the **perf route** from `docs/playtests/typesetter-protocol.md` (start → corridor → crowd pen → stress arena) on a loop with continuous movement and turning, using the debug touch scheme (or keyboard and mouse on desktop). The stress arena is the worst case; stay in it for at least half of the run.
-3. Keep the page visible for the whole 10 minutes: no app switch, no notification shade, no lock screen, no rotation, no pinch zoom, no address-bar collapse that changes the viewport size. Any visibility, DPR or size change mid-run makes it INVALID, so restart rather than continue.
+1. Load the page. It opens on the start dialog, and nothing runs until Start. **Press Start:** Enter or Space on the keyboard, or a tap or click on the button. With `?perf=1` the recorder and its bar start at Start, so nothing before it counts against the run, and P is measured over the 2 s after Start. Do not press any key during that warm-up.
+2. Play the **perf route** from `docs/playtests/typesetter-protocol.md` (start → corridor → crowd pen → stress arena) on a loop with continuous movement and turning. Use the keyboard: it is the only control on every device, so **a phone needs a paired hardware keyboard** (Bluetooth or USB). The keys are listed on the dialog and in the strip below the view. The stress arena is the worst case; stay in it for at least half of the run.
+3. Keep the page visible and the game running for the whole 10 minutes: no app switch, no notification shade, no lock screen, no rotation, no pinch zoom, no address-bar collapse that changes the viewport size. Any visibility, DPR or size change mid-run makes it INVALID. **So does a pause:** Esc, a window blur (the focus leaving the page) or a hidden page opens the pause dialog and logs a `pause` event. Restart rather than continue.
 4. At 10 minutes (a little over is fine), export the JSON with **save perf** (a file download) or **copy perf** (the clipboard). There is no upload endpoint. The recorder's ring holds 10 minutes at 120 Hz, so nothing is lost at 60 or 30 Hz.
 
 ### Validity rules
@@ -46,10 +46,11 @@ A run is **INVALID** (it is neither a pass nor a fail; repeat it) if any of thes
 - P ≈ 33 ms while work p50 is under 16 ms **and the requested tier is 60**. The device ran at half rate for a reason that is not our work: Low Power Mode, aggressive thermal mitigation, an untouched iframe, or Energy Saver. A self-paced tier-30 run is never rejected by this rule.
 - `top !== self` (the page ran in a frame).
 - Any visibility change, DPR change or size change during the run.
+- A pause during the run: Esc, a window blur or a hidden page opens the pause dialog, which logs a `pause` event.
 - It is a dev-server build (`vite dev`).
 - The profile and the requested tier disagree (`floor` without `?tier=30`, or `mid` with it).
 
-**Timer granularity.** At boot the recorder measures `timerGranularityMs`: the smallest positive difference over 2,000 back-to-back `performance.now()` calls. If it is ≥ 0.5 ms, per-phase results are reported only as means over ≥ 600 frames. Total work and rAF deltas keep their percentile gates. `crossOriginIsolated` (true on the Pages preview, which sends COOP and COEP; false on `localhost`) usually decides which case applies.
+**Timer granularity.** At Start, when it is created, the recorder measures `timerGranularityMs`: the smallest positive difference over 2,000 back-to-back `performance.now()` calls. If it is ≥ 0.5 ms, per-phase results are reported only as means over ≥ 600 frames. Total work and rAF deltas keep their percentile gates. `crossOriginIsolated` (true on the Pages preview, which sends COOP and COEP; false on `localhost`) usually decides which case applies.
 
 ### What is collected
 
@@ -72,6 +73,7 @@ The candidate font is Spleen 6x12 only. Tamzen 6x12, then misc-fixed 6x12, are i
 
 - **Scene:** `levels/bakeoff.txt` (its own level, so the `typesetter-test` replays and hashes never churn; the older `bakeoff` rectangle in `levels/typesetter-test.txt` is inert and unused). It has 3 fixed views that share the player's start and differ only in facing: view 1 (east) **alone**, an unlit open floor behind the slots, so nothing flanks a letter; view 2 (south) **brick**, a brick wall 1.5 cells behind; view 3 (north) **tone**, a tone wall 1.5 cells behind. Each view has 5 letter slots 12 cells ahead at 0°, ±2° and ±4° from a fixed reticle (the level's `letter` things mark them; they draw nothing). The reticle is `>` `<` two rows above and two rows below the 0° slot. One glyph is shown per reveal, in the slot the trial names, at eye height. A letter has its 1-cell dark outline, as every creature letter does. Every glyph is drawn in one colour (a lit unaware creature's), so neither the case nor a reserved glyph against its look-alike can be told by colour.
 - **Harness:** `src/core/trial/bakeoff.ts` (the probe, the reveal, the trial log) and `src/core/trial/trials.ts` (the trial assignment), with the page side in `src/web/font-trial.ts`. All of it is dev and preview only; a production build ignores every parameter below and compiles the harness out (`tests/build/dist.test.ts`, `tools/dist-check.ts`).
+- **Start first:** the page opens on the start dialog, and R, T and the trial bar wait for Start (Enter, or a tap on Start). A phone needs no keyboard for the trials: the bar's buttons do what R and T do.
 - **Reveal:** key **R** (or the **reveal** button) shows the view for 15 ticks (`BAKEOFF_REVEAL_TICKS`, 250 ms), then blanks it to the reticle alone. The window is in sim ticks, so a slow frame cannot stretch it. The tester fixates the reticle before each reveal. Key **T** (or **next trial**) selects the next trial and turns to its view while the screen stays blank. Repeat a reveal only if the tester blinked or looked away; every reveal is logged.
 - **Trial assignment:** each trial's glyph, case, eccentricity and flanker are drawn deterministically from a seed (`generateTrials`), under the quotas below. Every tester and device uses the default seed (`DEFAULT_TRIAL_SEED`), so the sheet below is printed once; `tests/trial/trials.test.ts` fails if the sheet and the generator disagree.
 - **Trial log:** **save log** (a `.json` download) or **copy log** exports `font-trial-v1` JSON: the seed, the font id, the layout, and per trial its number, the glyph shown, its eccentricity, flanker and slot position (`x`, `y` in cells), the font id and the tick of each reveal. The tester's answers go on the printed sheet, not in the page. Attach the log to the sheet.
