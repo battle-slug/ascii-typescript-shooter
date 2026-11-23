@@ -82,7 +82,7 @@ export function recordStressArena(o: StressBotOptions = STRESS_BOT): string {
     }
     const it: TickIntent = { ...IDLE_INTENT, turnBam: turn, fire: fire as 0 | 1 };
     intents.push(it);
-    s.step(it);
+    s.step(it, { render: 'none' }); // the bot reads only the sim state
   }
   const text = serializeReplay({ header: { level: LEVEL, seed: SEED, layout: LAYOUT, options: optionPairs(DEFAULT_RENDER_OPTIONS), build: null }, runs: compressIntents(intents), marks: [], ticks: intents.length });
   const lines = text.split('\n');
