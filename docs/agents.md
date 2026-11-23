@@ -441,10 +441,13 @@ Dev and preview builds show a debug health readout over the stage
   the handler. Ctrl/Cmd+C with a collapsed selection, outside the fallback and
   form fields, supplies the same text through the copy event; with a selection
   it is left alone. A rejected write, no Clipboard API, or a write still pending
-  at `COPY_PENDING_MS` opens a readonly textarea with the text selected, sets
-  `PAUSE_MODAL` and exits pointer lock; Escape or its close button closes it.
-  A `role=status` message (`#glyph-copy-status`) says which, within
-  `COPY_FEEDBACK_DEADLINE_MS` (200). `__glyph.copy()` takes the same path.
+  at `COPY_GIVE_UP_MS` (3000) opens a readonly textarea with the text selected,
+  sets `PAUSE_MODAL` and exits pointer lock; Escape or its close button closes
+  it, and a late success closes it too. A `role=status` message
+  (`#glyph-copy-status`) says which, within `COPY_FEEDBACK_DEADLINE_MS` (200);
+  a write still pending at `COPY_PENDING_MS` shows a pending message and opens
+  nothing, so a slow write that succeeds never pauses the game.
+  `__glyph.copy()` takes the same path.
 - The manual paste checks (Discord, Slack, VS Code, TextEdit) are
   `docs/testing/copy-as-text.md`.
 
@@ -475,13 +478,15 @@ subset (with what it depends on: `size` brings `build`).
   (advisory: status `advisory`, reported with its exit code, never failing).
   They run concurrently; `bench` runs alone at the end.
 - **`--json`**: `{ ok, stage, scriptable, gate, exitCode, durationMs, checks,
-  pending_human }`. Each check has `id`, `title`, `status` (`pass`, `warn`,
+  pending_human, notRun }`. Each check has `id`, `title`, `status` (`pass`, `warn`,
   `fail`, `advisory`, or `skipped` when a check it needs failed), `advisory`,
   `exitCode`, `durationMs` and `details` (test counts and the first failures
   for a Vitest check; a summary of the tool's own `--json` for a tool).
   `gate` is `pending_human` when every scriptable check passes and `fail`
   otherwise, never `pass`: `pending_human` (`id`, `title`, `ref`) is always
-  there. Stage 1's: the device R20 runs (`device-r20`), the readability
+  there. A `--only` run is partial: `notRun` lists the checks it left out, and
+  when the ones it ran pass, `scriptable` is `partial` and `gate` `incomplete`
+  (still exit 0). Stage 1's: the device R20 runs (`device-r20`), the readability
   playtest in colour and mono with the CVD pass, the Look check against the
   reference stills, the 0.3 font trials, the manual copy-paste checks, the
   iOS Safari replay-hash spot check and the 0.10 preview deploy.
