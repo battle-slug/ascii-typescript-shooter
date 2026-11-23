@@ -145,6 +145,16 @@ describe('validity rules', () => {
     expect(evaluateRun({ ...logged, events: [{ t: WARMUP_MS + 5000, kind: 'tier', value: 60 }, { t: WARMUP_MS + 6000, kind: 'hitch', value: 70 }] }, 'mid').verdict).toBe('PASS');
   });
 
+  it('a pause or a visibility change after the last frame, before the export, still makes the run INVALID: events are not filtered by time (docs/testing/device-protocol.md: export first)', () => {
+    const r = run({ minutes: 10 });
+    const last = r.frames.t[r.frames.n - 1] ?? 0;
+    expect(evaluateRun(r, 'mid').verdict, 'the control: the same 10-minute run with no event').toBe('PASS');
+    for (const kind of ['pause', 'visibility'] as const) {
+      const v = evaluateRun({ ...r, events: [{ t: last + 500, kind, value: kind === 'pause' ? 1 : 0 }] }, 'mid');
+      expect(v.verdict, kind).toBe('INVALID');
+    }
+  });
+
   it('every event kind is listed once, and the voiding ones are the changes and the pause', () => {
     expect(PERF_EVENT_KINDS).toEqual(['visibility', 'dpr', 'resize', 'tier', 'hitch', 'pause']);
     const voiding = PERF_EVENT_KINDS.filter((kind) => evaluateRun({ ...run(), events: [{ t: WARMUP_MS + 5000, kind, value: 1 }] }, 'mid').verdict === 'INVALID');
