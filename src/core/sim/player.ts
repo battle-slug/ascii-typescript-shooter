@@ -8,12 +8,12 @@
 // yaw turns clockwise on the map (y south), which is screen-right, matching
 // render/projection.ts. Direction comes from math/detrig.ts: no Math.sin.
 
-import { addYaw, BAM_TURN, type SimYaw } from '../math/angle.ts';
-import { detSinCos } from '../math/detrig.ts';
+import { BAM_TURN, type SimYaw } from '../math/angle.ts';
+import { detSinCosIn } from '../math/detrig.ts';
 import type { Pose } from '../render/contracts.ts';
 import { EYE_HEIGHT, PLAYER_HEIGHT, PLAYER_RADIUS, PLAYER_WALK_PER_TICK } from '../tuning.ts';
 import type { TickIntent } from './input.ts';
-import { floorUnder, moveBody, type Body, type World } from './world.ts';
+import { floorUnder, moveBodyIn, type Body, type World } from './world.ts';
 
 /** WorldGrid heights are in 1/16 cell. */
 const HEIGHT_UNITS = 16;
@@ -21,7 +21,7 @@ const HEIGHT_UNITS = 16;
 export interface Player {
   readonly body: Body;
   yaw: SimYaw;
-  /** Scratch [sin, cos] of the yaw. */
+  /** Scratch: [sin, cos] of the yaw, then the step [dx, dy] for moveBodyIn. */
   readonly sc: Float64Array;
 }
 
@@ -33,15 +33,20 @@ export function createPlayer(world: World, x: number, y: number, yaw: SimYaw): P
 
 /** Advances the player by one tick of intent. */
 export function stepPlayer(world: World, pl: Player, intent: TickIntent): void {
-  pl.yaw = addYaw(pl.yaw, intent.turnBam);
+  // math/angle.ts addYaw, written out: the uint32 yaw never crosses a call (it would be boxed).
+  pl.yaw = ((pl.yaw + (intent.turnBam | 0)) >>> 0) as SimYaw;
   const { move, strafe } = intent;
   if (move === 0 && strafe === 0) return;
-  detSinCos(pl.yaw, BAM_TURN, pl.sc);
+  pl.sc[0] = pl.yaw;
+  detSinCosIn(pl.sc, BAM_TURN);
   const s = pl.sc[0] ?? 0;
   const c = pl.sc[1] ?? 0;
   const k = move !== 0 && strafe !== 0 ? PLAYER_WALK_PER_TICK * Math.SQRT1_2 : PLAYER_WALK_PER_TICK;
   // Forward is (c, s); screen-right is the forward turned a quarter clockwise, (−s, c).
-  moveBody(world, pl.body, k * (move * c - strafe * s), k * (move * s + strafe * c));
+  // The step goes through the scratch (a double call argument is boxed when not inlined).
+  pl.sc[0] = k * (move * c - strafe * s);
+  pl.sc[1] = k * (move * s + strafe * c);
+  moveBodyIn(world, pl.body, pl.sc);
 }
 
 /** The eye pose for the caster. */

@@ -15,7 +15,7 @@
 // M never enters the sim: the sim keeps a SimYaw (BAM), and a layout maps it to
 // a RenderYaw (col0, frac) with math/angle.ts.
 
-import { bamForCol256 as bamForCol256M, col256Of, renderYaw, type RenderYaw, type SimYaw } from '../math/angle.ts';
+import { bamForCol256 as bamForCol256M, col256Of, renderYaw, renderYawInto, type RenderYaw, type RenderYawSlot, type SimYaw } from '../math/angle.ts';
 import { dirTable } from '../math/detrig.ts';
 
 const PI = 3.141592653589793;
@@ -77,6 +77,9 @@ export const colLeft256 = (p: Projection, yaw: SimYaw): number => renderYaw(yaw,
 
 /** SimYaw → RenderYaw (col0, frac) for this layout. */
 export const renderYawFor = (p: Projection, yaw: SimYaw): RenderYaw => renderYaw(yaw, p.M, p.N);
+
+/** The frame path's renderYawFor: the yaw read from its holder, the result written into `out` (math/angle.ts renderYawInto). */
+export const renderYawOf = (p: Projection, of: { readonly yaw: SimYaw }, out: RenderYawSlot): RenderYaw => renderYawInto(of, p.M, p.N, out);
 
 /** The smallest yaw whose col256 is c: tests use it to pick exact poses. */
 export const bamForCol256 = (p: Projection, c: number): SimYaw => bamForCol256M(c, p.M);

@@ -32,11 +32,10 @@ jobs:
       - run: npm run dist-check
       # R21: the typeset library build ≤ 20,480 B gzip -9; the whole page; no node_modules.
       - run: npm run size
-      # Its own process, never inside Vitest. Not blocking yet: the per-frame
-      # FrameMeta and boxed-uint32 allocations it reports are an open follow-up
-      # (see docs/agents.md, "Allocation check").
-      - run: npm run alloc-check
-        continue-on-error: true
+      # Blocking, in its own process (never inside Vitest): the steady-state
+      # frame path allocates nothing, at every pacing tier (docs/agents.md,
+      # "Allocation check").
+      - run: npm run alloc-check -- --json
       # Advisory only: CI posts the numbers, never gates on timing.
       - run: npm run bench -- --runs 3
         continue-on-error: true

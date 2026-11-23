@@ -386,6 +386,21 @@ function moveAxis(g: WorldGrid, b: Body, sx: number, sy: number): void {
 
 /** Moves a body by (dx, dy) cells against the grid, sliding along walls. Updates x, y and z. */
 export function moveBody(world: World, b: Body, dx: number, dy: number): void {
+  MOVE[0] = dx;
+  MOVE[1] = dy;
+  moveBodyIn(world, b, MOVE);
+}
+
+/** moveBody's step, for callers that hold it as doubles. */
+const MOVE = new Float64Array(2);
+
+/**
+ * moveBody with the step (dx, dy) in d[0], d[1]: the once-a-tick callers' form,
+ * since a double passed to a call the JIT does not inline is boxed.
+ */
+export function moveBodyIn(world: World, b: Body, d: Float64Array): void {
+  const dx = d[0] ?? 0;
+  const dy = d[1] ?? 0;
   const g = world.grid;
   const len = Math.max(Math.abs(dx), Math.abs(dy));
   if (len === 0) return;

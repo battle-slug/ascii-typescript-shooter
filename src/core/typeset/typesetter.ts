@@ -18,21 +18,22 @@
 //   Overlay (typeset/edge-mark.ts): with an OverlayBuffer, the Stage 1 debug
 //      edge marks of the warnings whose letter is off-grid or in a spare column.
 // The spare columns are written too. A cell no span covers is an empty space.
-// Allocation-free per frame except the FrameMeta, which is replaced whole.
+// Allocation-free per frame: buf.meta is rewritten in place (cells/buffer.ts setFrameMeta).
 // typeset/* never imports sim/* or render/caster.ts values (the R21 library build).
 
-import { createFrameMeta, writeCell, type CellBuffer, type OverlayBuffer } from '../cells/buffer.ts';
+import { setFrameMeta, writeCell, type CellBuffer, type OverlayBuffer } from '../cells/buffer.ts';
 import { Role } from '../cells/roles.ts';
 import type { RenderYaw } from '../math/angle.ts';
 import { leverActive } from '../options.ts';
 import type { Caster } from '../render/caster.ts';
-import { BEYOND, createPickupView, createProjectileView, SpanKind, type ActorView, type PickupView, type Pose, type ProbeView, type ProjectileView, type WorldGrid } from '../render/contracts.ts';
+import { BEYOND, createPickupView, createProjectileView, MAX_ACTORS, SpanKind, type ActorView, type PickupView, type Pose, type ProbeView, type ProjectileView, type WorldGrid } from '../render/contracts.ts';
 import type { LightEvent } from '../sim/lights.ts';
 import { actorPass, createActorPass, NO_PROBES, type ActorPass } from './actor-pass.ts';
 import { createEdgeMarks, drawEdgeMarks, type EdgeMarks } from './edge-mark.ts';
 import { createLightPass, lightFrame, type LightPass } from './light.ts';
 import { Family } from './palette.gen.ts';
 import { TONE_FG, TONE_GLYPH } from './tone.ts';
+import { MAX_PROJECTILES } from '../tuning.ts';
 
 const LEVELS = 256;
 /** No projectiles or pickups (callers that draw only creatures). */
@@ -47,8 +48,23 @@ export interface Typesetter {
   readonly edge: EdgeMarks;
 }
 
-/** The typesetter's per-layout state, sized for the caster's rays and cells. */
-export const createTypesetter = (c: Caster): Typesetter => ({ light: createLightPass(c.samples.rays), actors: createActorPass(c.proj.N, c.proj.rows), edge: createEdgeMarks() });
+/** The rows of the views a typesetter draws (ActorView, ProjectileView, PickupView capacities). */
+export interface ViewCapacities {
+  readonly actors: number;
+  readonly projectiles: number;
+  readonly pickups: number;
+}
+
+/**
+ * The typesetter's per-layout state, sized for the caster's rays and cells and
+ * for views of `caps` rows (at least MAX_ACTORS creatures and pickups and
+ * MAX_PROJECTILES projectiles), so no frame grows it.
+ */
+export const createTypesetter = (c: Caster, caps?: ViewCapacities): Typesetter => ({
+  light: createLightPass(c.samples.rays),
+  actors: createActorPass(c.proj.N, c.proj.rows, Math.max(MAX_ACTORS, caps?.actors ?? 0), Math.max(MAX_PROJECTILES, caps?.projectiles ?? 0), Math.max(MAX_ACTORS, caps?.pickups ?? 0)),
+  edge: createEdgeMarks(),
+});
 
 /** The palette family of a cell from its sample counts per surface kind. */
 const surfaceFamily = (walls: number, floors: number, ceils: number): number =>
@@ -59,7 +75,7 @@ const surfaceFamily = (walls: number, floors: number, ceils: number): number =>
  * (cols = c.proj.N, rows = c.proj.rows), spares included, with the first
  * `count` of `events` as the frame's dynamic lights, `actors` as its
  * creatures and `projectiles` and `pickups` (and the font-trial harness's
- * `probes`, dev only), and replaces buf.meta whole. `options` is FrameMeta.options
+ * `probes`, dev only), and rewrites buf.meta in place. `options` is FrameMeta.options
  * (core/options.ts optionBits). With `overlay` (cols = c.proj.N, rows =
  * c.proj.rows) it also draws the warnings' edge marks there.
  */
@@ -121,7 +137,7 @@ export function typesetFrame(
   }
   actorPass(ts.actors, c, g, pose, ry, actors, projectiles, pickups, buf, probes, tick);
   if (overlay !== null) drawEdgeMarks(ts.edge, ts.actors, c, pose, ry, actors, overlay);
-  buf.meta = createFrameMeta({ cols: N, rows, M, col0: ry.col0, frac: ry.frac, tick, layoutId, options });
+  setFrameMeta(buf, N, rows, M, ry.col0, ry.frac, tick, layoutId, options);
 }
 
 /** Whether any of a cell's 8 samples is covered by a span (fog spans included). */

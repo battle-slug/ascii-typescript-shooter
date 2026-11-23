@@ -157,7 +157,7 @@ unreadable input.
 | `tools/size.ts` | `size` | 0 within budget; 1 over budget or a node_modules module; 2 |
 | `tools/dist-check.ts` | `dist-check` | 0 clean; 1 a dev-only string, a missing font notice, or a CSP mismatch (the sha256 of every inline script and style, recomputed from the page, must be exactly its policy's, one policy meta before them, no `'unsafe-*'`); 2 |
 | `tools/bots/crowd-alert.ts`, `tools/bots/stress-arena.ts` `[--out f] [--check]` | | 0 written, or identical to the committed replay; 1 `--check` and different; 2 |
-| `tools/alloc-check.ts` | `alloc-check` | 0 pass; 1 a minor GC or heap growth over 64 KB; 2 (needs `--expose-gc`) |
+| `tools/alloc-check.ts [--replay f] [--layout id] [--tier 60\|120\|30] [--warmup N] [--frames N]` | `alloc-check` (no `--replay`, `--tier` or `--layout`: the CI matrix) | 0 every case passes; 1 a minor GC or heap growth over 64 KB in a case; 2 (needs `--expose-gc`) |
 | `tools/bench.ts` | `bench` | 0 (advisory); 1 only with `--strict` and a regression; 2 |
 | `tools/perf-report.ts run.json` | `perf-report` | 0 valid PASS; 1 FAIL; 4 INVALID; 2 |
 | `tools/generated.ts check` | `gen:check` | 0 up to date; 1 drift; 2 |
@@ -302,13 +302,31 @@ one; `npx playwright install chromium webkit` once):
 
 ## Allocation check
 
-`npm run alloc-check` drives the Session at one tick and one typeset per frame
-(walk-route, looped): 300 warm-up frames, `gc()`, then 3,000 frames with no minor
-GC and at most 64 KB of heap growth allowed. It is not blocking in CI yet: the
-frame path still allocates a few hundred bytes a frame (the FrameMeta the
-typesetter replaces whole each frame, the RenderYaw, and boxed uint32 yaws in
-`detSinCos` and `stepPlayer`), which is enough for a minor GC or two per 3,000
-frames.
+`npm run alloc-check` is a blocking CI step. It drives the frame path the way
+`main.ts` does, through `pace()` from pre-made rAF timestamps (the browser hands
+them over already boxed): per tick a Session step with `render: 'none'`, per
+typeset `render()`, `options`, the cell and overlay texels and the degrade
+latch, per present the pan. The matrix is `stress-arena` and `crowd-alert`
+(looped) at the 60, 120 and 30 tiers, plus `stress-arena` with a layout change
+to the tallest preset during the warm-up. Each case runs 4,500 warm-up typesets,
+`gc()`, then 3,000 typesets with no minor GC and at most 64 KB of heap growth.
+It lowers V8's tier-up thresholds (`V8_FLAGS` in the tool): the check is about
+the optimized steady state, which the once-a-frame functions reach only after
+a few minutes of play at the defaults. `--inject-bytes N` is the negative
+control (N bytes of garbage per typeset; it must fail).
+
+Keeping it green, in `src/core` code that runs every frame or tick:
+- no objects, closures, arrays or strings; reuse one (the FrameMeta, the
+  RenderYaw slot and the pose are rewritten in place);
+- no double, and no uint32 above 2^30 (a yaw, a hash), passed to or returned
+  from a function: the JIT boxes it whenever it does not inline the call, and
+  whether it does depends on the caller's inlining budget. Pass doubles in a
+  `Float64Array` scratch (`ActorPass.f`, `Walk.f`, `LightPass.p`, `pl.sc`), read
+  them from their holder (`renderYawInto(player)`, `emitLights(l, sim, body)`),
+  or return an integer (`mix3`, `p95Top`);
+- size per-entity arrays for the views when the Session builds the typesetter.
+`?perf=1` injects a clock, and `performance.now()` returns a fresh number each
+call, so the recorder's timings allocate; the default path does not.
 
 ## The stand-in content (task 1.6)
 

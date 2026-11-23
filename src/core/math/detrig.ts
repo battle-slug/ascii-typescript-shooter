@@ -14,6 +14,19 @@ const HALF_PI = 1.5707963267948966;
 
 /** Writes sin and cos of 2π·num/den to out[0] and out[1]. num, den: integers, den > 0. */
 export function detSinCos(num: number, den: number, out: Float64Array): void {
+  out[0] = num;
+  detSinCosIn(out, den);
+}
+
+/**
+ * detSinCos(io[0], den, io): the numerator comes in io[0], sin and cos go out
+ * in io[0] and io[1]. The per-tick form for a uint32 yaw (2^32 per turn): a
+ * JIT boxes a number above 2^30 passed to a call it does not inline, a
+ * Float64Array slot never.
+ */
+export function detSinCosIn(io: Float64Array, den: number): void {
+  const num = io[0] ?? 0;
+  const out = io;
   const r = ((num % den) + den) % den;
   const t4 = (4 * r) / den;
   const k = Math.round(t4);

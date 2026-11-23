@@ -158,7 +158,7 @@ describe('the placeholder muzzle light', () => {
     stepSim(s, FIRE);
     stepSim(s, IDLE_INTENT);
     const before = events(s);
-    emitLights(s.lights, s.seed, s.tick, s.player.body.x, s.player.body.y);
+    emitLights(s.lights, s, s.player.body);
     expect(events(s)).toEqual(before);
   });
 });

@@ -59,10 +59,15 @@ function neighbour(w: number, h: number, i: number, d: number): number {
 }
 
 /**
- * Rebuilds the field: the sources are the open cells a circle at (x, y) of
- * radius r overlaps; `height` is the pathing body's height.
+ * Rebuilds the field: the sources are the open cells the circle `at` (centre
+ * x, y, radius) overlaps; `height` is the pathing body's height. The circle is
+ * read from its holder (the player's body): a double passed to a call the JIT
+ * does not inline is boxed.
  */
-export function buildFlowField(f: FlowField, g: WorldGrid, x: number, y: number, r: number, height: number): void {
+export function buildFlowField(f: FlowField, g: WorldGrid, at: { readonly x: number; readonly y: number; readonly radius: number }, height: number): void {
+  const x = at.x;
+  const y = at.y;
+  const r = at.radius;
   const { w, h, dist, queue } = f;
   dist.fill(FLOW_UNREACHED);
   let tail = 0;

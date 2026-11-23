@@ -51,7 +51,7 @@
 
 import type { Level } from '../level/format.ts';
 import { BAM_TURN, type SimYaw } from '../math/angle.ts';
-import { detSinCos } from '../math/detrig.ts';
+import { detSinCos, detSinCosIn } from '../math/detrig.ts';
 import { AlertState, PickupKind, Species, Tag, TRAIL_SLOTS, type ActorView, type PickupKindId, type PickupView, type ProjectileView, type SpeciesId, type WorldGrid } from '../render/contracts.ts';
 import {
   AMMO_MAX,
@@ -430,8 +430,14 @@ export function stepSpawners(a: ActorState, world: World, p: Body, tick: number)
 // ---------------------------------------------------------------------------
 // The player's weapons
 
-/** The nearest live creature within its radius of the aim line (cos c, sin s) that the player can see, or −1. */
-function aimTarget(a: ActorState, g: WorldGrid, p: Body, c: number, s: number): number {
+/**
+ * The nearest live creature within its radius of the aim line that the player
+ * can see, or −1. The aim's [sin, cos] comes in a.sc (a double call argument
+ * is boxed when the JIT does not inline the call).
+ */
+function aimTarget(a: ActorState, g: WorldGrid, p: Body): number {
+  const s = a.sc[0] ?? 0;
+  const c = a.sc[1] ?? 0;
   let best = -1;
   let bestT = 1e30; // not Infinity: see sim/los.ts NEVER
   for (let i = 0; i < a.n; i++) {
@@ -454,8 +460,12 @@ export function selectWeapon(a: ActorState, weapon: number): void {
   if (weapon === 1 || weapon === 2) a.weapon = weapon;
 }
 
-/** Fires the selected weapon if `fire` is held, it is ready and there is ammo. Returns 1 when it fired. */
-export function playerFire(a: ActorState, world: World, p: Body, yaw: SimYaw, fire: number, bodies: Body[]): 0 | 1 {
+/**
+ * Fires the selected weapon along aim.yaw if `fire` is held, it is ready and
+ * there is ammo. Returns 1 when it fired. The yaw is read from its holder (the
+ * player): a uint32 passed to a call the JIT does not inline is boxed.
+ */
+export function playerFire(a: ActorState, world: World, p: Body, aim: { readonly yaw: SimYaw }, fire: number, bodies: Body[]): 0 | 1 {
   if (a.fireCooldown > 0) a.fireCooldown -= 1;
   if (fire !== 1 || a.fireCooldown > 0 || a.health <= 0) return 0;
   const rifle = a.weapon === 1;
@@ -463,11 +473,12 @@ export function playerFire(a: ActorState, world: World, p: Body, yaw: SimYaw, fi
   if (a.ammo < cost) return 0;
   a.ammo -= cost;
   a.fireCooldown = rifle ? RIFLE_PERIOD_TICKS : LAUNCHER_PERIOD_TICKS;
-  detSinCos(yaw, BAM_TURN, a.sc);
+  a.sc[0] = aim.yaw;
+  detSinCosIn(a.sc, BAM_TURN);
   const s = a.sc[0] ?? 0;
   const c = a.sc[1] ?? 0;
   const g = world.grid;
-  const target = aimTarget(a, g, p, c, s);
+  const target = aimTarget(a, g, p);
   if (rifle) {
     if (target >= 0) damageCreature(a, target, RIFLE_DAMAGE, bodies);
   } else {
@@ -489,7 +500,7 @@ export function playerFire(a: ActorState, world: World, p: Body, yaw: SimYaw, fi
 
 /** Rebuilds the shared flow field from the player's cells. */
 export function refreshFlow(a: ActorState, world: World, p: Body): void {
-  buildFlowField(a.flow, world.grid, p.x, p.y, p.radius, CREATURE_HEIGHT);
+  buildFlowField(a.flow, world.grid, p, CREATURE_HEIGHT);
 }
 
 /** Moves creature i up to `speed` towards (tx, ty), stopping `stop` short of it. */

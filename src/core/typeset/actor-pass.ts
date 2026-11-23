@@ -87,7 +87,7 @@ import {
   type ProjectileView,
   type WorldGrid,
 } from '../render/contracts.ts';
-import { depthAt } from '../render/depth.ts';
+import { sampleBeyond } from '../render/depth.ts';
 import {
   APPROACH_ENTER_CELLS_PER_S,
   APPROACH_EXIT_CELLS_PER_S,
@@ -266,7 +266,12 @@ function latchSwap(l: Latch): void {
   l.nNext = 0;
 }
 
-export function createActorPass(N: number, rows: number, maxActors: number = MAX_ACTORS): ActorPass {
+/**
+ * A pass for an N × rows grid, its per-entity arrays sized for views of up to
+ * maxActors creatures, maxProjectiles projectiles and maxPickups pickups, so a
+ * frame never grows them (the grow paths remain for a view larger than declared).
+ */
+export function createActorPass(N: number, rows: number, maxActors: number = MAX_ACTORS, maxProjectiles: number = MAX_PROJECTILES, maxPickups: number = MAX_ACTORS): ActorPass {
   const cells = (N + 2) * rows;
   const n = maxActors;
   return {
@@ -296,8 +301,8 @@ export function createActorPass(N: number, rows: number, maxActors: number = MAX
     xEnt: new Uint16Array(n),
     xKey: new Int32Array(n),
     xDir: new Int8Array(n),
-    approach: createLatch(MAX_PROJECTILES),
-    pickupForm: createLatch(MAX_ACTORS),
+    approach: createLatch(maxProjectiles),
+    pickupForm: createLatch(maxPickups),
     tCol: new Float64Array(TRAIL_SLOTS + 1),
     tRow: new Float64Array(TRAIL_SLOTS + 1),
     tD: new Float64Array(TRAIL_SLOTS + 1),
@@ -455,7 +460,13 @@ const F_OD = 6;
 const F_OSR = 7;
 /** Fractional screen column (cell units: column j spans [j, j + 1)). */
 const F_OCOL = 8;
-const F_SLOTS = 9;
+/** claimPoint's input: fractional column, fractional sample row, distance. */
+const F_CCOL = 9;
+const F_CSR = 10;
+const F_CD = 11;
+/** claimActors' footprint distance (the sampleBeyond clip). */
+const F_FD = 12;
+const F_SLOTS = 13;
 
 /** 0 for angles in [0, π), 1 for [π, 2π). */
 const half = (x: number, y: number): number => (y > 0 || (y === 0 && x > 0) ? 0 : 1);
@@ -598,13 +609,14 @@ export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, 
 
     // The footprint: every cell with a visible sample.
     let nf = 0;
+    f[F_FD] = d;
     for (let q = 0; q < nr; q++) {
       const gq = (g0 + q) % n2;
       const j = screenCol(gq >> 1, col0, M, N);
       if (j === OFF_SCREEN) continue;
       const ray = 2 * (j + 1) + (gq & 1);
       for (let sr = srA; sr <= srB; sr++) {
-        if (!(depthAt(c, ray, sr) > d)) continue;
+        if (!sampleBeyond(c, ray, sr, f, F_FD)) continue;
         const ci = cellIndex(stride, j, sr >> 2);
         if (fpMark[ci] === 0) {
           fpMark[ci] = 1;
@@ -703,20 +715,21 @@ function projectPoint(ap: ActorPass, c: Caster, pose: Pose, col0: number): boole
   return true;
 }
 
-/** The screen ray of fractional column col (−1..N), or −1 off the cast columns. */
-function rayOfCol(col: number, N: number): number {
+/**
+ * Claims the cell at fractional column f[F_CCOL] (−1..N; its screen ray is the
+ * half of the column it falls in) and fractional sample row f[F_CSR] for a
+ * projectile or pickup when that sample sees nothing nearer than f[F_CD].
+ */
+function claimPoint(ap: ActorPass, c: Caster, prio: number, glyph: number, fg: number, role: number, ent: number): boolean {
+  const f = ap.f;
+  const col = f[F_CCOL] ?? 0;
+  const srf = f[F_CSR] ?? 0;
   const j = Math.floor(col);
-  if (j < -1 || j > N) return -1;
-  return 2 * (j + 1) + (col - j < 0.5 ? 0 : 1);
-}
-
-/** Claims cell (col, row) for a projectile or pickup when its sample (ray, sr) sees nothing nearer than d. */
-function claimPoint(ap: ActorPass, c: Caster, col: number, srf: number, d: number, prio: number, glyph: number, fg: number, role: number, ent: number): boolean {
-  const ray = rayOfCol(col, ap.N);
-  if (ray < 0 || !(srf >= 0 && srf < c.proj.SR)) return false;
+  if (j < -1 || j > ap.N || !(srf >= 0 && srf < c.proj.SR)) return false;
+  const ray = 2 * (j + 1) + (col - j < 0.5 ? 0 : 1);
   const sr = Math.floor(srf);
-  if (!(depthAt(c, ray, sr) > d)) return false;
-  const dq = Math.min(DEPTH_MAX, Math.round(d * DEPTH_UNITS));
+  if (!sampleBeyond(c, ray, sr, f, F_CD)) return false;
+  const dq = Math.min(DEPTH_MAX, Math.round((f[F_CD] ?? 0) * DEPTH_UNITS));
   claim(ap.claims, cellIndex(ap.stride, Math.floor(col), sr >> 2), prio, dq, glyph, fg, role, ent, 0);
   return true;
 }
@@ -769,7 +782,10 @@ export function claimProjectiles(ap: ActorPass, c: Caster, pose: Pose, ry: Rende
     ap.tCol[0] = f[F_OCOL] ?? 0;
     ap.tRow[0] = (f[F_OSR] ?? 0) / 4;
     ap.tD[0] = f[F_OD] ?? 0;
-    claimPoint(ap, c, ap.tCol[0] ?? 0, f[F_OSR] ?? 0, ap.tD[0] ?? 0, HEAD_PRIO, on === 1 ? HEAD_APPROACH : HEAD_CROSS, HEAD_FG, Role.projectileHead, ent);
+    f[F_CCOL] = ap.tCol[0] ?? 0;
+    f[F_CSR] = f[F_OSR] ?? 0;
+    f[F_CD] = ap.tD[0] ?? 0;
+    claimPoint(ap, c, HEAD_PRIO, on === 1 ? HEAD_APPROACH : HEAD_CROSS, HEAD_FG, Role.projectileHead, ent);
     const hc = Math.floor(ap.tCol[0] ?? 0);
     const hr = Math.floor(ap.tRow[0] ?? 0);
     let np = 1;
@@ -807,7 +823,10 @@ export function claimProjectiles(ap: ActorPass, c: Caster, pose: Pose, ry: Rende
         if ((cc === hc && rr === hr) || (cc === lc && rr === lr)) continue;
         lc = cc;
         lr = rr;
-        claimPoint(ap, c, col, row * 4, d0 + t * dd, TRAIL_PRIO, glyph, TRAIL_FG, Role.projectileTrail, ent);
+        f[F_CCOL] = col;
+        f[F_CSR] = row * 4;
+        f[F_CD] = d0 + t * dd;
+        claimPoint(ap, c, TRAIL_PRIO, glyph, TRAIL_FG, Role.projectileTrail, ent);
       }
     }
   }
@@ -843,11 +862,19 @@ export function claimPickups(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose,
     const col = f[F_OCOL] ?? 0;
     const srf = f[F_OSR] ?? 0;
     const mid = Math.floor(col) + 0.25;
+    f[F_CSR] = srf;
+    f[F_CD] = d;
     if (wide === 1) {
-      claimPoint(ap, c, mid - 1, srf, d, PICKUP_PRIO, PICKUP_OPEN, fg, Role.pickup, ent);
-      claimPoint(ap, c, mid, srf, d, PICKUP_PRIO, PICKUP_MID[kind] ?? 0, fg, Role.pickup, ent);
-      claimPoint(ap, c, mid + 1, srf, d, PICKUP_PRIO, PICKUP_CLOSE, fg, Role.pickup, ent);
-    } else claimPoint(ap, c, col, srf, d, PICKUP_PRIO, PICKUP_ONE, fg, Role.pickup, ent);
+      f[F_CCOL] = mid - 1;
+      claimPoint(ap, c, PICKUP_PRIO, PICKUP_OPEN, fg, Role.pickup, ent);
+      f[F_CCOL] = mid;
+      claimPoint(ap, c, PICKUP_PRIO, PICKUP_MID[kind] ?? 0, fg, Role.pickup, ent);
+      f[F_CCOL] = mid + 1;
+      claimPoint(ap, c, PICKUP_PRIO, PICKUP_CLOSE, fg, Role.pickup, ent);
+    } else {
+      f[F_CCOL] = col;
+      claimPoint(ap, c, PICKUP_PRIO, PICKUP_ONE, fg, Role.pickup, ent);
+    }
   }
   latchSwap(form);
 }
@@ -1024,7 +1051,10 @@ export function claimProbes(ap: ActorPass, c: Caster, pose: Pose, ry: RenderYaw,
     const glyph = pv.glyph[k] ?? SPACE;
     const fg = pv.fg[k] ?? 0;
     if (((pv.flags[k] ?? 0) & ProbeFlag.noDepth) === 0) {
-      claimPoint(ap, c, col, srf, d, prio, glyph, fg, role, ent);
+      f[F_CCOL] = col;
+      f[F_CSR] = srf;
+      f[F_CD] = d;
+      claimPoint(ap, c, prio, glyph, fg, role, ent);
       continue;
     }
     const j = Math.floor(col);

@@ -69,7 +69,8 @@ function litSide(g: WorldGrid, cell: number, face: number): number {
   return nx < 0 || ny < 0 || nx >= g.w || ny >= g.h ? -1 : ny * g.w + nx;
 }
 
-function setLight(lp: LightPass, i: number, g: WorldGrid, e: LightEvent, key: number): void {
+/** Keeps event e in slot i (its distance key is written by the caller: a double argument would be boxed). */
+function setLight(lp: LightPass, i: number, g: WorldGrid, e: LightEvent): void {
   const cx = Math.floor(e.x);
   const cy = Math.floor(e.y);
   const floor = cx < 0 || cy < 0 || cx >= g.w || cy >= g.h ? 0 : (g.floorH[cy * g.w + cx] ?? 0) / HEIGHT_UNITS;
@@ -80,7 +81,6 @@ function setLight(lp: LightPass, i: number, g: WorldGrid, e: LightEvent, key: nu
   lp.lr2[i] = r2;
   lp.lscale[i] = FALLOFF_SIZE / r2;
   lp.lint[i] = e.intensity;
-  lp.lkey[i] = key;
 }
 
 /** Keeps the LIGHTS_PER_FRAME events nearest the eye (with a positive radius and intensity). */
@@ -93,12 +93,16 @@ function selectLights(lp: LightPass, g: WorldGrid, pose: Pose, events: readonly 
     const vy = e.y - pose.y;
     const key = vx * vx + vy * vy;
     if (lp.n < LIGHTS_PER_FRAME) {
-      setLight(lp, lp.n++, g, e, key);
+      lp.lkey[lp.n] = key;
+      setLight(lp, lp.n++, g, e);
       continue;
     }
     let far = 0;
     for (let i = 1; i < lp.n; i++) if ((lp.lkey[i] ?? 0) > (lp.lkey[far] ?? 0)) far = i;
-    if (key < (lp.lkey[far] ?? 0)) setLight(lp, far, g, e, key);
+    if (key < (lp.lkey[far] ?? 0)) {
+      lp.lkey[far] = key;
+      setLight(lp, far, g, e);
+    }
   }
 }
 

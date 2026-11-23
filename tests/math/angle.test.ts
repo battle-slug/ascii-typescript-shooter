@@ -7,7 +7,9 @@ import {
   bamForCol256,
   col256Of,
   MAX_M,
+  createRenderYawSlot,
   renderYaw,
+  renderYawInto,
   simYaw,
   yawDiff,
 } from '../../src/core/math/angle.ts';
@@ -66,5 +68,25 @@ describe('RenderYaw (col0 + frac from SimYaw)', () => {
   it('rejects M outside 1..MAX_M (exactness bound)', () => {
     expect(() => col256Of(simYaw(0), MAX_M + 1)).toThrow();
     expect(() => col256Of(simYaw(0), 0)).toThrow();
+  });
+});
+
+describe('renderYawInto (the frame path: no RenderYaw allocated, the yaw read from its holder)', () => {
+  it('writes renderYaw into one slot, for yaws across the turn and above 2^30', () => {
+    const slot = createRenderYawSlot();
+    for (const M of [1, 7, 360, MAX_M]) {
+      for (const N of [1, Math.min(M, 60), Math.min(2 * M, 130)]) {
+        for (let k = 0; k < 64; k++) {
+          const yaw = simYaw(Math.floor((k * BAM_TURN) / 64) + k * 977);
+          const out = renderYawInto({ yaw }, M, N, slot);
+          expect(out).toBe(slot);
+          expect({ ...out }).toEqual({ ...renderYaw(yaw, M, N) });
+        }
+      }
+    }
+  });
+
+  it('rejects an M outside 1..MAX_M, as renderYaw does', () => {
+    expect(() => renderYawInto({ yaw: simYaw(0) }, MAX_M + 1, 1, createRenderYawSlot())).toThrow(RangeError);
   });
 });

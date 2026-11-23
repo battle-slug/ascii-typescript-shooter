@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detCos, detSin, detSinCos, dirTable } from '../../src/core/math/detrig.ts';
+import { detCos, detSin, detSinCos, detSinCosIn, dirTable } from '../../src/core/math/detrig.ts';
 import { fnv1a32, hex32 } from '../../src/core/math/hash.ts';
 
 /** Little-endian float64 bytes, independent of host byte order. */
@@ -71,5 +71,21 @@ describe('dirTable (per-M ray directions)', () => {
     expect(hex32(fnv1a32(f64le(dirTable(309))))).toBe('a6deb24f');
     expect(hex32(fnv1a32(f64le(dirTable(563))))).toBe('7e53b71c');
     expect(hex32(fnv1a32(f64le(dirTable(640))))).toBe('fe496ce2');
+  });
+});
+
+describe('detSinCosIn (the per-tick form: the numerator comes in io[0])', () => {
+  it('is detSinCos bit for bit, for uint32 yaws over 2^32 and small denominators', () => {
+    const a = new Float64Array(2);
+    const b = new Float64Array(2);
+    for (const den of [360, 4 * 97, 2 ** 32]) {
+      for (let k = 0; k < 257; k++) {
+        const num = den === 2 ** 32 ? (k * 16_777_259 + 3) >>> 0 : k * 7 - 100;
+        detSinCos(num, den, a);
+        b[0] = num;
+        detSinCosIn(b, den);
+        expect(Object.is(b[0], a[0]) && Object.is(b[1], a[1]), `${num}/${den}`).toBe(true);
+      }
+    }
   });
 });

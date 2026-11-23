@@ -56,3 +56,28 @@ export function renderYaw(yaw: SimYaw, M: number, N: number): RenderYaw {
   const colLeft256 = (col256Of(yaw, M) - N * 128 + turn256) % turn256;
   return { col0: colLeft256 >> 8, frac: colLeft256 & 255, colLeft256 } as RenderYaw;
 }
+
+/** A RenderYaw the frame path rewrites in place (renderYawInto). */
+export interface RenderYawSlot {
+  col0: number;
+  frac: number;
+  colLeft256: number;
+}
+
+export const createRenderYawSlot = (): RenderYawSlot => ({ col0: 0, frac: 0, colLeft256: 0 });
+
+/**
+ * renderYaw(of.yaw, M, N), written into `out` and returned as the RenderYaw:
+ * the frame path's form. The yaw is read from its holder (the sim's player),
+ * so no uint32 crosses a call (a JIT boxes one above 2^30 at a call it does
+ * not inline), and no RenderYaw is allocated.
+ */
+export function renderYawInto(of: { readonly yaw: SimYaw }, M: number, N: number, out: RenderYawSlot): RenderYaw {
+  checkM(M);
+  const turn256 = M * 256;
+  const colLeft256 = (Math.floor((of.yaw * turn256) / BAM_TURN) - N * 128 + turn256) % turn256;
+  out.col0 = colLeft256 >> 8;
+  out.frac = colLeft256 & 255;
+  out.colLeft256 = colLeft256;
+  return out as unknown as RenderYaw;
+}

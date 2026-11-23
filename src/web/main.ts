@@ -61,7 +61,7 @@ import { parseLevel } from '../core/level/format.ts';
 import { toggleForDebugKey, withMotionPreference, type RenderOptions } from '../core/options.ts';
 import { createIntentRecorder, recordingHeader, type IntentRecorder } from '../core/replay/recorder.ts';
 import { createDegradeLatch, degradeBudgetMs, feedWork } from '../core/perf/degrade.ts';
-import { createLockstepClock, createSession, PhaseIndex, SessionError, type Session } from '../core/session.ts';
+import { createLockstepClock, createSession, PhaseIndex, SessionError, type Session, type StepOptions } from '../core/session.ts';
 import { IDLE_INTENT, takeIntent, type TickIntent } from '../core/sim/input.ts';
 import { createLoopState, medianPeriod, pace, resume, selectTier, type PacingTier } from '../core/sim/loop.ts';
 import { createPauseMask, frameStarted, kick, Pause, setPause, type FrameScheduler, type PauseBit } from '../core/sim/pause.ts';
@@ -87,6 +87,8 @@ const RECORD_LAYOUT = 'pixel4a-portrait';
 
 /** If the context stays lost this long while visible, replace the canvas. */
 const RESTORE_WATCHDOG_MS = 5000;
+/** The per-tick step options, made once (the frame path allocates nothing per tick; tools/alloc-check.ts). */
+const STEP_NO_RENDER: StepOptions = Object.freeze({ render: 'none' });
 
 const app = document.getElementById('app');
 const stage = document.getElementById('stage');
@@ -338,7 +340,7 @@ function boot(): void {
       // The bakeoff scene's view is the harness's: it turns, the controls do not.
       const x = __DEV_TOOLS__ && bakeoff !== null ? bakeoff.intent() : taken;
       if (__DEV_TOOLS__) rec?.record(x);
-      s.step(x, { render: 'none' });
+      s.step(x, STEP_NO_RENDER);
       simMs += s.phaseMs[PhaseIndex.sim] ?? 0;
       if (recorder !== null) recorder.warnFired(warnIds, s.firedWarnIds(warnIds));
     }

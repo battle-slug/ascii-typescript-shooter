@@ -86,7 +86,12 @@ export function staticLightAt(g: WorldGrid, x: number, y: number): number {
   return cx < 0 || cy < 0 || cx >= g.w || cy >= g.h ? 0 : (g.staticLight[cy * g.w + cx] ?? 0);
 }
 
-/** A 32-bit mix of three integers (murmur3's finalizer over a combined key). */
+/**
+ * A 32-bit mix of three integers (murmur3's finalizer over a combined key),
+ * as an Int32: the bits of the uint32 hash, kept signed so the per-tick return
+ * stays a small integer (a uint32 above 2^30 returned from a call the JIT does
+ * not inline is boxed). Callers use its low bits.
+ */
 function mix3(a: number, b: number, c: number): number {
   let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x7f4a7c15, 0xc2b2ae35) ^ Math.imul(c + 0x165667b1, 0x27d4eb2f);
   h ^= h >>> 16;
@@ -94,7 +99,7 @@ function mix3(a: number, b: number, c: number): number {
   h ^= h >>> 13;
   h = Math.imul(h, 0xc2b2ae35);
   h ^= h >>> 16;
-  return h >>> 0;
+  return h | 0;
 }
 
 /** Lamp `index`'s intensity at `tick`: a pure function of seed, lamp and flicker period. */
@@ -116,8 +121,15 @@ function put(e: LightEvent, tick: number, x: number, y: number, radius: number, 
   e.kind = kind;
 }
 
-/** Rewrites the events for `tick` from the sources, the seed and the muzzle state (the player at px, py). */
-export function emitLights(l: Lights, seed: number, tick: number, px: number, py: number): void {
+/**
+ * Rewrites the events for of.tick from the sources, of.seed and the muzzle
+ * state (the player at `at`). The seed, tick and position are read from their
+ * holders (the sim and the player's body): a double or a uint32 above 2^30
+ * passed to a call the JIT does not inline is boxed.
+ */
+export function emitLights(l: Lights, of: { readonly seed: number; readonly tick: number }, at: { readonly x: number; readonly y: number }): void {
+  const seed = of.seed;
+  const tick = of.tick;
   let n = 0;
   let lamp = 0;
   for (let i = 0; i < l.sources.length; i++) {
@@ -126,6 +138,6 @@ export function emitLights(l: Lights, seed: number, tick: number, px: number, py
     if (s.kind === LightKind.lamp) put(e, tick, s.x, s.y, LAMP_RADIUS, lampIntensity(seed, lamp++, tick), LightKind.lamp);
     else put(e, tick, s.x, s.y, POINT_LIGHT_RADIUS, POINT_LIGHT_INTENSITY, LightKind.point);
   }
-  if (l.muzzle > 0) put(l.events[n++] as LightEvent, tick, px, py, MUZZLE_RADIUS, ((MUZZLE_INTENSITY * l.muzzle) / MUZZLE_TICKS) | 0, LightKind.muzzle);
+  if (l.muzzle > 0) put(l.events[n++] as LightEvent, tick, at.x, at.y, MUZZLE_RADIUS, ((MUZZLE_INTENSITY * l.muzzle) / MUZZLE_TICKS) | 0, LightKind.muzzle);
   l.count = n;
 }

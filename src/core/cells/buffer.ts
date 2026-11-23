@@ -37,7 +37,11 @@ export const DEPTH_FAR = 0xffff;
 
 if (ROLE_COUNT > ROLE_LIMIT) throw new Error('ROLE_COUNT exceeds the 5-bit semantic plane');
 
-/** Per-frame metadata. The typesetter replaces it whole and never mutates it. */
+/**
+ * Per-frame metadata. A CellBuffer's meta is one object the typesetter
+ * rewrites in place every frame (setFrameMeta: no allocation on the frame
+ * path); a consumer that keeps it past the next typeset copies it.
+ */
 export interface FrameMeta {
   readonly version: typeof CELL_BUFFER_VERSION;
   readonly cols: number;
@@ -100,6 +104,32 @@ export function createFrameMeta(init: FrameMetaInit): FrameMeta {
   return Object.freeze({ version: CELL_BUFFER_VERSION, cols, rows, stride: cols + 2, viewRow0, viewRows, col0, frac, M, layoutId, options, tick });
 }
 
+type Writable<T> = { -readonly [K in keyof T]: T[K] };
+
+/**
+ * Rewrites buf.meta in place for a typeset frame (cols, rows, M, col0, frac,
+ * tick, layout id and option bits; the whole buffer is the view band), with
+ * createFrameMeta's validation. cols and rows must be the buffer's own.
+ */
+export function setFrameMeta(buf: CellBuffer, cols: number, rows: number, M: number, col0: number, frac: number, tick: number, layoutId: number, options: number): void {
+  const m = buf.meta as Writable<FrameMeta>;
+  if (cols !== m.cols || rows !== m.rows) throw new RangeError(`FrameMeta ${cols}x${rows} does not match the buffer's ${m.cols}x${m.rows}`);
+  checkInt('M', M, 1, 0xffff);
+  checkInt('col0', col0, 0, M - 1);
+  checkInt('frac', frac, 0, 255);
+  checkInt('layoutId', layoutId, 0, 0xffff);
+  checkInt('options', options, 0, 0xffffffff);
+  checkInt('tick', tick, 0, Number.MAX_SAFE_INTEGER);
+  m.viewRow0 = 0;
+  m.viewRows = rows;
+  m.col0 = col0;
+  m.frac = frac;
+  m.M = M;
+  m.layoutId = layoutId;
+  m.options = options;
+  m.tick = tick;
+}
+
 export interface CellBuffer {
   /** stride * rows * 4 bytes of interleaved texels. */
   readonly gpu: U8;
@@ -107,7 +137,7 @@ export interface CellBuffer {
   readonly entity: U16;
   /** cellDepthQ per cell: nearest depth in 1/256-cell units. Never uploaded. */
   readonly depth: U16;
-  /** Replaced whole by the typesetter. */
+  /** Rewritten in place by the typesetter (setFrameMeta); never frozen. */
   meta: FrameMeta;
 }
 
@@ -138,7 +168,7 @@ export interface OverlayView {
 }
 
 export function createCellBuffer(init: FrameMetaInit): CellBuffer {
-  const meta = createFrameMeta(init);
+  const meta: FrameMeta = { ...createFrameMeta(init) }; // not frozen: setFrameMeta rewrites it
   const cells = meta.stride * meta.rows;
   const depth = new Uint16Array(cells);
   depth.fill(DEPTH_FAR);

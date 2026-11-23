@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { DEGRADE_LEVERS, DEGRADE_MAX, leverActive } from '../../src/core/options.ts';
 import { createDegradeLatch, degradeBudgetMs, feedWork, rollingP95, type DegradeLatch } from '../../src/core/perf/degrade.ts';
 import { selectTier } from '../../src/core/sim/loop.ts';
-import { DEGRADE_BUDGET_MS, DEGRADE_BUDGET_TIER30_MS, DEGRADE_PERCENTILE, DEGRADE_WINDOW_MS, DT_MS } from '../../src/core/tuning.ts';
+import { DEGRADE_BIN_MS, DEGRADE_BUDGET_MS, DEGRADE_BUDGET_TIER30_MS, DEGRADE_PERCENTILE, DEGRADE_WINDOW_MS, DT_MS } from '../../src/core/tuning.ts';
 
 const BUDGET = DEGRADE_BUDGET_MS;
 const SLOW = BUDGET + 2;
@@ -100,5 +100,25 @@ describe('the degradation latch', () => {
     expect(rollingP95(l)).toBeGreaterThan(BUDGET);
     run(l, DEGRADE_WINDOW_MS, DEGRADE_WINDOW_MS + 100, () => FAST);
     expect(rollingP95(l)).toBeLessThanOrEqual(BUDGET);
+  });
+});
+
+describe('feedWork compares in whole bins (allocation-free per frame), exactly as rollingP95', () => {
+  it('engages exactly when the window p95 exceeds the budget, at every bin around it (tier budgets, and budgets a bin product overshoots)', () => {
+    const outcomes = new Set<boolean>();
+    // 0.3 and 0.7: 3 · 0.1 and 7 · 0.1 come out a ulp above them, so a bin count rounded from the budget would be wrong.
+    for (const budget of [DEGRADE_BUDGET_MS, DEGRADE_BUDGET_TIER30_MS, 0.3, 0.7]) {
+      for (let k = -30; k <= 30; k++) {
+        const ms = budget + (k * DEGRADE_BIN_MS) / 3;
+        const probe = createDegradeLatch(true);
+        feedWork(probe, 0, ms, budget, false, false);
+        const expected = rollingP95(probe) > budget;
+        const l = createDegradeLatch(true);
+        for (let t = 0; t <= DEGRADE_WINDOW_MS + DT_MS; t += DT_MS) feedWork(l, t, ms, budget, false, false);
+        expect(l.step > 0, `budget ${budget}, ${ms} ms`).toBe(expected);
+        outcomes.add(expected);
+      }
+    }
+    expect([...outcomes].sort()).toEqual([false, true]);
   });
 });

@@ -62,9 +62,11 @@ interface Walk {
   lastFloor: number;
   lastCeil: number;
   /**
-   * Double arguments of the non-inlined helpers (emit, traceRay, occlusionDepth),
+   * Double arguments of the helpers (emit, floorStep, ceilStep, traceRay, occlusionDepth),
    * passed through this array: an optimizing JIT boxes a double passed as a call
-   * argument (one heap allocation each), a Float64Array slot never.
+   * argument to a call it does not inline (one heap allocation each), and
+   * whether it inlines depends on the caller's inlining budget; a Float64Array
+   * slot never allocates. No helper on the cast path takes or returns a double.
    */
   readonly f: Float64Array;
 }
@@ -85,13 +87,17 @@ const F_SIDEY = 11;
 const F_DELTAX = 12;
 const F_DELTAY = 13;
 const F_DIST = 14;
-const F_SLOTS = 15;
+/** floorStep's and ceilStep's plane height, sample row and depth. */
+const F_STEPZ = 15;
+const F_STEPY = 16;
+const F_STEPD = 17;
+const F_SLOTS = 18;
 
 /**
  * Appends a span [a, b) at `depth` (and `planeZ`) to the walk's ray, unless it
  * is empty. When only the fog slot is left, it instead closes the whole window
  * with a fog span at `depth`, counts the overflow and returns false: the ray
- * must stop. The four doubles come in w.f (setSpan).
+ * must stop. The four doubles come in w.f (F_A, F_B, F_DEPTH, F_PLANEZ).
  */
 function emit(c: Caster, w: Walk, kind: number, surf: number, face: number, u: number): boolean {
   const f = w.f;
@@ -131,15 +137,6 @@ function emit(c: Caster, w: Walk, kind: number, surf: number, face: number, u: n
   return true;
 }
 
-/** Writes emit's double arguments. */
-function setSpan(w: Walk, a: number, b: number, depth: number, planeZ: number): void {
-  const f = w.f;
-  f[F_A] = a;
-  f[F_B] = b;
-  f[F_DEPTH] = depth;
-  f[F_PLANEZ] = planeZ;
-}
-
 /**
  * Cell A's floor seen out to the boundary (step 1): [max(top, y), bot), then
  * bot = that top. Empty when the floor is above the eye, by the clamping alone.
@@ -147,7 +144,11 @@ function setSpan(w: Walk, a: number, b: number, depth: number, planeZ: number): 
  * plane height, floor material and staticLight, touching edges: the merged
  * span keeps the first cell in `surf`, and the light pass reads through it).
  */
-function floorStep(c: Caster, w: Walk, g: WorldGrid, a: number, z: number, y: number, depth: number): boolean {
+function floorStep(c: Caster, w: Walk, g: WorldGrid, a: number): boolean {
+  const f = w.f;
+  const z = f[F_STEPZ] ?? 0;
+  const y = f[F_STEPY] ?? 0;
+  const depth = f[F_STEPD] ?? 0;
   const lo = Math.max(w.top, y);
   const hi = w.bot;
   if (!(lo < hi)) return true;
@@ -156,7 +157,10 @@ function floorStep(c: Caster, w: Walk, g: WorldGrid, a: number, z: number, y: nu
   const prev = (t.surf[k] ?? 0) >>> 3;
   if (w.lastFloor >= 0 && t.planeZ[k] === z && t.top[k] === hi && g.floorMat[prev] === g.floorMat[a] && g.staticLight[prev] === g.staticLight[a]) t.top[k] = lo;
   else {
-    setSpan(w, lo, hi, depth, z);
+    f[F_A] = lo;
+    f[F_B] = hi;
+    f[F_DEPTH] = depth;
+    f[F_PLANEZ] = z;
     if (!emit(c, w, SpanKind.floor, a * 8 + Face.floor, Face.floor, 0)) return false;
   }
   w.bot = lo;
@@ -164,7 +168,11 @@ function floorStep(c: Caster, w: Walk, g: WorldGrid, a: number, z: number, y: nu
 }
 
 /** Cell A's ceiling seen out to the boundary (step 2): [top, min(bot, y)), merged like floors. */
-function ceilStep(c: Caster, w: Walk, g: WorldGrid, a: number, z: number, y: number, depth: number): boolean {
+function ceilStep(c: Caster, w: Walk, g: WorldGrid, a: number): boolean {
+  const f = w.f;
+  const z = f[F_STEPZ] ?? 0;
+  const y = f[F_STEPY] ?? 0;
+  const depth = f[F_STEPD] ?? 0;
   const lo = w.top;
   const hi = Math.min(w.bot, y);
   if (!(lo < hi)) return true;
@@ -173,15 +181,15 @@ function ceilStep(c: Caster, w: Walk, g: WorldGrid, a: number, z: number, y: num
   const prev = (t.surf[k] ?? 0) >>> 3;
   if (w.lastCeil >= 0 && t.planeZ[k] === z && t.bot[k] === lo && g.ceilMat[prev] === g.ceilMat[a] && g.staticLight[prev] === g.staticLight[a]) t.bot[k] = hi;
   else {
-    setSpan(w, lo, hi, depth, z);
+    f[F_A] = lo;
+    f[F_B] = hi;
+    f[F_DEPTH] = depth;
+    f[F_PLANEZ] = z;
     if (!emit(c, w, SpanKind.ceil, a * 8 + Face.ceil, Face.ceil, 0)) return false;
   }
   w.top = hi;
   return true;
 }
-
-/** The sample row of height z (cells) at distance r: horizon − F_s·(z − eye)/r, as Float32. */
-const rowAt = (c: Caster, z: number, r: number): number => Math.fround(c.proj.horizon - (c.proj.Fs * (z - c.eyeZ)) / r);
 
 /**
  * The near-to-far grid DDA of one ray. At each boundary between cells A and B
@@ -209,6 +217,10 @@ function traceRay(c: Caster, g: WorldGrid, ray: number): void {
   w.lastFloor = -1;
   w.lastCeil = -1;
   c.eyeZ = eyeZ;
+  // The sample row of height z (cells) at distance r is Math.fround(horizon − F_s·(z − eye)/r),
+  // written out at each use (a helper returning a double would box it when not inlined).
+  const horizon = c.proj.horizon;
+  const Fs = c.proj.Fs;
   c.spans.count[ray] = 0;
 
   let mapX = Math.floor(px);
@@ -222,7 +234,10 @@ function traceRay(c: Caster, g: WorldGrid, ray: number): void {
   let a = mapY * g.w + mapX;
   if (mapX < 0 || mapY < 0 || mapX >= g.w || mapY >= g.h || isClosed(g, a)) {
     // The eye is inside a solid cell or off the grid: a full wall at the near plane.
-    setSpan(w, 0, SR, Math.fround(NEAR), 0);
+    f[F_A] = 0;
+    f[F_B] = SR;
+    f[F_DEPTH] = Math.fround(NEAR);
+    f[F_PLANEZ] = 0;
     emit(c, w, SpanKind.wall, 0, 0, 0);
     far[ray] = Math.fround(NEAR);
     return;
@@ -248,7 +263,16 @@ function traceRay(c: Caster, g: WorldGrid, ray: number): void {
     const depth = Math.fround(r);
     const fA = (g.floorH[a] ?? 0) / HEIGHT_UNITS;
     const cA = (g.ceilH[a] ?? 0) / HEIGHT_UNITS;
-    if (!floorStep(c, w, g, a, fA, rowAt(c, fA, r), depth) || !ceilStep(c, w, g, a, cA, rowAt(c, cA, r), depth)) {
+    f[F_STEPZ] = fA;
+    f[F_STEPY] = Math.fround(horizon - (Fs * (fA - eyeZ)) / r);
+    f[F_STEPD] = depth;
+    if (!floorStep(c, w, g, a)) {
+      far[ray] = depth;
+      return;
+    }
+    f[F_STEPZ] = cA;
+    f[F_STEPY] = Math.fround(horizon - (Fs * (cA - eyeZ)) / r);
+    if (!ceilStep(c, w, g, a)) {
       far[ray] = depth;
       return;
     }
@@ -267,7 +291,10 @@ function traceRay(c: Caster, g: WorldGrid, ray: number): void {
     const u = Math.floor((hit - Math.floor(hit)) * 256) & 255;
     // 5. B solid: a full wall, then stop (steps 3 and 4 would lie under it).
     if (!inside || isClosed(g, b)) {
-      setSpan(w, w.top, w.bot, depth, 0);
+      f[F_A] = w.top;
+      f[F_B] = w.bot;
+      f[F_DEPTH] = depth;
+      f[F_PLANEZ] = 0;
       emit(c, w, SpanKind.wall, inside ? b * 8 + face : 0, face, u);
       far[ray] = depth;
       return;
@@ -275,10 +302,13 @@ function traceRay(c: Caster, g: WorldGrid, ray: number): void {
     // 3. B's riser.
     const fB = (g.floorH[b] ?? 0) / HEIGHT_UNITS;
     if (fB > fA) {
-      const y = rowAt(c, fB, r);
+      const y = Math.fround(horizon - (Fs * (fB - eyeZ)) / r);
       const lo = Math.max(w.top, y);
       if (lo < w.bot) {
-        setSpan(w, lo, w.bot, depth, 0);
+        f[F_A] = lo;
+        f[F_B] = w.bot;
+        f[F_DEPTH] = depth;
+        f[F_PLANEZ] = 0;
         if (!emit(c, w, SpanKind.wall, b * 8 + face, face, u)) {
           far[ray] = depth;
           return;
@@ -289,10 +319,13 @@ function traceRay(c: Caster, g: WorldGrid, ray: number): void {
     // 4. B's upper wall.
     const cB = (g.ceilH[b] ?? 0) / HEIGHT_UNITS;
     if (cB < cA) {
-      const y = rowAt(c, cB, r);
+      const y = Math.fround(horizon - (Fs * (cB - eyeZ)) / r);
       const hi = Math.min(w.bot, y);
       if (w.top < hi) {
-        setSpan(w, w.top, hi, depth, 0);
+        f[F_A] = w.top;
+        f[F_B] = hi;
+        f[F_DEPTH] = depth;
+        f[F_PLANEZ] = 0;
         if (!emit(c, w, SpanKind.wall, b * 8 + face, face, u)) {
           far[ray] = depth;
           return;
@@ -396,8 +429,19 @@ export function castFrame(c: Caster, g: WorldGrid, pose: Pose, ry: RenderYaw, ma
   const p = c.proj;
   const dir = p.dir;
   const rays = c.samples.rays;
+  const f = c.walk.f;
+  // castRay's doubles go straight into the walk scratch: castRay itself may not
+  // be inlined here, and a double call argument would be boxed per ray.
+  f[F_PX] = pose.x;
+  f[F_PY] = pose.y;
+  f[F_EYE] = pose.eyeZ;
+  f[F_RANGE] = maxRange;
+  const col0 = ry.col0;
   for (let r = 0; r < rays; r++) {
-    const gi = 2 * bearingOf(p, ry.col0, (r >> 1) - 1) + (r & 1);
-    castRay(c, g, r, pose.x, pose.y, pose.eyeZ, dir[2 * gi] ?? 0, dir[2 * gi + 1] ?? 0, maxRange);
+    const gi = 2 * bearingOf(p, col0, (r >> 1) - 1) + (r & 1);
+    f[F_DX] = dir[2 * gi] ?? 0;
+    f[F_DY] = dir[2 * gi + 1] ?? 0;
+    traceRay(c, g, r);
+    rasterRay(c, r);
   }
 }

@@ -5,6 +5,7 @@ import {
   createCellBuffer,
   createFrameMeta,
   createOverlayBuffer,
+  setFrameMeta,
   DEPTH_FAR,
   FG,
   FLAGS,
@@ -66,5 +67,19 @@ describe('CellBuffer v1', () => {
     // @ts-expect-error consumers cannot replace meta
     view.meta = createFrameMeta({ cols: 1, rows: 1 });
     expect(view.gpu).toBeInstanceOf(Uint8Array);
+  });
+});
+
+describe('setFrameMeta (the typesetter rewrites the buffer\'s meta in place)', () => {
+  it('rewrites the same object with createFrameMeta\'s fields and validation', () => {
+    const buf = createCellBuffer({ cols: 80, rows: 30 });
+    const meta = buf.meta;
+    setFrameMeta(buf, 80, 30, 400, 399, 255, 12345, 7, 5);
+    expect(buf.meta).toBe(meta);
+    expect(meta).toEqual(createFrameMeta({ cols: 80, rows: 30, M: 400, col0: 399, frac: 255, tick: 12345, layoutId: 7, options: 5 }));
+    expect(() => setFrameMeta(buf, 81, 30, 400, 0, 0, 0, 0, 0)).toThrow(RangeError);
+    expect(() => setFrameMeta(buf, 80, 30, 400, 400, 0, 0, 0, 0)).toThrow(RangeError);
+    expect(() => setFrameMeta(buf, 80, 30, 400, 0, 256, 0, 0, 0)).toThrow(RangeError);
+    expect(() => setFrameMeta(buf, 80, 30, 400, 0, 0, -1, 0, 0)).toThrow(RangeError);
   });
 });

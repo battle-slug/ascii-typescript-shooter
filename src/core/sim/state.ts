@@ -34,7 +34,7 @@
 import type { Level } from '../level/format.ts';
 import { createActorView, createPickupView, createProjectileView, MAX_ACTORS, type ActorView, type PickupView, type ProjectileView } from '../render/contracts.ts';
 import { BAM_TURN, simYaw } from '../math/angle.ts';
-import { detSinCos } from '../math/detrig.ts';
+import { detSinCosIn } from '../math/detrig.ts';
 import { fnv1a32, fnv1a32U16 } from '../math/hash.ts';
 import { FLOW_REFRESH_TICKS, MAX_PROJECTILES, MUZZLE_TICKS } from '../tuning.ts';
 import {
@@ -146,7 +146,7 @@ export function createSim(level: Level, seed: number, test: SimTestOverrides = {
     sc: new Float64Array(2),
   };
   refreshFlow(act, world, player.body);
-  emitLights(sim.lights, sim.seed, 0, player.body.x, player.body.y);
+  emitLights(sim.lights, sim, player.body);
   fillViews(sim);
   return sim;
 }
@@ -160,11 +160,12 @@ export function stepSim(sim: Sim, intent: TickIntent): void {
     stepPlayer(sim.world, pl, intent);
     selectWeapon(act, intent.weapon);
     if (intent.use === 1 && sim.useHeld === 0) {
-      detSinCos(pl.yaw, BAM_TURN, sim.sc);
+      sim.sc[0] = pl.yaw;
+      detSinCosIn(sim.sc, BAM_TURN);
       const cell = useTarget(sim.world, pl.body.x, pl.body.y, sim.sc[1] ?? 0, sim.sc[0] ?? 0);
       if (cell >= 0) useCell(sim.world, cell, sim.keys);
     }
-    fired = playerFire(act, sim.world, pl.body, pl.yaw, intent.fire, sim.bodies);
+    fired = playerFire(act, sim.world, pl.body, pl, intent.fire, sim.bodies);
   }
   sim.useHeld = intent.use;
   tickWorld(sim.world, sim.bodies);
@@ -175,7 +176,7 @@ export function stepSim(sim: Sim, intent: TickIntent): void {
   sim.keys = takePickups(act, pl.body, sim.keys);
   stepMuzzle(sim.lights, fired);
   sim.tick += 1;
-  emitLights(sim.lights, sim.seed, sim.tick, pl.body.x, pl.body.y);
+  emitLights(sim.lights, sim, pl.body);
   fillViews(sim);
 }
 
@@ -283,7 +284,7 @@ export function decodeSimInto(sim: Sim, bytes: Uint8Array): SimDecode {
   for (let i = 0; i < g.floorH.length; i++, o += 2) g.floorH[i] = v.getInt16(o, true);
   for (let i = 0; i < g.ceilH.length; i++, o += 2) g.ceilH[i] = v.getInt16(o, true);
   decodeActors(sim.act, v, o, sim.player.body, sim.bodies);
-  emitLights(sim.lights, sim.seed, sim.tick, x, y);
+  emitLights(sim.lights, sim, { x, y });
   fillViews(sim);
   return { ok: true };
 }

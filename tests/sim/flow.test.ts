@@ -27,27 +27,27 @@ describe('flow field', () => {
 
   it('counts steps from the cells the player overlaps (multi-source); the ledge reaches the low side', () => {
     const f = createFlowField(g.w, g.h);
-    buildFlowField(f, g, 1.5, 1.5, PLAYER_RADIUS, CREATURE_HEIGHT);
+    buildFlowField(f, g, { x: 1.5, y: 1.5, radius: PLAYER_RADIUS }, CREATURE_HEIGHT);
     expect([1, 2, 3, 4, 5, 6].map((x) => f.dist[at(x)])).toEqual([0, 1, 2, 3, 4, 5]);
     expect(f.dist[0]).toBe(FLOW_UNREACHED);
     // Straddling two cells: both are sources.
-    buildFlowField(f, g, 3, 1.5, PLAYER_RADIUS, CREATURE_HEIGHT);
+    buildFlowField(f, g, { x: 3, y: 1.5, radius: PLAYER_RADIUS }, CREATURE_HEIGHT);
     expect([2, 3, 4].map((x) => f.dist[at(x)])).toEqual([0, 0, 1]);
   });
 
   it('a player on the ledge cannot be reached from below: the low side is unreached', () => {
     const f = createFlowField(g.w, g.h);
-    buildFlowField(f, g, 5.5, 1.5, PLAYER_RADIUS, CREATURE_HEIGHT);
+    buildFlowField(f, g, { x: 5.5, y: 1.5, radius: PLAYER_RADIUS }, CREATURE_HEIGHT);
     expect([4, 5, 6].map((x) => f.dist[at(x)])).toEqual([1, 0, 1]);
     expect([1, 2, 3].every((x) => f.dist[at(x)] === FLOW_UNREACHED)).toBe(true);
   });
 
   it('flowStep picks a reachable neighbour one step nearer, or -1', () => {
     const f = createFlowField(g.w, g.h);
-    buildFlowField(f, g, 1.5, 1.5, PLAYER_RADIUS, CREATURE_HEIGHT);
+    buildFlowField(f, g, { x: 1.5, y: 1.5, radius: PLAYER_RADIUS }, CREATURE_HEIGHT);
     expect(flowStep(f, g, at(5), CREATURE_HEIGHT)).toBe(at(4));
     expect(flowStep(f, g, at(1), CREATURE_HEIGHT)).toBe(-1); // already at a source
-    buildFlowField(f, g, 5.5, 1.5, PLAYER_RADIUS, CREATURE_HEIGHT);
+    buildFlowField(f, g, { x: 5.5, y: 1.5, radius: PLAYER_RADIUS }, CREATURE_HEIGHT);
     expect(flowStep(f, g, at(2), CREATURE_HEIGHT)).toBe(-1); // unreached
   });
 
@@ -55,7 +55,7 @@ describe('flow field', () => {
     const low = grid({ plan: ['######', '#....#', '######'], ceil: ['000000', '088380', '000000'] });
     expect(3 * HEIGHT_PER_DIGIT).toBeLessThan(CREATURE_HEIGHT);
     const f = createFlowField(low.w, low.h);
-    buildFlowField(f, low, 1.5, 1.5, PLAYER_RADIUS, CREATURE_HEIGHT);
+    buildFlowField(f, low, { x: 1.5, y: 1.5, radius: PLAYER_RADIUS }, CREATURE_HEIGHT);
     expect(f.dist[low.w + 2]).toBe(1);
     expect(f.dist[low.w + 3]).toBe(FLOW_UNREACHED); // a ceiling lower than a creature
     expect(f.dist[low.w + 4]).toBe(FLOW_UNREACHED);

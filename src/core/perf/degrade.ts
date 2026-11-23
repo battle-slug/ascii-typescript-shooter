@@ -40,10 +40,14 @@ export interface DegradeLatch {
   head: number;
   n: number;
   readonly hist: Uint32Array;
+  /** The budget topLimit was computed for (ms), or −1. */
+  limitFor: number;
+  /** The largest p95Top whose work time (top · DEGRADE_BIN_MS) is within limitFor. */
+  topLimit: number;
 }
 
 export function createDegradeLatch(enabled: boolean, step = 0): DegradeLatch {
-  return { enabled, step, exhausted: false, pending: false, since: -1, t: new Float64Array(RING), bin: new Uint16Array(RING), head: 0, n: 0, hist: new Uint32Array(BINS) };
+  return { enabled, step, exhausted: false, pending: false, since: -1, t: new Float64Array(RING), bin: new Uint16Array(RING), head: 0, n: 0, hist: new Uint32Array(BINS), limitFor: -1, topLimit: 0 };
 }
 
 /** The work budget of a pacing tier, in ms per presented frame. */
@@ -54,7 +58,13 @@ const binOf = (ms: number): number => {
   return b < 0 ? 0 : b >= BINS ? BINS - 1 : b;
 };
 
-function evict(l: DegradeLatch, before: number): void {
+/**
+ * Drops the samples at or before t − DEGRADE_WINDOW_MS (and the oldest when
+ * the ring is full). Takes t, not the cut-off: a computed double passed to a
+ * call the JIT does not inline is boxed, a caller's own argument is not.
+ */
+function evict(l: DegradeLatch, t: number): void {
+  const before = t - DEGRADE_WINDOW_MS;
   while (l.n > 0) {
     const tail = (l.head - l.n + RING) % RING;
     if ((l.t[tail] ?? 0) > before && l.n < RING) return;
@@ -72,14 +82,31 @@ function clearWindow(l: DegradeLatch): void {
 
 /** The window's DEGRADE_PERCENTILE work time in ms (the top of its bin), 0 when empty. */
 export function rollingP95(l: DegradeLatch): number {
+  const top = p95Top(l);
+  return top < 0 ? DEGRADE_MAX_MS : top * DEGRADE_BIN_MS;
+}
+
+/**
+ * rollingP95 in bins: b + 1 for the DEGRADE_PERCENTILE sample's bin b, 0 when
+ * empty, −1 past the last bin (DEGRADE_MAX_MS). An integer, so the per-frame
+ * caller gets no boxed double back.
+ */
+function p95Top(l: DegradeLatch): number {
   if (l.n === 0) return 0;
   const need = Math.ceil(DEGRADE_PERCENTILE * l.n);
   let cum = 0;
   for (let b = 0; b < BINS; b++) {
     cum += l.hist[b] ?? 0;
-    if (cum >= need) return (b + 1) * DEGRADE_BIN_MS;
+    if (cum >= need) return b + 1;
   }
-  return DEGRADE_MAX_MS;
+  return -1;
+}
+
+/** The largest k with k · DEGRADE_BIN_MS ≤ budgetMs, exactly as rollingP95 computes it. */
+function topLimitFor(budgetMs: number): number {
+  let k = Math.floor(budgetMs / DEGRADE_BIN_MS) + 2;
+  while (k >= 0 && k * DEGRADE_BIN_MS > budgetMs) k--;
+  return k;
 }
 
 function engage(l: DegradeLatch): void {
@@ -100,7 +127,7 @@ export function feedWork(l: DegradeLatch, t: number, workMs: number, budgetMs: n
     return true;
   }
   if (disturbed) return false;
-  evict(l, t - DEGRADE_WINDOW_MS);
+  evict(l, t);
   const b = binOf(workMs);
   l.t[l.head] = t;
   l.bin[l.head] = b;
@@ -108,7 +135,15 @@ export function feedWork(l: DegradeLatch, t: number, workMs: number, budgetMs: n
   l.n += 1;
   l.hist[b] = (l.hist[b] ?? 0) + 1;
   if (l.since < 0) l.since = t;
-  if (!l.enabled || l.pending || t - l.since < DEGRADE_WINDOW_MS || rollingP95(l) <= budgetMs) return false;
+  if (!l.enabled || l.pending || t - l.since < DEGRADE_WINDOW_MS) return false;
+  // rollingP95(l) <= budgetMs, compared in whole bins (feedWork runs once a frame,
+  // often below the optimizing tier, where every double result is boxed).
+  if (budgetMs !== l.limitFor) {
+    l.limitFor = budgetMs;
+    l.topLimit = topLimitFor(budgetMs);
+  }
+  const top = p95Top(l);
+  if (top < 0 ? DEGRADE_MAX_MS <= budgetMs : top <= l.topLimit) return false;
   if (hold) {
     l.pending = true;
     return false;

@@ -33,13 +33,13 @@ import { GEN_HASH as FONT_HASH } from './font/glyphs.gen.ts';
 import { presetLayout } from './layout/presets.ts';
 import { fovFor, layoutError, solveLayout, type Layout, type LayoutRequest } from './layout/solve.ts';
 import { parseLevel } from './level/format.ts';
-import { BAM_TURN, INT32_MAX, INT32_MIN } from './math/angle.ts';
+import { BAM_TURN, createRenderYawSlot, INT32_MAX, INT32_MIN } from './math/angle.ts';
 import { fnv1a32, hex32 } from './math/hash.ts';
 import { checkOptionPatch, DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, isDegradeStep, leverActive, optionBits, optionsFromBits, withOptions, type RenderOptions } from './options.ts';
 import { castFrame, createCaster, type Caster } from './render/caster.ts';
 import { Species, type ProbeView } from './render/contracts.ts';
 import { createFlashGovernor, decodeGovernor, encodeGovernor, governLights, type FlashGovernor } from './render/flash-governor.ts';
-import { createProjection, renderYawFor } from './render/projection.ts';
+import { createProjection, renderYawOf } from './render/projection.ts';
 import { PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
 import type { TickIntent } from './sim/input.ts';
 import { poseInto } from './sim/player.ts';
@@ -191,6 +191,7 @@ export interface Session {
   readonly layout: Layout;
   /** The preset id, or 'custom' for a measured size. */
   readonly layoutName: string;
+  /** Frozen; the same object until the options or the degrade step change (the browser reads it every frame). */
   readonly options: SessionOptions;
   /** Typesets since creation (a lockstep check: one per tick in 'every'). */
   readonly typesets: number;
@@ -364,7 +365,9 @@ export function createSession(cfg: SessionConfig): Session {
   let untypeset = 0;
   let layoutId = 0;
   let caster: Caster = createCaster(createProjection(1, 1, 90)); // replaced by regrid()
-  let typesetter: Typesetter = createTypesetter(caster);
+  /** The sim's views never grow: the typesetter is sized for them once per layout. */
+  const viewCaps = { actors: sim.actors.capacity, projectiles: sim.projectiles.capacity, pickups: sim.pickups.capacity };
+  let typesetter: Typesetter = createTypesetter(caster, viewCaps);
   let buf: CellBuffer = createCellBuffer({ cols: 1, rows: 1 });
   let overlay: OverlayBuffer = createOverlayBuffer(1, 1);
   let typesets = 0;
@@ -386,7 +389,7 @@ export function createSession(cfg: SessionConfig): Session {
     try {
       const proj = createProjection(next.cols, next.rows, fovFor(next));
       const c = createCaster(proj);
-      built = { caster: c, typesetter: createTypesetter(c), buf: createCellBuffer({ cols: next.cols, rows: next.rows, M: proj.M }), overlay: createOverlayBuffer(next.cols, next.rows) };
+      built = { caster: c, typesetter: createTypesetter(c, viewCaps), buf: createCellBuffer({ cols: next.cols, rows: next.rows, M: proj.M }), overlay: createOverlayBuffer(next.cols, next.rows) };
     } catch (err) {
       throw new SessionError(`bad layout: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -395,12 +398,16 @@ export function createSession(cfg: SessionConfig): Session {
     ({ caster, typesetter, buf, overlay } = built);
   }
 
+  // The frame path's objects, rewritten in place every typeset.
   const pose = { x: 0.5, y: 0.5, eyeZ: 0.5 };
+  const rySlot = createRenderYawSlot();
   const governView = { proj: caster.proj, pose, col0: 0 };
+  /** The `options` getter's object, rebuilt only when the options or the degrade step change. */
+  let optionsView: SessionOptions | null = null;
 
   function render(): void {
     const c0 = now === undefined ? 0 : now();
-    const ry = renderYawFor(caster.proj, sim.player.yaw);
+    const ry = renderYawOf(caster.proj, sim.player, rySlot);
     poseInto(sim.player, pose);
     castFrame(caster, sim.world.grid, pose, ry, leverActive(degradeStep, 'degrade.rangeCut') ? MAX_RANGE_CUT : MAX_RANGE);
     const c1 = now === undefined ? 0 : now();
@@ -468,7 +475,8 @@ export function createSession(cfg: SessionConfig): Session {
       return layoutName;
     },
     get options() {
-      return { ...options, degradeStep };
+      if (optionsView === null) optionsView = Object.freeze({ ...options, degradeStep });
+      return optionsView;
     },
     get typesets() {
       return typesets;
@@ -521,6 +529,7 @@ export function createSession(cfg: SessionConfig): Session {
       if (!isDegradeStep(step)) throw new SessionError(`degradeStep must be an integer in 0..${DEGRADE_MAX}`);
       options = withOptions(options, o);
       degradeStep = step;
+      optionsView = null;
       render();
     },
     setLayout(l) {
@@ -585,6 +594,7 @@ export function createSession(cfg: SessionConfig): Session {
       else resetActorRender(typesetter.actors);
       options = restored;
       degradeStep = step;
+      optionsView = null;
       untypeset = waiting;
       render();
     },

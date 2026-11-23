@@ -406,3 +406,47 @@ describe('createLockstepClock', () => {
     expect(a.frame('golden')).toBe(b.frame('golden'));
   });
 });
+
+// The allocation-free frame path (plan: Phase 0 follow-up "Allocations";
+// tools/alloc-check.ts is the gate): the per-frame objects are rewritten in
+// place, never replaced.
+describe('the frame path keeps its objects', () => {
+  it('frame meta is one object rewritten in place by every typeset, with the new tick and pan', () => {
+    const s = open();
+    const meta = s.frame('cells').meta;
+    const col0 = meta.col0;
+    s.step(Array.from({ length: 20 }, () => TURN));
+    expect(s.frame('cells').meta).toBe(meta);
+    expect(meta.tick).toBe(20);
+    expect(meta.col0).not.toBe(col0);
+    expect(Object.isFrozen(meta)).toBe(false);
+  });
+
+  it('a layout change makes a new frame meta for the new grid', () => {
+    const s = open();
+    const meta = s.frame('cells').meta;
+    s.setLayout(LANDSCAPE);
+    expect(s.frame('cells').meta).not.toBe(meta);
+    expect(s.frame('cells').meta.cols).toBe(presetLayout(LANDSCAPE)!.cols);
+  });
+
+  it('options is the same frozen object until the options or the degrade step change', () => {
+    const s = open();
+    const a = s.options;
+    s.step(TURN);
+    expect(s.options).toBe(a);
+    expect(Object.isFrozen(a)).toBe(true);
+    s.setOptions({ mono: true });
+    const b = s.options;
+    expect(b).not.toBe(a);
+    expect(b).toMatchObject({ mono: true, degradeStep: 0 });
+    s.setOptions({ degradeStep: 1 });
+    expect(s.options).not.toBe(b);
+    expect(s.options.degradeStep).toBe(1);
+    const snap = s.snapshot();
+    const c = s.options;
+    s.restore(snap);
+    expect(s.options).not.toBe(c);
+    expect(s.options).toEqual(c);
+  });
+});

@@ -68,15 +68,22 @@ export function resume(state: LoopState): void {
   state.vsyncPhase = 0;
 }
 
-function capped(state: LoopState, n: number): number {
-  if (n <= MAX_TICKS_PER_FRAME) return n;
-  state.droppedTicks += n - MAX_TICKS_PER_FRAME;
-  return MAX_TICKS_PER_FRAME;
+/**
+ * Caps state.result.ticks at MAX_TICKS_PER_FRAME, counting the rest as dropped.
+ * The tick count lives in the result, not in an argument: pace runs once a
+ * frame, often below the optimizing tier, where a double call argument (a
+ * Math.round result) is boxed.
+ */
+function capTicks(state: LoopState): void {
+  const r = state.result;
+  if (r.ticks <= MAX_TICKS_PER_FRAME) return;
+  state.droppedTicks += r.ticks - MAX_TICKS_PER_FRAME;
+  r.ticks = MAX_TICKS_PER_FRAME;
 }
 
-function set(state: LoopState, ticks: number, typeset: boolean, present: boolean): PaceResult {
+/** Sets the result's typeset and present flags (its ticks are already set) and returns it. */
+function flags(state: LoopState, typeset: boolean, present: boolean): PaceResult {
   const r = state.result;
-  r.ticks = ticks;
   r.typeset = typeset;
   r.present = present;
   return r;
@@ -87,46 +94,55 @@ function set(state: LoopState, ticks: number, typeset: boolean, present: boolean
  * until the next call.
  */
 export function pace(state: LoopState, rafT: number, P: number, tier: PacingTier): PaceResult {
+  const r = state.result;
   if (state.primed) {
     state.primed = false;
     state.lastT = rafT;
     state.lastPresentT = rafT;
-    return set(state, 0, false, true);
+    r.ticks = 0;
+    return flags(state, false, true);
   }
   const delta = rafT - state.lastT;
   state.lastT = rafT;
   switch (tier) {
     case 60: {
-      const n = capped(state, Math.max(1, Math.round(delta / P)));
-      return set(state, n, true, true);
+      r.ticks = Math.max(1, Math.round(delta / P));
+      capTicks(state);
+      return flags(state, true, true);
     }
     case 120: {
       state.vsyncPhase += Math.max(1, Math.round(delta / P));
       const due = Math.floor(state.vsyncPhase / 2);
       state.vsyncPhase -= 2 * due;
-      const n = capped(state, due);
-      return set(state, n, n > 0, true);
+      r.ticks = due;
+      capTicks(state);
+      return flags(state, r.ticks > 0, true);
     }
     case 30: {
       // Timed on accumulated time, not on the gap since the last present, so the
       // sim runs 60 ticks/s on any display. acc may go negative (by < DT/2): the
       // ticks a present ran ahead of the clock are paid back before the next one.
       state.acc += delta;
-      if (state.acc < TIER30_PRESENT_FACTOR * DT_MS) return set(state, 0, false, false);
+      if (state.acc < TIER30_PRESENT_FACTOR * DT_MS) {
+        r.ticks = 0;
+        return flags(state, false, false);
+      }
       state.lastPresentT = rafT;
       const due = Math.max(TIER30_MIN_TICKS, Math.round(state.acc / DT_MS));
-      const n = capped(state, due);
-      state.acc -= n * DT_MS;
-      if (due > n) state.acc = Math.min(state.acc, DT_MS);
-      return set(state, n, true, true);
+      r.ticks = due;
+      capTicks(state);
+      state.acc -= r.ticks * DT_MS;
+      if (due > r.ticks) state.acc = Math.min(state.acc, DT_MS);
+      return flags(state, true, true);
     }
     default: {
       state.acc += delta;
       const due = Math.floor((state.acc + ACC_EPS_MS) / DT_MS);
-      const n = capped(state, due);
-      state.acc -= n * DT_MS;
-      if (due > n) state.acc = Math.min(state.acc, DT_MS);
-      return set(state, n, n > 0, true);
+      r.ticks = due;
+      capTicks(state);
+      state.acc -= r.ticks * DT_MS;
+      if (due > r.ticks) state.acc = Math.min(state.acc, DT_MS);
+      return flags(state, r.ticks > 0, true);
     }
   }
 }

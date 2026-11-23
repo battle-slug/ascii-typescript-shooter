@@ -7,7 +7,7 @@ import { cellIndex, createCellBuffer, DEPTH_FAR, FG, FLAGS, GLYPH, overlayWins, 
 import { Flag, Role, ROLE_RULES } from '../../src/core/cells/roles.ts';
 import { simYaw } from '../../src/core/math/angle.ts';
 import { castFrame, createCaster, type Caster } from '../../src/core/render/caster.ts';
-import { AlertState, createActorView, Species, type ActorView, type Pose, type WorldGrid } from '../../src/core/render/contracts.ts';
+import { AlertState, createActorView, MAX_ACTORS, Species, type ActorView, type Pose, type WorldGrid } from '../../src/core/render/contracts.ts';
 import { depthAt } from '../../src/core/render/depth.ts';
 import { bamForCol256, createProjection, renderYawFor, type Projection } from '../../src/core/render/projection.ts';
 import { claim } from '../../src/core/typeset/claim.ts';
@@ -17,7 +17,7 @@ import { Family, SHADES } from '../../src/core/typeset/palette.gen.ts';
 import { ALERT_SHADE_OFFSET } from '../../src/core/typeset/palette.spec.ts';
 import { createTypesetter, typesetFrame, type Typesetter } from '../../src/core/typeset/typesetter.ts';
 import { creatureVisibility, visShade } from '../../src/core/typeset/visibility.ts';
-import { D_CLOSE, EYE_HEIGHT, FOOTPRINT_LETTER_ROWS, L_DARK, MAX_RANGE } from '../../src/core/tuning.ts';
+import { D_CLOSE, EYE_HEIGHT, FOOTPRINT_LETTER_ROWS, L_DARK, MAX_PROJECTILES, MAX_RANGE } from '../../src/core/tuning.ts';
 import { level } from '../render/scene.ts';
 
 const N = 40;
@@ -437,5 +437,20 @@ describe('the actor pass: outlines and the composite (R4, R5a)', () => {
     expect(findR3Violation(w.buf)).toBeNull();
     // The next frame without actors clears the planes again.
     expect(cells(render(w, []))).toEqual(empty);
+  });
+});
+
+// The allocation-free frame path (tools/alloc-check.ts): the pass's per-entity
+// arrays are sized once, for the views the Session draws, never grown in a frame.
+describe('the actor pass: sized for its views', () => {
+  it('createTypesetter sizes the letters and the approach and pickup-form latches for the given view capacities', () => {
+    const big = MAX_ACTORS + 37;
+    const c = createCaster(createProjection(N, ROWS, FOV));
+    const ts = createTypesetter(c, { actors: big, projectiles: MAX_PROJECTILES, pickups: big });
+    expect(ts.actors.lEnt.length).toBeGreaterThanOrEqual(big);
+    expect(ts.actors.sEnt.length).toBeGreaterThanOrEqual(big);
+    expect(ts.actors.pickupForm.ent.length).toBeGreaterThanOrEqual(big);
+    expect(ts.actors.pickupForm.nextEnt.length).toBeGreaterThanOrEqual(big);
+    expect(ts.actors.approach.ent.length).toBeGreaterThanOrEqual(MAX_PROJECTILES);
   });
 });

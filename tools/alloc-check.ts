@@ -1,45 +1,147 @@
-// The allocation check (plan: "Performance", Node gates). Runs as its own
-// process, never inside Vitest:
+// The allocation check (plan: "Performance", Node gates). Blocking in CI. Runs
+// as its own process, never inside Vitest:
 //
-//   node --expose-gc tools/alloc-check.ts [--replay <file>] [--layout <preset>] [--warmup N] [--frames N] [--json]
+//   node --expose-gc tools/alloc-check.ts [--replay <file>] [--layout <preset>] [--tier 60|120|30]
+//                                         [--warmup N] [--frames N] [--json]
 //
-// It drives the Session the way the browser does at 60 Hz: one tick and one
-// typeset per frame, intents from a replay (looped; default tests/replays/
-// walk-route, until Phase 1 brings the stress replay). After WARMUP frames it
-// calls gc(), subscribes a PerformanceObserver to gc entries, and runs FRAMES
-// frames. It fails on any minor GC, or on heapUsed growth above 64 KB across
-// the measured frames (garbage counts: there is no gc() before the second read).
+// It drives the steady-state frame path the way src/web/main.ts does, from
+// fake rAF timestamps through core/sim/loop.ts pace() at the tier's display
+// period: per tick a Session step with render 'none' (and the sim phase time
+// and the fired-warning ids read); per typeset render(), the options (the
+// palette sync), the cell and overlay texels (the upload) and the degrade
+// latch fed; per present the pan read (the draw); and every frame the warning
+// ids (the ?perf=1 warning log). Intents come from a replay, looped. No
+// clock is injected (main.ts passes one only with ?perf=1).
 //
-// Exit codes: 0 pass, 1 fail, 2 usage (including a missing --expose-gc).
+// Without --replay and --tier it runs the CI matrix (CASES): the stress-arena
+// and crowd-alert replays at each pacing tier (60: one tick per typeset; 120:
+// one typeset every second vsync, re-presenting between; 30: 2 ticks per
+// typeset), plus a layout change (LAYOUT_CHANGE) during the warm-up: portrait
+// to landscape to the tallest preset, whose view outgrows 64 rows.
+//
+// Each case: WARMUP_FRAMES typesets, gc() twice, then a PerformanceObserver on
+// gc entries over MEASURED_FRAMES typesets. A case fails on any minor GC, or on
+// heapUsed growth above HEAP_GROWTH_LIMIT across the measured frames (garbage
+// counts: there is no gc() before the second read). The check is about the
+// optimized steady state: the warm-up runs every replay through several times
+// (a first pass hits code paths the JIT has not seen, and each deoptimizes
+// once), and V8_FLAGS lower V8's tier-up thresholds so the once-a-frame
+// functions reach the optimizing compiler inside it.
+//
+// Exit codes: 0 every case passes, 1 a case fails, 2 usage (including a missing --expose-gc).
 
 import { constants, PerformanceObserver } from 'node:perf_hooks';
+import { setFlagsFromString } from 'node:v8';
+import { createDegradeLatch, degradeBudgetMs, feedWork } from '../src/core/perf/degrade.ts';
 import { expandReplay } from '../src/core/replay/format.ts';
 import { sessionForReplay } from '../src/core/replay/run.ts';
+import { PhaseIndex, type Session, type StepOptions } from '../src/core/session.ts';
+import type { TickIntent } from '../src/core/sim/input.ts';
+import { createLoopState, pace, type PacingTier } from '../src/core/sim/loop.ts';
+import { WARN_MAX } from '../src/core/tuning.ts';
 import { emit, intValue, parseArgs, runTool, ToolError } from './lib/cli.ts';
 import { readLevel, readReplay, replayName, replayPath } from './lib/files.ts';
 
+/** heapUsed growth allowed across the measured frames, in bytes. */
 export const HEAP_GROWTH_LIMIT = 64 * 1024;
+/**
+ * Typesets before the measurement: five passes of the stress replay (900
+ * ticks) at one tick a typeset, so every replay's code paths have been seen
+ * and optimized (300, the plan's first figure, ends inside the first pass).
+ */
+export const WARMUP_FRAMES = 4500;
+/** Typesets measured. */
+export const MEASURED_FRAMES = 3000;
+/** The pacing tiers checked, in order. */
+export const TIERS: readonly (60 | 120 | 30)[] = [60, 120, 30];
+/** The layouts the layout-change case moves through during its warm-up (the last is the tallest preset). */
+export const LAYOUT_CHANGE: readonly string[] = ['pixel4a-landscape', 'iphone11-portrait'];
 
-async function main(argv: readonly string[]): Promise<number> {
-  const args = parseArgs(argv, ['replay', 'layout', 'warmup', 'frames']);
-  if (args.positional.length > 0) throw new ToolError('usage: node --expose-gc tools/alloc-check.ts [--replay f] [--layout p] [--warmup N] [--frames N] [--json]', 2);
-  const gc = (globalThis as { gc?: () => void }).gc;
-  if (typeof gc !== 'function') throw new ToolError('run with node --expose-gc (npm run alloc-check)', 2);
-  const file = args.values.get('replay') ?? replayPath('walk-route');
+export interface AllocCase {
+  readonly replay: string;
+  readonly tier: 60 | 120 | 30;
+  /** Layouts set in turn during the warm-up (empty: none). */
+  readonly layouts: readonly string[];
+}
+
+/** The CI matrix. */
+export const CASES: readonly AllocCase[] = [
+  ...['stress-arena', 'crowd-alert'].flatMap((replay) => TIERS.map((tier) => ({ replay, tier, layouts: [] }))),
+  { replay: 'stress-arena', tier: 60, layouts: LAYOUT_CHANGE },
+];
+
+/** The display period of a tier's fake rAF clock: 30 runs on a 60 Hz display. */
+const periodOf = (tier: PacingTier): number => (tier === 120 ? 1000 / 120 : 1000 / 60);
+
+const STEP_NONE: StepOptions = Object.freeze({ render: 'none' });
+
+interface CaseResult {
+  readonly replay: string;
+  readonly layout: string;
+  readonly tier: number;
+  readonly layoutChange: readonly string[];
+  readonly minorGc: number;
+  readonly otherGc: number;
+  readonly heapGrowth: number;
+  readonly pass: boolean;
+}
+
+/** Runs one case. `inject` (the test's negative control) allocates that many bytes of garbage per typeset. */
+async function runCase(file: string, tier: 60 | 120 | 30, layouts: readonly string[], layout: string | undefined, warmup: number, frames: number, inject: number, gc: () => void): Promise<CaseResult> {
   const replay = readReplay(file);
-  const layout = args.values.get('layout');
-  const session = sessionForReplay(replay, readLevel(replay.header.level), layout === undefined ? {} : { layout });
-  const intents = expandReplay(replay);
+  // No clock: main.ts passes one only with ?perf=1 (performance.now returns a fresh number each call).
+  const session: Session = sessionForReplay(replay, readLevel(replay.header.level), layout === undefined ? {} : { layout });
+  const intents: readonly TickIntent[] = expandReplay(replay);
   if (intents.length === 0) throw new ToolError('the replay has no ticks', 2);
-  const warmup = intValue(args, 'warmup', 300);
-  const frames = intValue(args, 'frames', 3000, 1);
-
+  const loop = createLoopState();
+  // Enabled, as main.ts outside lockstep; 1 ms of work a frame never engages a lever.
+  const latch = createDegradeLatch(true);
+  const budget = degradeBudgetMs(tier);
+  const P = periodOf(tier);
+  const ids = new Uint32Array(WARN_MAX);
+  const junk: unknown[] = [];
+  // The rAF timestamps, made before the run: the browser hands main.ts each one
+  // already boxed, so the driver must not allocate them either. A generic array
+  // (the leading string) holds them as heap numbers.
+  const rafs = 2 * (warmup + frames) + 4;
+  const stamps: (number | string)[] = [''];
+  for (let k = 1; k <= rafs; k++) stamps.push(1000 + k * P);
+  /** The values read, summed, so nothing is optimised away (a Float64Array: a closure double would box). */
+  const sink = new Float64Array(1);
+  let n = 0;
   let i = 0;
-  const frame = (): void => {
-    session.step(intents[i % intents.length]!);
-    i++;
+
+  /** One rAF callback, as main.ts frame(); returns whether it typeset. */
+  const raf = (): boolean => {
+    if (n + 1 >= stamps.length) throw new Error('alloc-check: ran out of rAF timestamps');
+    const t = stamps[++n] as number;
+    const r = pace(loop, t, P, tier);
+    for (let k = 0; k < r.ticks; k++) {
+      session.step(intents[i % intents.length]!, STEP_NONE);
+      i++;
+      sink[0] = (sink[0] ?? 0) + (session.phaseMs[PhaseIndex.sim] ?? 0) + session.firedWarnIds(ids);
+    }
+    if (r.typeset) {
+      session.render();
+      const o = session.options;
+      sink[0] = (sink[0] ?? 0) + (session.phaseMs[PhaseIndex.typeset] ?? 0) + (o.mono ? 1 : 0) + session.frame('cells').gpu.length + session.overlay.gpu.length;
+      feedWork(latch, t, 1, budget, false, session.activeWarnings > 0);
+      if (inject > 0) junk[0] = new Array<number>(inject >> 3).fill(0);
+    }
+    if (r.present) sink[0] = (sink[0] ?? 0) + session.frame('cells').meta.frac;
+    sink[0] = (sink[0] ?? 0) + session.warnIds(ids);
+    return r.typeset;
   };
-  for (let k = 0; k < warmup; k++) frame();
+  const run = (n: number): void => {
+    for (let k = 0; k < n; ) if (raf()) k++;
+  };
+
+  const step = Math.max(1, Math.floor(warmup / (layouts.length + 1)));
+  for (const l of layouts) {
+    run(step);
+    session.setLayout(l);
+  }
+  run(warmup - step * layouts.length);
   gc();
   gc();
   let minor = 0;
@@ -53,17 +155,61 @@ async function main(argv: readonly string[]): Promise<number> {
   });
   obs.observe({ entryTypes: ['gc'] });
   const heap0 = process.memoryUsage().heapUsed;
-  for (let k = 0; k < frames; k++) frame();
+  run(frames);
   const heap1 = process.memoryUsage().heapUsed;
   await new Promise((r) => setTimeout(r, 50)); // gc entries are delivered asynchronously
   obs.disconnect();
+  if (Number.isNaN(sink[0])) throw new Error('unreachable');
   const growth = heap1 - heap0;
-  const pass = minor === 0 && growth <= HEAP_GROWTH_LIMIT;
-  emit(
-    args.json,
-    { ok: true, pass, replay: replayName(file), layout: session.layoutName, warmup, frames, minorGc: minor, otherGc: major, heapGrowth: growth, limit: HEAP_GROWTH_LIMIT },
-    `${pass ? 'ok  ' : 'FAIL'} alloc-check ${replayName(file)} ${session.layoutName}: ${frames} frames after ${warmup} warm-up, ${minor} minor GC, heapUsed ${growth >= 0 ? '+' : ''}${growth} B (limit ${HEAP_GROWTH_LIMIT} B)`,
-  );
+  return { replay: replayName(file), layout: session.layoutName, tier, layoutChange: layouts, minorGc: minor, otherGc: major, heapGrowth: growth, pass: minor === 0 && growth <= HEAP_GROWTH_LIMIT };
+}
+
+function tierValue(v: string | undefined): 60 | 120 | 30 | undefined {
+  if (v === undefined) return undefined;
+  if (v === '60' || v === '120' || v === '30') return Number(v) as 60 | 120 | 30;
+  throw new ToolError('--tier must be 60, 120 or 30', 2);
+}
+
+/**
+ * V8 tier-up thresholds for the check. The frame path's once-a-frame functions
+ * (pace, stepPlayer, feedWork) reach the optimizing compiler only after
+ * 10,000-20,000 frames at V8's defaults (a few minutes of play), and until then
+ * their baseline code boxes every double result. The check is about the
+ * optimized steady state, so it lowers the thresholds to get there inside the
+ * warm-up. Set at startup, before any game code runs.
+ */
+export const V8_FLAGS = ['--invocation-count-for-turbofan=300', '--minimum-invocations-after-ic-update=50'];
+
+async function main(argv: readonly string[]): Promise<number> {
+  for (const f of V8_FLAGS) setFlagsFromString(f);
+  const args = parseArgs(argv, ['replay', 'layout', 'tier', 'warmup', 'frames', 'inject-bytes']);
+  if (args.positional.length > 0) throw new ToolError('usage: node --expose-gc tools/alloc-check.ts [--replay f] [--layout p] [--tier 60|120|30] [--warmup N] [--frames N] [--json]', 2);
+  const gc = (globalThis as { gc?: () => void }).gc;
+  if (typeof gc !== 'function') throw new ToolError('run with node --expose-gc (npm run alloc-check)', 2);
+  const warmup = intValue(args, 'warmup', WARMUP_FRAMES);
+  const frames = intValue(args, 'frames', MEASURED_FRAMES, 1);
+  const inject = intValue(args, 'inject-bytes', 0);
+  const replay = args.values.get('replay');
+  const tier = tierValue(args.values.get('tier'));
+  const layout = args.values.get('layout');
+  const plan: { file: string; tier: 60 | 120 | 30; layouts: readonly string[] }[] =
+    replay === undefined && tier === undefined && layout === undefined
+      ? CASES.map((c) => ({ file: replayPath(c.replay), tier: c.tier, layouts: c.layouts }))
+      : (tier === undefined ? TIERS : [tier]).map((t) => ({ file: replay ?? replayPath('stress-arena'), tier: t, layouts: [] }));
+
+  const cases: CaseResult[] = [];
+  for (const c of plan) {
+    const r = await runCase(c.file, c.tier, c.layouts, layout, warmup, frames, inject, gc);
+    cases.push(r);
+    if (!args.json) {
+      const via = r.layoutChange.length > 0 ? ` (after ${r.layoutChange.join(' -> ')})` : '';
+      process.stdout.write(
+        `${r.pass ? 'ok  ' : 'FAIL'} alloc-check ${r.replay} ${r.layout}${via} tier ${r.tier}: ${frames} frames after ${warmup} warm-up, ${r.minorGc} minor GC, heapUsed ${r.heapGrowth >= 0 ? '+' : ''}${r.heapGrowth} B (limit ${HEAP_GROWTH_LIMIT} B)\n`,
+      );
+    }
+  }
+  const pass = cases.every((c) => c.pass);
+  emit(args.json, { ok: true, pass, warmup, frames, limit: HEAP_GROWTH_LIMIT, cases }, `${pass ? 'ok  ' : 'FAIL'} alloc-check: ${cases.filter((c) => c.pass).length}/${cases.length} cases pass`);
   return pass ? 0 : 1;
 }
 
