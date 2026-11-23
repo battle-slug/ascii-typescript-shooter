@@ -30,7 +30,8 @@ import { createCellBuffer, createOverlayBuffer, type CellBuffer, type CellView, 
 import { planeHashes, type PlaneHashes } from './cells/planes.ts';
 import { serializeFrame, toClipboardText, type GoldenHeader } from './cells/text.ts';
 import { GEN_HASH as FONT_HASH } from './font/glyphs.gen.ts';
-import { presetLayout } from './layout/presets.ts';
+import { governorNThr } from './layout/flash-area.ts';
+import { presetDpr, presetLayout } from './layout/presets.ts';
 import { fovFor, layoutError, solveLayout, type Layout, type LayoutRequest } from './layout/solve.ts';
 import { parseLevel } from './level/format.ts';
 import { BAM_TURN, createRenderYawSlot, INT32_MAX, INT32_MIN } from './math/angle.ts';
@@ -403,7 +404,8 @@ export function createSession(cfg: SessionConfig): Session {
   // The frame path's objects, rewritten in place every typeset.
   const pose = { x: 0.5, y: 0.5, eyeZ: 0.5 };
   const rySlot = createRenderYawSlot();
-  const governView = { proj: caster.proj, pose, col0: 0 };
+  /** nThr: the governor's threshold for the live layout (a non-preset layout is taken at DPR 1, the strictest), set on each layout change. */
+  const governView = { proj: caster.proj, pose, col0: 0, nThr: governorNThr(layout, presetDpr(layoutName)) };
   /** The `options` getter's object, rebuilt only when the options or the degrade step change. */
   let optionsView: SessionOptions | null = null;
 
@@ -538,6 +540,7 @@ export function createSession(cfg: SessionConfig): Session {
       const next = resolveLayout(l);
       regrid(next.layout, false);
       layoutName = next.name;
+      governView.nThr = governorNThr(layout, presetDpr(layoutName));
       render();
     },
     snapshot() {

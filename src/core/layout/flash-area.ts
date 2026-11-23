@@ -10,8 +10,10 @@
 //   cell area), the flashing cells a window must hold; windowCellsFor gives the
 //   window in those cells, clipped to the grid.
 // - N_THR_MIN = N_thr at the largest CSS cell of any preset (desktop-2560,
-//   24 × 48 at DPR 1): the documented lower bound. The governor classifies
-//   "large" rises against it, which only ever dims more.
+//   24 × 48 at DPR 1): the lower bound of every preset's threshold. The
+//   solver's scale has no upper bound, though (a 4K monitor at DPR 1 has
+//   36 × 72 px cells, N_thr 9), so the governor classifies "large" changes
+//   against governorNThr: the smaller of N_THR_MIN and the live layout's own.
 // - STRICT_FLASH_AREA: N_THR_MIN in the smallest CSS cell's window (6 × 12, a
 //   layout whose scale equals its DPR), the single threshold task 1.8 judged
 //   every layout by. The checker reports it as an advisory 'strict' verdict.
@@ -72,6 +74,17 @@ export function maxCssCellArea(): number {
 
 /** N_thr at the largest CSS cell (about 19 cells): the lower bound of every layout's threshold. */
 export const N_THR_MIN = ceilish(FLASH_AREA_CSS_PX2 / maxCssCellArea());
+
+/**
+ * The governor's "large" threshold for a layout with device cell cellW × cellH
+ * shown at `dpr`: min(N_THR_MIN, its own N_thr). Arithmetic only (no
+ * allocation), so the Session can call it on a layout change.
+ */
+export function governorNThr(L: { readonly cellW: number; readonly cellH: number }, dpr: number): number {
+  const d = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  const own = ceilish((FLASH_AREA_CSS_PX2 * d * d) / (L.cellW * L.cellH));
+  return own < N_THR_MIN ? (own < 1 ? 1 : own) : N_THR_MIN;
+}
 
 /** The strict area: N_THR_MIN over the window of the smallest CSS cell (the font cell at DPR = scale). Advisory. */
 export const STRICT_FLASH_AREA: FlashArea = Object.freeze({

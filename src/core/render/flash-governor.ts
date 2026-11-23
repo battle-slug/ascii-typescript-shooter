@@ -8,19 +8,27 @@
 //
 // Per light slot (each level light source, then the muzzle) it keeps the
 // presented intensity and the lowest presented since that slot's last onset.
-// - A fall passes at once.
-// - A rise is classified by its predicted area: the cells whose light could
-//   change by at least FLASH_LIGHT_DELTA in the current layout
+// - Every change is classified by its predicted area: the cells whose light
+//   could change by at least FLASH_LIGHT_DELTA in the current layout
 //   (predictedCells: the lit sphere over the columns whose rays reach it, no
-//   occlusion, so never an underestimate). A rise from the trough under
-//   N_THR_MIN cells is small and passes; small rises in one typeset that add
-//   up to N_THR_MIN count as large. N_THR_MIN is the lower bound of every
-//   layout's own threshold (layout/flash-area.ts), so this only ever dims more.
+//   occlusion, so never an underestimate). A change under the threshold is
+//   small and passes, but small changes of one sign that add up to the
+//   threshold within ±FLASH_CONCURRENT_TICKS (this typeset and the small ones
+//   passed in the FLASH_CONCURRENT_TICKS ticks before it: the area budget)
+//   count as large. The threshold is the smaller of N_THR_MIN and the live
+//   layout's own N_thr (layout/flash-area.ts governorNThr), so the class is
+//   never laxer than the layout drawn.
 // - Large rises take the one global token: at least FLASH_ONSET_GAP_TICKS
 //   between onsets (FLASH_SUSTAINED_GAP_TICKS once onsets have kept coming,
 //   each within FLASH_STREAK_GAP_TICKS of the last, for FLASH_SUSTAINED_TICKS).
 //   Rises in the typeset that takes it merge into the one onset; without it, a
 //   rising slot holds its presented level.
+// - Large falls are spaced too: at least FALL_GAP_TICKS between typesets with
+//   a large fall, so any second holds at most LARGE_FALLS_PER_SECOND of them,
+//   and with at most ceil(TICK_HZ / FLASH_ONSET_GAP_TICKS) onsets no second
+//   holds more than FLASH_FAIL_TRANSITIONS large changes. A held fall keeps the
+//   presented level (brighter, never a new change) and later falls straight to
+//   the wanted level, so a fade takes a few larger steps.
 // - The muzzle is shaped first, into the firing glow: a first shot, or one after
 //   GLOW_IDLE_TICKS idle, gets the full relight; every shot sets the glow to
 //   GLOW_INTENSITY, held for GLOW_HOLD_TICKS after the last shot, then fading
@@ -36,6 +44,8 @@ import { N_THR_MIN } from '../layout/flash-area.ts';
 import { LightKind, type LightEvent } from '../sim/lights.ts';
 import {
   FALLOFF_SIZE,
+  FLASH_CONCURRENT_TICKS,
+  FLASH_FAIL_TRANSITIONS,
   FLASH_LIGHT_DELTA,
   FLASH_ONSET_GAP_TICKS,
   FLASH_STREAK_GAP_TICKS,
@@ -49,6 +59,7 @@ import {
   MUZZLE_RADIUS,
   MUZZLE_TICKS,
   NEAR,
+  TICK_HZ,
 } from '../tuning.ts';
 import type { Pose } from './contracts.ts';
 import { bearingOf, type Projection } from './projection.ts';
@@ -59,7 +70,19 @@ export interface GovernorView {
   readonly pose: Pose;
   /** The bearing of screen column 0 (RenderYaw.col0). */
   readonly col0: number;
+  /** The live layout's own N_thr (flashArea(layout, dpr).nThr): the governor classifies against min(N_THR_MIN, nThr). */
+  readonly nThr: number;
 }
+
+/** Onsets the token allows in any TICK_HZ ticks. */
+const ONSETS_PER_SECOND = Math.ceil(TICK_HZ / FLASH_ONSET_GAP_TICKS);
+/** Typesets with a large fall allowed in any TICK_HZ ticks: with the onsets, FLASH_FAIL_TRANSITIONS large changes a second at most. */
+export const LARGE_FALLS_PER_SECOND = FLASH_FAIL_TRANSITIONS - ONSETS_PER_SECOND;
+/** The least ticks between typesets with a large fall. */
+export const FALL_GAP_TICKS = Math.ceil(TICK_HZ / LARGE_FALLS_PER_SECOND);
+/** The area budget's ticks: this one and the FLASH_CONCURRENT_TICKS before it. */
+const BUDGET_TICKS = FLASH_CONCURRENT_TICKS + 1;
+const NEVER = -1e9;
 
 export interface FlashGovernor {
   /** Level light sources; slot `sources` is the muzzle. */
@@ -77,6 +100,14 @@ export interface FlashGovernor {
   /** Ticks since the last onset, and how long the current streak of onsets has lasted. */
   sinceOnset: number;
   streak: number;
+  /** Ticks since the last large fall. */
+  sinceFall: number;
+  /** Ticks governed in all (the clock the area budget is stamped with). */
+  clock: number;
+  /** The area budget: per slot of BUDGET_TICKS, its clock tick and the small rise and fall cells passed on it. */
+  readonly smallAt: Float64Array;
+  readonly smallUp: Float64Array;
+  readonly smallDown: Float64Array;
   /** The firing glow; ticks since the muzzle last relit; the sim's muzzle at the last typeset; whether the burst has its full relight. */
   glow: number;
   idle: number;
@@ -107,6 +138,11 @@ export function createFlashGovernor(sources: number): FlashGovernor {
     radius: new Float64Array(n).fill(MUZZLE_RADIUS),
     sinceOnset: FLASH_ONSET_GAP_TICKS,
     streak: 0,
+    sinceFall: FALL_GAP_TICKS,
+    clock: 0,
+    smallAt: new Float64Array(BUDGET_TICKS).fill(NEVER),
+    smallUp: new Float64Array(BUDGET_TICKS),
+    smallDown: new Float64Array(BUDGET_TICKS),
     glow: 0,
     idle: GLOW_IDLE_TICKS,
     rawMuzzle: 0,
@@ -125,10 +161,12 @@ export function createFlashGovernor(sources: number): FlashGovernor {
  * chord spans at its nearest depth. Occlusion is ignored (an overestimate).
  */
 export function predictedCells(proj: Projection, pose: Pose, col0: number, x: number, y: number, radius: number, delta: number): number {
-  // The reach: the largest d²/r² index whose falloff still moves the light by FLASH_LIGHT_DELTA.
+  // The reach: the largest d²/r² index whose falloff can still move a sample by FLASH_LIGHT_DELTA. The
+  // light pass rounds each sample half up, ((I·f + 127) / 255) | 0, so a change of x = delta·f/255 levels
+  // before rounding can move it by k levels whenever x > k − 1 (for k = 1: any f > 0), whatever the base.
   let idx = -1;
   for (let i = 0; i < FALLOFF_SIZE; i++) {
-    if ((FALLOFF[i] ?? 0) * delta < 255 * FLASH_LIGHT_DELTA) break;
+    if ((FALLOFF[i] ?? 0) * delta <= 255 * (FLASH_LIGHT_DELTA - 1)) break;
     idx = i;
   }
   if (idx < 0 || !(radius > 0)) return 0;
@@ -244,27 +282,55 @@ export function governLights(g: FlashGovernor, events: readonly LightEvent[], co
     return;
   }
   g.sinceOnset += elapsed;
+  g.sinceFall += elapsed;
+  g.clock += elapsed;
   if (g.sinceOnset > FLASH_STREAK_GAP_TICKS) g.streak = 0;
-  // Classify the rises.
-  let small = 0;
-  let anyLarge = false;
+  const thr = v.nThr < N_THR_MIN ? v.nThr : N_THR_MIN;
+  // The small changes passed in the FLASH_CONCURRENT_TICKS ticks before this one (concurrent with it).
+  let budgetUp = 0;
+  let budgetDown = 0;
+  for (let q = 0; q < BUDGET_TICKS; q++) {
+    const age = g.clock - (g.smallAt[q] ?? NEVER);
+    if (age < 1 || age > FLASH_CONCURRENT_TICKS) continue;
+    budgetUp += g.smallUp[q] ?? 0;
+    budgetDown += g.smallDown[q] ?? 0;
+  }
+  // Classify the changes.
+  let smallUp = 0;
+  let smallDown = 0;
+  let largeUp = false;
+  let largeDown = false;
   for (let k = 0; k <= m; k++) {
     g.large[k] = 0;
     const want = g.want[k] ?? 0;
-    if (want <= (g.out[k] ?? 0)) continue;
-    const cells = predictedCells(v.proj, v.pose, v.col0, g.x[k] ?? 0, g.y[k] ?? 0, g.radius[k] ?? 0, want - (g.trough[k] ?? 0));
-    if (cells >= N_THR_MIN) {
+    const cur = g.out[k] ?? 0;
+    if (want === cur) continue;
+    const up = want > cur;
+    const cells = predictedCells(v.proj, v.pose, v.col0, g.x[k] ?? 0, g.y[k] ?? 0, g.radius[k] ?? 0, up ? want - (g.trough[k] ?? 0) : cur - want);
+    if (cells >= thr) {
       g.large[k] = 1;
-      anyLarge = true;
-    } else small += cells;
+      if (up) largeUp = true;
+      else largeDown = true;
+    } else if (up) smallUp += cells;
+    else smallDown += cells;
   }
-  if (small >= N_THR_MIN) {
-    for (let k = 0; k <= m; k++) if ((g.want[k] ?? 0) > (g.out[k] ?? 0)) g.large[k] = 1;
-    anyLarge = true;
+  // Small changes of one sign that reach the threshold with the area budget are large together.
+  const promoteUp = smallUp > 0 && smallUp + budgetUp >= thr;
+  const promoteDown = smallDown > 0 && smallDown + budgetDown >= thr;
+  for (let k = 0; k <= m; k++) {
+    if (g.large[k] === 1) continue;
+    const want = g.want[k] ?? 0;
+    const cur = g.out[k] ?? 0;
+    if ((promoteUp && want > cur) || (promoteDown && want < cur)) g.large[k] = 1;
   }
+  if (promoteUp) largeUp = true;
+  if (promoteDown) largeDown = true;
+  // Large falls: FALL_GAP_TICKS apart.
+  const fall = largeDown && g.sinceFall >= FALL_GAP_TICKS;
+  if (fall) g.sinceFall = 0;
   // The token.
   const gap = g.streak >= FLASH_SUSTAINED_TICKS ? FLASH_SUSTAINED_GAP_TICKS : FLASH_ONSET_GAP_TICKS;
-  const onset = anyLarge && g.sinceOnset >= gap;
+  const onset = largeUp && g.sinceOnset >= gap;
   if (onset) {
     g.streak = g.sinceOnset <= FLASH_STREAK_GAP_TICKS ? g.streak + g.sinceOnset : 0;
     g.sinceOnset = 0;
@@ -272,31 +338,47 @@ export function governLights(g: FlashGovernor, events: readonly LightEvent[], co
   for (let k = 0; k <= m; k++) {
     const want = g.want[k] ?? 0;
     const cur = g.out[k] ?? 0;
-    if (want <= cur || g.large[k] === 0) g.out[k] = want;
-    else if (onset) {
+    if (want === cur || g.large[k] === 0) g.out[k] = want;
+    else if (want < cur) {
+      if (fall) g.out[k] = want;
+    } else if (onset) {
       g.out[k] = want;
       g.trough[k] = want;
     }
     if ((g.out[k] ?? 0) < (g.trough[k] ?? 0)) g.trough[k] = g.out[k] ?? 0;
   }
+  // The small changes passed on this tick join the area budget.
+  const slot = g.clock % BUDGET_TICKS;
+  g.smallAt[slot] = g.clock;
+  g.smallUp[slot] = promoteUp ? 0 : smallUp;
+  g.smallDown[slot] = promoteDown ? 0 : smallDown;
   emit(g, events, count, tick);
 }
 
 // ---------------------------------------------------------------------------
 // Snapshot bytes (Session.snapshot)
 
-const SCALARS = 7;
+const SCALARS = 9;
+/** The fixed arrays after the scalars: smallAt, smallUp and smallDown. */
+const FIXED = 3 * BUDGET_TICKS;
+const encodedLength = (n: number): number => 4 + 8 * (SCALARS + FIXED + 5 * n);
 
 /** The governor's state as deterministic little-endian bytes. */
 export function encodeGovernor(g: FlashGovernor): Uint8Array<ArrayBuffer> {
   const n = g.sources + 1;
-  const out = new Uint8Array(4 + 8 * (SCALARS + 5 * n));
+  const out = new Uint8Array(encodedLength(n));
   const v = new DataView(out.buffer);
   v.setUint32(0, g.sources, true);
   let o = 4;
-  for (const s of [g.sinceOnset, g.streak, g.glow, g.idle, g.rawMuzzle, g.full, g.started]) {
+  for (const s of [g.sinceOnset, g.streak, g.glow, g.idle, g.rawMuzzle, g.full, g.started, g.sinceFall, g.clock]) {
     v.setFloat64(o, s, true);
     o += 8;
+  }
+  for (const a of [g.smallAt, g.smallUp, g.smallDown]) {
+    for (let k = 0; k < a.length; k++) {
+      v.setFloat64(o, a[k] ?? 0, true);
+      o += 8;
+    }
   }
   for (const a of [g.out, g.trough, g.x, g.y, g.radius]) {
     for (let k = 0; k < n; k++) {
@@ -310,7 +392,7 @@ export function encodeGovernor(g: FlashGovernor): Uint8Array<ArrayBuffer> {
 /** Restores encodeGovernor's bytes; false (and no change) when they are not for this governor. */
 export function decodeGovernor(g: FlashGovernor, bytes: Uint8Array): boolean {
   const n = g.sources + 1;
-  if (bytes.length !== 4 + 8 * (SCALARS + 5 * n)) return false;
+  if (bytes.length !== encodedLength(n)) return false;
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (v.getUint32(0, true) !== g.sources) return false;
   for (let o = 4; o < bytes.length; o += 8) if (!Number.isFinite(v.getFloat64(o, true))) return false;
@@ -327,6 +409,9 @@ export function decodeGovernor(g: FlashGovernor, bytes: Uint8Array): boolean {
   g.rawMuzzle = next();
   g.full = next();
   g.started = next();
+  g.sinceFall = next();
+  g.clock = next();
+  for (const a of [g.smallAt, g.smallUp, g.smallDown]) for (let k = 0; k < a.length; k++) a[k] = next();
   for (const a of [g.out, g.trough, g.x, g.y, g.radius]) for (let k = 0; k < n; k++) a[k] = next();
   return true;
 }
