@@ -265,6 +265,8 @@ export interface ProjectileView {
   readonly hn: Uint8Array;
   /** Unique, non-zero entity id. */
   readonly entity: Uint16Array;
+  /** 1 for the player's shells (the launcher's), 0 for the creatures' projectiles: only the player's get a shot trace. */
+  readonly fromPlayer: Uint8Array;
 }
 
 export function createProjectileView(capacity: number): ProjectileView {
@@ -281,7 +283,44 @@ export function createProjectileView(capacity: number): ProjectileView {
     hz: new Float64Array(h),
     hn: new Uint8Array(capacity),
     entity: new Uint16Array(capacity),
+    fromPlayer: new Uint8Array(capacity),
   };
+}
+
+// ---------------------------------------------------------------------------
+// ShotView: the player's recent shots for one typeset, which the shot pass
+// draws (render/shot-record.ts fillShotView fills it from the Session's shot
+// record, oldest shot first). A row is a world end point (cells, z in cells)
+// and what to draw there: a rifle trace from the weapon's muzzle to it, ending
+// at a hit, a wall or, far, past the view's range; or an impact mark on it.
+
+/** ShotView kinds: a rifle trace ending at a hit, a wall or far; a wall's or a burst's impact; a hit's impact. */
+export const ShotKind = Object.freeze({
+  hit: 1,
+  wall: 2,
+  far: 3,
+  impact: 4,
+  hitImpact: 5,
+} as const);
+export type ShotKindId = (typeof ShotKind)[keyof typeof ShotKind];
+
+export interface ShotView {
+  readonly capacity: number;
+  /** Rows in use this typeset. */
+  count: number;
+  /** ShotKind. */
+  readonly kind: Uint8Array;
+  /** Ticks since the shot (a trace, a hit's or a wall's impact) or since the shell stopped (a burst's impact): 0 on its first frame. */
+  readonly age: Uint8Array;
+  /** The end point: x, y in cells, z in cells. */
+  readonly x: Float64Array;
+  readonly y: Float64Array;
+  readonly z: Float64Array;
+}
+
+export function createShotView(capacity: number): ShotView {
+  if (!Number.isInteger(capacity) || capacity < 0) throw new RangeError(`capacity must be a non-negative integer, got ${capacity}`);
+  return { capacity, count: 0, kind: new Uint8Array(capacity), age: new Uint8Array(capacity), x: new Float64Array(capacity), y: new Float64Array(capacity), z: new Float64Array(capacity) };
 }
 
 /** Pickup kinds (the level's pickup things). A key pickup shows its door's key glyph. */

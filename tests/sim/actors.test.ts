@@ -309,6 +309,25 @@ describe('the player weapons', () => {
     expect(s.act.ammo).toBe(PLAYER_START_AMMO - 2 * LAUNCHER_AMMO);
   });
 
+  it('the ProjectileView marks the player’s shells fromPlayer, row for row with their entities, and a restore re-derives it', () => {
+    // The spitter throws at the player on tick SPITTER_WINDUP_TICKS + 1; the player's launcher shell, fired the tick
+    // before, flies north, clear of it.
+    const s = createSim(room(7, ['player 1.5 6.5 270', 'spitter 9.5 6.5 180']), 1);
+    run(s, SPITTER_WINDUP_TICKS - 1, intent({ weapon: 2 }));
+    stepSim(s, intent({ weapon: 2, fire: 1 }));
+    run(s, 2);
+    const v = s.projectiles;
+    expect(v.count).toBe(2);
+    const rows = Array.from({ length: v.count }, (_, k) => [v.entity[k], v.fromPlayer[k]]);
+    const bySlot = [...s.act.pAlive].flatMap((alive, slot) => (alive === 1 ? [[1 + s.act.n + slot, s.act.pFromPlayer[slot]]] : []));
+    expect(rows).toEqual(bySlot);
+    expect(rows.map(([, p]) => p).sort()).toEqual([0, 1]);
+    const t = createSim(room(7, ['player 1.5 6.5 270', 'spitter 9.5 6.5 180']), 1);
+    expect(decodeSimInto(t, encodeSim(s))).toEqual({ ok: true });
+    expect([...t.projectiles.fromPlayer.subarray(0, t.projectiles.count)]).toEqual([...v.fromPlayer.subarray(0, v.count)]);
+    expect(v.fromPlayer).toHaveLength(v.capacity);
+  });
+
   it('with no ammo, fire does nothing: no shot, no muzzle light, no damage', () => {
     const s = createSim(room(3, ['player 1.5 2.5 0', 'gunner 6.5 2.5 0']), 1);
     s.act.ammo = 0;

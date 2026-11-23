@@ -789,7 +789,8 @@ export function fillActorView(a: ActorState, v: ActorView): void {
  * Writes the live projectiles into the ProjectileView (slot order), with their
  * world-space history: a projectile flies straight at its velocity, so the
  * position j ticks ago is its position less j velocities, for the ticks it has
- * flown (PROJECTILE_TTL_TICKS − ttl), up to TRAIL_SLOTS.
+ * flown (PROJECTILE_TTL_TICKS − ttl), up to TRAIL_SLOTS; and whether it is the
+ * player's (fromPlayer).
  */
 export function fillProjectileView(a: ActorState, v: ProjectileView): void {
   let k = 0;
@@ -814,6 +815,7 @@ export function fillProjectileView(a: ActorState, v: ProjectileView): void {
     }
     v.hn[k] = hn;
     v.entity[k] = projectileId(a, s);
+    v.fromPlayer[k] = a.pFromPlayer[s] ?? 0;
     k++;
   }
   v.count = k;
