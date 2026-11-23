@@ -6,17 +6,18 @@
 // logs the frames presented while the warning was active and whether its shot
 // landed (core/perf/warn-log.ts, a preallocated ring), exported as the run's
 // `warnings`; the summary flags any fired warning presented on fewer than
-// WARN_MIN_PRESENTED frames. Export is JSON, by a copy
-// button or a file download; there is no upload endpoint. The verdict uses
-// core/perf/stats.ts, the same code as tools/perf-report.ts.
+// WARN_MIN_PRESENTED frames. Mid-run events (core/perf/stats.ts
+// PERF_EVENT_KINDS) go in a preallocated ring too; a `pause` (the game paused
+// mid-run) makes the run INVALID, as a visibility change does. Export is JSON,
+// by a copy button or a file download; there is no upload endpoint. The
+// verdict uses core/perf/stats.ts, the same code as tools/perf-report.ts.
 
 import { createWarnLog, exportWarnLog, logWarnFired, logWarnFrame, type WarnLog } from '../../core/perf/warn-log.ts';
-import { evaluateRun, FRAME_COLUMNS, PERF_FORMAT, probeTimerGranularity, type FrameColumn, type PerfEvent, type PerfHeader, type PerfRun, type Profile } from '../../core/perf/stats.ts';
+import { evaluateRun, FRAME_COLUMNS, PERF_EVENT_KINDS, PERF_FORMAT, probeTimerGranularity, type FrameColumn, type PerfEvent, type PerfHeader, type PerfRun, type Profile } from '../../core/perf/stats.ts';
 
 /** 10 minutes at 120 Hz. */
 export const RECORDER_FRAMES = 10 * 60 * 120;
 const EVENT_CAPACITY = 4096;
-const EVENT_KINDS: readonly PerfEvent['kind'][] = ['visibility', 'dpr', 'resize', 'tier', 'hitch'];
 
 export interface FrameSample {
   t: number;
@@ -94,7 +95,7 @@ export function createRecorder(h: RecorderHeader, capacity: number = RECORDER_FR
   const event = (t: number, kind: PerfEvent['kind'], value: number): void => {
     if (events >= EVENT_CAPACITY) return;
     evT[events] = t;
-    evKind[events] = EVENT_KINDS.indexOf(kind);
+    evKind[events] = PERF_EVENT_KINDS.indexOf(kind);
     evValue[events] = value;
     events++;
   };
@@ -135,7 +136,7 @@ export function createRecorder(h: RecorderHeader, capacity: number = RECORDER_FR
       const frames = { n } as { n: number } & Record<FrameColumn, number[]>;
       for (const c of FRAME_COLUMNS) frames[c] = order(c === 't' ? t64 : col(c));
       const ev: PerfEvent[] = [];
-      for (let k = 0; k < events; k++) ev.push({ t: evT[k] ?? 0, kind: EVENT_KINDS[evKind[k] ?? 0] ?? 'hitch', value: evValue[k] ?? 0 });
+      for (let k = 0; k < events; k++) ev.push({ t: evT[k] ?? 0, kind: PERF_EVENT_KINDS[evKind[k] ?? 0] ?? 'hitch', value: evValue[k] ?? 0 });
       const g = header.timerGranularityMs;
       return { format: PERF_FORMAT, header: { ...header, timerGranularityMs: Number.isFinite(g) ? g : (null as unknown as number) }, events: ev, frames, warnings: exportWarnLog(warnLog) };
     },

@@ -13,8 +13,9 @@
 // - Every 1-minute window must pass both. A mid-tier run that drops to tier 30 fails.
 // - INVALID: requested tier 60 with P ≈ 33 ms and work p50 < 16 ms (Low Power
 //   Mode, thermal mitigation, an untouched iframe, Energy Saver); a framed page;
-//   a visibility, DPR or size change mid-run; a dev-server build; the floor
-//   profile without ?tier=30.
+//   a visibility, DPR or size change mid-run; a pause mid-run (the `pause`
+//   event: the player paused the game); a dev-server build; the floor profile
+//   without ?tier=30.
 // - Warnings (the run's optional `warnings` log, core/perf/warn-log.ts): a
 //   warning whose shot landed after fewer than WARN_MIN_PRESENTED presented
 //   frames FAILs the run (plan: "Actor channel"); a cancelled one is not judged.
@@ -53,10 +54,15 @@ export interface PerfHeader {
   readonly userAgent: string;
 }
 
+/** The mid-run event kinds, in the recorder's storage order (append only). */
+export const PERF_EVENT_KINDS = Object.freeze(['visibility', 'dpr', 'resize', 'tier', 'hitch', 'pause'] as const);
+export type PerfEventKind = (typeof PERF_EVENT_KINDS)[number];
+
 export interface PerfEvent {
   /** rAF time, ms. */
   readonly t: number;
-  readonly kind: 'visibility' | 'dpr' | 'resize' | 'tier' | 'hitch';
+  /** `pause`: the game was paused mid-run (value 1). */
+  readonly kind: PerfEventKind;
   readonly value: number;
 }
 
@@ -223,8 +229,8 @@ export function invalidReasons(run: PerfRun, profile: Profile, P: number, workP5
   if (h.build === 'dev') out.push('a dev-server build (perf runs use preview builds)');
   if (!h.topIsSelf) out.push('the page ran in a frame (top !== self)');
   for (const e of run.events) {
-    if (e.kind === 'visibility' || e.kind === 'dpr' || e.kind === 'resize') {
-      out.push(`a ${e.kind} change mid-run at ${round3(e.t)} ms`);
+    if (e.kind === 'visibility' || e.kind === 'dpr' || e.kind === 'resize' || e.kind === 'pause') {
+      out.push(e.kind === 'pause' ? `a pause mid-run at ${round3(e.t)} ms` : `a ${e.kind} change mid-run at ${round3(e.t)} ms`);
       break;
     }
   }
@@ -334,7 +340,7 @@ export function parsePerfRun(text: string): PerfParse {
   if (!Array.isArray(o.events)) return { ok: false, reason: 'events must be an array' };
   for (const e of o.events as unknown[]) {
     const ev = e as Record<string, unknown> | null;
-    if (typeof ev !== 'object' || ev === null || !isNum(ev['t']) || !isNum(ev['value']) || !['visibility', 'dpr', 'resize', 'tier', 'hitch'].includes(String(ev['kind']))) {
+    if (typeof ev !== 'object' || ev === null || !isNum(ev['t']) || !isNum(ev['value']) || !(PERF_EVENT_KINDS as readonly string[]).includes(String(ev['kind']))) {
       return { ok: false, reason: 'bad event' };
     }
   }

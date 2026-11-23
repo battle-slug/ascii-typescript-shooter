@@ -39,6 +39,14 @@ describe('tools/perf-report.ts', () => {
     expect(exec(pass, '--profile', 'fast').code).toBe(2);
   });
 
+  it('a run paused mid-run is INVALID: exit 4, and the reason names the pause, as the page says', () => {
+    const r = run({ minutes: 1 });
+    const paused = file('paused.json', JSON.stringify({ ...r, events: [{ t: 5000, kind: 'pause', value: 1 }] }));
+    expect(exec(paused).code).toBe(4);
+    const v = JSON.parse(exec(paused, '--json').out);
+    expect(v).toMatchObject({ ok: true, verdict: 'INVALID', reasons: ['a pause mid-run at 5000 ms'] });
+  });
+
   it('--json prints the verdict on one line', () => {
     const r = exec(failing, '--json');
     const v = JSON.parse(r.out);

@@ -10,6 +10,7 @@ import {
   evaluateRun,
   histogramPercentile,
   parsePerfRun,
+  PERF_EVENT_KINDS,
   percentile,
   probeTimerGranularity,
   WARMUP_MS,
@@ -133,6 +134,22 @@ describe('validity rules', () => {
     const dev = run();
     expect(evaluateRun({ ...dev, header: { ...dev.header, build: 'dev' } }, 'mid').verdict).toBe('INVALID');
   });
+
+  it('a pause mid-run is INVALID and says so; tier and hitch events are not', () => {
+    const paused = run();
+    const v = evaluateRun({ ...paused, events: [{ t: WARMUP_MS + 5000, kind: 'pause', value: 1 }] }, 'mid');
+    expect(v.verdict).toBe('INVALID');
+    expect(v.reasons).toEqual([`a pause mid-run at ${WARMUP_MS + 5000} ms`]);
+    // The control: the same run with only the events that never void a run passes.
+    const logged = run();
+    expect(evaluateRun({ ...logged, events: [{ t: WARMUP_MS + 5000, kind: 'tier', value: 60 }, { t: WARMUP_MS + 6000, kind: 'hitch', value: 70 }] }, 'mid').verdict).toBe('PASS');
+  });
+
+  it('every event kind is listed once, and the voiding ones are the changes and the pause', () => {
+    expect(PERF_EVENT_KINDS).toEqual(['visibility', 'dpr', 'resize', 'tier', 'hitch', 'pause']);
+    const voiding = PERF_EVENT_KINDS.filter((kind) => evaluateRun({ ...run(), events: [{ t: WARMUP_MS + 5000, kind, value: 1 }] }, 'mid').verdict === 'INVALID');
+    expect(voiding).toEqual(['visibility', 'dpr', 'resize', 'pause']);
+  });
 });
 
 describe('per-phase results and the timer', () => {
@@ -156,6 +173,9 @@ describe('parsePerfRun', () => {
   it('round-trips JSON and rejects malformed runs', () => {
     const r = run({ minutes: 1 });
     expect(parsePerfRun(JSON.stringify(r))).toEqual({ ok: true, run: r });
+    const withEvents = { ...r, events: PERF_EVENT_KINDS.map((kind, i) => ({ t: WARMUP_MS + i, kind, value: 1 })) };
+    expect(parsePerfRun(JSON.stringify(withEvents))).toEqual({ ok: true, run: withEvents });
+    expect(parsePerfRun(JSON.stringify({ ...r, events: [{ t: WARMUP_MS, kind: 'paws', value: 1 }] }))).toEqual({ ok: false, reason: 'bad event' });
     expect(parsePerfRun('{')).toMatchObject({ ok: false });
     expect(parsePerfRun(JSON.stringify({ ...r, format: 'perf-v0' }))).toMatchObject({ ok: false });
     expect(parsePerfRun(JSON.stringify({ ...r, frames: { ...r.frames, n: r.frames.n + 1 } }))).toMatchObject({ ok: false });
