@@ -9,6 +9,9 @@
 //
 // - Entries group pairs: A/D strafe (left, right), Left/Right turn, 1/2 weapon.
 //   A button with no key drops its entry, which the tests catch.
+// - Actions are short: Shift+C, which copies the view as text, is "copy". On a
+//   360 px phone the whole table fits the strip's two lines, so the strip
+//   takes at most 3 rows of the grid (tests/gl/legend.browser.test.ts).
 // - Labels name the physical key, as the bindings do (KeyboardEvent.code): W is
 //   the key in the W position of a US layout, whatever another layout prints
 //   on it. They are printable ASCII: Up, not an arrow glyph.
@@ -38,7 +41,7 @@ export interface LegendKey {
 /** One entry: its keys in the order shown (a pair: left then right, or 1 then 2) and what they do. */
 export interface LegendEntry {
   readonly keys: readonly LegendKey[];
-  /** Printable ASCII: forward, copy view as text. */
+  /** Printable ASCII, one or two short words: forward, copy. */
   readonly action: string;
 }
 
@@ -68,12 +71,12 @@ const BUTTON_ENTRIES: readonly (readonly [action: string, buttons: readonly Butt
 
 const buttonKeys = (buttons: readonly ButtonBit[]): LegendKey[] => buttons.flatMap((b) => KEY_BUTTONS.filter((k) => k.button === b).map((k) => legendKey(k.code)));
 
-/** The player's keys: the game keys, then copy view as text (Shift+C, as isCopyShortcut wants) and pause (Esc). */
+/** The player's keys: the game keys, then copy (the view as text: Shift+C, as isCopyShortcut wants) and pause (Esc). */
 export const PLAYER_LEGEND: readonly LegendEntry[] = Object.freeze(
   [
     ...BUTTON_ENTRIES.map(([action, buttons]) => entry(action, buttonKeys(buttons))),
     entry('weapon', KEY_WEAPONS.map((k) => legendKey(k.code))),
-    entry('copy view as text', [legendKey(COPY_KEY_CODE, true)]),
+    entry('copy', [legendKey(COPY_KEY_CODE, true)]),
     entry('pause', [legendKey(PAUSE_KEY_CODE)]),
   ].filter((e) => e.keys.length > 0),
 );

@@ -5,6 +5,11 @@
 // - The strip: the player entries in order, one list item each, its keys as
 //   kbd elements and then its action; a list labelled Controls; nothing in it
 //   is focusable; user-select: none; an item never splits across lines.
+// - What it costs the 3D view: on every layout preset, at its CSS size, the
+//   production strip takes at most 3 rows of the measured grid, whatever the
+//   browser's chrome leaves of the screen. On a portrait phone its text is
+//   10 px, so it takes two lines (negative controls: 12 px keys, or the long
+//   copy action, take three lines and 4 or 5 rows on a 360 px phone).
 // - The dev group (dev and preview builds; the browser tests are dev builds):
 //   F6 to F10 from OPTION_DEFS and Shift+L always, N with ?record=1, R and T
 //   with ?bakeoff=1, where the game keys are left out. The keys are the
@@ -22,7 +27,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { createControls, dropControls, releaseControls } from '../../src/core/input/controls.ts';
-import { PLAYER_LEGEND, type LegendEntry } from '../../src/core/input/legend.ts';
+import { PLAYER_LEGEND, playerLegend, type LegendEntry } from '../../src/core/input/legend.ts';
+import { LAYOUT_PRESETS, type LayoutPreset } from '../../src/core/layout/presets.ts';
+import { solveLayout } from '../../src/core/layout/solve.ts';
 import { DEFAULT_RENDER_OPTIONS, OPTION_DEFS } from '../../src/core/options.ts';
 import { createIntentRecorder, recordingHeader } from '../../src/core/replay/recorder.ts';
 import { createPauseMask, kick, Pause, setPause, type FrameScheduler, type PauseBit, type PauseMask } from '../../src/core/sim/pause.ts';
@@ -154,7 +161,7 @@ describe('the strip', () => {
     expect(list?.getAttribute('aria-label')).toBe(LEGEND_LABEL);
     expect(LEGEND_LABEL).toBe('Controls');
     expect(list?.getAttribute('role'), 'a list, even under list-style: none (Safari)').toBe('list');
-    expect(items(host).map((li) => li.textContent)).toEqual(['W/Up forward', 'S/Down back', 'A/D strafe', 'Left/Right turn', 'Space fire', 'E use', '1/2 weapon', 'Shift+C copy view as text', 'Esc pause']);
+    expect(items(host).map((li) => li.textContent)).toEqual(['W/Up forward', 'S/Down back', 'A/D strafe', 'Left/Right turn', 'Space fire', 'E use', '1/2 weapon', 'Shift+C copy', 'Esc pause']);
     expect(items(host).map((li) => [...li.querySelectorAll('kbd')].map((k) => k.textContent))).toEqual(PLAYER_LEGEND.map((e) => e.keys.map((k) => k.label)));
     expect(items(host).map((li) => li.dataset['group'])).toEqual(PLAYER_LEGEND.map(() => 'player'));
   });
@@ -174,7 +181,7 @@ describe('the strip', () => {
     }
   });
 
-  it("a key and its action never split across lines, even in a strip narrower than an item; at a phone's 320 px the strip wraps between items and every item fits", () => {
+  it("a key and its action never split across lines, even in a strip narrower than an item; on a 320 px phone the page's strip wraps between items and every item fits", async () => {
     /** Each item of `host` is on one line: one line tall, its keys side by side. */
     const oneLineEach = (host: HTMLElement, lh: number): void => {
       for (const li of items(host)) {
@@ -183,20 +190,83 @@ describe('the strip', () => {
         expect(new Set(tops).size, li.textContent ?? '').toBe(1);
       }
     };
-    const phone = stripIn(320);
+    const page = await mountPage(320, 568);
+    const ui = mountLegend(page.legend, legendGroups(PLAIN));
+    cleanups.push(() => ui.dispose());
+    const phone = page.legend;
     const lh = parseFloat(getComputedStyle(items(phone)[0] ?? phone).lineHeight);
     expect(lh).toBeGreaterThan(0);
     expect(new Set(items(phone).map((li) => Math.round(rect(li).top))).size, 'the strip wraps at 320 px').toBeGreaterThan(1);
     oneLineEach(phone, lh);
     const edge = rect(phone);
     for (const li of items(phone)) expect(rect(li).left >= edge.left && rect(li).right <= edge.right, `${li.textContent} fits in 320 px`).toBe(true);
-    // Narrower than its longest item, a strip still keeps each item whole (nowrap); without it, an item splits (the control).
-    const narrow = stripIn(100);
-    oneLineEach(narrow, lh);
-    const loose = items(narrow).find((li) => li.textContent === 'Shift+C copy view as text');
-    if (loose === undefined) throw new Error('no copy item');
+    // Narrower than an item, the strip still keeps each item whole (nowrap); without it, an item splits (the control).
+    phone.style.width = '60px';
+    oneLineEach(phone, lh);
+    const loose = items(phone).find((li) => li.textContent === 'W/Up forward');
+    if (loose === undefined) throw new Error('no forward item');
+    expect(rect(loose).width, 'wider than the strip').toBeGreaterThan(60);
     loose.style.whiteSpace = 'normal';
     expect(rect(loose).height, 'the control splits').toBeGreaterThan(1.5 * lh);
+  });
+});
+
+describe("what it costs the 3D view: at most 3 rows of the measured grid on every layout preset, whatever the browser's chrome leaves", () => {
+  /** Production's strip: the player's keys (production compiles the dev group out: tests/build/dist.test.ts). */
+  const PRODUCTION: readonly LegendGroup[] = [{ kind: 'player', entries: playerLegend({ gameKeys: true }) }];
+  /** The bound the design accepts: a phone's measured grid loses 1 to 3 rows to the strip. */
+  const MAX_ROWS = 3;
+
+  /** The page's strip at `p`'s CSS size (device px / dpr, rounded down: never wider than the device), its keys at `fontSize` if given: its height in CSS px and its lines. */
+  async function stripAt(p: LayoutPreset, groups: readonly LegendGroup[] = PRODUCTION, fontSize?: string): Promise<{ px: number; lines: number }> {
+    const page = await mountPage(Math.floor(p.devW / p.dpr), Math.floor(p.devH / p.dpr));
+    if (fontSize !== undefined) page.legend.style.fontSize = fontSize;
+    const ui = mountLegend(page.legend, groups);
+    cleanups.push(() => ui.dispose());
+    const px = rect(page.legend).height;
+    expect(rect(page.view).height + px, "the view loses the strip's height").toBeCloseTo(rect(page.shell).height, 3);
+    return { px, lines: new Set(items(page.legend).map((li) => Math.round(rect(li).top))).size };
+  }
+
+  /**
+   * The rows a strip `px` CSS px tall takes from `p`'s measured grid: at the preset's own size, and at most whatever the
+   * browser's chrome leaves of the screen (the stage is whole device px, so its device height over a row, rounded up).
+   * Only rows: s, cols and the orientation stay.
+   */
+  function rowsTaken(p: LayoutPreset, px: number): { at: number; most: number; same: boolean } {
+    const full = solveLayout(p);
+    const dev = Math.round(px * p.dpr);
+    const less = solveLayout({ devW: p.devW, devH: p.devH - dev });
+    return { at: full.rows - less.rows, most: Math.ceil(dev / full.cellH), same: less.s === full.s && less.cols === full.cols && less.portrait === full.portrait };
+  }
+
+  for (const [id, p] of Object.entries(LAYOUT_PRESETS)) {
+    it(`${id} (${Math.floor(p.devW / p.dpr)}x${Math.floor(p.devH / p.dpr)} CSS px, dpr ${p.dpr}): the production strip takes at most ${MAX_ROWS} rows`, async () => {
+      const { px, lines } = await stripAt(p);
+      const r = rowsTaken(p, px);
+      const what = `${lines} lines, ${px} CSS px: ${r.at} rows at the preset's size, at most ${r.most}`;
+      expect(r.same, what).toBe(true);
+      expect(r.at, what).toBeLessThanOrEqual(r.most);
+      expect(r.most, what).toBeLessThanOrEqual(MAX_ROWS);
+    });
+  }
+
+  /** The narrowest phones: 360 CSS px wide (motog7play-portrait, a10-portrait). */
+  const NARROW = LAYOUT_PRESETS['motog7play-portrait'];
+  it('negative control: on a 360 px phone, 12 px keys take 3 lines and more than 3 rows', async () => {
+    if (NARROW === undefined) throw new Error('no motog7play-portrait');
+    const { px, lines } = await stripAt(NARROW, PRODUCTION, '12px');
+    expect(lines).toBe(3);
+    expect(rowsTaken(NARROW, px).most).toBeGreaterThan(MAX_ROWS);
+  });
+
+  it("negative control: on a 360 px phone, the long copy action ('copy view as text') takes 3 lines and more than 3 rows", async () => {
+    if (NARROW === undefined) throw new Error('no motog7play-portrait');
+    const long: readonly LegendGroup[] = [{ kind: 'player', entries: PLAYER_LEGEND.map((e) => (e.action === 'copy' ? { ...e, action: 'copy view as text' } : e)) }];
+    expect(long[0]?.entries.map(line)).toContain('Shift+C copy view as text');
+    const { px, lines } = await stripAt(NARROW, long);
+    expect(lines).toBe(3);
+    expect(rowsTaken(NARROW, px).most).toBeGreaterThan(MAX_ROWS);
   });
 });
 
@@ -232,7 +302,7 @@ describe('the dev group (dev and preview builds; the browser tests are dev build
 
   it('?bakeoff=1 leaves the game keys out: the harness turns the view and they drive nothing; copy and pause stay', () => {
     expect(player(PLAIN)).toEqual(PLAYER_LEGEND.map(line));
-    expect(player({ record: false, bakeoff: true })).toEqual(['Shift+C copy view as text', 'Esc pause']);
+    expect(player({ record: false, bakeoff: true })).toEqual(['Shift+C copy', 'Esc pause']);
   });
 
   it('the strip prints the dev items after the player items, marked as dev', () => {

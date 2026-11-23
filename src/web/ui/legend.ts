@@ -15,6 +15,10 @@
 //   list-style: none), one item per entry: its keys as kbd elements joined by
 //   '/', then its action (W/Up forward). An item never splits across lines;
 //   the list wraps between items.
+// - Its height comes out of the grid's rows: at most 3 on every layout preset.
+//   The text size is the page's (index.html #legend): 12 px, one or two lines;
+//   on a portrait phone (under 480 CSS px wide) 10 px, two lines where 12 px
+//   would take three (tests/gl/legend.browser.test.ts).
 // - user-select: none, so a stray double-click never selects a key name that
 //   Ctrl/Cmd+C would then copy instead of the frame. Nothing in it is
 //   focusable, so Tab never lands in it and Space (Fire) never presses it.
@@ -109,11 +113,11 @@ export interface LegendUi {
   dispose(): void;
 }
 
-/** Mounts the strip into `host` (main.ts: #legend): the groups' list, labelled Controls, in 12 px text. */
+/** Mounts the strip into `host` (main.ts: #legend): the groups' list, labelled Controls, in the host's text (index.html #legend: 12 px, 10 px on a portrait phone). */
 export function mountLegend(host: HTMLElement, groups: readonly LegendGroup[]): LegendUi {
   const list = renderLegend(host.ownerDocument, groups);
   list.setAttribute('aria-label', LEGEND_LABEL);
-  Object.assign(list.style, { padding: '2px 4px', font: '12px/1.25 ui-monospace, monospace', color: '#ccc' });
+  Object.assign(list.style, { padding: '2px 4px', color: '#ccc' });
   host.append(list);
   return { dispose: () => list.remove() };
 }

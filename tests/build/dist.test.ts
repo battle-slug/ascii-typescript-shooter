@@ -159,9 +159,12 @@ describe('the built page', () => {
     expect(FORBIDDEN.filter((f) => DIALOG_ID.includes(f) || 'shell view'.includes(f))).toEqual([]);
   });
 
-  it('production ships the key legend strip below the view, every player action, and the iOS text-size rule; its dev group only in preview (the control)', () => {
+  it('production ships the key legend strip below the view, every player action, its 12 px text and 10 px under 480 px wide, and the iOS text-size rule; its dev group only in preview (the control)', () => {
     expect(production).toMatch(/<div id="view">[\s\S]*<\/div>\s*<div id="legend"><\/div>\s*<\/div>/);
     for (const e of PLAYER_LEGEND) expect(production, e.action).toContain(e.action);
+    expect(production).toMatch(/#legend\s*\{[^}]*font:\s*12px\/1\.25 ui-monospace,\s*monospace/);
+    // A portrait phone: the minifier may write the query as (max-width:479px) or (width<=479px).
+    expect(production).toMatch(/@media[^{]*\b479px\)\s*\{\s*#legend\s*\{\s*font-size:\s*10px/);
     expect(production).toMatch(/html\s*\{[^}]*-webkit-text-size-adjust:\s*100%/);
     expect(FORBIDDEN.filter((f) => 'legend'.includes(f) || PLAYER_LEGEND.some((e) => e.action.includes(f)))).toEqual([]);
     expect(production.includes(DEV_LEGEND_MARK)).toBe(false);

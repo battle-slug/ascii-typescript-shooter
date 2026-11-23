@@ -77,7 +77,7 @@ describe('the key legend', () => {
       ['a dropped entry: no use', without('use'), ['KeyE is listed 0 times', 'Use has no key']],
       ['a dropped weapon key', PLAYER_LEGEND.map((e) => (e.action === 'weapon' ? { ...e, keys: e.keys.slice(0, 1) } : e)), ['Digit2 is listed 0 times', 'weapon 2 has no key']],
       ['a doubled key', [...PLAYER_LEGEND, entry('forward', legendKey('KeyW'))], ['KeyW is listed 2 times']],
-      ['copy without its Shift', PLAYER_LEGEND.map((e) => (e.action === 'copy view as text' ? entry(e.action, legendKey(COPY_KEY_CODE)) : e)), ['Shift+KeyC is listed 0 times', 'KeyC is not bound']],
+      ['copy without its Shift', PLAYER_LEGEND.map((e) => (e.action === 'copy' ? entry(e.action, legendKey(COPY_KEY_CODE)) : e)), ['Shift+KeyC is listed 0 times', 'KeyC is not bound']],
       ['no pause', without('pause'), ['Escape is listed 0 times']],
       ['a label that names another key', relabel('fire', 'Enter'), ['"Enter" does not name Space']],
       ['a label that is not printable ASCII', relabel('pause', 'Esc →'), ['"Esc →" does not name Escape', '"Esc →" is not printable ASCII']],
@@ -95,12 +95,12 @@ describe('the key legend', () => {
       ['fire', ['Fire']],
       ['use', ['Use']],
       ['weapon', ['weapon 1', 'weapon 2']],
-      ['copy view as text', ['copy']],
+      ['copy', ['copy']],
       ['pause', ['pause']],
     ]);
   });
 
-  it('the table, string by string: the pairs grouped (A/D strafe, Left/Right turn, 1/2 weapon)', () => {
+  it('the table, string by string: the pairs grouped (A/D strafe, Left/Right turn, 1/2 weapon); Shift+C, which copies the view as text, is "copy"', () => {
     expect(PLAYER_LEGEND.map((e) => [e.keys.map((k) => k.label), e.action])).toEqual([
       [['W', 'Up'], 'forward'],
       [['S', 'Down'], 'back'],
@@ -109,7 +109,7 @@ describe('the key legend', () => {
       [['Space'], 'fire'],
       [['E'], 'use'],
       [['1', '2'], 'weapon'],
-      [['Shift+C'], 'copy view as text'],
+      [['Shift+C'], 'copy'],
       [['Esc'], 'pause'],
     ]);
   });
@@ -162,7 +162,7 @@ describe('the player legend for a run', () => {
   it('lists every entry; without the game keys (?bakeoff=1: the harness turns the view, the keys drive nothing) only copy and pause', () => {
     expect(playerLegend({ gameKeys: true })).toBe(PLAYER_LEGEND);
     const pageKeys = playerLegend({ gameKeys: false });
-    expect(pageKeys.map((e) => e.action)).toEqual(['copy view as text', 'pause']);
+    expect(pageKeys.map((e) => e.action)).toEqual(['copy', 'pause']);
     for (const e of pageKeys) for (const k of e.keys) expect(isGameKey(k.code), k.code).toBe(false);
     expect(Object.isFrozen(pageKeys)).toBe(true);
   });

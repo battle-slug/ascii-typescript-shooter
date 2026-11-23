@@ -244,8 +244,8 @@ controls). To change one of these replays, change its bot and re-record.
 - **The key legend** (`src/web/ui/legend.ts`, its table
   `src/core/input/legend.ts`) is `#legend`, a strip below `#view` in `#shell`,
   for the whole session: `W/Up forward`, `S/Down back`, `A/D strafe`,
-  `Left/Right turn`, `Space fire`, `E use`, `1/2 weapon`,
-  `Shift+C copy view as text`, `Esc pause`.
+  `Left/Right turn`, `Space fire`, `E use`, `1/2 weapon`, `Shift+C copy` (the
+  view as text), `Esc pause`.
   - The table is generated from the bindings (`controls.ts KEY_BUTTONS` and
     `KEY_WEAPONS`, `copy.ts COPY_KEY_CODE` with Shift, `dialog.ts
     PAUSE_KEY_CODE`), so it never lists a key the page does not bind nor
@@ -257,10 +257,16 @@ controls). To change one of these replays, change its bot and re-record.
     and its action never split across lines.
   - It is always in sight: the dialog, the copy fallback, `#hint` and the
     bottom dev bars (the `?record=1` and `?bakeoff=1` bars) sit in `#view`,
-    above it. Only the text screen hides it, with the shell. It costs the
-    measured grid rows: 1 on a desktop (one line), 2 to 3 on a phone in
-    landscape (two lines) and 4 to 5 in portrait (three lines); the presets
-    and the goldens are unchanged.
+    above it. Only the text screen hides it, with the shell.
+  - It costs the measured grid at most 3 rows on every layout preset,
+    whatever the browser's chrome leaves of the screen
+    (`tests/gl/legend.browser.test.ts`): 1 on a desktop (one line), 1 to 3 on
+    a landscape phone (one or two lines of 12 px text), and 2 or 3 on a
+    portrait phone, where its text is 10 px (`index.html`, under 480 CSS px
+    wide), so it takes two lines, not three. The presets and the goldens are
+    unchanged. Off the device matrix it costs more: 4 rows on a 320 px wide
+    phone (three lines), and 6 on a 568x320 one, whose rows are half as tall
+    (scale 1).
   - Dev and preview builds add the dev keys after the player's: F6 to F10
     (`OPTION_DEFS`), Shift+L and, with `?record=1`, N (`src/web/dev-keys.ts`,
     which main.ts's handler reads too), and with `?bakeoff=1` R and T
@@ -406,7 +412,8 @@ one; `npx playwright install chromium webkit` once):
 - `tests/gl/legend.browser.test.ts`: the key legend on the page's own layout
   (`index.html`'s style and `#shell`, imported raw, at a set viewport size,
   wired as in main.ts): in sight for a whole session and unchanged in the DOM,
-  the dev group per run, and copy as text never taking it.
+  at most 3 grid rows on every layout preset, the dev group per run, and copy
+  as text never taking it.
   `tests/gl/dev-bars.browser.test.ts`: the dev bars give the keys back after a
   click, and the bottom ones sit in `#view`, usable over the open dialog.
 - **The iOS Safari replay-hash spot check** (a stage-gate sign-off,

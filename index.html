@@ -26,7 +26,9 @@
       #stage, #stage canvas { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
       #stage canvas { display: block; width: 100%; height: 100%; }
       #hint { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px; text-align: center; background: #000; }
-      #legend { flex: none; }
+      #legend { flex: none; font: 12px/1.25 ui-monospace, monospace; }
+      /* A portrait phone: 10 px keys, so the strip takes two lines and at most 3 grid rows (tests/gl/legend.browser.test.ts). */
+      @media (max-width: 479px) { #legend { font-size: 10px; } }
       [hidden] { display: none !important; }
     </style>
   </head>
