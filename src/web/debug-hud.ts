@@ -5,7 +5,8 @@
 // (tools/dist-check.ts forbids its element id).
 //
 // It reads Session.state(), which allocates, so it refreshes at most every
-// HUD_EVERY_TICKS ticks, never on every frame.
+// HUD_EVERY_TICKS ticks, never on every frame. A ?perf=1 run never mounts it
+// (core/url-params.ts debugHudWanted): the R20 runs measure the frame work production does.
 
 import type { Session } from '../core/session.ts';
 import { Tag } from '../core/render/contracts.ts';

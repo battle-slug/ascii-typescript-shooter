@@ -43,7 +43,8 @@
 //   production): `?agent=1` installs window.__glyph (agent-hook.ts), with
 //   `&lockstep=1` the rAF chain runs no ticks and the agent's clock advances
 //   the game; `?perf=1` records frames (perf/recorder.ts); Shift+L loses the
-//   WebGL context; a debug health readout (debug-hud.ts) sits over the stage.
+//   WebGL context; a debug health readout (debug-hud.ts) sits over the stage, except
+//   in a ?perf=1 run.
 // - The degradation latch (core/perf/degrade.ts): each typeset frame's work
 //   time feeds it once P is measured; when it engages a lever the Session's
 //   degrade step follows, and when it is exhausted the pacing drops to the
@@ -67,6 +68,7 @@ import { createLoopState, medianPeriod, pace, resume, selectTier, type PacingTie
 import { createPauseMask, frameStarted, kick, Pause, setPause, type FrameScheduler, type PauseBit } from '../core/sim/pause.ts';
 import { createBakeoff, type Bakeoff } from '../core/trial/bakeoff.ts';
 import { DEFAULT_TRIAL_SEED } from '../core/trial/trials.ts';
+import { debugHudWanted } from '../core/url-params.ts';
 import { PACE_MEASURE_MS, WARN_MAX } from '../core/tuning.ts';
 import { installAgentHook } from './agent-hook.ts';
 import { mountDebugHud } from './debug-hud.ts';
@@ -226,7 +228,7 @@ function boot(): void {
         if (app !== null) app.textContent = err instanceof SessionError ? err.message : String(err);
         return;
       }
-      if (__DEV_TOOLS__) hud = mountDebugHud(document);
+      if (__DEV_TOOLS__ && debugHudWanted(url)) hud = mountDebugHud(document);
       if (__DEV_TOOLS__ && bakeoff !== null) trialKeys = mountTrialUi(bakeoff, () => session?.tick ?? 0);
       if (__DEV_TOOLS__ && rec !== null) {
         recOptions = options;
