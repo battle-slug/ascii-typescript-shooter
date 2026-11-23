@@ -1,8 +1,52 @@
 import { describe, expect, it } from 'vitest';
-import { createControls, dropControls, keyDown, keyUp, releaseControls } from '../../src/core/input/controls.ts';
+import { createControls, dropControls, isGameKey, KEY_BUTTONS, KEY_WEAPONS, keyDown, keyUp, releaseControls } from '../../src/core/input/controls.ts';
 import { Button, createPendingInput, IDLE_INTENT, intentsForFrame, takeIntent, type TickIntent } from '../../src/core/sim/input.ts';
 import { createPauseMask, kick, Pause, setPause, type FrameScheduler, type PauseBit } from '../../src/core/sim/pause.ts';
 import { KEY_TURN_BAM_PER_TICK } from '../../src/core/tuning.ts';
+
+describe('the bindings', () => {
+  it('are exported as frozen data, in legend order: the keys that drive a button and the keys that pick a weapon', () => {
+    expect(KEY_BUTTONS.map((k) => [k.code, k.button])).toEqual([
+      ['KeyW', Button.Forward],
+      ['ArrowUp', Button.Forward],
+      ['KeyS', Button.Back],
+      ['ArrowDown', Button.Back],
+      ['KeyA', Button.StrafeLeft],
+      ['KeyD', Button.StrafeRight],
+      ['ArrowLeft', Button.TurnLeft],
+      ['ArrowRight', Button.TurnRight],
+      ['Space', Button.Fire],
+      ['KeyE', Button.Use],
+    ]);
+    expect(KEY_WEAPONS.map((k) => [k.code, k.weapon])).toEqual([
+      ['Digit1', 1],
+      ['Digit2', 2],
+    ]);
+    for (const table of [KEY_BUTTONS, KEY_WEAPONS]) {
+      expect(Object.isFrozen(table)).toBe(true);
+      for (const k of table) expect(Object.isFrozen(k), k.code).toBe(true);
+    }
+    const codes = [...KEY_BUTTONS, ...KEY_WEAPONS].map((k) => k.code);
+    expect(new Set(codes).size).toBe(codes.length);
+  });
+
+  it('are the game keys: isGameKey and keyDown follow the data, and nothing else is one', () => {
+    for (const { code, button } of KEY_BUTTONS) {
+      const c = createControls();
+      expect(isGameKey(code), code).toBe(true);
+      keyDown(c, code, false);
+      expect(c.pending, code).toEqual({ held: button, pressed: button, weapon: 0 });
+    }
+    for (const { code, weapon } of KEY_WEAPONS) {
+      const c = createControls();
+      expect(isGameKey(code), code).toBe(true);
+      keyDown(c, code, false);
+      expect(c.pending, code).toEqual({ held: 0, pressed: 0, weapon });
+    }
+    // Own codes only: an Object.prototype name is no key.
+    for (const code of ['KeyQ', 'KeyC', 'Escape', 'Enter', 'Tab', 'ShiftLeft', 'F6', 'toString', 'constructor', '__proto__', '']) expect(isGameKey(code), code).toBe(false);
+  });
+});
 
 describe('keyboard', () => {
   it('is the only source: the controls hold the pending input and the held keys, nothing else', () => {

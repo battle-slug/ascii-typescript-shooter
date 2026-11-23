@@ -3,7 +3,9 @@
 //
 // Pure: src/web/input/devices.ts translates DOM events into these calls.
 // - WASD move and strafe, the arrows turn (up and down move), Space fires, E
-//   uses, 1 and 2 pick a weapon, by KeyboardEvent.code.
+//   uses, 1 and 2 pick a weapon, by KeyboardEvent.code. The bindings are
+//   exported frozen data (KEY_BUTTONS, KEY_WEAPONS): the key legend
+//   (input/legend.ts) is generated from them, so it never disagrees.
 // - PendingInput.held is the OR of the held keys' buttons, and a button whose
 //   OR rises latches a press edge, so two keys on one button (W and Up) never
 //   double an edge.
@@ -19,25 +21,47 @@
 
 import { Button, createPendingInput, selectWeapon, type ButtonBit, type PendingInput } from '../sim/input.ts';
 
-/** KeyboardEvent.code → button. */
-const KEY_BUTTONS: ReadonlyMap<string, ButtonBit> = new Map([
-  ['KeyW', Button.Forward],
-  ['ArrowUp', Button.Forward],
-  ['KeyS', Button.Back],
-  ['ArrowDown', Button.Back],
-  ['KeyA', Button.StrafeLeft],
-  ['KeyD', Button.StrafeRight],
-  ['ArrowLeft', Button.TurnLeft],
-  ['ArrowRight', Button.TurnRight],
-  ['Space', Button.Fire],
-  ['KeyE', Button.Use],
-]);
+/** A game key that drives a button. */
+export interface ButtonKey {
+  /** KeyboardEvent.code: a physical key position, whatever the layout prints on it. */
+  readonly code: string;
+  readonly button: ButtonBit;
+}
 
-/** KeyboardEvent.code → weapon selection. */
-const KEY_WEAPONS: ReadonlyMap<string, 1 | 2> = new Map([
-  ['Digit1', 1],
-  ['Digit2', 2],
-]);
+/** A game key that picks a weapon. */
+export interface WeaponKey {
+  /** KeyboardEvent.code. */
+  readonly code: string;
+  readonly weapon: 1 | 2;
+}
+
+/** The keys that drive a button, in the legend's order (a button's keys, then the next button's). */
+export const KEY_BUTTONS: readonly ButtonKey[] = Object.freeze(
+  ([
+    ['KeyW', Button.Forward],
+    ['ArrowUp', Button.Forward],
+    ['KeyS', Button.Back],
+    ['ArrowDown', Button.Back],
+    ['KeyA', Button.StrafeLeft],
+    ['KeyD', Button.StrafeRight],
+    ['ArrowLeft', Button.TurnLeft],
+    ['ArrowRight', Button.TurnRight],
+    ['Space', Button.Fire],
+    ['KeyE', Button.Use],
+  ] as const).map(([code, button]): ButtonKey => Object.freeze({ code, button })),
+);
+
+/** The keys that pick a weapon. */
+export const KEY_WEAPONS: readonly WeaponKey[] = Object.freeze(
+  ([
+    ['Digit1', 1],
+    ['Digit2', 2],
+  ] as const).map(([code, weapon]): WeaponKey => Object.freeze({ code, weapon })),
+);
+
+/** The lookups: KeyboardEvent.code → button, and → weapon. */
+const BUTTON_OF: ReadonlyMap<string, ButtonBit> = new Map(KEY_BUTTONS.map((k) => [k.code, k.button]));
+const WEAPON_OF: ReadonlyMap<string, 1 | 2> = new Map(KEY_WEAPONS.map((k) => [k.code, k.weapon]));
 
 export interface Controls {
   readonly pending: PendingInput;
@@ -49,7 +73,7 @@ export const createControls = (): Controls => ({ pending: createPendingInput(), 
 
 function keyBits(c: Controls): number {
   let bits = 0;
-  for (const code of c.keys) bits |= KEY_BUTTONS.get(code) ?? 0;
+  for (const code of c.keys) bits |= BUTTON_OF.get(code) ?? 0;
   return bits;
 }
 
@@ -62,13 +86,13 @@ function sync(c: Controls): void {
 }
 
 /** True when `code` is a game key (the caller then prevents its default). */
-export const isGameKey = (code: string): boolean => KEY_BUTTONS.has(code) || KEY_WEAPONS.has(code);
+export const isGameKey = (code: string): boolean => BUTTON_OF.has(code) || WEAPON_OF.has(code);
 
 /** keydown. Returns isGameKey(code). */
 export function keyDown(c: Controls, code: string, repeat: boolean): boolean {
   if (!isGameKey(code)) return false;
   if (repeat) return true;
-  const weapon = KEY_WEAPONS.get(code);
+  const weapon = WEAPON_OF.get(code);
   if (weapon !== undefined) selectWeapon(c.pending, weapon);
   else if (!c.keys.includes(code)) {
     c.keys.push(code);
