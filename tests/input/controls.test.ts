@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createControls, dropControls, isGameKey, KEY_BUTTONS, KEY_WEAPONS, keyDown, keyUp, releaseControls } from '../../src/core/input/controls.ts';
+import { createControls, dropControls, IMMORTAL_KEY, isGameKey, KEY_BUTTONS, KEY_WEAPONS, keyDown, keyUp, releaseControls } from '../../src/core/input/controls.ts';
 import { Button, createPendingInput, IDLE_INTENT, intentsForFrame, takeIntent, type TickIntent } from '../../src/core/sim/input.ts';
 import { createPauseMask, kick, Pause, setPause, type FrameScheduler, type PauseBit } from '../../src/core/sim/pause.ts';
 import { KEY_TURN_BAM_PER_TICK } from '../../src/core/tuning.ts';
@@ -26,8 +26,13 @@ describe('the bindings', () => {
       expect(Object.isFrozen(table)).toBe(true);
       for (const k of table) expect(Object.isFrozen(k), k.code).toBe(true);
     }
-    const codes = [...KEY_BUTTONS, ...KEY_WEAPONS].map((k) => k.code);
+    const codes = [...KEY_BUTTONS, ...KEY_WEAPONS, IMMORTAL_KEY].map((k) => k.code);
     expect(new Set(codes).size).toBe(codes.length);
+  });
+
+  it('the immortal toggle is frozen data too: KeyI with Shift (Shift+I), which the key legend reads', () => {
+    expect(IMMORTAL_KEY).toEqual({ code: 'KeyI', shift: true });
+    expect(Object.isFrozen(IMMORTAL_KEY)).toBe(true);
   });
 
   it('are the game keys: isGameKey and keyDown follow the data, and nothing else is one', () => {
@@ -43,8 +48,10 @@ describe('the bindings', () => {
       keyDown(c, code, false);
       expect(c.pending, code).toEqual({ held: 0, pressed: 0, weapon, immortal: 0 });
     }
+    // KeyI is a game key, with or without its Shift: its default is prevented while playing, as W's is.
+    expect(isGameKey(IMMORTAL_KEY.code)).toBe(true);
     // Own codes only: an Object.prototype name is no key.
-    for (const code of ['KeyQ', 'KeyC', 'Escape', 'Enter', 'Tab', 'ShiftLeft', 'F6', 'toString', 'constructor', '__proto__', '']) expect(isGameKey(code), code).toBe(false);
+    for (const code of ['KeyQ', 'KeyC', 'KeyJ', 'KeyK', 'Escape', 'Enter', 'Tab', 'ShiftLeft', 'F6', 'toString', 'constructor', '__proto__', '']) expect(isGameKey(code), code).toBe(false);
   });
 });
 
@@ -87,6 +94,40 @@ describe('keyboard', () => {
     expect(takeIntent(c.pending, true)).toEqual({ ...IDLE_INTENT, fire: 1, use: 1, weapon: 2 });
     keyDown(c, 'Digit1', false);
     expect(takeIntent(c.pending, true).weapon).toBe(1);
+  });
+
+  it('Shift+I latches a toggle for the next first tick and holds nothing; plain I is a game key that latches nothing', () => {
+    const c = createControls();
+    expect(keyDown(c, IMMORTAL_KEY.code, false, true)).toBe(true);
+    expect(c.pending).toEqual({ ...createPendingInput(), immortal: 1 });
+    expect(c.keys, 'never held').toEqual([]);
+    expect(keyUp(c, IMMORTAL_KEY.code)).toBe(true);
+    expect(intentsForFrame(c.pending, 2)).toEqual([{ ...IDLE_INTENT, toggleImmortal: 1 }, IDLE_INTENT]);
+    // Plain I: a game key (its default is prevented), and nothing else.
+    expect(keyDown(c, IMMORTAL_KEY.code, false)).toBe(true);
+    expect(keyDown(c, IMMORTAL_KEY.code, false, false)).toBe(true);
+    expect(c.pending).toEqual(createPendingInput());
+    expect(c.keys).toEqual([]);
+    expect(takeIntent(c.pending, true)).toEqual(IDLE_INTENT);
+  });
+
+  it('Shift+I as a key repeat toggles nothing; two presses before a tick cancel, three toggle', () => {
+    const c = createControls();
+    expect(keyDown(c, 'KeyI', true, true)).toBe(true);
+    expect(c.pending.immortal).toBe(0);
+    const after = (n: number): 0 | 1 | undefined => {
+      for (let i = 0; i < n; i++) keyDown(c, 'KeyI', false, true);
+      return takeIntent(c.pending, true).toggleImmortal;
+    };
+    expect([after(1), after(2), after(3)]).toEqual([1, 0, 1]);
+  });
+
+  it('Shift changes no other key: Shift+W moves like W, Shift+Space fires, Shift+2 picks weapon 2, Shift+E uses', () => {
+    for (const shift of [false, true]) {
+      const c = createControls();
+      for (const code of ['KeyW', 'Space', 'Digit2', 'KeyE']) keyDown(c, code, false, shift);
+      expect(takeIntent(c.pending, true), `shift ${shift}`).toEqual({ ...IDLE_INTENT, move: 1, fire: 1, weapon: 2, use: 1 });
+    }
   });
 
   it('other keys are not game keys and change nothing', () => {
@@ -142,9 +183,10 @@ describe('keyboard', () => {
     keyDown(c, 'KeyW', false);
     keyDown(c, 'KeyD', false);
     keyDown(c, 'Space', false);
+    keyDown(c, 'KeyI', false, true);
     releaseControls(c);
     const [first, second] = intentsForFrame(c.pending, 2);
-    expect(first).toEqual({ ...IDLE_INTENT, move: 1, strafe: 1, fire: 1 });
+    expect(first).toEqual({ ...IDLE_INTENT, move: 1, strafe: 1, fire: 1, toggleImmortal: 1 });
     expect(second).toEqual(IDLE_INTENT);
     // The keys are no longer held by the game: a repeat is ignored, a keyup is harmless.
     keyDown(c, 'KeyW', true);
@@ -153,7 +195,7 @@ describe('keyboard', () => {
     expect(takeIntent(c.pending, true)).toEqual(IDLE_INTENT);
   });
 
-  it('dropControls (every resume) drops all queued input: held keys, latched edges and the weapon', () => {
+  it('dropControls (every resume) drops all queued input: held keys, latched edges, the weapon and the immortal toggle', () => {
     const c = createControls();
     keyDown(c, 'KeyW', false);
     keyDown(c, 'ArrowLeft', false);
@@ -161,7 +203,8 @@ describe('keyboard', () => {
     keyUp(c, 'Space'); // pressed and released between two ticks: a latched edge only
     keyDown(c, 'KeyE', false);
     keyDown(c, 'Digit2', false);
-    expect(c.pending).toEqual({ held: Button.Forward | Button.TurnLeft | Button.Use, pressed: Button.Forward | Button.TurnLeft | Button.Fire | Button.Use, weapon: 2, immortal: 0 });
+    keyDown(c, 'KeyI', false, true);
+    expect(c.pending).toEqual({ held: Button.Forward | Button.TurnLeft | Button.Use, pressed: Button.Forward | Button.TurnLeft | Button.Fire | Button.Use, weapon: 2, immortal: 1 });
     dropControls(c);
     expect(c.pending).toEqual(createPendingInput());
     expect(c.keys).toEqual([]);
@@ -186,6 +229,7 @@ describe('keyboard', () => {
       keyDown(c, 'Space', false);
       keyUp(c, 'Space');
       keyDown(c, 'Digit1', false);
+      keyDown(c, 'KeyI', false, true);
       releaseControls(c); // main.ts pause(bit, true): the held keys go, the edges stay
       setPause(pm, sched, bit, true);
       setPause(pm, sched, bit, false);
@@ -194,8 +238,8 @@ describe('keyboard', () => {
     };
     for (const bit of Object.values(Pause)) {
       expect(firstTickAfter(bit, true), `bit ${bit}`).toEqual(IDLE_INTENT);
-      // The control: the release alone leaves the latched presses (D, Space) and the weapon for that tick.
-      expect(firstTickAfter(bit, false), `bit ${bit}`).toEqual({ ...IDLE_INTENT, strafe: 1, fire: 1, weapon: 1 });
+      // The control: the release alone leaves the latched presses (D, Space), the weapon and the toggle for that tick.
+      expect(firstTickAfter(bit, false), `bit ${bit}`).toEqual({ ...IDLE_INTENT, strafe: 1, fire: 1, weapon: 1, toggleImmortal: 1 });
     }
   });
 });

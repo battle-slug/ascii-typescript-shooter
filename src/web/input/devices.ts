@@ -3,9 +3,10 @@
 // core/input/controls.ts and are tested in Node; this file translates events
 // and filters them by pause and target (tests/gl/devices.browser.test.ts).
 //
-// - Keys: window keydown/keyup by KeyboardEvent.code. A keydown with Ctrl, Meta
-//   or Alt is left to the browser; a keyup always counts. Game keys prevent
-//   their default (arrow and Space scrolling).
+// - Keys: window keydown/keyup by KeyboardEvent.code, with the keydown's Shift
+//   (Shift+I toggles immortal mode). A keydown with Ctrl, Meta or Alt is left
+//   to the browser (Ctrl+Shift+I opens its DevTools); a keyup always counts.
+//   Game keys prevent their default (arrow and Space scrolling).
 // - Only while the game runs (`active`: main.ts passes the pause mask at 0, so
 //   not behind the dialog, the copy fallback, a hidden page or a lost context)
 //   and only for keys not aimed at a form field or a button: otherwise a key
@@ -46,7 +47,7 @@ export function attachDevices(c: Controls, active: () => boolean): Devices {
     (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (!active() || isControl(e.target)) return;
-      if (keyDown(c, e.code, e.repeat)) e.preventDefault();
+      if (keyDown(c, e.code, e.repeat, e.shiftKey)) e.preventDefault();
     },
     opts,
   );

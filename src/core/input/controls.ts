@@ -3,9 +3,15 @@
 //
 // Pure: src/web/input/devices.ts translates DOM events into these calls.
 // - WASD move and strafe, the arrows turn (up and down move), Space fires, E
-//   uses, 1 and 2 pick a weapon, by KeyboardEvent.code. The bindings are
-//   exported frozen data (KEY_BUTTONS, KEY_WEAPONS): the key legend
-//   (input/legend.ts) is generated from them, so it never disagrees.
+//   uses, 1 and 2 pick a weapon, and Shift+I toggles immortal mode, by
+//   KeyboardEvent.code. The bindings are exported frozen data (KEY_BUTTONS,
+//   KEY_WEAPONS, IMMORTAL_KEY): the key legend (input/legend.ts) is generated
+//   from them, so it never disagrees.
+// - Shift+I latches the toggle (sim/input.ts toggleImmortal) and holds
+//   nothing; plain I latches nothing but is a game key, so its default is
+//   prevented while playing, as W's is. Shift changes no other key: Shift+W
+//   moves like W. On a layout that prints another letter on KeyI (C on Dvorak)
+//   it is still that key: the labels name US positions.
 // - PendingInput.held is the OR of the held keys' buttons, and a button whose
 //   OR rises latches a press edge, so two keys on one button (W and Up) never
 //   double an edge.
@@ -14,12 +20,12 @@
 // - releaseControls (blur, hide, and the start of every pause) drops every
 //   held key. Edges already latched for the next tick are kept.
 // - dropControls (every resume: the pause mask back to 0) drops all queued
-//   input, held keys, latched edges and the weapon, so nothing pressed before
-//   or during a pause reaches the first tick after it (the plan's open item
-//   "input queued while paused": it is dropped). A key still down must be
-//   pressed again.
+//   input, held keys, latched edges, the weapon and the immortal toggle, so
+//   nothing pressed before or during a pause reaches the first tick after it
+//   (the plan's open item "input queued while paused": it is dropped). A key
+//   still down must be pressed again.
 
-import { Button, createPendingInput, selectWeapon, type ButtonBit, type PendingInput } from '../sim/input.ts';
+import { Button, createPendingInput, selectWeapon, toggleImmortal, type ButtonBit, type PendingInput } from '../sim/input.ts';
 
 /** A game key that drives a button. */
 export interface ButtonKey {
@@ -59,6 +65,9 @@ export const KEY_WEAPONS: readonly WeaponKey[] = Object.freeze(
   ] as const).map(([code, weapon]): WeaponKey => Object.freeze({ code, weapon })),
 );
 
+/** The immortal mode toggle: KeyboardEvent.code KeyI, held with Shift (Shift+I). */
+export const IMMORTAL_KEY: { readonly code: string; readonly shift: boolean } = Object.freeze({ code: 'KeyI', shift: true });
+
 /** The lookups: KeyboardEvent.code → button, and → weapon. */
 const BUTTON_OF: ReadonlyMap<string, ButtonBit> = new Map(KEY_BUTTONS.map((k) => [k.code, k.button]));
 const WEAPON_OF: ReadonlyMap<string, 1 | 2> = new Map(KEY_WEAPONS.map((k) => [k.code, k.weapon]));
@@ -86,12 +95,16 @@ function sync(c: Controls): void {
 }
 
 /** True when `code` is a game key (the caller then prevents its default). */
-export const isGameKey = (code: string): boolean => BUTTON_OF.has(code) || WEAPON_OF.has(code);
+export const isGameKey = (code: string): boolean => BUTTON_OF.has(code) || WEAPON_OF.has(code) || code === IMMORTAL_KEY.code;
 
-/** keydown. Returns isGameKey(code). */
-export function keyDown(c: Controls, code: string, repeat: boolean): boolean {
+/** keydown, `shift` its Shift state (read only for the immortal toggle). Returns isGameKey(code). */
+export function keyDown(c: Controls, code: string, repeat: boolean, shift = false): boolean {
   if (!isGameKey(code)) return false;
   if (repeat) return true;
+  if (code === IMMORTAL_KEY.code) {
+    if (shift) toggleImmortal(c.pending);
+    return true;
+  }
   const weapon = WEAPON_OF.get(code);
   if (weapon !== undefined) selectWeapon(c.pending, weapon);
   else if (!c.keys.includes(code)) {
@@ -118,7 +131,7 @@ export function releaseControls(c: Controls): void {
   sync(c);
 }
 
-/** A resume: drops all queued input, everything takeIntent would take (held keys, latched edges, the weapon). */
+/** A resume: drops all queued input, everything takeIntent would take (held keys, latched edges, the weapon, the immortal toggle). */
 export function dropControls(c: Controls): void {
   c.keys.length = 0;
   Object.assign(c.pending, createPendingInput());

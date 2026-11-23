@@ -12,6 +12,9 @@
 //   at a form field or a button, a key latches nothing and keeps its default,
 //   so the copy fallback's textarea keeps its arrows and a button its Space.
 //   A keyup still releases a held key, so none sticks.
+// - Shift+I latches the immortal toggle, with its Shift read from the event;
+//   plain I is a game key that latches nothing. With Ctrl, Meta or Alt it is
+//   the browser's (Ctrl+Shift+I opens DevTools), and a repeat does nothing.
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { createControls, type Controls } from '../../src/core/input/controls.ts';
@@ -110,8 +113,26 @@ describe('keyboard only', () => {
   });
 });
 
+describe('Shift+I', () => {
+  it('latches the immortal toggle and prevents its default; plain I prevents its default and latches nothing; with Ctrl, Meta or Alt it is the browser\'s; a repeat latches nothing', () => {
+    const { c } = mount(() => true);
+    expect(key(window, 'keydown', 'KeyI', { key: 'I', shiftKey: true }), 'Shift+I').toBe(true);
+    expect(c.pending).toEqual({ ...createPendingInput(), immortal: 1 });
+    expect(key(window, 'keyup', 'KeyI', { key: 'I', shiftKey: true })).toBe(true);
+    c.pending.immortal = 0;
+    expect(key(window, 'keydown', 'KeyI', { key: 'i' }), 'plain I').toBe(true);
+    expect(c.pending).toEqual(createPendingInput());
+    for (const chord of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+      expect(key(window, 'keydown', 'KeyI', { key: 'I', shiftKey: true, ...chord }), JSON.stringify(chord)).toBe(false);
+      expect(c.pending.immortal, JSON.stringify(chord)).toBe(0);
+    }
+    expect(key(window, 'keydown', 'KeyI', { key: 'I', shiftKey: true, repeat: true }), 'a repeat').toBe(true);
+    expect(c.pending).toEqual(createPendingInput());
+  });
+});
+
 describe('the keyboard takes game keys only while the game runs', () => {
-  const GAME_KEYS = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyE', 'Digit1', 'Digit2'];
+  const GAME_KEYS = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyE', 'Digit1', 'Digit2', 'KeyI'];
 
   it('while paused, no game key latches or loses its default, and a keyup still releases; running again, keys count', () => {
     let running = true;
@@ -120,8 +141,10 @@ describe('the keyboard takes game keys only while the game runs', () => {
     expect(c.pending.held).toBe(Button.Forward);
     running = false;
     for (const code of GAME_KEYS) {
-      expect(key(document.body, 'keydown', code), `${code} down while paused`).toBe(false);
-      expect(key(document.body, 'keyup', code), `${code} up while paused`).toBe(false);
+      for (const shiftKey of [false, true]) {
+        expect(key(document.body, 'keydown', code, { shiftKey }), `${code} down while paused, shift ${shiftKey}`).toBe(false);
+        expect(key(document.body, 'keyup', code, { shiftKey }), `${code} up while paused, shift ${shiftKey}`).toBe(false);
+      }
     }
     // W was held into the pause: its keyup released it, so nothing sticks; the edge it latched while running stays.
     expect(c.keys).toEqual([]);
@@ -141,7 +164,7 @@ describe('the keyboard takes game keys only while the game runs', () => {
     const editable = add('div');
     editable.contentEditable = 'true';
     for (const target of [area, input, select, button, editable]) {
-      for (const [code, shift] of [['ArrowLeft', false], ['ArrowRight', true], ['Space', false], ['KeyW', false], ['Digit2', false]] as const) {
+      for (const [code, shift] of [['ArrowLeft', false], ['ArrowRight', true], ['Space', false], ['KeyW', false], ['Digit2', false], ['KeyI', true]] as const) {
         expect(key(target, 'keydown', code, { shiftKey: shift }), `${code} down on ${target.tagName}`).toBe(false);
         expect(key(target, 'keyup', code, { shiftKey: shift }), `${code} up on ${target.tagName}`).toBe(false);
       }

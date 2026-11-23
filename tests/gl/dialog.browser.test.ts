@@ -375,6 +375,43 @@ describe('other keys pass while it is open', () => {
   });
 });
 
+describe('Shift+I (immortal mode) counts only while playing', () => {
+  it('behind the start dialog, the pause dialog and the copy fallback, from the page or a control, it latches nothing and keeps its default; playing, it latches (the control)', async () => {
+    const r = mount();
+    stubClipboard('reject');
+    const copy = mountCopy(document, { frame: () => FRAME, modal: (open) => r.pause(Pause.modal, open) });
+    cleanups.push(() => copy.dispose());
+    /** Shift+I at `target`; whether its default was prevented. */
+    const shiftI = (target: EventTarget): boolean => {
+      const e = keydown('KeyI', { key: 'I', shiftKey: true });
+      target.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    const none = (when: string, targets: EventTarget[]): void => {
+      for (const t of targets) expect(shiftI(t), `${when}: ${t instanceof Element ? t.tagName : 'window'}`).toBe(false);
+      expect(r.controls.pending.immortal, when).toBe(0);
+    };
+    none('the start dialog', [document.body, button(), window]);
+    await userEvent.keyboard('{Enter}');
+    expect(r.ui.state).toBeNull();
+    // The control: playing, it latches the toggle and prevents its default.
+    expect(shiftI(document.body)).toBe(true);
+    expect(firstTick(r).toggleImmortal).toBe(1);
+    await userEvent.keyboard('{Escape}');
+    expect(r.ui.state).toBe('paused');
+    none('the pause dialog', [document.body, button(), window]);
+    await userEvent.keyboard('{Enter}');
+    expect(r.pm.mask).toBe(0);
+    await copy.copy();
+    await until(() => document.getElementById(COPY_FALLBACK_ID) !== null, 'the fallback opens');
+    expect(r.pm.mask).toBe(Pause.modal);
+    none('the copy fallback', [document.body, document.querySelector(`#${COPY_FALLBACK_ID} textarea`) ?? window]);
+    copy.closeFallback();
+    expect(r.pm.mask).toBe(0);
+    expect(shiftI(document.body), 'playing again').toBe(true);
+  });
+});
+
 describe('a blur or a hidden page pauses', () => {
   afterEach(showPage);
 

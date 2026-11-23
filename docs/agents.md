@@ -214,9 +214,18 @@ controls). To change one of these replays, change its bot and re-record.
 
 - **Keyboard only**, on every device (`src/core/input/controls.ts`, wired by
   `src/web/input/devices.ts`): W S A D move and strafe, the arrows turn (Up
-  and Down move), Space fires, E uses, 1 and 2 pick a weapon, by
-  `KeyboardEvent.code`. Nothing captures or hides the cursor, and page
-  buttons take clicks and taps as usual.
+  and Down move), Space fires, E uses, 1 and 2 pick a weapon, and Shift+I
+  (`IMMORTAL_KEY`) toggles immortal mode, by `KeyboardEvent.code`. Nothing
+  captures or hides the cursor, and page buttons take clicks and taps as
+  usual.
+  - Shift+I latches one toggle for the next tick (`toggleImmortal: 1`); two
+    presses before a tick cancel. Plain I latches nothing but is a game key,
+    so its default is prevented while playing. A repeat does nothing, and
+    with Ctrl, Meta or Alt it is the browser's (Ctrl+Shift+I opens its
+    DevTools). Shift changes no other key: Shift+W moves like W.
+  - The labels name US key positions: on Dvorak the KeyI key prints C. A
+    screen reader's browse mode (NVDA, JAWS) takes Shift+I before the page,
+    as it already takes W, A, S, D, E, 1 and 2.
 - **Game keys count only while the game runs:** while the pause mask
   (`src/core/sim/pause.ts`) is 0, and for keys not aimed at a form field or a
   button. Otherwise a key latches nothing and keeps its default, so the copy
@@ -224,9 +233,9 @@ controls). To change one of these replays, change its bot and re-record.
   dev bars' buttons blur after a click, so they give the keys back.
 - **Every pause releases the held keys, and every resume (the mask back to 0)
   drops all queued input** (`controls.ts dropControls`): the held keys, the
-  latched edges and the weapon. Nothing pressed before or during a pause
-  reaches the first tick after it, and a key still down must be pressed
-  again. Blur and hide release the held keys too.
+  latched edges, the weapon and the immortal toggle. Nothing pressed before
+  or during a pause reaches the first tick after it, and a key still down
+  must be pressed again. Blur and hide release the held keys too.
 - **The start and pause dialog** (`src/web/ui/dialog.ts`, rules and text in
   `src/core/input/dialog.ts`) owns `Pause.user`. The page opens on it in
   `start` (title `glyph`, button Start), so no tick and no rAF runs before
