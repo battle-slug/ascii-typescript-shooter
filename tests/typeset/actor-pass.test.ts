@@ -419,13 +419,16 @@ describe('the actor pass: outlines and the composite (R4, R5a)', () => {
       const b = empty[k]!;
       if (a.role === Role.creatureLetter || a.role === Role.creatureBody) {
         expect(a.flags & Flag.actor).toBe(Flag.actor);
-        expect(overlayWins(a.flags, Role.weapon)).toBe(false);
+        expect(overlayWins(a.flags, a.role, Role.weapon)).toBe(false);
+        // The aim mark beats a body, never a letter.
+        expect(overlayWins(a.flags, a.role, Role.aim)).toBe(a.role === Role.creatureBody);
         const s = a.ent === 7 ? specs[0]! : specs[1]!;
         expect([7, 9]).toContain(a.ent);
         expect(a.depth).toBe(Math.round(dist(s) * 256));
       } else if (a.role === Role.outline) {
         expect(a.flags & Flag.actor).toBe(0);
-        expect(overlayWins(a.flags, Role.weapon)).toBe(true);
+        expect(overlayWins(a.flags, a.role, Role.weapon)).toBe(true);
+        expect(overlayWins(a.flags, a.role, Role.aim)).toBe(true);
         expect(a.ent).toBe(0);
         expect(a.depth).toBe(DEPTH_FAR);
       } else {

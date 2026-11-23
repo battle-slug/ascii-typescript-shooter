@@ -222,7 +222,8 @@ describe('the warning cell', () => {
     const buf = render(w, { creatures: [{ x: 20.5, y: 10.8, ent: 1, warn: true }], shots: [{ x: 20, y: 10.8, z: 7 / 16, ent: 9 }] });
     const warn = cells(buf).find((c) => (c.flags & Flag.reverse) !== 0)!;
     expect(warn.ent).toBe(1);
-    expect(overlayWins(warn.flags, Role.weapon)).toBe(false);
+    expect(overlayWins(warn.flags, warn.role, Role.weapon)).toBe(false);
+    expect(overlayWins(warn.flags, warn.role, Role.aim)).toBe(false); // and the aim mark
     // Without the warning, the head takes the cell.
     const plain = render(world(), { creatures: [{ x: 20.5, y: 10.8, ent: 1 }], shots: [{ x: 20, y: 10.8, z: 7 / 16, ent: 9 }] });
     expect(cells(plain).find((c) => c.col === warn.col && c.row === warn.row)!.role).toBe(Role.projectileHead);

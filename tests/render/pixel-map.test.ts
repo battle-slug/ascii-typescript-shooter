@@ -179,24 +179,25 @@ describe('overlay layer', () => {
   });
 });
 
+// The one exception (the aim mark over a creature body) and every combination: tests/cells/composite.test.ts.
 describe('composite (R5a)', () => {
   it('the overlay wins unless the scene cell is an actor (priority 1–7)', () => {
     for (let role = 0; role < ROLE_COUNT; role++) {
       const flags = isActorRole(role) ? Flag.actor : 0;
-      expect(overlayWins(flags, Role.weapon), `scene role ${role}`).toBe(!isActorRole(role));
+      expect(overlayWins(flags, role, Role.weapon), `scene role ${role}`).toBe(!isActorRole(role));
     }
     for (const r of [Role.creatureLetter, Role.creatureBody, Role.projectileHead, Role.projectileTrail, Role.pickup, Role.marker]) expect(isActorRole(r)).toBe(true);
     for (const r of [Role.outline, Role.debris, Role.splatter, Role.architecture, Role.door, Role.empty]) expect(isActorRole(r)).toBe(false);
   });
 
   it('an empty overlay texel is transparent, even over an empty scene cell', () => {
-    expect(overlayWins(0, Role.empty)).toBe(false);
-    expect(overlayWins(Flag.actor, Role.empty)).toBe(false);
+    expect(overlayWins(0, Role.empty, Role.empty)).toBe(false);
+    expect(overlayWins(Flag.actor, Role.creatureBody, Role.empty)).toBe(false);
   });
 
   it('only the actor flag decides, not other flag bits', () => {
-    expect(overlayWins(Flag.reverse | Flag.debug, Role.weapon)).toBe(true);
-    expect(overlayWins(Flag.reverse | Flag.actor, Role.weapon)).toBe(false);
+    expect(overlayWins(Flag.reverse | Flag.debug, Role.architecture, Role.weapon)).toBe(true);
+    expect(overlayWins(Flag.reverse | Flag.actor, Role.creatureLetter, Role.weapon)).toBe(false);
   });
 });
 

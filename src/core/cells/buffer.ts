@@ -208,9 +208,46 @@ export function writeOverlayCell(ov: OverlayBuffer, c: number, r: number, glyph:
 }
 
 /**
- * The layer composite (R5a): the overlay texel wins unless the scene cell carries
- * the actor flag (priority 1-7: warnings, projectiles, creatures, the marker and
- * pickups show through weapon art). An empty overlay texel is transparent. The
- * shader, its mirror, copy-as-text and goldens all use this one rule.
+ * The layer composite's exceptions to R5 (an actor always wins its cell), as
+ * [overlay role, scene role] pairs: an overlay texel of the first role wins over
+ * a scene actor of the second. There is one: the aim mark beats a creature body,
+ * so the mark stays on screen whatever passes behind it. It covers 2 static
+ * cells beside the aim cells, and the creature's letter still wins; a warning, a
+ * projectile head or trail, the lock-on marker and a pickup show through the
+ * mark too, and every actor, bodies included, shows through the weapon art
+ * (R5a: bodies 6 and pickups 7 above the overlay tier 8).
+ *
+ * The one table the composite is built from: overlayWins below, and the
+ * fragment shader's OVER_ACTOR macro (render/gpu-layout.ts glslDefines).
  */
-export const overlayWins = (sceneFlags: number, overlayRole: number): boolean => overlayRole !== Role.empty && (sceneFlags & Flag.actor) === 0;
+export const OVERLAY_OVER_ACTOR: readonly (readonly [overlayRole: number, sceneRole: number])[] = Object.freeze([Object.freeze([Role.aim, Role.creatureBody] as const)]);
+
+/** Per overlay role (below ROLE_LIMIT): bit `1 << sceneRole` set for each scene actor role it beats. */
+export function overActorMasks(pairs: readonly (readonly [overlayRole: number, sceneRole: number])[]): Uint32Array<ArrayBuffer> {
+  const masks = new Uint32Array(ROLE_LIMIT);
+  for (const [o, s] of pairs) {
+    if (!Number.isInteger(o) || !Number.isInteger(s) || o <= Role.empty || o >= ROLE_LIMIT || s < 0 || s >= ROLE_LIMIT) throw new RangeError(`no composite exception for overlay role ${o} over scene role ${s}`);
+    masks[o] = ((masks[o] ?? 0) | (1 << s)) >>> 0;
+  }
+  return masks;
+}
+
+/**
+ * The layer composite over a table of exceptions (overActorMasks): whether the
+ * overlay texel wins over the scene texel under it. It wins unless its role is
+ * empty (transparent) or the scene cell carries the actor flag (priorities 1-7),
+ * unless its role beats that actor's role. Only those bits decide: reverse,
+ * debug and overlay flags never do. overlayWins is the rule over
+ * OVERLAY_OVER_ACTOR; another table is for tests only.
+ */
+export const compositeRule =
+  (masks: Uint32Array) =>
+  (sceneFlags: number, sceneRole: number, overlayRole: number): boolean =>
+    overlayRole !== Role.empty && ((sceneFlags & Flag.actor) === 0 || (sceneRole < ROLE_LIMIT && (((masks[overlayRole] ?? 0) >>> sceneRole) & 1) === 1));
+
+/**
+ * The layer composite (R5, R5a and OVERLAY_OVER_ACTOR's exception): the shader,
+ * its mirror, copy as text, the golden planes, the plane hashes, annotated
+ * frames and the flash checker all composite by this one rule.
+ */
+export const overlayWins: (sceneFlags: number, sceneRole: number, overlayRole: number) => boolean = compositeRule(overActorMasks(OVERLAY_OVER_ACTOR));

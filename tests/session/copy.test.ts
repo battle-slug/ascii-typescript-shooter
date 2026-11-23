@@ -217,7 +217,7 @@ describe('the output invariant', () => {
         for (let c = 0; c < cols; c++) {
           const so = cellIndex(buf.meta.stride, c, viewRow0 + r) * TEXEL_BYTES;
           const oo = overlayIndex(cols, c, viewRow0 + r) * TEXEL_BYTES;
-          const top = withOverlay && overlayWins(buf.gpu[so + FLAGS] ?? 0, overlay.gpu[oo + ROLE] ?? 0);
+          const top = withOverlay && overlayWins(buf.gpu[so + FLAGS] ?? 0, buf.gpu[so + ROLE] ?? 0, overlay.gpu[oo + ROLE] ?? 0);
           const g = top ? overlay.gpu[oo + GLYPH] : buf.gpu[so + GLYPH];
           if (line[c] !== GLYPH_CHARS[g ?? -1]) expect(`iter ${iter} (${c}, ${viewRow0 + r}): ${line[c]}`).toBe(GLYPH_CHARS[g ?? -1]);
         }

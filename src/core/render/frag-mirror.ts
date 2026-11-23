@@ -54,7 +54,8 @@ export function shadePixel(f: MirrorInput, x: number, y: number, k: MirrorScratc
   const sBase = sh.cell * TEXEL_BYTES;
   const oBase = oh.cell * TEXEL_BYTES;
   const sFlags = sh.cell >= 0 ? (f.scene[sBase + FLAGS] ?? 0) : 0;
-  const useOverlay = overlayWins(sFlags, f.overlay[oBase + ROLE] ?? 0);
+  const sRole = sh.cell >= 0 ? (f.scene[sBase + ROLE] ?? 0) : 0;
+  const useOverlay = overlayWins(sFlags, sRole, f.overlay[oBase + ROLE] ?? 0);
   if (!useOverlay && sh.cell < 0) return; // exposed by the shake
   const src = useOverlay ? f.overlay : f.scene;
   const base = useOverlay ? oBase : sBase;

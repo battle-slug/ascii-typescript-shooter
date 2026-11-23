@@ -1,10 +1,13 @@
 // Annotated frames (plan: "Determinism and golden frames", frame('annotated')):
 // JSON derived only from the cell buffer, for agents and tests. It holds the
 // text rows, fg decoded to `family.shade`, the reverse-video cells, and per
-// entity its id, role, glyph, case, cells and fg. Like goldens and copy, it
-// reads the scene and overlay composite of the logical window.
+// entity its id, role, glyph, case, cells and fg. Like goldens and copy, its
+// text, fg and reverse cells read the scene and overlay composite of the
+// logical window. The entities are the scene's: its entity plane and the
+// entity's own texels, since an overlay texel may win one of an entity's cells
+// (the aim mark over a creature body, cells/buffer.ts overlayWins).
 
-import { cellIndex, FG, Flag, FLAGS, GLYPH, ROLE, type CellView, type OverlayView } from './buffer.ts';
+import { cellIndex, FG, Flag, FLAGS, GLYPH, ROLE, TEXEL_BYTES, type CellView, type OverlayView } from './buffer.ts';
 import { Role, type RoleName } from './roles.ts';
 import { forEachTexel, GLYPH_CHARS } from './text.ts';
 
@@ -12,7 +15,7 @@ export type Cell = readonly [col: number, row: number];
 
 export interface EntityJSON {
   readonly id: number;
-  /** The role of the entity's letter cell if it has one, else of its first cell. */
+  /** The role of the entity's letter cell if it has one, else of its first cell (its scene texels, as are glyph and fg). */
   readonly role: RoleName;
   readonly glyph: string;
   readonly case: 'upper' | 'lower' | 'none';
@@ -67,17 +70,20 @@ export function annotateFrame(cells: CellView, overlay?: OverlayView): FrameJSON
   forEachTexel(cells, overlay, 0, m.rows, (gpu, o, c, r) => {
     const glyph = gpu[o + GLYPH] ?? 0;
     const f = gpu[o + FG] ?? 0;
-    const role = gpu[o + ROLE] ?? 0;
     line += GLYPH_CHARS[glyph] ?? '?';
     fgRow.push(fgName(f));
     if (((gpu[o + FLAGS] ?? 0) & Flag.reverse) !== 0) reverse.push([c, r]);
-    const id = cells.entity[cellIndex(m.stride, c, r)] ?? 0;
+    const ci = cellIndex(m.stride, c, r);
+    const id = cells.entity[ci] ?? 0;
     if (id !== 0) {
+      // The entity's own texel: the scene's, whichever layer the composite shows there.
+      const so = ci * TEXEL_BYTES;
+      const own = { glyph: cells.gpu[so + GLYPH] ?? 0, fg: cells.gpu[so + FG] ?? 0, role: cells.gpu[so + ROLE] ?? 0 };
       const e = entities.get(id);
-      if (e === undefined) entities.set(id, { cells: [[c, r]], glyph, fg: f, role });
+      if (e === undefined) entities.set(id, { cells: [[c, r]], ...own });
       else {
         e.cells.push([c, r]);
-        if (e.role !== Role.creatureLetter && role === Role.creatureLetter) Object.assign(e, { glyph, fg: f, role });
+        if (e.role !== Role.creatureLetter && own.role === Role.creatureLetter) Object.assign(e, own);
       }
     }
     if (c === m.cols - 1) {

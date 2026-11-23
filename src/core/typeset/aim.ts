@@ -16,8 +16,11 @@
 //   reverse. An overlay cell's non-ink pixels are black (gl/shader.ts), so the
 //   mark reads on any background and in mono; at most 0.0694 in every palette
 //   row, below FLASH_DELTA.
-// - Who wins (cells/buffer.ts overlayWins, R5a): every scene actor shows
-//   through it; walls, floors and sky never do.
+// - Who wins (cells/buffer.ts overlayWins): the composite's one exception to
+//   R5 lets the mark beat a creature body as well as walls, floors and sky, so
+//   it stays on screen whatever passes behind it. A creature's letter, a
+//   warning, a projectile head or trail, the lock-on marker and a pickup still
+//   show through it.
 //
 // It reads no sim value, so it is drawn alive or dead, paused or behind the
 // dialog, and after every setOptions, setLayout and restore; only the dev

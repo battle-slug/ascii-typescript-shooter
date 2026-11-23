@@ -1,7 +1,7 @@
 // Constants shared by the fragment shader (gl/shader.ts, as #defines) and its
 // TS mirror (render/frag-mirror.ts). One source, so the two cannot drift.
 
-import { FG_COUNT, FLAGS, FG, GLYPH, ROLE, TEXEL_BYTES } from '../cells/buffer.ts';
+import { FG_COUNT, FLAGS, FG, GLYPH, OVERLAY_OVER_ACTOR, ROLE, TEXEL_BYTES } from '../cells/buffer.ts';
 import { Flag, Role } from '../cells/roles.ts';
 import { FONT_CELL_H, FONT_CELL_W, FONT_GLYPHS, FONT_ROWS } from '../font/glyphs.gen.ts';
 import { checkFontRows } from '../font/registry.ts';
@@ -32,6 +32,17 @@ export const SIGNAL_WHITE = PALETTE_SIGNAL_WHITE;
 export const ATLAS_W = FONT_GLYPHS * FONT_CELL_W;
 export const ATLAS_H = FONT_CELL_H;
 
+/**
+ * The composite's exceptions (cells/buffer.ts OVERLAY_OVER_ACTOR) as a GLSL
+ * macro over an overlay role and a scene role (both uint): true where the
+ * overlay texel beats a scene actor. Generated from the table overlayWins is
+ * built from, so the shader and its mirror cannot drift.
+ */
+function overActorMacro(): string {
+  const terms = OVERLAY_OVER_ACTOR.map(([o, s]) => `((o) == ${o}u && (s) == ${s}u)`);
+  return `#define OVER_ACTOR(o, s) (${terms.length > 0 ? terms.join(' || ') : 'false'})`;
+}
+
 /** The `#define` prelude for the fragment shader, built once at program creation. */
 export function glslDefines(): string {
   const defs: readonly (readonly [string, number])[] = [
@@ -53,7 +64,7 @@ export function glslDefines(): string {
     ['FLAG_OVERLAY', Flag.overlay],
     ['FLAG_DEBUG', Flag.debug],
   ];
-  return defs.map(([k, v]) => `#define ${k} ${v}`).join('\n');
+  return [...defs.map(([k, v]) => `#define ${k} ${v}`), overActorMacro()].join('\n');
 }
 
 /** Atlas byte of an ink pixel (R8 UNORM: samples as 1.0). */

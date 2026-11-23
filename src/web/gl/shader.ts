@@ -72,8 +72,8 @@ void main() {
   uvec4 st = exposed ? uvec4(0u) : texelFetch(uScene, ivec2(sCol, sRow), 0);
   uvec4 ot = texelFetch(uOverlay, ivec2(oCol, oRow), 0);
 
-  // overlayWins (R5a)
-  bool useOverlay = ot[T_ROLE] != uint(ROLE_EMPTY) && (st[T_FLAGS] & uint(FLAG_ACTOR)) == 0u;
+  // overlayWins (R5a, and OVER_ACTOR: the aim mark beats a creature body)
+  bool useOverlay = ot[T_ROLE] != uint(ROLE_EMPTY) && ((st[T_FLAGS] & uint(FLAG_ACTOR)) == 0u || OVER_ACTOR(ot[T_ROLE], st[T_ROLE]));
   if (!useOverlay && exposed) return;
   uvec4 t = useOverlay ? ot : st;
   int gx = (useOverlay ? oPx : sPx) / s;

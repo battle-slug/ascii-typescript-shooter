@@ -442,7 +442,7 @@ function luminanceAt(c: FlashCheck, view: CellView, overlay: OverlayView | undef
   let o = so;
   if (overlay !== undefined && col < overlay.cols && row < overlay.rows) {
     const oo = overlayIndex(overlay.cols, col, row) * TEXEL_BYTES;
-    if (overlayWins(g[so + FLAGS] ?? 0, overlay.gpu[oo + ROLE] ?? 0)) {
+    if (overlayWins(g[so + FLAGS] ?? 0, g[so + ROLE] ?? 0, overlay.gpu[oo + ROLE] ?? 0)) {
       src = overlay.gpu;
       o = oo;
     }
