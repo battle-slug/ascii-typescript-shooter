@@ -12,8 +12,8 @@ import { expandReplay } from '../../src/core/replay/format.ts';
 
 const LEVEL = readFileSync(fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url)), 'utf8');
 
-function replay(body: string, header = 'level=typesetter-test seed=42 layout=pixel4a-portrait'): Replay {
-  const r = parseReplay(`#replay format=v1 intent=v1 ${header}\n${body}`);
+function replay(body: string, header = 'level=typesetter-test seed=42 layout=pixel4a-portrait', intent = 'v1'): Replay {
+  const r = parseReplay(`#replay format=v1 intent=${intent} ${header}\n${body}`);
   if (!r.ok) throw new Error(`${r.line}: ${r.reason}`);
   return r.replay;
 }
@@ -48,6 +48,13 @@ describe('runReplay', () => {
     expect(c.ticks.map((t) => t.sim)).toEqual(a.ticks.map((t) => t.sim));
     expect(c.ticks.map((t) => t.glyph)).not.toEqual(a.ticks.map((t) => t.glyph));
     expect(c.layout).toBe('desktop-1920');
+  });
+
+  it("a run of toggles in one line (xN) toggles immortal mode once; a tick without one between two runs makes two", () => {
+    const header = 'level=typesetter-test seed=42 layout=pixel4a-portrait';
+    expect(runReplay(replay('0 0 0 0 0 0 1 x60\n', header, 'v2'), LEVEL).session.immortal).toBe(true);
+    expect(runReplay(replay('0 0 0 0 0 0 1 x60\n0 0 0 0 0 0\n0 0 0 0 0 0 1 x60\n', header, 'v2'), LEVEL).session.immortal).toBe(false);
+    expect(runReplay(replay('0 0 0 0 0 0 x121\n', header, 'v2'), LEVEL).session.immortal).toBe(false);
   });
 
   it('stops at `to`, and calls onTick after each tick', () => {

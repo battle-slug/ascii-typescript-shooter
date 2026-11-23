@@ -169,4 +169,29 @@ describe('play.ts --repl', () => {
     const free = lines(play(['--repl', '--level', 'typesetter-test'], cmds.map((c) => JSON.stringify(c)).join('\n')).out);
     expect(free[1]).toMatchObject({ ok: true, tick: 7 });
   });
+
+  it('a step takes toggleImmortal: a repeat of it toggles once, a bad value is a bad command, and --record writes the toggle as intent=v2', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'play-'));
+    const rec = join(dir, 'immortal.replay.txt');
+    const cmds = [
+      { cmd: 'step', intent: { toggleImmortal: 1 }, repeat: 60 },
+      { cmd: 'state' },
+      { cmd: 'step', intent: { toggleImmortal: 2 } },
+      { cmd: 'step', intents: [{}, { toggleImmortal: 1, move: 1 }] },
+      { cmd: 'state' },
+    ];
+    const r = play(['--repl', '--level', 'typesetter-test', '--record', rec], cmds.map((c) => JSON.stringify(c)).join('\n'));
+    expect(r.code).toBe(2);
+    const out = lines(r.out);
+    expect(out.map((o) => o['ok'])).toEqual([true, true, false, true, true]);
+    expect((out[1]!['state'] as { player: { immortal: boolean } }).player.immortal).toBe(true);
+    expect(out[2]!['error']).toMatch(/toggleImmortal must be 0 or 1/);
+    expect((out[4]!['state'] as { tick: number; player: { immortal: boolean } }).player.immortal).toBe(false);
+    const text = readFileSync(rec, 'utf8');
+    expect(text.split('\n')[0]).toMatch(/ intent=v2 /);
+    const parsed = parseReplay(text);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    expect(parsed.replay.ticks).toBe(62);
+    expect(runReplay(parsed.replay, LEVEL).session.state()).toEqual(out[4]!['state']);
+  });
 });

@@ -10,12 +10,16 @@
 //   and a run that toggles them replays the same sim.
 // - mark() puts a `# mark <note>` at the current tick; notes are printable
 //   ASCII, at most MARK_NOTE_MAX characters.
+// - Every TickIntent field is kept, the immortal toggle too: a run that toggles
+//   is offered as intent=v2 text, any other as v1 (replay/format.ts).
 
 import { optionPairs, type RenderOptions } from '../options.ts';
 import type { TickIntent } from '../sim/input.ts';
 import { compressIntents, REPLAY_MAX_TICKS, serializeReplay, type ReplayHeader, type ReplayMark } from './format.ts';
 
 export const MARK_NOTE_MAX = 64;
+/** Bytes a tick in the small fields' array: move, strafe, fire, use, weapon, toggleImmortal. */
+const SMALL = 6;
 
 export interface IntentRecorder {
   readonly capacity: number;
@@ -48,8 +52,8 @@ const cleanNote = (s: string): string => s.slice(0, MARK_NOTE_MAX).replace(/[^\x
 export function createIntentRecorder(capacity: number = REPLAY_MAX_TICKS): IntentRecorder {
   if (!Number.isInteger(capacity) || capacity < 0 || capacity > REPLAY_MAX_TICKS) throw new RangeError(`capacity must be 0..${REPLAY_MAX_TICKS}`);
   const turn = new Int32Array(capacity);
-  /** move, strafe, fire, use, weapon per tick. */
-  const small = new Int8Array(capacity * 5);
+  /** move, strafe, fire, use, weapon, toggleImmortal per tick (1.3 MB at capacity; dev and preview only). */
+  const small = new Int8Array(capacity * SMALL);
   const marks: ReplayMark[] = [];
   let ticks = 0;
   let dropped = 0;
@@ -67,12 +71,13 @@ export function createIntentRecorder(capacity: number = REPLAY_MAX_TICKS): Inten
         return;
       }
       turn[ticks] = x.turnBam;
-      const o = ticks * 5;
+      const o = ticks * SMALL;
       small[o] = x.move;
       small[o + 1] = x.strafe;
       small[o + 2] = x.fire;
       small[o + 3] = x.use;
       small[o + 4] = x.weapon;
+      small[o + 5] = x.toggleImmortal === 1 ? 1 : 0;
       ticks++;
     },
     mark(note) {
@@ -81,7 +86,7 @@ export function createIntentRecorder(capacity: number = REPLAY_MAX_TICKS): Inten
     text(header) {
       const intents: TickIntent[] = [];
       for (let t = 0; t < ticks; t++) {
-        const o = t * 5;
+        const o = t * SMALL;
         intents.push({
           move: small[o] as -1 | 0 | 1,
           strafe: small[o + 1] as -1 | 0 | 1,
@@ -89,6 +94,7 @@ export function createIntentRecorder(capacity: number = REPLAY_MAX_TICKS): Inten
           fire: small[o + 2] as 0 | 1,
           use: small[o + 3] as 0 | 1,
           weapon: small[o + 4] as 0 | 1 | 2,
+          toggleImmortal: small[o + 5] as 0 | 1,
         });
       }
       return serializeReplay({ header, runs: compressIntents(intents), marks, ticks });

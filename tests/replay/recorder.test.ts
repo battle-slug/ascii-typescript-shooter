@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_RENDER_OPTIONS, withOptions } from '../../src/core/options.ts';
-import { parseReplay, REPLAY_MAX_LINE, REPLAY_MAX_TICKS } from '../../src/core/replay/format.ts';
+import { expandReplay, parseReplay, REPLAY_MAX_LINE, REPLAY_MAX_TICKS } from '../../src/core/replay/format.ts';
 import { createIntentRecorder, MARK_NOTE_MAX, recordingHeader } from '../../src/core/replay/recorder.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
 import { createSession } from '../../src/core/session.ts';
@@ -43,6 +43,38 @@ describe('the intent recorder', () => {
     expect(parsed.replay.header.options).toContainEqual({ key: 'mono', value: 1 });
     expect(runReplay(parsed.replay, LEVEL).hashes.ticks.map((h) => h.sim)).toEqual(sims);
   }, REPLAY_TIMEOUT_MS);
+
+  it('records the immortal toggle: the text is intent=v2 with each toggle on its tick, and replaying it gives every simHash of the live run', () => {
+    const toggles = new Set([5, 6, 150, 151, 152, 300]);
+    const live = createSession({ level: LEVEL, seed: 0, layout: 'pixel4a-portrait' });
+    const rec = createIntentRecorder();
+    const sims = [live.simHash()];
+    const modes: boolean[] = [];
+    for (let t = 0; t < 400; t++) {
+      const x: TickIntent = { ...intent(t), toggleImmortal: toggles.has(t) ? 1 : 0 };
+      rec.record(x);
+      live.step(x, { render: 'none' });
+      sims.push(live.simHash());
+      modes.push(live.immortal);
+    }
+    // Rising edges at 5, 150 and 300: on, off, on.
+    expect([modes[4], modes[5], modes[149], modes[150], modes[299], modes[300]]).toEqual([false, true, true, false, false, true]);
+    const text = rec.text(HEADER);
+    expect(text.split('\n')[0]).toMatch(/^#replay format=v1 intent=v2 /);
+    const parsed = parseReplay(text);
+    if (!parsed.ok) throw new Error(`${parsed.line}: ${parsed.reason}`);
+    expect(expandReplay(parsed.replay).flatMap((x, t) => (x.toggleImmortal === 1 ? [t] : []))).toEqual([...toggles]);
+    expect(runReplay(parsed.replay, LEVEL).hashes.ticks.map((h) => h.sim)).toEqual(sims);
+    // The control: with the toggles dropped the replay is another run (the mode is in the sim hash).
+    const dropped = { ...parsed.replay, runs: parsed.replay.runs.map((r) => ({ ...r, intent: { ...r.intent, toggleImmortal: 0 as const } })) };
+    expect(runReplay(dropped, LEVEL).hashes.ticks.map((h) => h.sim)).not.toEqual(sims);
+  }, REPLAY_TIMEOUT_MS);
+
+  it('a recording that never toggles is intent=v1, as before', () => {
+    const rec = createIntentRecorder();
+    for (let t = 0; t < 50; t++) rec.record(intent(t));
+    expect(rec.text(HEADER).split('\n').slice(0, 2)).toEqual([expect.stringMatching(/^#replay format=v1 intent=v1 /), '# move strafe turnBam fire use weapon  [xN repeats]']);
+  });
 
   it('negative control: a replay of different intents does not reproduce the live run', () => {
     const rec = createIntentRecorder();

@@ -11,13 +11,19 @@
 // The toggle is an XOR latch: each press flips it, so two presses before a tick
 // cancel (a toggle's last press wins). The sim flips immortal mode on the
 // toggle's rising edge (sim/state.ts), so a batch that repeats one intent
-// (Session.step with a list, the lockstep clock's advance) toggles once.
+// (Session.step with a list, the lockstep clock's advance, a replay's xN)
+// toggles once.
 // The sim reads only TickIntents, never devices.
 
 import { KEY_TURN_BAM_PER_TICK } from '../tuning.ts';
 
-/** The TickIntent schema version (`intent=` in replay headers). */
-export const INTENT_VERSION = 'v1';
+/**
+ * The TickIntent schema versions (`intent=` in replay headers, replay/format.ts): v1 the six fields; v2 added
+ * toggleImmortal. A replay is written v2 only when some tick toggles, so every other stream stays v1.
+ */
+export const INTENT_VERSIONS = Object.freeze(['v1', 'v2'] as const);
+/** The current TickIntent schema version. */
+export const INTENT_VERSION = 'v2';
 
 export interface TickIntent {
   readonly move: -1 | 0 | 1;

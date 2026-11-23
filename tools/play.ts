@@ -11,6 +11,7 @@
 //   Commands (an optional "id" is echoed back):
 //     {"cmd":"step","intent":{"move":1,"turnBam":0,...},"repeat":10,"render":"last"}
 //     {"cmd":"step","intents":[{...},{...}]}         missing intent fields are 0
+//     {"cmd":"step","intent":{"toggleImmortal":1}}   immortal mode, on its rising edge (a repeat toggles once)
 //     {"cmd":"frame","format":"text"|"annotated"|"golden"}
 //     {"cmd":"options","options":{"mono":true,"degradeStep":1}}
 //     {"cmd":"layout","layout":"pixel4a-landscape"}   or {"devW":1000,"devH":700}
@@ -19,7 +20,7 @@
 //     {"cmd":"state"}
 //   Answers are { ok: true, tick, ... } or { ok: false, error }. A bad command does
 //   not end the REPL. --record writes every tick taken (from tick 0) as a replay
-//   when stdin closes; a restore takes the recording back to the intents taken
+//   when stdin closes (intent=v2 if some tick toggles immortal mode, else v1); a restore takes the recording back to the intents taken
 //   up to its snapshot (across branches), and with --record only a snapshot
 //   this REPL took can be restored.
 //
@@ -99,7 +100,7 @@ function frameKind(v: unknown): FrameKind {
 
 class BadCommand extends Error {}
 
-const INTENT_KEYS = ['move', 'strafe', 'turnBam', 'fire', 'use', 'weapon'] as const;
+const INTENT_KEYS = ['move', 'strafe', 'turnBam', 'fire', 'use', 'weapon', 'toggleImmortal'] as const;
 
 function intentOf(v: unknown): TickIntent {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new BadCommand('an intent must be an object');

@@ -80,7 +80,7 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
 | `fire` | 0, 1 | fire the selected weapon while held (weapon 1 every `RIFLE_PERIOD_TICKS`, weapon 2 every `LAUNCHER_PERIOD_TICKS`), if there is ammo |
 | `use` | 0, 1 | use, edge-triggered: a tick with 1 after a tick with 0 uses the first door, lift or switch within `USE_REACH` ahead |
 | `weapon` | 0, 1, 2 | weapon select (0 = no change): 1 the rapid-fire hitscan, 2 the projectile launcher |
-| `toggleImmortal` | 0, 1, or absent (0) | immortal mode's toggle, edge-triggered like `use`: a tick with 1 after a tick with 0 turns the mode on or off, first in its tick, so a hit later in the same tick already sees it. While on, no hit lowers health or armor and the player cannot die, but every shot still lands (a projectile is consumed, a gunner's hit is in `state().hits`). Turning it off leaves health and armor as they are. Off at every session start; a dead player's toggle does nothing. A batch that repeats one intent (`step` with a list, `advance(n)`) toggles once: two toggles need a tick with 0 between them |
+| `toggleImmortal` | 0, 1, or absent (0) | immortal mode's toggle, edge-triggered like `use`: a tick with 1 after a tick with 0 turns the mode on or off, first in its tick, so a hit later in the same tick already sees it. While on, no hit lowers health or armor and the player cannot die, but every shot still lands (a projectile is consumed, a gunner's hit is in `state().hits`). Turning it off leaves health and armor as they are. Off at every session start; a dead player's toggle does nothing. A batch that repeats one intent (`step` with a list, `advance(n)`, a replay's `xN`) toggles once: two toggles need a tick with 0 between them |
 
 The sim runs at 60 ticks a second. Yaw 0 faces east (+x); y grows south.
 `toggleImmortal` is optional, so an intent written before it is still valid;
@@ -104,9 +104,20 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
 
 - Six integers per line and an optional `xN` (N ≤ 216,000); `#` comments; a
   `# mark <note>` line marks the current tick. At most 128 characters a line,
-  216,000 ticks in all. `format=` and `intent=` must match; `build=` is
-  informational. `options=` takes each option's value index (`threatPreset:N`
-  and `cvd:N` are written only when not 0) and `degradeStep:N`.
+  216,000 ticks in all. `format=` must match and `intent=` be `v1` or `v2`;
+  `build=` is informational. `options=` takes each option's value index
+  (`threatPreset:N` and `cvd:N` are written only when not 0) and
+  `degradeStep:N`.
+- `intent=v2` adds a seventh field, `toggleImmortal`, before the `xN`: ` 1` on
+  a tick that toggles immortal mode, left out at 0 (`0 0 0 0 0 0 1 x60` is
+  sixty ticks of it, one toggle: the sim flips the mode on its rising edge).
+  Under `v1` a seventh field fails its line, as it always did. A stream is
+  written `v2`, with the columns comment
+  `# move strafe turnBam fire use weapon [toggleImmortal]  [xN repeats]`, only
+  when some tick toggles; every other stream is written `v1`, byte for byte as
+  before, so every committed replay is unchanged and an older build rejects a
+  toggling file at line 1 (`unsupported intent version`), never silently. A
+  `#` comment never carries a toggle.
 - Committed replays: `turn-sweep` (turning in place), `walk-route` (lit room to
   the corridor), `door-use` (the mech-room door), `lift-ride` (through the door,
   ride the mech-room lift up, walk off at z 16), `warn-at-tick-100` (the
@@ -139,6 +150,7 @@ REPL commands (an optional `"id"` is echoed back; missing intent fields are 0):
 ```json
 {"id":1,"cmd":"step","intent":{"move":1},"repeat":30}
 {"id":2,"cmd":"step","intents":[{"turnBam":1073741824},{"use":1}],"render":"every"}
+{"id":9,"cmd":"step","intent":{"toggleImmortal":1}}
 {"id":3,"cmd":"frame","format":"text"}
 {"id":4,"cmd":"state"}
 {"id":5,"cmd":"options","options":{"mono":true}}
@@ -150,9 +162,10 @@ REPL commands (an optional `"id"` is echoed back; missing intent fields are 0):
 Answers are `{"ok":true,"tick":N,...}` or `{"ok":false,"error":"..."}`; a bad
 command never ends the REPL. `--replay <file> --to <tick>` starts the REPL from a
 replay. `--record` writes every tick taken (from tick 0) as a replay when stdin
-closes; a `restore` takes the recording back to the intents taken up to its
-snapshot, across branches, and with `--record` only a snapshot this REPL took
-can be restored (any other has unknown intents before it).
+closes (`intent=v2` if a tick toggled immortal mode); a `restore` takes the
+recording back to the intents taken up to its snapshot, across branches, and
+with `--record` only a snapshot this REPL took can be restored (any other has
+unknown intents before it).
 
 ## The --json tools
 
