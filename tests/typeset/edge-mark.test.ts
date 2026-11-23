@@ -19,7 +19,7 @@ import { EYE_HEIGHT, MAX_RANGE, WARN_MAX } from '../../src/core/tuning.ts';
 import { findR3Violation } from '../../src/core/typeset/classes.ts';
 import { EDGE_MARK_FG, EDGE_MARK_LEFT, EDGE_MARK_RIGHT, edgeMarkRow } from '../../src/core/typeset/edge-mark.ts';
 import { Family, SHADES } from '../../src/core/typeset/palette.gen.ts';
-import { createTypesetter, typesetFrame, type Typesetter } from '../../src/core/typeset/typesetter.ts';
+import { createTypesetter, typesetFrame, type OverlayFrame, type Typesetter } from '../../src/core/typeset/typesetter.ts';
 import { level } from '../render/scene.ts';
 
 const N = 40;
@@ -79,11 +79,17 @@ function actorView(cs: readonly Creature[]): ActorView {
   return v;
 }
 
+/**
+ * The overlay passes the Session runs every typeset: the at-rest rifle and the aim mark share the
+ * overlay with the edge marks, which neither pass may touch.
+ */
+const VIEW: OverlayFrame = { weapon: 1, sinceShot: -1, wait: 0, aim: 1 };
+
 /** Typesets one frame at yaw `bam` (default: facing east) into the world's buffers. */
 function render(w: World, creatures: readonly Creature[], bam = 0): void {
   const ry = renderYawFor(w.proj, simYaw(bam));
   castFrame(w.c, w.g, w.pose, ry, MAX_RANGE);
-  typesetFrame(w.ts, w.c, w.g, w.pose, ry, [], 0, 0, 0, w.buf, 0, 0, actorView(creatures), undefined, undefined, undefined, w.ov);
+  typesetFrame(w.ts, w.c, w.g, w.pose, ry, [], 0, 0, 0, w.buf, 0, 0, actorView(creatures), undefined, undefined, undefined, w.ov, VIEW);
 }
 
 interface Mark {
@@ -95,13 +101,13 @@ interface Mark {
   readonly flags: number;
 }
 
-/** Every non-empty overlay texel. */
+/** Every edge mark: the overlay's marker-role texels (the weapon and the aim mark are other roles). */
 function marks(ov: OverlayBuffer): Mark[] {
   const out: Mark[] = [];
   for (let row = 0; row < ov.rows; row++) {
     for (let col = 0; col < ov.cols; col++) {
       const o = overlayIndex(ov.cols, col, row) * TEXEL_BYTES;
-      if (ov.gpu[o + ROLE] === Role.empty) continue;
+      if (ov.gpu[o + ROLE] !== Role.marker) continue;
       out.push({ col, row, glyph: ov.gpu[o + GLYPH]!, fg: ov.gpu[o + FG]!, role: ov.gpu[o + ROLE]!, flags: ov.gpu[o + FLAGS]! });
     }
   }
@@ -265,6 +271,28 @@ describe('lifetime', () => {
       seen.add(`${m[0]!.col},${m[0]!.row}`);
     }
     expect([...seen]).toEqual([`${LEFT.col},${edgeMarkRow(ROWS, 0)}`]);
+  });
+
+  it('the marks share the overlay with the weapon and the aim mark, none of them displacing another', () => {
+    const w = world();
+    const others = (): string[] => {
+      const out: string[] = [];
+      for (let i = 0; i < w.ov.cols * w.ov.rows; i++) {
+        const role = w.ov.gpu[i * TEXEL_BYTES + ROLE]!;
+        if (role !== Role.empty && role !== Role.marker) out.push(`${i % w.ov.cols},${Math.floor(i / w.ov.cols)}:${role}:${w.ov.gpu[i * TEXEL_BYTES + GLYPH]}`);
+      }
+      return out;
+    };
+    render(w, []);
+    const plain = others();
+    expect(plain.filter((k) => k.endsWith(`:${Role.aim}:${glyph('_')}`))).toHaveLength(2);
+    expect(plain.filter((k) => k.includes(`:${Role.weapon}:`))).toHaveLength(20); // the tiny rifle's footprint at 40×16
+    render(w, [{ x: 20.5, y: 8.5, ent: 1, warn: true, slot: 0 }, { x: 20.5, y: 12.5, ent: 2, warn: true, slot: 2 }]);
+    expect(marks(w.ov)).toHaveLength(2);
+    expect(others()).toEqual(plain);
+    render(w, []);
+    expect(marks(w.ov)).toEqual([]);
+    expect(others()).toEqual(plain);
   });
 
   it('without an overlay the typesetter draws no marks and the scene is unchanged', () => {

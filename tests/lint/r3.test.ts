@@ -5,8 +5,8 @@
 // that cannot fail proves nothing.
 
 import { describe, expect, it } from 'vitest';
-import { createCellBuffer, createOverlayBuffer, writeCell, writeOverlayCell } from '../../src/core/cells/buffer.ts';
-import { Role } from '../../src/core/cells/roles.ts';
+import { createCellBuffer, createOverlayBuffer, GLYPH_COUNT, writeCell, writeOverlayCell } from '../../src/core/cells/buffer.ts';
+import { Role, ROLE_COUNT } from '../../src/core/cells/roles.ts';
 import { parseFrame, serializeFrame } from '../../src/core/cells/text.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
 import { ALLOW, findR3Violation, findR3ViolationInPlanes, formatR3Violation, isAllowed } from '../../src/core/typeset/classes.ts';
@@ -65,7 +65,8 @@ describe('R3 lint: negative controls', () => {
   });
 
   it('ALLOW agrees with ROLE_RULES cell by cell', () => {
-    expect(ALLOW.length).toBe(16 * 95);
+    expect(ALLOW.length).toBe(ROLE_COUNT * GLYPH_COUNT);
+    expect(GLYPH_COUNT).toBe(95);
     expect(isAllowed(Role.architecture, glyph('#'))).toBe(true);
     expect(isAllowed(Role.architecture, glyph('*'))).toBe(false);
     expect(isAllowed(Role.projectileHead, glyph('*'))).toBe(true);
@@ -73,7 +74,9 @@ describe('R3 lint: negative controls', () => {
     expect(isAllowed(Role.empty, glyph(' '))).toBe(true);
     expect(isAllowed(Role.empty, glyph('.'))).toBe(false);
     expect(isAllowed(Role.architecture, 95)).toBe(false);
-    expect(isAllowed(16, glyph(' '))).toBe(false);
+    expect(isAllowed(Role.aim, glyph('-'))).toBe(true); // the aim mark
+    expect(isAllowed(Role.aim, glyph('*'))).toBe(false);
+    expect(isAllowed(ROLE_COUNT, glyph(' '))).toBe(false);
   });
 });
 

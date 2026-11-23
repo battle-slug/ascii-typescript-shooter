@@ -15,8 +15,11 @@
 //      letters spread, outlines are drawn, and the claimed texels replace the
 //      surface result. A dev-only ProbeView (the font-trial harness) claims
 //      its glyphs there too, and blanks the view outside its reveal.
-//   Overlay (typeset/edge-mark.ts): with an OverlayBuffer, the Stage 1 debug
-//      edge marks of the warnings whose letter is off-grid or in a spare column.
+//   Overlay, with an OverlayBuffer, in order: with an OverlayFrame, the
+//      selected weapon (typeset/weapon.ts) and the aim mark (typeset/aim.ts);
+//      then the Stage 1 debug edge marks of the warnings whose letter is
+//      off-grid or in a spare column (typeset/edge-mark.ts). Each pass clears
+//      only its own texels, so none displaces another's.
 // The spare columns are written too. A cell no span covers is an empty space.
 // Allocation-free per frame: buf.meta is rewritten in place (cells/buffer.ts setFrameMeta).
 // typeset/* never imports sim/* or render/caster.ts values (the R21 library build).
@@ -29,10 +32,12 @@ import type { Caster } from '../render/caster.ts';
 import { BEYOND, createPickupView, createProjectileView, MAX_ACTORS, SpanKind, type ActorView, type PickupView, type Pose, type ProbeView, type ProjectileView, type WorldGrid } from '../render/contracts.ts';
 import type { LightEvent } from '../sim/lights.ts';
 import { actorPass, createActorPass, NO_PROBES, type ActorPass } from './actor-pass.ts';
+import { drawAim } from './aim.ts';
 import { createEdgeMarks, drawEdgeMarks, type EdgeMarks } from './edge-mark.ts';
 import { createLightPass, lightFrame, type LightPass } from './light.ts';
 import { Family } from './palette.gen.ts';
 import { TONE_FG, TONE_GLYPH } from './tone.ts';
+import { createWeaponPass, drawWeapon, type WeaponPass } from './weapon.ts';
 import { MAX_PROJECTILES } from '../tuning.ts';
 
 const LEVELS = 256;
@@ -46,6 +51,23 @@ export interface Typesetter {
   readonly actors: ActorPass;
   /** The overlay cells the edge marks wrote last frame. */
   readonly edge: EdgeMarks;
+  /** The overlay rectangle the weapon art covered last frame. */
+  readonly weapon: WeaponPass;
+}
+
+/**
+ * The overlay passes' input for one typeset, filled by the Session from sim state that is already encoded (the
+ * selected weapon, the shared fire cooldown, the muzzle count), so a re-render or a restore draws the same frame:
+ * - weapon: the selected weapon, 1 the rifle or 2 the launcher; 0 draws none (the dev bakeoff);
+ * - sinceShot: frames since the weapon's own shot, the kick's index (typeset/weapon.ts WEAPON_KICK); −1 for none;
+ * - wait: ticks of the shared fire cooldown above the selected weapon's period (lowered by up to h − 2 rows);
+ * - aim: 1 draws the aim mark (typeset/aim.ts); 0 in the dev bakeoff, whose reticle stands in.
+ */
+export interface OverlayFrame {
+  weapon: 0 | 1 | 2;
+  sinceShot: number;
+  wait: number;
+  aim: 0 | 1;
 }
 
 /** The rows of the views a typesetter draws (ActorView, ProjectileView, PickupView capacities). */
@@ -64,6 +86,7 @@ export const createTypesetter = (c: Caster, caps?: ViewCapacities): Typesetter =
   light: createLightPass(c.samples.rays),
   actors: createActorPass(c.proj.N, c.proj.rows, Math.max(MAX_ACTORS, caps?.actors ?? 0), Math.max(MAX_PROJECTILES, caps?.projectiles ?? 0), Math.max(MAX_ACTORS, caps?.pickups ?? 0)),
   edge: createEdgeMarks(),
+  weapon: createWeaponPass(),
 });
 
 /** The palette family of a cell from its sample counts per surface kind. */
@@ -77,7 +100,9 @@ const surfaceFamily = (walls: number, floors: number, ceils: number): number =>
  * creatures and `projectiles` and `pickups` (and the font-trial harness's
  * `probes`, dev only), and rewrites buf.meta in place. `options` is FrameMeta.options
  * (core/options.ts optionBits). With `overlay` (cols = c.proj.N, rows =
- * c.proj.rows) it also draws the warnings' edge marks there.
+ * c.proj.rows) it also draws the overlay passes there: with `view`, the
+ * weapon and the aim mark; always, the warnings' edge marks. Without `view`
+ * the weapon and the mark are not drawn (and are cleared if drawn before).
  */
 export function typesetFrame(
   ts: Typesetter,
@@ -97,6 +122,7 @@ export function typesetFrame(
   pickups: PickupView = NO_PICKUPS,
   probes: ProbeView = NO_PROBES,
   overlay: OverlayBuffer | null = null,
+  view: Readonly<OverlayFrame> | null = null,
 ): void {
   const { N, rows, SR, M } = c.proj;
   lightFrame(ts.light, c, g, pose, ry, events, count, leverActive(degradeStep, 'degrade.cellLight'));
@@ -136,7 +162,11 @@ export function typesetFrame(
     }
   }
   actorPass(ts.actors, c, g, pose, ry, actors, projectiles, pickups, buf, probes, tick);
-  if (overlay !== null) drawEdgeMarks(ts.edge, ts.actors, c, pose, ry, actors, overlay);
+  if (overlay !== null) {
+    drawWeapon(ts.weapon, overlay, view);
+    drawAim(overlay, view);
+    drawEdgeMarks(ts.edge, ts.actors, c, pose, ry, actors, overlay);
+  }
   setFrameMeta(buf, N, rows, M, ry.col0, ry.frac, tick, layoutId, options);
 }
 

@@ -30,6 +30,7 @@ describe('role ids', () => {
     expect(Role).toEqual({
       empty: 0, architecture: 1, door: 2, switch: 3, lift: 4, keyDoor: 5, creatureLetter: 6, creatureBody: 7,
       projectileHead: 8, projectileTrail: 9, pickup: 10, marker: 11, outline: 12, debris: 13, splatter: 14, weapon: 15,
+      aim: 16,
     });
   });
 
@@ -80,7 +81,8 @@ describe('ROLE_RULES', () => {
       ['The lock-on marker', ['marker']],
       ['Creature art bodies', ['creatureBody']],
       ['Pickups', ['pickup']],
-      ['First-person weapon art', ['weapon']],
+      // The overlay tier: never claimed, so never an actor.
+      ['First-person weapon art and the aim mark', ['weapon', 'aim']],
       ['Creature outlines', ['outline']],
       ['Debris', ['debris']],
       ['Splatter and surfaces', ['architecture', 'door', 'switch', 'lift', 'keyDoor', 'splatter']],
@@ -130,7 +132,7 @@ const sorted = (s: string): string => [...new Set(s)].sort().join('');
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 /** Origin R3: the roles a player must identify own exclusive glyphs; every other role shares the rest. */
 const RESERVED_ROLES: readonly RoleName[] = ['creatureLetter', 'projectileHead', 'pickup', 'marker', 'door', 'switch', 'lift', 'keyDoor'];
-const SHARED_ROLES: readonly RoleName[] = ['empty', 'architecture', 'creatureBody', 'weapon', 'projectileTrail', 'splatter', 'debris', 'outline'];
+const SHARED_ROLES: readonly RoleName[] = ['empty', 'architecture', 'creatureBody', 'weapon', 'aim', 'projectileTrail', 'splatter', 'debris', 'outline'];
 /** All reserved glyphs: the union of every row's `owns`. */
 const RESERVED = sorted(ROWS.map(([, r]) => r.owns).join(''));
 
