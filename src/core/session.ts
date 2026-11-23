@@ -336,10 +336,12 @@ function checkIntent(x: TickIntent, i: number): void {
  * without one), render length, render bytes. The render section is the actor
  * pass's state between frames (typeset/actor-pass.ts encodeActorRender: the
  * crowd's sticky offsets, the approach and pickup-form latches) behind the
- * grid it was typeset on (u16 cols, rows, M). Restored into another grid it
- * starts afresh, as a layout change does. Version 3 added the render section.
+ * grid it was typeset on (u16 cols, rows, M). Restored into another grid, the
+ * latches carry and the sticky offsets start afresh, as on a layout change.
+ * Version 3 added the render section; version 4 the governor's area budget and
+ * fall spacing.
  */
-export const SNAPSHOT_VERSION = 3;
+export const SNAPSHOT_VERSION = 4;
 const SNAP_MAGIC = [0x47, 0x53, 0x45, 0x53] as const;
 const SNAP_HEAD = 12;
 const SNAP_TAIL = 13;
@@ -596,8 +598,9 @@ export function createSession(cfg: SessionConfig): Session {
       if (governor !== null) decodeGovernor(governor, gv);
       const p = caster.proj;
       const sameGrid = v.getUint16(r + 4, true) === p.N && v.getUint16(r + 6, true) === p.rows && v.getUint16(r + 8, true) === p.M;
-      if (sameGrid) decodeActorRender(typesetter.actors, ar);
-      else resetActorRender(typesetter.actors);
+      // On another grid the latches carry and the bearing-keyed offsets reset, as on a layout change.
+      decodeActorRender(typesetter.actors, ar);
+      if (!sameGrid) resetActorRender(typesetter.actors);
       options = restored;
       degradeStep = step;
       optionsView = null;
@@ -607,8 +610,8 @@ export function createSession(cfg: SessionConfig): Session {
       // the snapshot's, so the next typeset continues from it as the source would.
       untypeset = waiting;
       if (governor !== null) decodeGovernor(governor, gv);
-      if (sameGrid) decodeActorRender(typesetter.actors, ar);
-      else resetActorRender(typesetter.actors);
+      decodeActorRender(typesetter.actors, ar);
+      if (!sameGrid) resetActorRender(typesetter.actors);
     },
     state: () => summarise(sim),
     simHash: () => simHash(sim),

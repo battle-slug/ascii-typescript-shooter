@@ -40,14 +40,16 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   columns, 1..`LAYOUT_MAX_ROWS` rows); `setLayout` builds the new caster and
   buffers before it replaces anything, so a failed call leaves the session as
   it was.
-- **Snapshots** (version `SNAPSHOT_VERSION`, 3) hold the sim, the options, the
+- **Snapshots** (version `SNAPSHOT_VERSION`, 4) hold the sim, the options, the
   degrade step, the flash governor and the actor pass's render state: the
   crowd's sticky offsets and the approach-cue and pickup-form latches
   (`typeset/actor-pass.ts encodeActorRender`), behind the grid they were
   typeset on. A restore re-renders the frame of the snapshot tick, and the run
   on from it is the uninterrupted run's, frame for frame
-  (`tests/session/snapshot.test.ts`); restored into another grid, the render
-  state starts afresh, as after a layout change. Another version is rejected.
+  (`tests/session/snapshot.test.ts`); restored into another grid, the
+  snapshot's latches carry and the sticky offsets start afresh, as after a
+  layout change, whatever the session held before. Another version is
+  rejected.
 - **Options** (`src/core/options.ts`, `OPTION_DEFS`) are `mono`, `reducedFlash`,
   `reducedMotion` (booleans), `threatPreset` (`'default'`, `'deutan'`,
   `'protan'`, `'tritan'`: palette row 2) and `cvd` (`null`, `'p'`, `'d'`, `'t'`:

@@ -239,6 +239,62 @@ describe('setLayout keeps the bands (plan: State Lifecycle, "Persists across lay
     expect(s.layout.rows).toBe(L.rows - 1);
     expect(form()).toBe('{+}');
   });
+
+  it('a restore into another grid takes the latches from the snapshot, never from what the session held before', () => {
+    const wall = '#'.repeat(32);
+    const plan = [wall, ...Array.from({ length: 5 }, () => `#${'.'.repeat(30)}#`), wall];
+    const fill = (d: string): string[] => plan.map((r) => [...r].map((c) => (c === '#' ? '0' : d)).join(''));
+    const PX = 22.5;
+    const text = ['#level format=v1 id=bands', '[plan]', ...plan, '[floor]', ...fill('0'), '[ceil]', ...fill('8'), '[things]', 'player 2.5 3.5 0', `health ${PX} 3.5`, ''].join('\n');
+    const form = (x: Session): string => (x.frame('text').includes('{+}') ? '{+}' : x.frame('text').includes('$') ? '$' : '');
+    const s = createSession({ level: text, seed: 1, layout: PORTRAIT });
+    const L = s.layout;
+    const dt = createProjection(L.cols, L.rows, fovFor(L)).dtheta;
+    const dAt = (cols: number): number => (2 * PICKUP_DRAW_RADIUS) / (cols * dt);
+    const dEnter = dAt(PICKUP_FORM_ENTER_COLS);
+    const dExit = dAt(PICKUP_FORM_EXIT_COLS);
+    const mid = (dEnter + dExit) / 2;
+    const dist = (x: Session): number => PX - x.state().player.x;
+    // Unlatched in the band: approached from far, so still `$`.
+    while (dist(s) > mid) s.step(intent({ move: 1 }));
+    expect(dist(s)).toBeGreaterThan(dEnter);
+    expect(form(s)).toBe('$');
+    const unlatched = s.snapshot();
+    // Latched in the band: in past the enter width, then back out to the middle.
+    while (dist(s) > dEnter - 0.5) s.step(intent({ move: 1 }));
+    while (dist(s) < mid) s.step(intent({ move: -1 }));
+    expect(dist(s)).toBeLessThan(dExit);
+    expect(form(s)).toBe('{+}');
+    const latched = s.snapshot();
+    const next = { ...L, rows: L.rows - 1 }; // a rows-only change: the same columns, FOV and projected width
+    expect(createProjection(next.cols, next.rows, fovFor(next)).dtheta).toBe(dt);
+    // A fresh session on the other grid, and one that has latched `{+}` itself, each restore both snapshots.
+    const fresh = createSession({ level: text, seed: 1, layout: next });
+    const busy = createSession({ level: text, seed: 1, layout: next });
+    busy.restore(latched);
+    expect(form(busy)).toBe('{+}');
+    for (const x of [fresh, busy]) {
+      x.restore(latched);
+      expect(form(x), 'the latched snapshot').toBe('{+}');
+      x.restore(unlatched);
+      expect(form(x), 'the unlatched snapshot').toBe('$');
+    }
+    // As a layout change would have it: the source restored on its own grid, then moved to the other one.
+    const twin = createSession({ level: text, seed: 1, layout: PORTRAIT });
+    twin.restore(latched);
+    twin.setLayout(next);
+    fresh.restore(latched);
+    busy.restore(latched);
+    const golden = (x: Session): string => x.frame('golden').replace(/layoutId=\d+/, ''); // counts the session's layouts
+    for (let k = 0; k < 30; k++) {
+      const i = intent({ move: k % 3 === 0 ? -1 : 1 });
+      for (const x of [twin, fresh, busy]) x.step(i);
+      expect(golden(fresh), `fresh, step ${k}`).toBe(golden(twin));
+      expect(golden(busy), `busy, step ${k}`).toBe(golden(twin));
+    }
+    expect(Buffer.from(fresh.snapshot()).equals(Buffer.from(twin.snapshot()))).toBe(true);
+    expect(Buffer.from(busy.snapshot()).equals(Buffer.from(twin.snapshot()))).toBe(true);
+  });
 });
 
 describe('setOptions', () => {
