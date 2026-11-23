@@ -73,7 +73,17 @@ describe('runGate', () => {
     expect(r.gate).toBe('pending_human');
     expect(r.checks.map((c) => [c.id, c.status])).toEqual([['a', 'pass'], ['b', 'warn']]);
     neverClaimsPass(r);
+    expect(r.notRun).toEqual([]);
     expect(formatGate(r)).toMatch(/NOT passed/);
+  });
+
+  it('a run of only some checks is partial: scriptable is never \'pass\' and the checks left out are listed', async () => {
+    const r = await runGate(1, [node('a', '')], { notRun: ['b', 'c'] });
+    expect(r).toMatchObject({ ok: true, exitCode: 0, scriptable: 'partial', gate: 'incomplete', notRun: ['b', 'c'] });
+    neverClaimsPass(r);
+    expect(formatGate(r)).toMatch(/PARTIAL \(1 of 3 run; not run: b, c\)/);
+    const bad = await runGate(1, [node('a', 'process.exit(1)')], { notRun: ['b'] });
+    expect(bad).toMatchObject({ scriptable: 'fail', gate: 'fail', exitCode: 1 });
   });
 
   it('negative control: a planted failing check makes the run fail (exit 1); pending_human is still listed', async () => {
@@ -131,8 +141,11 @@ describe('tools/gate.ts', () => {
     const { code, out } = exec('1', '--only', 'gen-check,letter-screen', '--json');
     expect(code).toBe(0);
     const r = JSON.parse(out) as GateReport;
-    expect(r).toMatchObject({ ok: true, stage: 1, scriptable: 'pass', gate: 'pending_human' });
+    // A partial run never reports the scriptable gate as passed: the checks it left out are listed.
+    expect(r).toMatchObject({ ok: true, stage: 1, scriptable: 'partial', gate: 'incomplete' });
     expect(r.checks.map((c) => [c.id, c.status])).toEqual([['letter-screen', 'pass'], ['gen-check', 'pass']]);
+    // The scriptable checks left out (bench is advisory: never part of the verdict).
+    expect(r.notRun).toEqual(STAGE1_CHECKS.filter((c) => c.advisory !== true).map((c) => c.id).filter((id) => id !== 'letter-screen' && id !== 'gen-check'));
     for (const c of r.checks) expect(typeof c.durationMs).toBe('number');
     expect(r.pending_human.map((p) => p.id)).toEqual(PENDING_IDS);
     neverClaimsPass(r);
@@ -152,6 +165,7 @@ describe('tools/gate.ts', () => {
     expect(out).toMatch(/PASS\s+gen-check/);
     expect(out).toMatch(/pending human sign-off/i);
     expect(out).toMatch(/NOT passed/);
+    expect(out).toMatch(new RegExp(`Scriptable checks: PARTIAL \\(1 of ${STAGE1_CHECKS.filter((c) => c.advisory !== true).length} run`));
   }, 60_000);
 
   it('exits 2 for usage errors: no stage, an unknown stage or check, an unknown flag; 3 for a stage not built yet', () => {

@@ -23,9 +23,12 @@
 //   --negative-control   add a planted check that always fails (the run must exit 1)
 // --json prints { ok, stage, scriptable, gate, durationMs, checks: [{ id, title,
 // status, advisory, exitCode, durationMs, details }], pending_human: [{ id,
-// title, ref }] }. status is pass, warn (passes), fail, advisory (bench, never
-// failing) or skipped (a check it depends on failed). gate is 'pending_human'
-// when every scriptable check passes and 'fail' otherwise; never 'pass'.
+// title, ref }], notRun: [id] }. status is pass, warn (passes), fail, advisory
+// (bench, never failing) or skipped (a check it depends on failed). gate is
+// 'pending_human' when every scriptable check passes and 'fail' otherwise;
+// never 'pass'. A run with --only is partial: notRun lists the checks it left
+// out, and when the ones it ran pass, scriptable is 'partial' and gate
+// 'incomplete' (exit 0), so a partial run never reads as the scriptable gate.
 // Exit codes: 0 every scriptable check passes (human sign-off still pending);
 // 1 a check failed; 2 usage; 3 a stage whose gate is not implemented yet.
 
@@ -91,14 +94,16 @@ export interface PendingHuman {
 export interface GateReport {
   readonly ok: boolean;
   readonly stage: number;
-  /** Whether every scriptable check passed. */
-  readonly scriptable: 'pass' | 'fail';
-  /** Never 'pass': the gate is the scriptable checks and the human sign-offs. */
-  readonly gate: 'pending_human' | 'fail';
+  /** Whether every scriptable check passed ('partial': the ones run passed, but notRun is not empty). */
+  readonly scriptable: 'pass' | 'partial' | 'fail';
+  /** Never 'pass': the gate is the scriptable checks and the human sign-offs ('incomplete': a partial run). */
+  readonly gate: 'pending_human' | 'incomplete' | 'fail';
   readonly exitCode: 0 | 1;
   readonly durationMs: number;
   readonly checks: readonly CheckResult[];
   readonly pending_human: readonly PendingHuman[];
+  /** The stage's checks this run left out (--only). */
+  readonly notRun: readonly string[];
 }
 
 const NODE = process.execPath;
@@ -340,6 +345,8 @@ export interface GateOptions {
   readonly onResult?: (r: CheckResult) => void;
   /** Resolves Vitest file names (tests). */
   readonly root?: string;
+  /** The stage's checks left out of `specs` (--only): the run is partial. */
+  readonly notRun?: readonly string[];
 }
 
 /** Runs the checks: concurrently, `after` respected, `exclusive` ones alone at the end. Results in spec order. */
@@ -390,15 +397,18 @@ export async function runGate(stage: number, specs: readonly CheckSpec[], opts: 
 
   const checks = specs.map((s) => results.get(s.id)!);
   const ok = checks.every((c) => c.advisory || c.status === 'pass' || c.status === 'warn');
+  const notRun = opts.notRun ?? [];
+  const partial = notRun.length > 0;
   return {
     ok,
     stage,
-    scriptable: ok ? 'pass' : 'fail',
-    gate: ok ? 'pending_human' : 'fail',
+    scriptable: !ok ? 'fail' : partial ? 'partial' : 'pass',
+    gate: !ok ? 'fail' : partial ? 'incomplete' : 'pending_human',
     exitCode: ok ? 0 : 1,
     durationMs: Math.round(performance.now() - t0),
     checks,
     pending_human: STAGE1_PENDING_HUMAN,
+    notRun,
   };
 }
 
@@ -414,14 +424,21 @@ export function formatGate(r: GateReport): string {
   }
   const failed = r.checks.filter((c) => !c.advisory && c.status !== 'pass' && c.status !== 'warn');
   const counted = r.checks.filter((c) => !c.advisory);
-  lines.push('', `Scriptable checks: ${r.scriptable === 'pass' ? 'PASS' : 'FAIL'} (${counted.length - failed.length} of ${counted.length}${failed.length > 0 ? `; failed: ${failed.map((c) => c.id).join(', ')}` : ''}), ${secs(r.durationMs)}`);
+  const notRun = r.notRun ?? [];
+  const tally =
+    notRun.length > 0
+      ? `${counted.length - failed.length} of ${counted.length + notRun.length} run; not run: ${notRun.join(', ')}`
+      : `${counted.length - failed.length} of ${counted.length}`;
+  lines.push('', `Scriptable checks: ${r.scriptable.toUpperCase()} (${tally}${failed.length > 0 ? `; failed: ${failed.map((c) => c.id).join(', ')}` : ''}), ${secs(r.durationMs)}`);
   lines.push('', `Pending human sign-off (${r.pending_human.length}):`);
   for (const p of r.pending_human) lines.push(`  [ ] ${p.id}: ${p.title} (${p.ref})`);
   lines.push(
     '',
     r.scriptable === 'pass'
       ? `Stage ${r.stage} gate: NOT passed. The scriptable checks pass; the gate passes only when every item above is signed off.`
-      : `Stage ${r.stage} gate: NOT passed. ${failed.length} scriptable check${failed.length === 1 ? '' : 's'} failed.`,
+      : r.scriptable === 'partial'
+        ? `Stage ${r.stage} gate: NOT passed. A partial run (--only): ${notRun.length} scriptable check${notRun.length === 1 ? '' : 's'} not run.`
+        : `Stage ${r.stage} gate: NOT passed. ${failed.length} scriptable check${failed.length === 1 ? '' : 's'} failed.`,
   );
   return lines.join('\n');
 }
@@ -445,11 +462,12 @@ async function main(argv: readonly string[]): Promise<number> {
     for (const c of STAGE1_CHECKS) if (want.has(c.id)) for (const d of c.after ?? []) want.add(d);
     specs = specs.filter((c) => want.has(c.id));
   }
+  const notRun = STAGE1_CHECKS.filter((c) => !specs.includes(c) && c.advisory !== true).map((c) => c.id);
   if (args.flags.has('negative-control')) specs.push(PLANTED);
   const progress = (c: CheckResult): void => {
     process.stderr.write(`${LABEL[c.status]} ${c.id} (${secs(c.durationMs)})\n`);
   };
-  const report = await runGate(1, specs, args.json ? {} : { onResult: progress });
+  const report = await runGate(1, specs, args.json ? { notRun } : { onResult: progress, notRun });
   emit(args.json, report, formatGate(report));
   return report.exitCode;
 }
