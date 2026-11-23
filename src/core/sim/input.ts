@@ -1,13 +1,17 @@
 // TickIntent and the frame-to-tick input contract.
 //
 // src/web/input/devices.ts reduces the keyboard (through core/input/controls.ts)
-// to a PendingInput: held levels, OR-latched press edges and a latched weapon
-// selection. Per rAF, pace() says how many ticks run; intentsForFrame() then
-// builds one TickIntent per tick:
-// - the first tick takes the press edges and the weapon selection, so a key
-//   pressed and released between two ticks still counts;
+// to a PendingInput: held levels, OR-latched press edges, a latched weapon
+// selection and a latched immortal toggle. Per rAF, pace() says how many ticks
+// run; intentsForFrame() then builds one TickIntent per tick:
+// - the first tick takes the press edges, the weapon selection and the toggle,
+//   so a key pressed and released between two ticks still counts;
 // - later ticks in the same frame see held levels only;
 // - a rAF that runs 0 ticks consumes nothing.
+// The toggle is an XOR latch: each press flips it, so two presses before a tick
+// cancel (a toggle's last press wins). The sim flips immortal mode on the
+// toggle's rising edge (sim/state.ts), so a batch that repeats one intent
+// (Session.step with a list, the lockstep clock's advance) toggles once.
 // The sim reads only TickIntents, never devices.
 
 import { KEY_TURN_BAM_PER_TICK } from '../tuning.ts';
@@ -25,9 +29,14 @@ export interface TickIntent {
   readonly use: 0 | 1;
   /** Weapon selected this tick (0 = no change). */
   readonly weapon: 0 | 1 | 2;
+  /**
+   * Immortal mode's toggle, edge-triggered like use: a tick with 1 after a tick with 0 turns the mode on or off
+   * (sim/state.ts). Optional, absent meaning 0, so an intent from before it stays valid; takeIntent always sets it.
+   */
+  readonly toggleImmortal?: 0 | 1;
 }
 
-export const IDLE_INTENT: TickIntent = Object.freeze({ move: 0, strafe: 0, turnBam: 0, fire: 0, use: 0, weapon: 0 });
+export const IDLE_INTENT: TickIntent = Object.freeze({ move: 0, strafe: 0, turnBam: 0, fire: 0, use: 0, weapon: 0, toggleImmortal: 0 });
 
 /** Button bits. Turning right raises the bearing (screen-right). */
 export const Button = Object.freeze({
@@ -49,10 +58,12 @@ export interface PendingInput {
   pressed: number;
   /** Latched weapon selection (0 = none). */
   weapon: 0 | 1 | 2;
+  /** Latched immortal toggle: each press flips it, so two presses before a tick cancel (1 = toggle on the next first tick). */
+  immortal: 0 | 1;
 }
 
 export function createPendingInput(): PendingInput {
-  return { held: 0, pressed: 0, weapon: 0 };
+  return { held: 0, pressed: 0, weapon: 0, immortal: 0 };
 }
 
 export function press(p: PendingInput, button: ButtonBit): void {
@@ -73,6 +84,11 @@ export function selectWeapon(p: PendingInput, weapon: 1 | 2): void {
   p.weapon = weapon;
 }
 
+/** A press of the immortal toggle: flips the latch (two presses before a tick cancel). */
+export function toggleImmortal(p: PendingInput): void {
+  p.immortal = p.immortal === 1 ? 0 : 1;
+}
+
 const axis = (bits: number, plus: number, minus: number): -1 | 0 | 1 => {
   const v = ((bits & plus) !== 0 ? 1 : 0) - ((bits & minus) !== 0 ? 1 : 0);
   return v === 1 ? 1 : v === -1 ? -1 : 0;
@@ -88,10 +104,12 @@ export function takeIntent(p: PendingInput, first: boolean): TickIntent {
     fire: (bits & Button.Fire) !== 0 ? 1 : 0,
     use: (bits & Button.Use) !== 0 ? 1 : 0,
     weapon: first ? p.weapon : 0,
+    toggleImmortal: first ? p.immortal : 0,
   };
   if (first) {
     p.pressed = 0;
     p.weapon = 0;
+    p.immortal = 0;
   }
   return intent;
 }

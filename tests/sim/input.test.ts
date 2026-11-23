@@ -9,6 +9,7 @@ import {
   releaseAll,
   selectWeapon,
   takeIntent,
+  toggleImmortal,
   type TickIntent,
 } from '../../src/core/sim/input.ts';
 import { createLoopState, pace } from '../../src/core/sim/loop.ts';
@@ -18,12 +19,19 @@ const risingEdges = (xs: readonly TickIntent[]): number => xs.filter((x, i) => x
 
 describe('TickIntent', () => {
   it('an idle frame gives the idle intent', () => {
-    expect(IDLE_INTENT).toEqual({ move: 0, strafe: 0, turnBam: 0, fire: 0, use: 0, weapon: 0 });
+    expect(IDLE_INTENT).toEqual({ move: 0, strafe: 0, turnBam: 0, fire: 0, use: 0, weapon: 0, toggleImmortal: 0 });
     expect(takeIntent(createPendingInput(), true)).toEqual(IDLE_INTENT);
   });
 
-  it('the pending input is held levels, latched edges and a latched weapon: no turn accumulator', () => {
-    expect(createPendingInput()).toEqual({ held: 0, pressed: 0, weapon: 0 });
+  it('the pending input is held levels, latched edges, a latched weapon and a latched immortal toggle: no turn accumulator', () => {
+    expect(createPendingInput()).toEqual({ held: 0, pressed: 0, weapon: 0, immortal: 0 });
+  });
+
+  it('every intent takeIntent builds sets toggleImmortal, 0 or 1, on the first tick and on later ones', () => {
+    const p = createPendingInput();
+    for (const first of [true, false]) expect(takeIntent(p, first), `first ${first}`).toHaveProperty('toggleImmortal', 0);
+    toggleImmortal(p);
+    expect(intentsForFrame(p, 2).map((x) => x.toggleImmortal)).toEqual([1, 0]);
   });
 
   it('maps held buttons to move, strafe and keyboard turn on every tick', () => {
@@ -74,6 +82,25 @@ describe('latched edges', () => {
     const p = createPendingInput();
     selectWeapon(p, 2);
     expect(intentsForFrame(p, 2).map((x) => x.weapon)).toEqual([2, 0]);
+  });
+
+  it('the immortal toggle is an XOR latch, seen on the first tick only: two presses before a tick cancel, three toggle', () => {
+    const presses = (n: number): (0 | 1 | undefined)[] => {
+      const p = createPendingInput();
+      for (let i = 0; i < n; i++) toggleImmortal(p);
+      return [...intentsForFrame(p, 2), ...intentsForFrame(p, 1)].map((x) => x.toggleImmortal);
+    };
+    expect(presses(0)).toEqual([0, 0, 0]);
+    expect(presses(1)).toEqual([1, 0, 0]);
+    expect(presses(2), 'the second press cancels the first').toEqual([0, 0, 0]);
+    expect(presses(3)).toEqual([1, 0, 0]);
+  });
+
+  it('releaseAll (blur, hide) keeps a latched toggle, as it keeps the weapon', () => {
+    const p = createPendingInput();
+    toggleImmortal(p);
+    releaseAll(p);
+    expect(takeIntent(p, true).toggleImmortal).toBe(1);
   });
 });
 

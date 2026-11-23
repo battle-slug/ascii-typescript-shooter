@@ -35,13 +35,13 @@ describe('the bindings', () => {
       const c = createControls();
       expect(isGameKey(code), code).toBe(true);
       keyDown(c, code, false);
-      expect(c.pending, code).toEqual({ held: button, pressed: button, weapon: 0 });
+      expect(c.pending, code).toEqual({ held: button, pressed: button, weapon: 0, immortal: 0 });
     }
     for (const { code, weapon } of KEY_WEAPONS) {
       const c = createControls();
       expect(isGameKey(code), code).toBe(true);
       keyDown(c, code, false);
-      expect(c.pending, code).toEqual({ held: 0, pressed: 0, weapon });
+      expect(c.pending, code).toEqual({ held: 0, pressed: 0, weapon, immortal: 0 });
     }
     // Own codes only: an Object.prototype name is no key.
     for (const code of ['KeyQ', 'KeyC', 'Escape', 'Enter', 'Tab', 'ShiftLeft', 'F6', 'toString', 'constructor', '__proto__', '']) expect(isGameKey(code), code).toBe(false);
@@ -161,7 +161,7 @@ describe('keyboard', () => {
     keyUp(c, 'Space'); // pressed and released between two ticks: a latched edge only
     keyDown(c, 'KeyE', false);
     keyDown(c, 'Digit2', false);
-    expect(c.pending).toEqual({ held: Button.Forward | Button.TurnLeft | Button.Use, pressed: Button.Forward | Button.TurnLeft | Button.Fire | Button.Use, weapon: 2 });
+    expect(c.pending).toEqual({ held: Button.Forward | Button.TurnLeft | Button.Use, pressed: Button.Forward | Button.TurnLeft | Button.Fire | Button.Use, weapon: 2, immortal: 0 });
     dropControls(c);
     expect(c.pending).toEqual(createPendingInput());
     expect(c.keys).toEqual([]);

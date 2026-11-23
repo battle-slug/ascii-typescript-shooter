@@ -123,6 +123,10 @@ export interface PlayerSummary {
   /** The Tag.key1..3 bits held. */
   readonly keys: number;
   readonly alive: boolean;
+  /** Immortal mode (TickIntent.toggleImmortal): while on, no hit lowers health or armor. */
+  readonly immortal: boolean;
+  /** Ticks until the weapon may fire again; shared by both weapons, so a switch keeps the last shot's recovery. */
+  readonly fireCooldown: number;
 }
 
 /** A stand-in creature (sim/actors.ts). Its id is its entity id in the frame. */
@@ -202,6 +206,8 @@ export interface Session {
   readonly overlay: OverlayView;
   /** Hitscan warnings in progress (no allocation: the browser's degrade latch reads it every frame). */
   readonly activeWarnings: number;
+  /** Immortal mode is on (no allocation, unlike state(), so the page can read it every frame). */
+  readonly immortal: boolean;
   /** The ids of the hitscan warnings in progress, in slot order (at most WARN_MAX), into out; returns how many. No allocation (the ?perf=1 warning log). */
   warnIds(out: Uint32Array): number;
   /** The ids of the warnings whose shot landed on the last sim tick, into out; returns how many. No allocation. */
@@ -264,7 +270,10 @@ function summarise(sim: Sim): SimSummary {
   return {
     tick: sim.tick,
     seed: sim.seed,
-    player: { x: b.x, y: b.y, z: b.z, yaw: sim.player.yaw, yawDeg: (sim.player.yaw * 360) / BAM_TURN, health: a.health, armor: a.armor, ammo: a.ammo, weapon: a.weapon, keys: sim.keys, alive: a.health > 0 },
+    player: {
+      x: b.x, y: b.y, z: b.z, yaw: sim.player.yaw, yawDeg: (sim.player.yaw * 360) / BAM_TURN, health: a.health, armor: a.armor, ammo: a.ammo, weapon: a.weapon, keys: sim.keys,
+      alive: a.health > 0, immortal: a.immortal === 1, fireCooldown: a.fireCooldown,
+    },
     movers: sim.world.movers.map((m) => {
       const c = m.cells[0] ?? 0;
       return { kind: m.kind, phase: PHASES[m.phase], travel: m.travel, span: m.span, at: [c % w, Math.floor(c / w)] as const };
@@ -328,6 +337,8 @@ function checkIntent(x: TickIntent, i: number): void {
   if (!isBit(x.fire)) throw new SessionError(`intent ${i}: fire must be 0 or 1`);
   if (!isBit(x.use)) throw new SessionError(`intent ${i}: use must be 0 or 1`);
   if (x.weapon !== 0 && x.weapon !== 1 && x.weapon !== 2) throw new SessionError(`intent ${i}: weapon must be 0, 1 or 2`);
+  // Optional: an intent from before it has none, which is 0.
+  if (x.toggleImmortal !== undefined && !isBit(x.toggleImmortal)) throw new SessionError(`intent ${i}: toggleImmortal must be 0 or 1`);
 }
 
 /**
@@ -493,6 +504,9 @@ export function createSession(cfg: SessionConfig): Session {
     },
     get activeWarnings() {
       return activeWarnings(sim.act.warn);
+    },
+    get immortal() {
+      return sim.act.immortal === 1;
     },
     warnIds: (out) => activeWarnIds(sim.act.warn, out),
     firedWarnIds: (out) => firedWarnIds(sim.act.warn, out),

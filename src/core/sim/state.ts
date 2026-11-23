@@ -3,7 +3,11 @@
 // projectiles and pickups (sim/actors.ts, task 1.6). The Session,
 // replay/run.ts and src/web/main.ts all step it through stepSim.
 //
-// Per tick, in order (a dead player skips 1, 2 and 3):
+// Per tick, in order (a dead player skips 0 to 3):
+//   0. immortal mode, toggled on the rising edge of intent.toggleImmortal (a
+//      tick with 1 after one with 0, as use is): first in the tick, so every
+//      hit later in it (steps 5 and 7) already sees the new mode; a dead
+//      player's toggle does nothing;
 //   1. stepPlayer: turn by intent.turnBam, then walk and strafe; intent.weapon
 //      selects a weapon;
 //   2. use, edge-triggered (a tick with use = 1 after one with use = 0): the
@@ -29,7 +33,10 @@
 // heights, then the actor state (sim/actors.ts). decodeSimInto validates and
 // restores them, and never throws. No wall clock, no Math.random. The light
 // events and the ActorView are derived: only the muzzle tick count is light
-// state, in byte 55, which stays 0 for a sim that never fires.
+// state, in byte 55, which stays 0 for a sim that never fires. The header's
+// flags: byte 52 the previous tick's use, 53 the keys held, 54 the previous
+// tick's immortal toggle (0 in a stream that never toggles, so the state and
+// its hash are unchanged there, and a state from before it restores as 0).
 
 import type { Level } from '../level/format.ts';
 import { createActorView, createPickupView, createProjectileView, MAX_ACTORS, type ActorView, type PickupView, type ProjectileView } from '../render/contracts.ts';
@@ -77,6 +84,8 @@ export interface Sim {
   tick: number;
   /** The previous tick's use button (use is edge-triggered). */
   useHeld: 0 | 1;
+  /** The previous tick's immortal toggle (toggleImmortal is edge-triggered, as use is). */
+  immortalHeld: 0 | 1;
   /** The Tag.key1..3 bits the player holds (key pickups set them). */
   keys: number;
   /** Lamps, point lights and the muzzle light; events holds this tick's LightEvents. */
@@ -137,6 +146,7 @@ export function createSim(level: Level, seed: number, test: SimTestOverrides = {
     levelHash: levelHash(level),
     tick: 0,
     useHeld: 0,
+    immortalHeld: 0,
     keys: 0,
     lights: createLights(level),
     act,
@@ -157,6 +167,7 @@ export function stepSim(sim: Sim, intent: TickIntent): void {
   const act = sim.act;
   let fired: 0 | 1 = 0;
   if (act.health > 0) {
+    if (intent.toggleImmortal === 1 && sim.immortalHeld === 0) act.immortal = act.immortal === 1 ? 0 : 1;
     stepPlayer(sim.world, pl, intent);
     selectWeapon(act, intent.weapon);
     if (intent.use === 1 && sim.useHeld === 0) {
@@ -168,6 +179,7 @@ export function stepSim(sim: Sim, intent: TickIntent): void {
     fired = playerFire(act, sim.world, pl.body, pl, intent.fire, sim.bodies);
   }
   sim.useHeld = intent.use;
+  sim.immortalHeld = intent.toggleImmortal === 1 ? 1 : 0;
   tickWorld(sim.world, sim.bodies);
   stepProjectiles(act, sim.world, pl.body, sim.bodies);
   if (sim.tick % FLOW_REFRESH_TICKS === 0) refreshFlow(act, sim.world, pl.body);
@@ -215,6 +227,7 @@ export function encodeSim(sim: Sim): Uint8Array<ArrayBuffer> {
   v.setUint32(48, sim.player.yaw, true);
   v.setUint8(52, sim.useHeld);
   v.setUint8(53, sim.keys);
+  v.setUint8(54, sim.immortalHeld);
   v.setUint8(55, sim.lights.muzzle);
   v.setUint32(56, sim.world.movers.length, true);
   let o = HEADER_BYTES;
@@ -253,10 +266,11 @@ export function decodeSimInto(sim: Sim, bytes: Uint8Array): SimDecode {
   const z = v.getFloat64(40, true);
   const useHeld = v.getUint8(52);
   const keys = v.getUint8(53);
+  const immortalHeld = v.getUint8(54);
   const muzzle = v.getUint8(55);
   if (!Number.isSafeInteger(tick) || tick < 0) return fail('bad tick');
   if (![x, y, z].every(Number.isFinite)) return fail('bad player position');
-  if (useHeld > 1 || keys > 0xff) return fail('bad flags');
+  if (useHeld > 1 || immortalHeld > 1 || keys > 0xff) return fail('bad flags');
   if (muzzle > MUZZLE_TICKS) return fail('bad muzzle light');
   let o = HEADER_BYTES;
   for (let k = 0; k < sim.world.movers.length; k++, o += MOVER_BYTES) {
@@ -271,6 +285,7 @@ export function decodeSimInto(sim: Sim, bytes: Uint8Array): SimDecode {
   sim.player.body.z = z;
   sim.player.yaw = simYaw(v.getUint32(48, true));
   sim.useHeld = useHeld === 1 ? 1 : 0;
+  sim.immortalHeld = immortalHeld === 1 ? 1 : 0;
   sim.keys = keys;
   sim.lights.muzzle = muzzle;
   o = HEADER_BYTES;

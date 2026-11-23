@@ -44,6 +44,9 @@
 // Damage: armor takes 1/ARMOR_ABSORB_DIVISOR of a hit (floored) while it lasts.
 // A creature at 0 health is dead: it leaves the ActorView and sim.bodies. A
 // player at 0 health is dead: sim/state.ts stops moving, using and firing.
+// In immortal mode (ActorState.immortal, toggled by sim/state.ts) a hit on the
+// player lowers neither health nor armor, so the player cannot die, but it
+// still lands: a projectile is consumed and a gunner's hit recorded in hitBy.
 //
 // Entity ids: creature k is 1 + k; projectile slot s is 1 + n + s; pickup j is
 // 1 + n + MAX_PROJECTILES + j (n = creatures). The ActorView rows are the live
@@ -134,6 +137,8 @@ export interface ActorState {
   weapon: 1 | 2;
   /** Ticks until the weapon may fire again. */
   fireCooldown: number;
+  /** Immortal mode: 1 while on (sim/state.ts toggles it), when no hit lowers health or armor. Off at every start. */
+  immortal: 0 | 1;
 
   /** Creatures, by index (the level's gunner and spitter things in order). */
   readonly n: number;
@@ -206,6 +211,7 @@ export function createActorState(level: Level, world: World, warnTicks: number =
     ammo: PLAYER_START_AMMO,
     weapon: 1,
     fireCooldown: 0,
+    immortal: 0,
     n,
     cSpecies: new Uint8Array(n),
     cId: new Uint16Array(n),
@@ -274,9 +280,9 @@ export const pickupId = (a: ActorState, k: number): number => 1 + a.n + MAX_PROJ
 // ---------------------------------------------------------------------------
 // Damage
 
-/** Applies a hit to the player through armor. */
+/** Applies a hit to the player through armor; in immortal mode, nothing (the caller still consumes or records the shot). */
 function damagePlayer(a: ActorState, dmg: number): void {
-  if (a.health <= 0) return;
+  if (a.health <= 0 || a.immortal === 1) return;
   let absorbed = Math.floor(dmg / ARMOR_ABSORB_DIVISOR);
   if (absorbed > a.armor) absorbed = a.armor;
   a.armor -= absorbed;
@@ -747,7 +753,10 @@ export function fillPickupView(a: ActorState, world: World, v: PickupView): void
 // ---------------------------------------------------------------------------
 // Snapshot bytes (sim/state.ts appends them after the grid)
 
-/** The combat header: health, armor, ammo, fire cooldown (int32), weapon (u8), creature and pickup counts. */
+/**
+ * The combat header: health, armor, ammo, fire cooldown (int32), weapon (u8 @16), immortal mode (u8 @17, 0 or 1; 0 when
+ * never toggled, so a state from before it reads as off), creature and pickup counts (u32 @20, @24).
+ */
 export const ACTOR_HEADER_BYTES = 28;
 /** Per creature: x, y, z (f64), health, cooldown, wind-up tick (i32), state (u8). */
 export const CREATURE_BYTES = 40;
@@ -764,6 +773,7 @@ export function encodeActors(a: ActorState, v: DataView, o: number): number {
   v.setInt32(o + 8, a.ammo, true);
   v.setInt32(o + 12, a.fireCooldown, true);
   v.setUint8(o + 16, a.weapon);
+  v.setUint8(o + 17, a.immortal);
   v.setUint32(o + 20, a.n, true);
   v.setUint32(o + 24, a.nPickups, true);
   o += ACTOR_HEADER_BYTES;
@@ -801,7 +811,7 @@ export function checkActors(a: ActorState, v: DataView, o: number): string | nul
   const weapon = v.getUint8(o + 16);
   if (v.getUint32(o + 20, true) !== a.n || v.getUint32(o + 24, true) !== a.nPickups) return 'actor counts differ';
   if (weapon !== 1 && weapon !== 2) return 'bad weapon';
-  if (v.getInt32(o + 4, true) < 0 || v.getInt32(o + 8, true) < 0 || v.getInt32(o + 12, true) < 0) return 'bad combat state';
+  if (v.getInt32(o + 4, true) < 0 || v.getInt32(o + 8, true) < 0 || v.getInt32(o + 12, true) < 0 || v.getUint8(o + 17) > 1) return 'bad combat state';
   o += ACTOR_HEADER_BYTES;
   const c0 = o;
   for (let i = 0; i < a.n; i++, o += CREATURE_BYTES) {
@@ -826,6 +836,7 @@ export function decodeActors(a: ActorState, v: DataView, o: number, player: Body
   a.ammo = v.getInt32(o + 8, true);
   a.fireCooldown = v.getInt32(o + 12, true);
   a.weapon = v.getUint8(o + 16) === 2 ? 2 : 1;
+  a.immortal = v.getUint8(o + 17) === 1 ? 1 : 0;
   o += ACTOR_HEADER_BYTES;
   bodies.length = 0;
   bodies.push(player);

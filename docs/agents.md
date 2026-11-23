@@ -19,8 +19,9 @@ s.frame('text');       // copy text: the 3D view band, ASCII only
 s.frame('annotated');  // JSON: text rows, fg as family.shade, reverse cells, entities
 s.frame('golden');     // golden frame v1 (header, glyph, fg and semantic planes)
 s.frame('cells');      // the CellView (typed arrays)
-s.state();             // debug truth: player (health, armor, ammo, weapon, keys), doors and lifts,
-                       // creatures, projectiles, pickups, hitscan warnings, the warn queue and this tick's hits
+s.state();             // debug truth: player (health, armor, ammo, weapon, keys, immortal, fireCooldown), doors and
+                       // lifts, creatures, projectiles, pickups, hitscan warnings, the warn queue and this tick's hits
+s.immortal;            // immortal mode is on (a getter that allocates nothing, unlike state())
 s.setOptions({ mono: true, degradeStep: 1 });     // render only; never touches the sim
 s.setLayout('pixel4a-landscape');                 // or { devW, devH } in device pixels
 const snap = s.snapshot(); s.restore(snap);       // deterministic bytes: sim + render state (below)
@@ -69,7 +70,7 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
 
 ## TickIntent
 
-`{ move, strafe, turnBam, fire, use, weapon }` (`src/core/sim/input.ts`):
+`{ move, strafe, turnBam, fire, use, weapon, toggleImmortal? }` (`src/core/sim/input.ts`):
 
 | field | values | meaning |
 |---|---|---|
@@ -79,8 +80,15 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
 | `fire` | 0, 1 | fire the selected weapon while held (weapon 1 every `RIFLE_PERIOD_TICKS`, weapon 2 every `LAUNCHER_PERIOD_TICKS`), if there is ammo |
 | `use` | 0, 1 | use, edge-triggered: a tick with 1 after a tick with 0 uses the first door, lift or switch within `USE_REACH` ahead |
 | `weapon` | 0, 1, 2 | weapon select (0 = no change): 1 the rapid-fire hitscan, 2 the projectile launcher |
+| `toggleImmortal` | 0, 1, or absent (0) | immortal mode's toggle, edge-triggered like `use`: a tick with 1 after a tick with 0 turns the mode on or off, first in its tick, so a hit later in the same tick already sees it. While on, no hit lowers health or armor and the player cannot die, but every shot still lands (a projectile is consumed, a gunner's hit is in `state().hits`). Turning it off leaves health and armor as they are. Off at every session start; a dead player's toggle does nothing. A batch that repeats one intent (`step` with a list, `advance(n)`) toggles once: two toggles need a tick with 0 between them |
 
 The sim runs at 60 ticks a second. Yaw 0 faces east (+x); y grows south.
+`toggleImmortal` is optional, so an intent written before it is still valid;
+`Session.step` rejects any value but 0, 1 or absent. Immortal mode is sim state
+(the sim header's byte 54, the last tick's toggle, and the actor header's byte
+17, the mode), 0 in a stream that never toggles: every committed hash and the
+state version stay as they were, and a snapshot from before it restores with
+the mode off.
 
 ## Replays
 

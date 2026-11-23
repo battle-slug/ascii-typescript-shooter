@@ -148,6 +148,8 @@ function parseTickLine(line: string, lineNo: number): ReplayRun {
     fire: Number(m[4]) as 0 | 1,
     use: Number(m[5]) as 0 | 1,
     weapon: Number(m[6]) as 0 | 1 | 2,
+    // Every parsed intent has the whole TickIntent's shape; intent=v1 has no toggle.
+    toggleImmortal: 0,
   };
   return { intent, count };
 }

@@ -20,7 +20,7 @@ import { GEN_HASH as RAMP_HASH } from '../../src/core/typeset/tone-ramp.gen.ts';
 import { createTypesetter, typesetFrame } from '../../src/core/typeset/typesetter.ts';
 import { poseInto } from '../../src/core/sim/player.ts';
 import { createSim } from '../../src/core/sim/state.ts';
-import { KEY_TURN_BAM_PER_TICK, LAYOUT_MAX_COLS_LANDSCAPE, MAX_RANGE, PICKUP_DRAW_RADIUS, PICKUP_FORM_ENTER_COLS, PICKUP_FORM_EXIT_COLS, PLAYER_MAX_HEALTH, PLAYER_START_AMMO } from '../../src/core/tuning.ts';
+import { KEY_TURN_BAM_PER_TICK, LAYOUT_MAX_COLS_LANDSCAPE, MAX_RANGE, PICKUP_DRAW_RADIUS, PICKUP_FORM_ENTER_COLS, PICKUP_FORM_EXIT_COLS, PLAYER_MAX_HEALTH, PLAYER_START_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { SPECIES_LETTERS } from '../../src/core/typeset/classes.ts';
 
 const LEVEL = readFileSync(fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url)), 'utf8');
@@ -127,7 +127,60 @@ describe('step', () => {
     expect(() => s.step([TURN, { ...IDLE_INTENT, move: 2 } as unknown as TickIntent])).toThrow(SessionError);
     expect(() => s.step({ ...IDLE_INTENT, turnBam: 2 ** 31 })).toThrow(/turnBam/);
     expect(() => s.step({ ...IDLE_INTENT, weapon: 1.5 } as unknown as TickIntent)).toThrow(/weapon/);
+    for (const bad of [2, -1, '1', true, null]) expect(() => s.step({ ...IDLE_INTENT, toggleImmortal: bad } as unknown as TickIntent), String(bad)).toThrow('intent 0: toggleImmortal must be 0 or 1');
+    expect(() => s.step([IDLE_INTENT, { ...IDLE_INTENT, toggleImmortal: 2 } as unknown as TickIntent])).toThrow('intent 1: toggleImmortal must be 0 or 1');
     expect(s.tick).toBe(0);
+    // Optional: an intent without it (an older agent's) is valid, and so are 0 and 1.
+    const { toggleImmortal: _, ...old } = IDLE_INTENT;
+    s.step([old as TickIntent, intent({ toggleImmortal: 0 }), intent({ toggleImmortal: 1 })]);
+    expect(s.tick).toBe(3);
+  });
+});
+
+describe('immortal mode through the Session', () => {
+  it('Session.immortal and state().player.immortal follow the sim: off at the start, on from the toggle tick; the summary has the fire cooldown too', () => {
+    const s = open();
+    expect(s.immortal).toBe(false);
+    expect(s.state().player).toMatchObject({ immortal: false, fireCooldown: 0 });
+    s.step(intent({ toggleImmortal: 1, fire: 1 }));
+    expect(s.immortal).toBe(true);
+    expect(s.state().player).toMatchObject({ immortal: true, fireCooldown: RIFLE_PERIOD_TICKS });
+    s.step([IDLE_INTENT, intent({ toggleImmortal: 1 })]);
+    expect(s.immortal).toBe(false);
+    expect(s.state().player.immortal).toBe(false);
+  });
+
+  it('a batch that repeats one toggle toggles once: step() with 60 of them, and the lockstep clock\'s advance(60); a 0 between two toggles makes two', () => {
+    const T = intent({ toggleImmortal: 1 });
+    const a = open();
+    a.step(Array<TickIntent>(60).fill(T));
+    expect([a.tick, a.immortal]).toEqual([60, true]);
+    const b = open();
+    const clock = createLockstepClock(b, () => T);
+    expect(clock.advance(60)).toBe(60);
+    expect(b.immortal).toBe(true);
+    expect(b.simHash()).toBe(a.simHash());
+    const c = open();
+    c.step([T, IDLE_INTENT, T]);
+    expect(c.immortal).toBe(false);
+  });
+
+  it('a snapshot taken with the mode on restores it, and the run goes on identically', () => {
+    const a = open();
+    a.step([intent({ toggleImmortal: 1 }), ...walkTicks(30)]);
+    const snap = a.snapshot();
+    const b = open();
+    b.restore(snap);
+    expect(b.immortal).toBe(true);
+    expect(b.state()).toEqual(a.state());
+    const more = walkTicks(120);
+    a.step(more);
+    b.step(more);
+    expect([b.simHash(), b.state().player.health]).toEqual([a.simHash(), PLAYER_MAX_HEALTH]);
+    // The control: the same walk with the mode off is hurt.
+    const c = open();
+    c.step([IDLE_INTENT, ...walkTicks(30), ...more]);
+    expect(c.state().player.health).toBeLessThan(PLAYER_MAX_HEALTH);
   });
 });
 
@@ -375,7 +428,7 @@ describe('state', () => {
     const st = s.state();
     expect(st.tick).toBe(1);
     expect(st.player.yawDeg).toBeCloseTo(90 + 0, 6);
-    expect(st.player).toMatchObject({ health: PLAYER_MAX_HEALTH, armor: 0, ammo: PLAYER_START_AMMO, weapon: 1, keys: 0, alive: true });
+    expect(st.player).toMatchObject({ health: PLAYER_MAX_HEALTH, armor: 0, ammo: PLAYER_START_AMMO, weapon: 1, keys: 0, alive: true, immortal: false, fireCooldown: 0 });
     expect(st.movers.length).toBeGreaterThan(0);
     expect(st.movers.every((m) => m.phase === 'rest')).toBe(true);
     const lv = parseLevel(LEVEL);

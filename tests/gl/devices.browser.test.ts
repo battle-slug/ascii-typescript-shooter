@@ -129,7 +129,7 @@ describe('the keyboard takes game keys only while the game runs', () => {
     c.pending.pressed = 0;
     running = true;
     expect(key(document.body, 'keydown', 'Space')).toBe(true);
-    expect(c.pending).toEqual({ held: Button.Fire, pressed: Button.Fire, weapon: 0 });
+    expect(c.pending).toEqual({ held: Button.Fire, pressed: Button.Fire, weapon: 0, immortal: 0 });
   });
 
   it('a game key aimed at a form field or a button latches nothing and keeps its default; a key held on the page is released by its keyup there', () => {
