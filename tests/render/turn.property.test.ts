@@ -23,6 +23,7 @@ import { createSession } from '../../src/core/session.ts';
 import type { TickIntent } from '../../src/core/sim/input.ts';
 import { createWorld, floorUnder } from '../../src/core/sim/world.ts';
 import { MAX_RANGE, MAX_RANGE_CUT, PLAYER_RADIUS } from '../../src/core/tuning.ts';
+import { GATE, gateLayouts, gateTimeout } from '../gate-matrix.ts';
 
 const PATH = fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url));
 function load(): Level {
@@ -43,13 +44,12 @@ const projFor = (preset: string): Projection => {
 /**
  * The caster-level layouts, by preset: the Pixel 4a portrait and landscape
  * grids (the goldens' and replays' layouts) and the widest preset grid,
- * iPhone 11 landscape (the most columns per turn of M).
+ * iPhone 11 landscape (the most columns per turn of M). In a gate run
+ * (tests/gate-matrix.ts), every preset.
  */
-const LAYOUTS: Readonly<Record<string, Projection>> = Object.freeze({
-  'pixel4a-portrait': projFor('pixel4a-portrait'),
-  'pixel4a-landscape': projFor('pixel4a-landscape'),
-  'iphone11-landscape': projFor('iphone11-landscape'),
-});
+const LAYOUTS: Readonly<Record<string, Projection>> = Object.freeze(
+  Object.fromEntries(gateLayouts(['pixel4a-portrait', 'pixel4a-landscape', 'iphone11-landscape']).map((id) => [id, projFor(id)])),
+);
 
 /** True when ray ra of caster a and ray rb of caster b hold identical spans and samples. */
 function sameRay(a: Caster, ra: number, b: Caster, rb: number): boolean {
@@ -117,7 +117,7 @@ describe('turn property on col0', () => {
         const k = (nextBelow(rng, p.N) + 1) * ((nextU32(rng) & 1) === 0 ? 1 : -1);
         checkShift(p, pose, c, k, (nextU32(rng) & 1) === 0 ? MAX_RANGE : MAX_RANGE_CUT);
       }
-    });
+    }, gateTimeout(5_000));
 
     it(`${name}: across the 0/360° seam, in both directions`, () => {
       const turn = p.M * 256;
@@ -131,7 +131,7 @@ describe('turn property on col0', () => {
       ] as const) {
         checkShift(p, pose, c, k, MAX_RANGE);
       }
-    });
+    }, gateTimeout(5_000));
   }
 
   it('a full turn (k = M) is the identity', () => {
@@ -190,7 +190,13 @@ describe('layout independence', () => {
     expect(run(T, () => 'pixel4a-portrait')).toEqual(none);
     expect(run(T, () => 'pixel4a-landscape')).toEqual(none);
     expect(run(T, (t) => (Math.floor(t / 25) % 2 === 0 ? 'pixel4a-portrait' : 'pixel4a-landscape'))).toEqual(none);
-  }, 30_000);
+    if (GATE) {
+      // Every preset, and a rotation through all of them.
+      const all = gateLayouts([]);
+      for (const id of all) expect(run(T, () => id), id).toEqual(none);
+      expect(run(T, (t) => all[Math.floor(t / 13) % all.length])).toEqual(none);
+    }
+  }, gateTimeout(30_000));
 });
 
 // ---------------------------------------------------------------------------
@@ -250,11 +256,19 @@ function shiftMismatches(a: CellView, b: CellView, k: number): { compared: numbe
   return { compared, mismatched };
 }
 
+/**
+ * Portrait to landscape and back; in a gate run, a rotation into every preset
+ * from the first preset whose M differs.
+ */
+const ROTATIONS: readonly (readonly [string, string])[] = GATE
+  ? gateLayouts([]).map((to) => [gateLayouts([]).find((from) => projFor(from).M !== projFor(to).M)!, to] as const)
+  : [
+      ['pixel4a-portrait', 'pixel4a-landscape'],
+      ['pixel4a-landscape', 'pixel4a-portrait'],
+    ];
+
 describe('turn property on col0 after a rotation (Session, task 1.7)', () => {
-  for (const [from, to] of [
-    ['pixel4a-portrait', 'pixel4a-landscape'],
-    ['pixel4a-landscape', 'pixel4a-portrait'],
-  ] as const) {
+  for (const [from, to] of ROTATIONS) {
     const p = projFor(to);
     const turn = p.M * 256;
 
@@ -303,6 +317,6 @@ describe('turn property on col0 after a rotation (Session, task 1.7)', () => {
         }
       }
       expect(controls).toBeGreaterThanOrEqual(3);
-    }, 60_000);
+    }, gateTimeout(60_000));
   }
 });

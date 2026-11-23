@@ -28,7 +28,7 @@
     "flash": "node tools/flash-check.ts",
     "play": "node tools/play.ts",
     "frame-diff": "node tools/frame-diff.ts",
-    "gate:stage1": "node tools/not-yet.ts gate:stage1",
+    "gate:stage1": "node tools/gate.ts 1",
     "gate:stage2": "node tools/not-yet.ts gate:stage2",
     "gate:stage3": "node tools/not-yet.ts gate:stage3"
   },

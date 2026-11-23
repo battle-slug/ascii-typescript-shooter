@@ -14,7 +14,7 @@ concurrency:
 jobs:
   node:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -36,9 +36,38 @@ jobs:
       # frame path allocates nothing, at every pacing tier (docs/agents.md,
       # "Allocation check").
       - run: npm run alloc-check -- --json
+      # The flash-safety gate (task 1.8): every replay, preset and mode, and the
+      # governor-off negative control. Exit 0 PASS, 3 WARN (passes), 1 FAIL.
+      - run: npm run flash || [ $? -eq 3 ]
       # Advisory only: CI posts the numbers, never gates on timing.
       - run: npm run bench -- --runs 3
         continue-on-error: true
+
+  # The Stage 1 gate's scriptable checks (task 1.12, tools/gate.ts): the
+  # property tests over every layout preset and option combination, flash,
+  # size, alloc, letter-screen, gen:check, and bench (advisory). Exit 0 means
+  # the scriptable checks pass, never that the gate passed: gate.json lists the
+  # pending human sign-offs.
+  gate-stage1:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # GitHub's bash runs with pipefail: the step fails with the gate.
+      - run: npm run --silent gate:stage1 -- --json | tee gate.json
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gate-stage1
+          path: gate.json
+          if-no-files-found: ignore
 
   # Browser projects (task 1.11): the WebGL2 backend check, the shader against
   # its mirror at zero tolerance, the layout adapter, the lockstep harness and

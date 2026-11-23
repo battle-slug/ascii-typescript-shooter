@@ -41,9 +41,11 @@ import { sessionForReplay } from '../../src/core/replay/run.ts';
 import type { Session } from '../../src/core/session.ts';
 import { ROOT, readLevel, readReplay, replayPath } from '../../tools/lib/files.ts';
 import { REPLAY_NAMES } from '../determinism/shared.ts';
+import { gateLayouts, gateTimeout } from '../gate-matrix.ts';
 
 const COPY_RE = /^[\x20-\x7E\n]*$/;
-const LAYOUTS = ['pixel4a-portrait', 'pixel4a-landscape', 'desktop-1366'] as const;
+/** A portrait, a landscape and a desktop layout; every preset in a gate run (tests/gate-matrix.ts). */
+const LAYOUTS = gateLayouts(['pixel4a-portrait', 'pixel4a-landscape', 'desktop-1366']);
 /** Ticks between the frames compared, so each replay is sampled through its length. */
 const SAMPLE_EVERY = 37;
 
@@ -107,7 +109,7 @@ describe.each(REPLAY_NAMES)('copy over the %s replay', (name) => {
     expect(compared).toBeGreaterThan(2);
     // Not vacuous: the frames compared are not all one frame.
     expect(changed).toBeGreaterThan(1);
-  }, 60_000);
+  }, gateTimeout(60_000));
 });
 
 describe('copy and the committed session goldens', () => {

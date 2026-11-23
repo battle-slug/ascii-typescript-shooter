@@ -1421,7 +1421,7 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
   - As specified above: the last presented buffer, the output invariant, `e.repeat` ignored, the selection guard, the modal fallback.
   - Verified in Discord or Slack code blocks, VS Code and macOS TextEdit, from a portrait and a landscape frame.
   - Automated parts done; the manual paste check is the user's: `docs/testing/copy-as-text.md`.
-- [ ] **1.12 Stage 1 gate** (see Quality Gates):
+- [ ] **1.12 Stage 1 gate** (see Quality Gates): *Scriptable part done: `npm run gate:stage1 -- --json` (`tools/gate.ts`, `tests/gate-matrix.ts`, `src/core/replay/vanish-check.ts`; docs/agents.md "The stage gate") and the CI `gate-stage1` job. Remaining, for the user: every `pending_human` item it lists.*
   - `npm run gate:stage1`.
   - Device performance runs: the 10-minute protocol, 3 runs per device, the floor in the 30 Hz tier (entered via `?tier=30` on the preview build).
   - The reproducible readability playtest in color and mono, plus the CVD pass.

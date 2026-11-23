@@ -11,6 +11,7 @@ import { parseFrame, serializeFrame } from '../../src/core/cells/text.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
 import { ALLOW, findR3Violation, findR3ViolationInPlanes, formatR3Violation, isAllowed } from '../../src/core/typeset/classes.ts';
 import { level, REPLAY_NAMES, REPLAY_TIMEOUT_MS, replay } from '../determinism/shared.ts';
+import { GATE, gateLayouts, gateTimeout } from '../gate-matrix.ts';
 
 const GOLDEN_FRAMES = import.meta.glob('../golden/**/*.frame.txt', { query: '?raw', import: 'default', eager: true });
 
@@ -76,12 +77,16 @@ describe('R3 lint: negative controls', () => {
   });
 });
 
-describe('R3 lint: every replayed tick', () => {
+/** Each replay at its header's layout; in a gate run (tests/gate-matrix.ts), at every preset. */
+const R3_LAYOUTS: readonly (string | undefined)[] = GATE ? gateLayouts([]) : [undefined];
+
+describe.each(R3_LAYOUTS.map((l) => [l ?? 'the header layout', l] as const))('R3 lint: every replayed tick at %s', (_label, layout) => {
   it.each(REPLAY_NAMES)('%s', (name) => {
     let ticks = 0;
     const violations: string[] = [];
     runReplay(replay(name), level(replay(name).header.level), {
       name,
+      ...(layout === undefined ? {} : { layout }),
       onTick: (s, tick) => {
         ticks++;
         const v = findR3Violation(s.frame('cells'), s.overlay);
@@ -90,7 +95,7 @@ describe('R3 lint: every replayed tick', () => {
     });
     expect(ticks).toBe(replay(name).ticks);
     expect(violations).toEqual([]);
-  }, REPLAY_TIMEOUT_MS);
+  }, gateTimeout(REPLAY_TIMEOUT_MS));
 });
 
 describe('R3 lint: every golden semantic plane', () => {

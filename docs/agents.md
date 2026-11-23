@@ -163,8 +163,9 @@ unreadable input.
 | `tools/generated.ts check` | `gen:check` | 0 up to date; 1 drift; 2 |
 | `tools/flash-check.ts [--replay f]... [--layout id] [--mode color\|mono\|reduced] [--cells all\|surfaces] [--headroom] [--no-governor]` | `flash` (no `--replay`: the gate, below) | 0 PASS; 1 FAIL, or a negative control that passed; 3 WARN; 2 |
 | `tools/letter-screen.ts [--letters set \| --chosen]` | `letter-screen`, `letter-screen:gate` (`--chosen`: the shipped identity letters, `typeset/classes.ts`) | 0 report (and the chosen set passes the provisional gates); 1 the chosen set fails a gate; 2 usage or a non-candidate letter |
+| `tools/gate.ts <stage> [--only id,id] [--negative-control]` | `gate:stage1` (below) | 0 every scriptable check passes (the gate itself still waits on `pending_human`); 1 a check failed; 2 usage (no or unknown stage, unknown check or flag); 3 a stage not built yet |
 
-`gate:stageN` still prints "not yet implemented" (exit 3).
+`gate:stage2` and `gate:stage3` still print "not yet implemented" (exit 3).
 
 ## The replay-recording bots (tools/bots/)
 
@@ -447,6 +448,53 @@ Dev and preview builds show a debug health readout over the stage
 - The manual paste checks (Discord, Slack, VS Code, TextEdit) are
   `docs/testing/copy-as-text.md`.
 
+## The stage gate (task 1.12)
+
+`npm run gate:stage1` (`tools/gate.ts 1`) runs Stage 1's scriptable checks,
+reusing the tests and tools above, and lists what people still have to sign
+off. About 7 minutes locally (the R3 lint, vanish and flash runs are the long poles); `--only id,id` runs a
+subset (with what it depends on: `size` brings `build`).
+
+- **The Vitest checks** run in one `--project unit` Vitest run with
+  `GLYPH_GATE=1`. `tests/gate-matrix.ts` (`GATE`, `gateLayouts`,
+  `gateOptionSets`, `gateTimeout`) then widens the property tests from their
+  short lists to every layout preset and every option combination (the full
+  product of `OPTION_DEFS`, 128): `turn-shift` (`tests/render/turn.property.test.ts`:
+  the caster and Session turn property, a rotation into every preset, and
+  layout-independent `simHash`), `r2-r3-lints` (the R3 lint on every tick of
+  every replay at every preset, every golden plane; the R2 guard),
+  `actors-never-vanish` (below; with the actor-pass, claim and visibility
+  tests), `unwarned-hits` (sim-level, so layout-independent; with the warning
+  lifecycle and presented-frames tests), `copy-equals-frame` and
+  `options-render-only` (every combination, set mid-run at every preset,
+  leaves the gpu, entity, depth and overlay arrays as the defaults' and
+  `simHash` alone: so the per-frame checks run at the default options hold for
+  all of them). `npm test` runs the same files with the short lists.
+- **The tools**: `flash-check` (the gate; exit 3, WARN, passes), `build` then
+  `size`, `alloc`, `letter-screen` (`--chosen`), `gen-check`, and `bench`
+  (advisory: status `advisory`, reported with its exit code, never failing).
+  They run concurrently; `bench` runs alone at the end.
+- **`--json`**: `{ ok, stage, scriptable, gate, exitCode, durationMs, checks,
+  pending_human }`. Each check has `id`, `title`, `status` (`pass`, `warn`,
+  `fail`, `advisory`, or `skipped` when a check it needs failed), `advisory`,
+  `exitCode`, `durationMs` and `details` (test counts and the first failures
+  for a Vitest check; a summary of the tool's own `--json` for a tool).
+  `gate` is `pending_human` when every scriptable check passes and `fail`
+  otherwise, never `pass`: `pending_human` (`id`, `title`, `ref`) is always
+  there. Stage 1's: the device R20 runs (`device-r20`), the readability
+  playtest in colour and mono with the CVD pass, the Look check against the
+  reference stills, the 0.3 font trials, the manual copy-paste checks, the
+  iOS Safari replay-hash spot check and the 0.10 preview deploy.
+- **The negative control**: `--negative-control` adds `planted-failure`, a
+  check that always fails, and the run must exit 1 (`tests/tools/gate.test.ts`).
+- **Actors never vanish** (`src/core/replay/vanish-check.ts`): fed each
+  frame's cells and the creatures alerted (or attacking) on its tick, it
+  counts a blink when an alerted creature on screen goes off screen for 1 to
+  `VANISH_MAX_GAP` (6) frames, alerted throughout, and comes back. Longer
+  absences are leaving the view; an unaware creature may vanish in the dark
+  (R8). `observed` (alerted creature-frames on screen) shows a run is not vacuous.
+- CI runs it as the `gate-stage1` job and uploads `gate.json`.
+
 ## What is not here yet
 
-The `gate:stageN` scripts.
+The `gate:stage2` and `gate:stage3` scripts.

@@ -17,6 +17,7 @@ import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { parseUrlParams } from '../../src/core/url-params.ts';
 import { level, REPLAY_TIMEOUT_MS, replay } from '../determinism/shared.ts';
 import { STRESS, STRESS_LEVEL, STRESS_TIMEOUT_MS } from '../replay/flash-stress.ts';
+import { gateLayouts, gateOptionSets, gateTimeout } from '../gate-matrix.ts';
 
 const LEVEL = level('typesetter-test');
 const WALK = replay('walk-route');
@@ -158,6 +159,37 @@ describe('render-only', () => {
       for (const [, s] of others) s.step(next);
     }
   }, REPLAY_TIMEOUT_MS);
+
+  // The stage gate's matrix (tests/gate-matrix.ts): in a gate run every preset
+  // and every option combination, set on one session at each sampled tick.
+  // Since no option changes these arrays, the gate's per-frame checks at the
+  // default options (R2/R3, copy, actors, turning) hold for every combination.
+  describe.each(gateLayouts([PORTRAIT]))('at %s', (layout) => {
+    const sets = gateOptionSets(OPTION_SETS);
+    it(`${sets.length} option sets, each set mid-run on one session: the same arrays as the default options; meta differs only in its option bits`, () => {
+      const s = createSession({ level: LEVEL, seed: 42, layout, name: 'test' });
+      const script = walkIntents();
+      let compared = 0;
+      for (let t = 0; t <= script.length; t += 75) {
+        const f = s.frame('cells');
+        const a: CellView = { gpu: f.gpu.slice(), entity: f.entity.slice(), depth: f.depth.slice(), meta: { ...f.meta } };
+        const overlay = Buffer.from(s.overlay.gpu.slice());
+        const sim = s.simHash();
+        for (const o of sets) {
+          s.setOptions({ ...DEFAULT_RENDER_OPTIONS, ...o });
+          same(a, s.frame('cells'), o, t);
+          expect(Buffer.from(s.overlay.gpu).equals(overlay), `${label(o)} overlay at ${t}`).toBe(true);
+          compared++;
+        }
+        s.setOptions(DEFAULT_RENDER_OPTIONS);
+        expect(s.simHash()).toBe(sim);
+        const next = script.slice(t, t + 75);
+        if (next.length === 0) break;
+        s.step(next);
+      }
+      expect(compared).toBeGreaterThanOrEqual(sets.length * 6);
+    }, gateTimeout(REPLAY_TIMEOUT_MS));
+  });
 
   it('negative control: the same comparison sees a frame one tick apart as different', () => {
     const a = open();
