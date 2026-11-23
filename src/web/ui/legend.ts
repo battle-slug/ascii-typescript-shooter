@@ -15,10 +15,14 @@
 //   list-style: none), one item per entry: its keys as kbd elements joined by
 //   '/', then its action (W/Up forward). An item never splits across lines;
 //   the list wraps between items.
-// - Its height comes out of the grid's rows: at most 3 on every layout preset.
-//   The text size is the page's (index.html #legend): 12 px, one or two lines;
-//   on a portrait phone (under 480 CSS px wide) 10 px, two lines where 12 px
-//   would take three (tests/gl/legend.browser.test.ts).
+// - Its height comes out of the grid's rows: at most 3 on every layout preset
+//   and on a 320 px phone (tests/gl/legend.browser.test.ts). The text size is
+//   the page's (index.html #legend): 12 px, one or two lines; on a portrait
+//   phone (under 480 CSS px wide) 10 px, two lines where 12 px would take
+//   three; under 360 px (a 320 px phone, narrower than the device matrix) 9 px
+//   in key boxes with no side padding (--legend-key-pad), still two lines. The
+//   exception: at scale 1 on a 2x phone (568x320) 3 rows are 18 CSS px, less
+//   than one line, and the strip's two lines cost 6.
 // - user-select: none, so a stray double-click never selects a key name that
 //   Ctrl/Cmd+C would then copy instead of the frame. Nothing in it is
 //   focusable, so Tab never lands in it and Space (Fire) never presses it.
@@ -78,8 +82,12 @@ export function playerEntries(groups: readonly LegendGroup[]): readonly LegendEn
   return groups.find((g) => g.kind === 'player')?.entries ?? [];
 }
 
-/** A key's box: the surrounding font at its size (a kbd defaults to a smaller monospace) and a thin border, kept tight (the strip's height is grid rows). */
-const KBD_STYLE = Object.freeze({ font: 'inherit', padding: '0 1px', border: '1px solid #777', borderRadius: '2px' });
+/**
+ * A key's box: the surrounding font at its size (a kbd defaults to a smaller monospace) and a thin border, kept tight (the
+ * strip's height is grid rows). Its side padding is 1 px unless the host sets --legend-key-pad: the strip's 0 under 360 CSS px
+ * wide (index.html), so the table still takes two lines on a 320 px phone; the dialog's list keeps the 1 px.
+ */
+const KBD_STYLE = Object.freeze({ font: 'inherit', padding: 'var(--legend-key-pad, 0 1px)', border: '1px solid #777', borderRadius: '2px' });
 
 /** The groups as a list, one item per entry: its keys as kbd elements joined by '/', then its action. Built once; nothing in it changes. */
 export function renderLegend(doc: Document, groups: readonly LegendGroup[]): HTMLUListElement {

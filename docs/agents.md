@@ -263,10 +263,17 @@ controls). To change one of these replays, change its bot and re-record.
     (`tests/gl/legend.browser.test.ts`): 1 on a desktop (one line), 1 to 3 on
     a landscape phone (one or two lines of 12 px text), and 2 or 3 on a
     portrait phone, where its text is 10 px (`index.html`, under 480 CSS px
-    wide), so it takes two lines, not three. The presets and the goldens are
-    unchanged. Off the device matrix it costs more: 4 rows on a 320 px wide
-    phone (three lines), and 6 on a 568x320 one, whose rows are half as tall
-    (scale 1).
+    wide), so it takes two lines, not three. On a 320 px phone, narrower than
+    the device matrix (the iPhone SE of 2016, or an iPhone in Display Zoom),
+    its text is 9 px in key boxes with no side padding (under 360 px): still
+    two lines and at most 3 rows. The presets and the goldens are unchanged.
+  - The exception, open for the user's sign-off: on a landscape phone under
+    600 CSS px wide at dpr 2 (the 568x320 iPhone SE of 2016) the grid is at
+    scale 1, so its rows are 6 CSS px and 3 of them (18 px) are less than one
+    line of the strip. Its two lines (36 px, what 3 rows take on a 2x phone at
+    scale 2) cost 6 rows there; the whole table would fit one line only in
+    text of 8.5 px or smaller. On a narrower phone still (a folded Galaxy Fold,
+    280 px wide) the strip takes three lines.
   - Dev and preview builds add the dev keys after the player's: F6 to F10
     (`OPTION_DEFS`), Shift+L and, with `?record=1`, N (`src/web/dev-keys.ts`,
     which main.ts's handler reads too), and with `?bakeoff=1` R and T
@@ -412,8 +419,8 @@ one; `npx playwright install chromium webkit` once):
 - `tests/gl/legend.browser.test.ts`: the key legend on the page's own layout
   (`index.html`'s style and `#shell`, imported raw, at a set viewport size,
   wired as in main.ts): in sight for a whole session and unchanged in the DOM,
-  at most 3 grid rows on every layout preset, the dev group per run, and copy
-  as text never taking it.
+  at most 3 grid rows on every layout preset and on a 320 px phone (6 at scale
+  1 on a 2x phone), the dev group per run, and copy as text never taking it.
   `tests/gl/dev-bars.browser.test.ts`: the dev bars give the keys back after a
   click, and the bottom ones sit in `#view`, usable over the open dialog.
 - `tests/gl/main.browser.test.ts` boots `src/web/main.ts` itself, once, on

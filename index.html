@@ -29,6 +29,8 @@
       #legend { flex: none; font: 12px/1.25 ui-monospace, monospace; }
       /* A portrait phone: 10 px keys, so the strip takes two lines and at most 3 grid rows (tests/gl/legend.browser.test.ts). */
       @media (max-width: 479px) { #legend { font-size: 10px; } }
+      /* Narrower than the device matrix (a 320 px iPhone): 9 px keys in tight boxes (ui/legend.ts reads --legend-key-pad), still two lines. */
+      @media (max-width: 359px) { #legend { font-size: 9px; --legend-key-pad: 0; } }
       [hidden] { display: none !important; }
     </style>
   </head>

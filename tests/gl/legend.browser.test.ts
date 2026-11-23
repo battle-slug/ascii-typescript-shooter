@@ -9,7 +9,12 @@
 //   production strip takes at most 3 rows of the measured grid, whatever the
 //   browser's chrome leaves of the screen. On a portrait phone its text is
 //   10 px, so it takes two lines (negative controls: 12 px keys, or the long
-//   copy action, take three lines and 4 or 5 rows on a 360 px phone).
+//   copy action, take three lines and 4 or 5 rows on a 360 px phone). On a
+//   320 px phone, narrower than the device matrix, 9 px in tight key boxes:
+//   still two lines and at most 3 rows (negative control: the 10 px keys take
+//   three lines and 4 rows). The exception: at scale 1 on a 2x phone
+//   (568x320) rows are 6 CSS px and even one entry takes more than 3, so the
+//   strip's two lines cost 6 rows there.
 // - The dev group (dev and preview builds; the browser tests are dev builds):
 //   F6 to F10 from OPTION_DEFS and Shift+L always, N with ?record=1, R and T
 //   with ?bakeoff=1, where the game keys are left out. The keys are the
@@ -211,7 +216,7 @@ describe('the strip', () => {
   });
 });
 
-describe("what it costs the 3D view: at most 3 rows of the measured grid on every layout preset, whatever the browser's chrome leaves", () => {
+describe("what it costs the 3D view: at most 3 rows of the measured grid on every layout preset and a 320 px phone, whatever the browser's chrome leaves; 6 at scale 1 on a 2x phone", () => {
   /** Production's strip: the player's keys (production compiles the dev group out: tests/build/dist.test.ts). */
   const PRODUCTION: readonly LegendGroup[] = [{ kind: 'player', entries: playerLegend({ gameKeys: true }) }];
   /** The bound the design accepts: a phone's measured grid loses 1 to 3 rows to the strip. */
@@ -240,16 +245,70 @@ describe("what it costs the 3D view: at most 3 rows of the measured grid on ever
     return { at: full.rows - less.rows, most: Math.ceil(dev / full.cellH), same: less.s === full.s && less.cols === full.cols && less.portrait === full.portrait };
   }
 
+  /** The production strip at `p`'s CSS size takes at most `max` rows of its grid, at its own size and whatever the chrome leaves; its lines. */
+  async function expectRows(p: LayoutPreset, max: number): Promise<number> {
+    const { px, lines } = await stripAt(p);
+    const r = rowsTaken(p, px);
+    const what = `${lines} lines, ${px} CSS px: ${r.at} rows at the size, at most ${r.most}`;
+    expect(r.same, what).toBe(true);
+    expect(r.at, what).toBeLessThanOrEqual(r.most);
+    expect(r.most, what).toBeLessThanOrEqual(max);
+    return lines;
+  }
+
+  const cssSize = (p: LayoutPreset): string => `${Math.floor(p.devW / p.dpr)}x${Math.floor(p.devH / p.dpr)} CSS px, dpr ${p.dpr}`;
+
   for (const [id, p] of Object.entries(LAYOUT_PRESETS)) {
-    it(`${id} (${Math.floor(p.devW / p.dpr)}x${Math.floor(p.devH / p.dpr)} CSS px, dpr ${p.dpr}): the production strip takes at most ${MAX_ROWS} rows`, async () => {
-      const { px, lines } = await stripAt(p);
-      const r = rowsTaken(p, px);
-      const what = `${lines} lines, ${px} CSS px: ${r.at} rows at the preset's size, at most ${r.most}`;
-      expect(r.same, what).toBe(true);
-      expect(r.at, what).toBeLessThanOrEqual(r.most);
-      expect(r.most, what).toBeLessThanOrEqual(MAX_ROWS);
+    it(`${id} (${cssSize(p)}): the production strip takes at most ${MAX_ROWS} rows`, async () => {
+      await expectRows(p, MAX_ROWS);
     });
   }
+
+  /**
+   * Phones narrower than the device matrix, whose narrowest is 360 CSS px: 320 px wide, the iPhone SE of 2016 and an iPhone 12
+   * to 14 in Display Zoom. Under 360 px the strip's text is 9 px in tight key boxes (index.html), so it still takes two lines
+   * and at most 3 rows (negative control below: the 10 px text of a wider portrait phone takes three lines there).
+   */
+  const NARROWER: readonly LayoutPreset[] = [
+    { devW: 640, devH: 1136, dpr: 2, label: 'iPhone SE (2016), portrait' },
+    { devW: 960, devH: 2079, dpr: 3, label: 'an iPhone 12 to 14 in Display Zoom, portrait' },
+  ];
+  for (const p of NARROWER) {
+    it(`${p.label} (${cssSize(p)}): narrower than the device matrix, the production strip still takes two lines and at most ${MAX_ROWS} rows`, async () => {
+      expect(await expectRows(p, MAX_ROWS)).toBe(2);
+    });
+  }
+
+  it('negative control: on a 320 px phone, the 10 px text of a wider portrait phone, even in the tight key boxes, takes 3 lines and more than 3 rows', async () => {
+    const p = NARROWER[0];
+    if (p === undefined) throw new Error('no 320 px phone');
+    const { px, lines } = await stripAt(p, PRODUCTION, '10px');
+    expect(lines).toBe(3);
+    expect(rowsTaken(p, px).most).toBeGreaterThan(MAX_ROWS);
+  });
+
+  /**
+   * The exception, where no legible strip fits 3 rows: a grid at scale 1 on a 2x phone (a landscape phone under 600 CSS px
+   * wide: the iPhone SE of 2016 at 568x320), whose rows are 6 CSS px. Three of them are 18 px, less than one line of the strip
+   * (the control below: a single entry takes more than 3 rows), and the whole table fits one line of 568 px only in text of
+   * 8.5 px or smaller. There the strip takes two lines, 36 CSS px (what 3 rows take on a 2x phone at scale 2), and costs 6 rows:
+   * open for the user's sign-off (docs/agents.md).
+   */
+  const SCALE_1: LayoutPreset = { devW: 1136, devH: 640, dpr: 2, label: 'iPhone SE (2016), landscape' };
+  /** Two lines of 12 px text: what the strip costs a grid at scale 1 on a 2x phone, in its 6 CSS px rows. */
+  const SCALE_1_ROWS = 6;
+
+  it(`${SCALE_1.label} (${cssSize(SCALE_1)}): scale 1, rows of 6 CSS px; the exception: the strip takes two lines, 36 CSS px, so ${SCALE_1_ROWS} rows`, async () => {
+    const L = solveLayout(SCALE_1);
+    expect([L.s, L.cellH / SCALE_1.dpr], 'scale 1, rows of 6 CSS px').toEqual([1, 6]);
+    expect(await expectRows(SCALE_1, SCALE_1_ROWS)).toBe(2);
+  });
+
+  it(`control: at ${cssSize(SCALE_1)}, even one entry of the strip, one line, takes more than ${MAX_ROWS} rows`, async () => {
+    const { px, lines } = await stripAt(SCALE_1, [{ kind: 'player', entries: PLAYER_LEGEND.slice(0, 1) }]);
+    expect(lines).toBe(1);
+    expect(rowsTaken(SCALE_1, px).most).toBeGreaterThan(MAX_ROWS);
+  });
 
   /** The narrowest phones: 360 CSS px wide (motog7play-portrait, a10-portrait). */
   const NARROW = LAYOUT_PRESETS['motog7play-portrait'];
