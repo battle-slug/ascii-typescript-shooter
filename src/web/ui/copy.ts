@@ -17,12 +17,12 @@
 // - A rejected write, a missing Clipboard API, or a write still pending at
 //   COPY_GIVE_UP_MS opens the fallback: a readonly textarea over the stage,
 //   filled through .value and selected, for the user to copy by hand. Opening
-//   it sets PAUSE_MODAL (deps.modal) and exits pointer lock; Escape or the
-//   close button closes it and clears PAUSE_MODAL. A late success closes it.
+//   it sets PAUSE_MODAL (deps.modal); Escape or the close button closes it
+//   and clears PAUSE_MODAL. A late success closes it.
 // - The success or failure message (a role=status line) is up within
 //   COPY_FEEDBACK_DEADLINE_MS and stays COPY_MESSAGE_MS. A write still pending
 //   at COPY_PENDING_MS shows the pending message instead, and opens nothing:
-//   a write that then succeeds never paused the game or left pointer lock.
+//   a write that then succeeds never paused the game.
 // - dispose() clears every timer, and an in-flight copy's handlers do nothing
 //   after it.
 
@@ -50,8 +50,6 @@ export interface CopyDeps {
   readonly frame: () => CopyFrame | null;
   /** The fallback opened (true) or closed (false): set or clear PAUSE_MODAL. */
   readonly modal: (open: boolean) => void;
-  /** Leave pointer lock (the fallback needs the cursor). */
-  readonly exitPointerLock: () => void;
   /** The timers the copy UI schedules on (default: the window's); tests pass a manual clock. */
   readonly timers?: CopyTimers;
 }
@@ -142,7 +140,6 @@ export function mountCopy(doc: Document, deps: CopyDeps): CopyUi {
       box.append(area, close);
       doc.body.append(box);
       deps.modal(true);
-      deps.exitPointerLock();
     }
     if (area !== null) {
       area.value = text;

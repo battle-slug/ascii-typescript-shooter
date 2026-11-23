@@ -25,9 +25,9 @@ function fake() {
 const BITS = Object.values(Pause);
 
 describe('pause mask', () => {
-  it('has the five reasons as distinct bits', () => {
-    expect(Object.keys(Pause).sort()).toEqual(['ctxLost', 'hidden', 'lockLost', 'modal', 'user']);
-    expect(BITS.reduce((a, b) => a | b, 0)).toBe(0b11111);
+  it('has the four reasons as distinct bits', () => {
+    expect(Object.keys(Pause).sort()).toEqual(['ctxLost', 'hidden', 'modal', 'user']);
+    expect(BITS.reduce((a, b) => a | b, 0)).toBe(0b10111);
   });
 
   it('every pair of bits, set and cleared in every order: exactly one pending rAF when the mask is 0, none otherwise', () => {

@@ -34,27 +34,10 @@ export const WARN_MAX = 3;
 export const REWARN_COOLDOWN = 24;
 
 // ---------------------------------------------------------------------------
-// Input (TickIntent). BAM: 2^32 units per turn.
+// Input (TickIntent; the keyboard is the only device). BAM: 2^32 units per turn.
 
 /** Keyboard turn rate: 120°/s at 60 ticks/s, in BAM per tick (2^32 / 3 / 60, floored). */
 export const KEY_TURN_BAM_PER_TICK = 23860929;
-/** Default mouse sensitivity, in BAM per count (0.1° per count). */
-export const MOUSE_BAM_PER_COUNT = 1193046.4711111111;
-/** A pointer-locked movementX is clamped to ± this many counts per event (plan: Pointer-lock state machine). */
-export const MOUSE_MAX_COUNTS = 200;
-
-// ---------------------------------------------------------------------------
-// Debug touch scheme (input/touch.ts, task 0.8). Distances in CSS px, times in ms of event time.
-
-/** A move-half drag must pass this far from its start, per axis, to move or strafe. */
-export const TOUCH_DEAD_PX = 16;
-/** A touch lifted within this long, and never further than TOUCH_TAP_SLOP_PX from its start, is a tap (fire). */
-export const TOUCH_TAP_MS = 250;
-export const TOUCH_TAP_SLOP_PX = 10;
-/** Turn-half drag rate, in BAM per CSS px (0.3° per px, 2^32 / 1200). */
-export const TOUCH_TURN_BAM_PER_PX = 3579139.4133333336;
-/** Touches that start this close to the left or right edge are cancelled (the iOS back-swipe guard). */
-export const EDGE_GUARD_PX = 20;
 
 // ---------------------------------------------------------------------------
 // Player stand-in (sim/player.ts, task 0.8)
@@ -317,13 +300,6 @@ export const TUNING = Object.freeze({
   WARN_MAX,
   REWARN_COOLDOWN,
   KEY_TURN_BAM_PER_TICK,
-  MOUSE_BAM_PER_COUNT,
-  MOUSE_MAX_COUNTS,
-  TOUCH_DEAD_PX,
-  TOUCH_TAP_MS,
-  TOUCH_TAP_SLOP_PX,
-  TOUCH_TURN_BAM_PER_PX,
-  EDGE_GUARD_PX,
   PLAYER_WALK_PER_TICK,
   FALLOFF_SIZE,
   FALLOFF_KNEE,

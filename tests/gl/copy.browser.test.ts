@@ -8,12 +8,12 @@
 // - e.repeat and modifier chords are ignored (negative control: the same key
 //   without repeat copies).
 // - A rejected write opens the readonly fallback textarea, filled through
-//   .value and selected; it sets the modal pause and exits pointer lock, and
-//   the failure message shows within the deadline. A write still pending at
-//   COPY_PENDING_MS shows the pending message (so a message is up by the
-//   deadline) and opens nothing: a late success never pauses or unlocks. One
-//   still pending at COPY_GIVE_UP_MS fails over. These run on a manual clock
-//   (CopyDeps.timers), never on wall time.
+//   .value and selected; it sets the modal pause, and the failure message
+//   shows within the deadline. A write still pending at COPY_PENDING_MS shows
+//   the pending message (so a message is up by the deadline) and opens
+//   nothing: a late success never pauses. One still pending at
+//   COPY_GIVE_UP_MS fails over. These run on a manual clock (CopyDeps.timers),
+//   never on wall time.
 // - The native copy event supplies the text only with a collapsed selection,
 //   outside the fallback textarea and form fields; otherwise it is left alone.
 //
@@ -41,7 +41,6 @@ let ui: CopyUi | null = null;
 let restoreClipboard: (() => void) | null = null;
 let dispatching = false;
 const modal: boolean[] = [];
-let exits = 0;
 
 /** Replaces navigator.clipboard.writeText: 'resolve', 'reject' or 'pending' (settled by hand). */
 function stubClipboard(mode: 'resolve' | 'reject' | 'pending'): ClipStub {
@@ -128,7 +127,7 @@ function start(timers?: CopyTimers): { h: Harness; ui: CopyUi } {
   if (!r.ok) throw new Error(r.reason);
   harness = r.harness;
   const h = r.harness;
-  ui = mountCopy(document, { frame: () => presentedFrame(h.session), modal: (open) => modal.push(open), exitPointerLock: () => (exits += 1), ...(timers === undefined ? {} : { timers }) });
+  ui = mountCopy(document, { frame: () => presentedFrame(h.session), modal: (open) => modal.push(open), ...(timers === undefined ? {} : { timers }) });
   return { h, ui };
 }
 
@@ -156,7 +155,6 @@ const fallback = (): HTMLTextAreaElement | null => document.querySelector(`#${CO
 
 beforeEach(() => {
   modal.length = 0;
-  exits = 0;
 });
 afterEach(() => {
   ui?.dispose();
@@ -188,7 +186,6 @@ describe('copy as text: Shift+C', () => {
     expect(performance.now() - t0).toBeLessThan(COPY_FEEDBACK_DEADLINE_MS);
     expect(fallback()).toBeNull();
     expect(modal).toEqual([]);
-    expect(exits).toBe(0);
   });
 
   it('ignores key repeat and modifier chords; the plain Shift+C copies (negative control)', () => {
@@ -233,7 +230,7 @@ describe('copy as text: Shift+C', () => {
 });
 
 describe('copy as text: the fallback', () => {
-  it('a rejected write opens the readonly textarea, filled and selected, pauses (modal) and exits pointer lock', async () => {
+  it('a rejected write opens the readonly textarea, filled and selected, and pauses (modal)', async () => {
     stubClipboard('reject');
     const { h, ui } = start();
     const t0 = performance.now();
@@ -250,7 +247,6 @@ describe('copy as text: the fallback', () => {
     expect(document.activeElement).toBe(ta);
     expect([ta.selectionStart, ta.selectionEnd]).toEqual([0, ta.value.length]);
     expect(modal).toEqual([true]);
-    expect(exits).toBe(1);
     // Escape closes it and lifts the modal pause.
     dispatch(ta, new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
     expect(fallback()).toBeNull();
@@ -265,7 +261,7 @@ describe('copy as text: the fallback', () => {
     expect(modal).toEqual([true, false, true, false]);
   });
 
-  it('a write still pending at COPY_PENDING_MS shows the pending message by the deadline; a late success never pauses or exits pointer lock', async () => {
+  it('a write still pending at COPY_PENDING_MS shows the pending message by the deadline; a late success never pauses', async () => {
     const clock = manualClock();
     const clip = stubClipboard('pending');
     const { h } = start(clock);
@@ -282,11 +278,10 @@ describe('copy as text: the fallback', () => {
     expect(shown(copyMessage('copied', meta.cols, meta.viewRows))(), 'the late success message').toBe(true);
     expect(fallback()).toBeNull();
     expect(modal).toEqual([]);
-    expect(exits).toBe(0);
     // The give-up timer was cleared with the success.
     clock.advance(COPY_GIVE_UP_MS);
     expect(fallback()).toBeNull();
-    expect(exits).toBe(0);
+    expect(modal).toEqual([]);
   });
 
   it('a write still pending at COPY_GIVE_UP_MS fails over; a later success closes the fallback', async () => {
@@ -301,7 +296,6 @@ describe('copy as text: the fallback', () => {
     expect(shown(copyMessage('failed', meta.cols, meta.viewRows))(), 'the failure message').toBe(true);
     expect(fallback()).not.toBeNull();
     expect(modal).toEqual([true]);
-    expect(exits).toBe(1);
     clip.settle(true);
     await settleHandlers();
     expect(shown(copyMessage('copied', meta.cols, meta.viewRows))(), 'the late success message').toBe(true);
@@ -322,7 +316,6 @@ describe('copy as text: the fallback', () => {
     expect(shown(copyMessage('failed', meta.cols, meta.viewRows))()).toBe(true);
     expect(fallback()).not.toBeNull();
     expect(modal).toEqual([true]);
-    expect(exits).toBe(1);
   });
 
   it('dispose cancels an in-flight copy: no timer fires, nothing opens, no handler runs', async () => {
@@ -338,7 +331,6 @@ describe('copy as text: the fallback', () => {
     expect(document.getElementById(COPY_FALLBACK_ID)).toBeNull();
     expect(status()).toBeNull();
     expect(modal).toEqual([]);
-    expect(exits).toBe(0);
   });
 });
 

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addMouse,
   Button,
   createPendingInput,
   IDLE_INTENT,
@@ -21,6 +20,10 @@ describe('TickIntent', () => {
   it('an idle frame gives the idle intent', () => {
     expect(IDLE_INTENT).toEqual({ move: 0, strafe: 0, turnBam: 0, fire: 0, use: 0, weapon: 0 });
     expect(takeIntent(createPendingInput(), true)).toEqual(IDLE_INTENT);
+  });
+
+  it('the pending input is held levels, latched edges and a latched weapon: no turn accumulator', () => {
+    expect(createPendingInput()).toEqual({ held: 0, pressed: 0, weapon: 0 });
   });
 
   it('maps held buttons to move, strafe and keyboard turn on every tick', () => {
@@ -57,7 +60,7 @@ describe('latched edges', () => {
     expect(intentsForFrame(p, 1)[0]!.fire).toBe(1);
   });
 
-  it('releaseAll (blur, hide, lock loss) drops held levels but keeps latched edges', () => {
+  it('releaseAll (blur, hide) drops held levels but keeps latched edges', () => {
     const p = createPendingInput();
     press(p, Button.Fire);
     press(p, Button.Forward);
@@ -71,42 +74,6 @@ describe('latched edges', () => {
     const p = createPendingInput();
     selectWeapon(p, 2);
     expect(intentsForFrame(p, 2).map((x) => x.weapon)).toEqual([2, 0]);
-  });
-});
-
-describe('mouse delta', () => {
-  it('is consumed once, whole, on the first tick of the frame', () => {
-    const p = createPendingInput();
-    addMouse(p, 60, 1);
-    addMouse(p, 40, 1);
-    expect(intentsForFrame(p, 3).map((x) => x.turnBam)).toEqual([100, 0, 0]);
-    expect(intentsForFrame(p, 1)[0]!.turnBam).toBe(0);
-  });
-
-  it('carries the fractional remainder in BAM between frames', () => {
-    const p = createPendingInput();
-    const got: number[] = [];
-    for (let i = 0; i < 4; i++) {
-      addMouse(p, 1, 0.5);
-      got.push(intentsForFrame(p, 1)[0]!.turnBam);
-    }
-    expect(got).toEqual([0, 1, 0, 1]);
-    addMouse(p, -3, 0.5);
-    expect(intentsForFrame(p, 1)[0]!.turnBam).toBe(-1); // -1.5 → -1, remainder -0.5 kept
-    addMouse(p, -1, 0.5);
-    expect(intentsForFrame(p, 1)[0]!.turnBam).toBe(-1);
-  });
-
-  it('adds to the keyboard turn on the first tick and clamps to Int32', () => {
-    const p = createPendingInput();
-    press(p, Button.TurnRight);
-    addMouse(p, 10, 1);
-    expect(intentsForFrame(p, 2).map((x) => x.turnBam)).toEqual([10 + T.KEY_TURN_BAM_PER_TICK, T.KEY_TURN_BAM_PER_TICK]);
-    release(p, Button.TurnRight);
-    addMouse(p, 2 ** 40, 1);
-    expect(takeIntent(p, true).turnBam).toBe(2 ** 31 - 1);
-    addMouse(p, -(2 ** 40), 1);
-    expect(takeIntent(p, true).turnBam).toBe(-(2 ** 31));
   });
 });
 
@@ -127,15 +94,17 @@ describe('input through pace() (fake clock)', () => {
     }
   });
 
-  it('30 Hz with a 2-tick frame: a 100-unit mouse delta gives exactly 100 BAM, all on the first tick', () => {
+  it('30 Hz with a 2-tick frame: a press and a weapon latched over a skipped frame land on the first tick only', () => {
     const s = createLoopState();
     const p = createPendingInput();
     pace(s, 0, T.DT_MS, 30);
-    addMouse(p, 100, 1);
+    press(p, Button.Fire);
+    release(p, Button.Fire);
+    selectWeapon(p, 2);
     const skipped = pace(s, T.DT_MS, T.DT_MS, 30);
     expect(intentsForFrame(p, skipped.ticks)).toEqual([]);
     const presented = pace(s, 2 * T.DT_MS, T.DT_MS, 30);
     expect(presented.ticks).toBe(2);
-    expect(intentsForFrame(p, presented.ticks).map((x) => x.turnBam)).toEqual([100, 0]);
+    expect(intentsForFrame(p, presented.ticks)).toEqual([{ ...IDLE_INTENT, fire: 1, weapon: 2 }, IDLE_INTENT]);
   });
 });

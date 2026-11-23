@@ -31,9 +31,6 @@ export const addYaw = (yaw: SimYaw, deltaBam: number): SimYaw => ((yaw + (deltaB
 /** The signed shortest difference `to − from`, as an Int32. */
 export const yawDiff = (from: SimYaw, to: SimYaw): number => (to - from) | 0;
 
-/** Clamps a finite number to the Int32 range (no wrap). */
-export const clampInt32 = (x: number): number => (x < INT32_MIN ? INT32_MIN : x > INT32_MAX ? INT32_MAX : x);
-
 function checkM(M: number): void {
   if (!Number.isInteger(M) || M < 1 || M > MAX_M) throw new RangeError(`M must be an integer in 1..${MAX_M}, got ${M}`);
 }

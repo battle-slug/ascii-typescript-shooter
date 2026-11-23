@@ -3,14 +3,16 @@
 // WEBGL_lose_context, the perf recorder's export format, the debug health
 // readout's and the ?record=1 export bar's element ids, the font-trial
 // harness's bar id, log format and bakeoff level, an unreplaced __DEV_TOOLS__),
-// and must carry the full Spleen BSD-2 notice (font/credits.ts),
+// nor what no page may ever ship (BANNED: pointer lock, mouse look or a hidden
+// cursor, since the game is keyboard-only, and "doom" in any case, since it is
+// an original game), and must carry the full Spleen BSD-2 notice (font/credits.ts),
 // so a single-file distribution keeps it. Its CSP (stamped by tools/csp.ts) is
 // checked from the page itself: the hashes recomputed from every inline script
 // and style are exactly the policy's, one policy meta precedes them all, and
 // nothing is 'unsafe-*'.
 //
 // Usage: node tools/dist-check.ts [dist/index.html] [--json]
-// Exit codes: 0 clean, 1 a forbidden string present, a notice missing or a CSP mismatch, 2 an unreadable file.
+// Exit codes: 0 clean, 1 a forbidden or banned string present, a notice missing or a CSP mismatch, 2 an unreadable file.
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -18,7 +20,33 @@ import { resolve } from 'node:path';
 import { emit, parseArgs, runTool, ToolError } from './lib/cli.ts';
 import { ROOT } from './lib/files.ts';
 
+/** The dev and preview tools: never in production (the preview build, the control, carries them). */
 export const FORBIDDEN = Object.freeze(['__glyph', 'WEBGL_lose_context', '__DEV_TOOLS__', 'perf-v1', 'glyph-debug-hud', 'glyph-replay-ui', 'glyph-trial-ui', 'font-trial-v1', 'id=bakeoff']);
+
+/** A string no page may ship, in any build, by the name a report gives it. */
+export interface Banned {
+  readonly id: string;
+  readonly re: RegExp;
+}
+
+/**
+ * Never in any page, production or preview. The game is keyboard-only and
+ * never captures or hides the cursor: no pointer lock, no mouse look, no
+ * `cursor: none` (CSS, or the CSSOM's `cursor: "none"`). And it is an original
+ * game: "doom", in any case, stays off the page (the source lint in
+ * tests/lint/page-forbidden.test.ts covers the same APIs before the build).
+ */
+export const BANNED: readonly Banned[] = Object.freeze([
+  { id: 'requestPointerLock', re: /requestPointerLock/ },
+  { id: 'exitPointerLock', re: /exitPointerLock/ },
+  { id: 'pointerLockElement', re: /pointerLockElement/ },
+  { id: 'pointerlockchange', re: /pointerlockchange/ },
+  { id: 'pointerlockerror', re: /pointerlockerror/ },
+  { id: 'movementX', re: /movementX/ },
+  { id: 'cursor: none', re: /cursor["'`]?\s*[:=,]\s*["'`]?none/i },
+  { id: 'doom', re: /doom/i },
+]);
+
 export const REQUIRED = Object.freeze([
   'Frederic Cambus',
   'glyphs modified',
@@ -30,6 +58,8 @@ export const REQUIRED = Object.freeze([
 export interface DistCheck {
   readonly ok: boolean;
   readonly forbidden: readonly string[];
+  /** The ids of the BANNED entries found. */
+  readonly banned: readonly string[];
   readonly missing: readonly string[];
 }
 
@@ -37,8 +67,9 @@ export function checkDist(html: string): DistCheck {
   // The notice is a JS string in the bundle: line breaks may be literal or `\n` escapes.
   const flat = html.replace(/\\n/g, ' ').replace(/\s+/g, ' ');
   const forbidden = FORBIDDEN.filter((s) => html.includes(s));
+  const banned = BANNED.filter((b) => b.re.test(html)).map((b) => b.id);
   const missing = REQUIRED.filter((s) => !flat.includes(s));
-  return { ok: forbidden.length === 0 && missing.length === 0, forbidden, missing };
+  return { ok: forbidden.length === 0 && banned.length === 0 && missing.length === 0, forbidden, banned, missing };
 }
 
 export interface CspCheck {
@@ -100,10 +131,16 @@ function main(argv: readonly string[]): number {
   const clean = r.ok && csp.ok;
   emit(
     args.json,
-    { ok: true, file, clean, forbidden: r.forbidden, missing: r.missing, csp: csp.errors },
+    { ok: true, file, clean, forbidden: r.forbidden, banned: r.banned, missing: r.missing, csp: csp.errors },
     clean
       ? `dist-check: ${file} is clean, carries the font notice, and its CSP hashes match the page`
-      : [`dist-check: ${file}`, ...r.forbidden.map((s) => `  forbidden: ${s}`), ...r.missing.map((s) => `  missing: ${s}`), ...csp.errors.map((s) => `  csp: ${s}`)].join('\n'),
+      : [
+          `dist-check: ${file}`,
+          ...r.forbidden.map((s) => `  forbidden: ${s}`),
+          ...r.banned.map((s) => `  banned: ${s}`),
+          ...r.missing.map((s) => `  missing: ${s}`),
+          ...csp.errors.map((s) => `  csp: ${s}`),
+        ].join('\n'),
   );
   return clean ? 0 : 1;
 }

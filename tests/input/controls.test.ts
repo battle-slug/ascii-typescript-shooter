@@ -1,35 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import {
-  createControls,
-  keyDown,
-  keyUp,
-  lockGestureFor,
-  mouseButton,
-  mouseMove,
-  pointerLockChanged,
-  releaseControls,
-  touchDropped,
-  touchEnd,
-  touchMoveTo,
-  touchStart,
-  type Controls,
-} from '../../src/core/input/controls.ts';
-import { lockIssued } from '../../src/core/input/pointer-lock.ts';
-import { Button, IDLE_INTENT, intentsForFrame, takeIntent } from '../../src/core/sim/input.ts';
-import { KEY_TURN_BAM_PER_TICK, MOUSE_BAM_PER_COUNT, TOUCH_DEAD_PX, TOUCH_TURN_BAM_PER_PX } from '../../src/core/tuning.ts';
-
-const W = 400;
-
-function lockedControls(): Controls {
-  const c = createControls();
-  lockGestureFor(c);
-  lockIssued(c.lock, true);
-  pointerLockChanged(c, true);
-  mouseMove(c, 1); // the first move after locking is dropped
-  return c;
-}
+import { createControls, keyDown, keyUp, releaseControls } from '../../src/core/input/controls.ts';
+import { Button, createPendingInput, IDLE_INTENT, intentsForFrame, takeIntent } from '../../src/core/sim/input.ts';
+import { KEY_TURN_BAM_PER_TICK } from '../../src/core/tuning.ts';
 
 describe('keyboard', () => {
+  it('is the only source: the controls hold the pending input and the held keys, nothing else', () => {
+    const c = createControls();
+    expect(Object.keys(c).sort()).toEqual(['keys', 'pending']);
+    expect(c.pending).toEqual(createPendingInput());
+    expect(c.keys).toEqual([]);
+  });
+
   it('WASD moves and strafes; the arrow keys turn (and up/down move)', () => {
     const cases: [string, Partial<typeof IDLE_INTENT>][] = [
       ['KeyW', { move: 1 }],
@@ -99,110 +80,31 @@ describe('keyboard', () => {
     expect(takeIntent(c.pending, true).move).toBe(0);
   });
 
-  it('a held key does not re-latch an edge when a second source presses the same button', () => {
-    const l = lockedControls();
-    expect(l.pending.pressed).toBe(0);
-    // Combined levels: the key and the mouse button are separate sources of Fire.
-    keyDown(l, 'Space', false);
-    takeIntent(l.pending, true);
-    mouseButton(l, 0, true);
-    expect(l.pending.pressed).toBe(0);
-    keyUp(l, 'Space');
-    expect(takeIntent(l.pending, true).fire).toBe(1); // the mouse still holds it
-    mouseButton(l, 0, false);
-    expect(takeIntent(l.pending, true).fire).toBe(0);
-  });
-});
-
-describe('mouse', () => {
-  it('turns by MOUSE_BAM_PER_COUNT only while locked', () => {
+  it('a held button does not re-latch an edge when a second key presses it', () => {
     const c = createControls();
-    mouseMove(c, 10);
-    expect(takeIntent(c.pending, true).turnBam).toBe(0);
-    const l = lockedControls();
-    mouseMove(l, 10);
-    expect(takeIntent(l.pending, true).turnBam).toBe(Math.trunc(10 * MOUSE_BAM_PER_COUNT));
-  });
-
-  it('the primary button fires only while locked; other buttons do nothing', () => {
-    const c = createControls();
-    mouseButton(c, 0, true);
-    expect(takeIntent(c.pending, true).fire).toBe(0);
-    const l = lockedControls();
-    mouseButton(l, 2, true);
-    expect(takeIntent(l.pending, true).fire).toBe(0);
-    mouseButton(l, 0, true);
-    mouseButton(l, 0, false);
-    expect(takeIntent(l.pending, true).fire).toBe(1); // the edge survives the release
-  });
-
-  it('a gesture asks for a lock; losing it releases every held input and keeps latched edges', () => {
-    const l = lockedControls();
-    keyDown(l, 'KeyW', false);
-    mouseButton(l, 0, true);
-    mouseMove(l, 10);
-    expect(pointerLockChanged(l, false)).toBe('lost');
-    const [first, second] = intentsForFrame(l.pending, 2);
-    expect(first).toMatchObject({ move: 1, fire: 1, turnBam: Math.trunc(10 * MOUSE_BAM_PER_COUNT) });
-    expect(second).toEqual(IDLE_INTENT);
-    // The key is no longer held by the game: its keyup is harmless, a repeat is ignored.
-    keyDown(l, 'KeyW', true);
-    expect(takeIntent(l.pending, true)).toEqual(IDLE_INTENT);
-    keyUp(l, 'KeyW');
-    expect(lockGestureFor(l)).toEqual({ unadjusted: true });
-  });
-});
-
-describe('touch', () => {
-  it('the move half drives move and strafe levels, with a press edge', () => {
-    const c = createControls();
-    touchStart(c, 1, 50, 300, 0, W);
-    touchMoveTo(c, 1, 50, 300 - TOUCH_DEAD_PX - 1);
+    keyDown(c, 'KeyW', false);
     expect(c.pending.pressed).toBe(Button.Forward);
-    expect(intentsForFrame(c.pending, 2).map((x) => x.move)).toEqual([1, 1]);
-    touchEnd(c, 1, 10_000);
-    expect(takeIntent(c.pending, true)).toEqual(IDLE_INTENT);
-  });
-
-  it('the turn half turns by TOUCH_TURN_BAM_PER_PX, carrying the fraction', () => {
-    const c = createControls();
-    touchStart(c, 2, 350, 300, 0, W);
-    touchMoveTo(c, 2, 355, 300);
-    touchMoveTo(c, 2, 360, 300);
-    expect(takeIntent(c.pending, true).turnBam).toBe(Math.trunc(10 * TOUCH_TURN_BAM_PER_PX));
-    touchMoveTo(c, 2, 340, 300);
-    expect(takeIntent(c.pending, true).turnBam).toBeLessThan(0);
-  });
-
-  it('a tap fires once, as an edge with no level', () => {
-    const c = createControls();
-    touchStart(c, 3, 350, 300, 0, W);
-    touchEnd(c, 3, 1);
-    const [first, second] = intentsForFrame(c.pending, 2);
-    expect(first!.fire).toBe(1);
-    expect(second!.fire).toBe(0);
-  });
-
-  it('a dropped pointer (pointercancel, lostpointercapture) clears its levels and never taps', () => {
-    const c = createControls();
-    touchStart(c, 1, 50, 300, 0, W);
-    touchMoveTo(c, 1, 50, 300 - TOUCH_DEAD_PX - 1);
     takeIntent(c.pending, true);
-    touchDropped(c, 1);
-    touchEnd(c, 1, 1);
+    keyDown(c, 'ArrowUp', false);
+    expect(c.pending.pressed).toBe(0);
+    keyUp(c, 'KeyW');
+    keyUp(c, 'ArrowUp');
     expect(takeIntent(c.pending, true)).toEqual(IDLE_INTENT);
   });
 
-  it('releaseControls (blur, hide) drops touches and keys, keeps latched edges', () => {
+  it('releaseControls (blur, hide) drops every held key and keeps latched edges', () => {
     const c = createControls();
-    touchStart(c, 1, 50, 300, 0, W);
-    touchMoveTo(c, 1, 50, 300 - TOUCH_DEAD_PX - 1);
+    keyDown(c, 'KeyW', false);
     keyDown(c, 'KeyD', false);
+    keyDown(c, 'Space', false);
     releaseControls(c);
     const [first, second] = intentsForFrame(c.pending, 2);
-    expect(first).toMatchObject({ move: 1, strafe: 1 });
+    expect(first).toEqual({ ...IDLE_INTENT, move: 1, strafe: 1, fire: 1 });
     expect(second).toEqual(IDLE_INTENT);
-    touchMoveTo(c, 1, 50, 0);
+    // The keys are no longer held by the game: a repeat is ignored, a keyup is harmless.
+    keyDown(c, 'KeyW', true);
+    expect(takeIntent(c.pending, true)).toEqual(IDLE_INTENT);
+    expect(keyUp(c, 'KeyW')).toBe(true);
     expect(takeIntent(c.pending, true)).toEqual(IDLE_INTENT);
   });
 });

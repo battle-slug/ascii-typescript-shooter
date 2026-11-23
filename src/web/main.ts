@@ -11,12 +11,12 @@
 // - Layout: layout/measure.ts reports device pixels; core/layout/solve.ts solves
 //   and settles (row hysteresis); a change is applied synchronously, re-rendering
 //   at the current tick pose with no sim tick, before that paint.
-// - Input (task 0.8): input/devices.ts feeds core/input/controls.ts. Pointer-lock
-//   loss sets PAUSE_LOCK_LOST; a lock clears it.
+// - Input (task 0.8): the keyboard only; input/devices.ts feeds
+//   core/input/controls.ts. Nothing captures or hides the cursor.
 // - Copy as text (task 1.10, ui/copy.ts): Shift+C and the native copy event
-//   copy the last presented frame; the fallback textarea sets PAUSE_MODAL and
-//   exits pointer lock. Every buffer uploaded here is presented in the same
-//   task, so the Session's current buffer is the frame on screen.
+//   copy the last presented frame; the fallback textarea sets PAUSE_MODAL.
+//   Every buffer uploaded here is presented in the same task, so the
+//   Session's current buffer is the frame on screen.
 // - Options (core/options.ts, task 1.9): the URL turns the safety options on
 //   (core/url-params.ts), and prefers-reduced-motion sets reduced motion, at
 //   boot and on every change of the media query; dev and preview builds step
@@ -335,7 +335,7 @@ function boot(): void {
     const delta = prevT >= 0 ? t - prevT : 0;
     prevT = t;
     const r = pace(loop, t, P, tier);
-    // A frame's first tick takes the latched edges and mouse turn; 0 ticks consume nothing.
+    // A frame's first tick takes the latched edges and weapon; 0 ticks consume nothing.
     let simMs = 0;
     for (let i = 0; i < r.ticks; i++) {
       const taken = takeIntent(controls.pending, i === 0);
@@ -414,15 +414,12 @@ function boot(): void {
     },
     () => measurer.remeasure(),
   );
-  // Input. Release on blur and hide lives in devices.ts; lock loss pauses here.
-  attachDevices(stage, controls, (change) => pause(Pause.lockLost, change === 'lost'));
-  // Copy as text: the frame on screen; the fallback textarea pauses (modal) and frees the cursor.
+  // Input: the keyboard, released on blur and hide (devices.ts).
+  attachDevices(controls);
+  // Copy as text: the frame on screen; the fallback textarea pauses (modal).
   const copyUi = mountCopy(document, {
     frame: () => (session === null ? null : presentedFrame(session)),
     modal: (open) => pause(Pause.modal, open),
-    exitPointerLock: () => {
-      if (document.pointerLockElement !== null) document.exitPointerLock();
-    },
   });
 
   // ---------------------------------------------------------------------------

@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- cursor: none and requestPointerLock in an HTML comment are fine. -->
+<html>
+  <head>
+    <style>
+      /* cursor: none in a CSS comment is fine */
+      #stage { cursor: pointer; user-select: none; }
+      #stage canvas { CURSOR: NONE; }
+      #hint{cursor:none}
+    </style>
+  </head>
+  <body>
+    <div id="stage"><canvas></canvas></div>
+    <script type="module">
+      // requestPointerLock in a script comment is fine.
+      document.querySelector('canvas').requestPointerLock();
+    </script>
+  </body>
+</html>

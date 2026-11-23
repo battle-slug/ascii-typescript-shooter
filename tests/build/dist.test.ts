@@ -2,7 +2,9 @@
 // chain"): the production dist/index.html has the agent hook, the perf recorder
 // and the debug context loss compiled out, and carries the Spleen BSD-2 notice.
 // Builds production and preview into temporary directories; the preview build
-// is the control (it must contain what production must not).
+// is the control (it must contain what production must not). Neither build
+// ships what BANNED lists: pointer lock, mouse look, a hidden cursor (the game
+// is keyboard-only) or "doom" (an original game).
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -14,7 +16,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { FONT_CREDITS } from '../../src/core/font/credits.ts';
 import { CVD_RGB, ENTRIES } from '../../src/core/typeset/palette.gen.ts';
 import { stampCsp } from '../../tools/csp.ts';
-import { checkCsp, checkDist, FORBIDDEN, REQUIRED } from '../../tools/dist-check.ts';
+import { BANNED, checkCsp, checkDist, FORBIDDEN, REQUIRED } from '../../tools/dist-check.ts';
 
 /** The ?cvd= rows' creature entries under each simulation, as the minifier prints them (dev and preview only). */
 const CVD_MARKS = [0, 1, 2].map((k) => [...CVD_RGB.subarray((k * ENTRIES + 28) * 3, (k * ENTRIES + 40) * 3)].join(','));
@@ -90,11 +92,44 @@ describe('checkDist', () => {
 
   it('reports each forbidden string present and each required one missing', () => {
     const notice = REQUIRED.join(' ');
-    expect(checkDist(`<script>${notice}</script>`)).toEqual({ ok: true, forbidden: [], missing: [] });
+    expect(checkDist(`<script>${notice}</script>`)).toEqual({ ok: true, forbidden: [], banned: [], missing: [] });
     const r = checkDist('<script>window.__glyph = 1; gl.getExtension("WEBGL_lose_context")</script>');
     expect(r.ok).toBe(false);
     expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context']));
     expect(r.missing).toEqual([...REQUIRED]);
+  });
+
+  it('bans pointer lock, mouse look, a hidden cursor and "doom", apart from the dev-only list', () => {
+    expect(BANNED.map((b) => b.id)).toEqual(['requestPointerLock', 'exitPointerLock', 'pointerLockElement', 'pointerlockchange', 'pointerlockerror', 'movementX', 'cursor: none', 'doom']);
+    for (const b of BANNED) expect(FORBIDDEN, b.id).not.toContain(b.id);
+  });
+
+  it('reports each banned string in its minified forms, in any case for the cursor and the name; near misses pass', () => {
+    const notice = REQUIRED.join(' ');
+    const planted: [string, string][] = [
+      ['s.requestPointerLock({unadjustedMovement:!0})', 'requestPointerLock'],
+      ['document.exitPointerLock()', 'exitPointerLock'],
+      ['document.pointerLockElement===s', 'pointerLockElement'],
+      ['addEventListener("pointerlockchange",f)', 'pointerlockchange'],
+      ['document.onpointerlockerror=f', 'pointerlockerror'],
+      ['f(e.movementX)', 'movementX'],
+      ['<style>#stage{cursor:none}</style>', 'cursor: none'],
+      ['<style>#stage { CURSOR: NONE; }</style>', 'cursor: none'],
+      ['Object.assign(e.style,{cursor:"none"})', 'cursor: none'],
+      ['e.style.cursor="none"', 'cursor: none'],
+      ['e.style.setProperty("cursor","none")', 'cursor: none'],
+      ['<title>doom</title>', 'doom'],
+      ['"An original Doom-style shooter"', 'doom'],
+      ['const DOOM=1', 'doom'],
+    ];
+    for (const [text, id] of planted) {
+      const r = checkDist(`<script>${notice} ${text}</script>`);
+      expect(r.banned, text).toEqual([id]);
+      expect(r.ok, text).toBe(false);
+    }
+    // Near misses: other cursors, other properties set to none, pointer events, the working name.
+    const clean = '<style>#stage{cursor:pointer;user-select:none;pointer-events:none}</style><title>glyph</title>';
+    expect(checkDist(`${clean}<script>${notice} addEventListener("pointerdown",f);e.style.cursor="default"</script>`)).toEqual({ ok: true, forbidden: [], banned: [], missing: [] });
   });
 });
 
@@ -106,8 +141,8 @@ describe('the built page', () => {
     preview = build('preview');
   }, 60_000);
 
-  it('production: no agent hook, perf recorder, debug context loss, debug health readout or font-trial harness; the BSD-2 notice ships', () => {
-    expect(checkDist(production)).toEqual({ ok: true, forbidden: [], missing: [] });
+  it('production: no agent hook, perf recorder, debug context loss, debug health readout or font-trial harness; nothing banned; the BSD-2 notice ships', () => {
+    expect(checkDist(production)).toEqual({ ok: true, forbidden: [], banned: [], missing: [] });
   });
 
   it('production and preview, stamped: the CSP hashes recomputed from the page are exactly its policy', () => {
@@ -122,9 +157,10 @@ describe('the built page', () => {
     }
   });
 
-  it('preview (the control): the dev tools are in the bundle', () => {
+  it('preview (the control): the dev tools are in the bundle, and still nothing banned', () => {
     const r = checkDist(preview);
     expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS]));
+    expect(r.banned).toEqual([]);
     expect(r.missing).toEqual([]);
   });
 });

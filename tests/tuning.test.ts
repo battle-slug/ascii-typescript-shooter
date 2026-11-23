@@ -10,11 +10,6 @@ describe('tuning', () => {
     expect(T.WARN_TICKS).toBe(15);
   });
 
-  it('pins the input contract values from the plan', () => {
-    expect(T.EDGE_GUARD_PX).toBe(20);
-    expect(T.MOUSE_MAX_COUNTS).toBe(200);
-  });
-
   it('a warning lasts long enough to be presented WARN_MIN_PRESENTED times at maximum catch-up', () => {
     expect(Math.floor(T.WARN_TICKS / T.MAX_TICKS_PER_FRAME)).toBeGreaterThanOrEqual(T.WARN_MIN_PRESENTED);
   });

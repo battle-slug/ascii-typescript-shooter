@@ -157,7 +157,7 @@ unreadable input.
 | `tools/play.ts` | `play` | 0 ok; 1 bad replay or level; 2 usage, or a bad REPL command |
 | `tools/frame-diff.ts a b` | `frame-diff` | 0 equal; 1 different (side by side, `^` under changed cells); 2 |
 | `tools/size.ts` | `size` | 0 within budget; 1 over budget or a node_modules module; 2 |
-| `tools/dist-check.ts` | `dist-check` | 0 clean; 1 a dev-only string, a missing font notice, or a CSP mismatch (the sha256 of every inline script and style, recomputed from the page, must be exactly its policy's, one policy meta before them, no `'unsafe-*'`); 2 |
+| `tools/dist-check.ts` | `dist-check` | 0 clean; 1 a dev-only string, a string no page may ship (pointer lock, `movementX`, a hidden cursor, or "doom" in any case), a missing font notice, or a CSP mismatch (the sha256 of every inline script and style, recomputed from the page, must be exactly its policy's, one policy meta before them, no `'unsafe-*'`); 2 |
 | `tools/bots/crowd-alert.ts`, `tools/bots/stress-arena.ts` `[--out f] [--check]` | | 0 written, or identical to the committed replay; 1 `--check` and different; 2 |
 | `tools/alloc-check.ts [--replay f] [--layout id] [--tier 60\|120\|30] [--warmup N] [--frames N]` | `alloc-check` (no `--replay`, `--tier` or `--layout`: the CI matrix) | 0 every case passes; 1 a minor GC or heap growth over 64 KB in a case; 2 (needs `--expose-gc`) |
 | `tools/bench.ts` | `bench` | 0 (advisory); 1 only with `--strict` and a regression; 2 |
@@ -451,9 +451,9 @@ Dev and preview builds show a debug health readout over the stage
   the handler. Ctrl/Cmd+C with a collapsed selection, outside the fallback and
   form fields, supplies the same text through the copy event; with a selection
   it is left alone. A rejected write, no Clipboard API, or a write still pending
-  at `COPY_GIVE_UP_MS` (3000) opens a readonly textarea with the text selected,
-  sets `PAUSE_MODAL` and exits pointer lock; Escape or its close button closes
-  it, and a late success closes it too. A `role=status` message
+  at `COPY_GIVE_UP_MS` (3000) opens a readonly textarea with the text selected
+  and sets `PAUSE_MODAL`; Escape or its close button closes it and clears
+  `PAUSE_MODAL`, and a late success closes it too. A `role=status` message
   (`#glyph-copy-status`) says which, within `COPY_FEEDBACK_DEADLINE_MS` (200);
   a write still pending at `COPY_PENDING_MS` shows a pending message and opens
   nothing, so a slow write that succeeds never pauses the game.

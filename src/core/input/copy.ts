@@ -19,8 +19,8 @@ export const COPY_KEY_CODE = 'KeyC';
 export const COPY_FEEDBACK_DEADLINE_MS = 200;
 /**
  * A write still pending this long shows the pending message, so a message is
- * always up by the deadline. Nothing opens: the fallback (which pauses and
- * exits pointer lock) opens only when the write rejects.
+ * always up by the deadline. Nothing opens: the fallback (which pauses the
+ * game) opens only when the write rejects or is given up on (COPY_GIVE_UP_MS).
  */
 export const COPY_PENDING_MS = 150;
 /**

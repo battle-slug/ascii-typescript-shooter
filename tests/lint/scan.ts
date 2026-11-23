@@ -173,11 +173,14 @@ function lineIndex(text: string): (offset: number) => number {
 
 type FileCtx = { abs: string; rel: string; src: string; code: string; lineOf: (offset: number) => number };
 
+/** One file, its path relative to `root`, masked by `masker` (default: comments and literals blanked). */
+function fileCtx(root: string, abs: string, masker: (src: string) => string = mask): FileCtx {
+  const src = readFileSync(abs, 'utf8');
+  return { abs, rel: toPosix(relative(root, abs)), src, code: masker(src), lineOf: lineIndex(src) };
+}
+
 function load(root: string): FileCtx[] {
-  return listTsFiles(root).map((abs) => {
-    const src = readFileSync(abs, 'utf8');
-    return { abs, rel: toPosix(relative(root, abs)), src, code: mask(src), lineOf: lineIndex(src) };
-  });
+  return listTsFiles(root).map((abs) => fileCtx(root, abs));
 }
 
 function matchAll(ctx: FileCtx, text: string, re: RegExp, rule: string, out: Violation[]): void {
@@ -319,5 +322,52 @@ export function scanTypesetImports(root: string): Violation[] {
       if (rule !== null) out.push({ file: ctx.rel, line: ctx.lineOf(m.index), rule });
     }
   }
+  return sortViolations(out);
+}
+
+// ---------------------------------------------------------------------------
+// The page (src/** and index.html): keyboard only, and the built page's CSP.
+//
+// - The game is keyboard-only: nothing may capture or hide the cursor, so
+//   pointer lock, mouse look (movementX) and a cursor set to none, in CSS or
+//   through the CSSOM, never come back.
+// - The built page's CSP (tools/csp.ts) has `trusted-types 'none'` and only
+//   hashed styles, so HTML strings, style attributes and runtime stylesheets
+//   fail there. The dev server and the tests run without a CSP, so this lint
+//   is what catches them: build DOM with createElement and textContent, and
+//   style it through el.style or index.html's <style>.
+// Strings are kept (event names and CSS live in them); comments are blanked.
+
+const PAGE_RULES: readonly (readonly [rule: string, re: RegExp])[] = [
+  // requestPointerLock, exitPointerLock, pointerLockElement, pointerlockchange, pointerlockerror, onpointerlock*.
+  ['pointer-lock', /pointer-?lock/gi],
+  ['mouse-movement', /\bmovement[XY]\b/g],
+  // CSS `cursor: none`, the CSSOM `cursor: 'none'` and `.cursor = 'none'`, and setProperty('cursor', 'none').
+  ['cursor-none', /\bcursor['"`]?\s*[:=,]\s*['"`]?none\b/gi],
+  ['inner-html', /\binnerHTML\b/g],
+  ['outer-html', /\bouterHTML\s*=(?!=)/g],
+  ['insert-adjacent-html', /\binsertAdjacentHTML\b/g],
+  ['style-attribute', /\bsetAttribute\s*\(\s*['"`]style['"`]/gi],
+  ['style-element', /\bcreateElement\s*\(\s*['"`]style['"`]/gi],
+  ['adopted-style-sheets', /\badoptedStyleSheets\b/g],
+];
+
+const blankAll = (s: string): string => s.replace(/[^\n]/g, ' ');
+
+/** index.html: HTML comments and the CSS comments in <style> blanked; inline <script> bodies masked like code, strings kept. */
+function maskHtml(src: string): string {
+  return src
+    .replace(/<!--[\s\S]*?-->/g, blankAll)
+    .replace(/(<style\b[^>]*>)([\s\S]*?)(?=<\/style\s*>)/gi, (_m, open: string, body: string) => open + body.replace(/\/\*[\s\S]*?\*\//g, blankAll))
+    .replace(/(<script\b[^>]*>)([\s\S]*?)(?=<\/script\s*>)/gi, (_m, open: string, body: string) => open + mask(body, true));
+}
+
+/** Scans every .ts file under `<root>/src`, and `<root>/index.html` (paths are relative to `root`). */
+export function scanPageForbidden(root: string): Violation[] {
+  const out: Violation[] = [];
+  const absRoot = resolve(root);
+  const files = listTsFiles(join(absRoot, 'src')).map((abs) => fileCtx(absRoot, abs, (src) => mask(src, true)));
+  files.push(fileCtx(absRoot, join(absRoot, 'index.html'), maskHtml));
+  for (const ctx of files) for (const [rule, re] of PAGE_RULES) matchAll(ctx, ctx.code, re, rule, out);
   return sortViolations(out);
 }

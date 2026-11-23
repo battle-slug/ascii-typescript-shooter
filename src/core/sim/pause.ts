@@ -10,7 +10,6 @@ export const Pause = Object.freeze({
   hidden: 0b00001,
   ctxLost: 0b00010,
   user: 0b00100,
-  lockLost: 0b01000,
   modal: 0b10000,
 } as const);
 export type PauseBit = (typeof Pause)[keyof typeof Pause];
