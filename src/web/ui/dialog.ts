@@ -34,7 +34,7 @@ import { DIALOG_TEXT, dialogKeyAction, isPauseKey, type DialogState } from '../.
 export const DIALOG_ID = 'glyph-dialog';
 const TITLE_ID = 'glyph-dialog-title';
 const TEXT_ID = 'glyph-dialog-text';
-/** Over the stage and the hint; under the copy fallback (30) and its status line (40). */
+/** Over the stage and the hint; under the bottom dev bars (25, so they stay usable), the copy fallback (30) and its status line (40). */
 const DIALOG_Z = '20';
 
 export interface DialogDeps {

@@ -252,7 +252,7 @@ function boot(): void {
       if (__DEV_TOOLS__ && rec !== null) {
         const parsed = parseLevel(level);
         const levelId = parsed.ok ? parsed.level.id : 'typesetter-test';
-        mountReplayUi(rec, () => recordingHeader({ level: levelId, seed: 0, layout: url.layout ?? RECORD_LAYOUT, options: recOptions, degradeStep: 0, build: __BUILD_KIND__ }));
+        mountReplayUi(rec, () => recordingHeader({ level: levelId, seed: 0, layout: url.layout ?? RECORD_LAYOUT, options: recOptions, degradeStep: 0, build: __BUILD_KIND__ }), view ?? document.body);
       }
       // A Start before the first layout (an early __glyph.start()): the recorder starts with the Session.
       if (__DEV_TOOLS__ && url.perf && started && recorder === null) startRecorder(next);
@@ -436,10 +436,11 @@ function boot(): void {
   );
   // Input: the keyboard, only while the mask is 0, released on blur and hide (devices.ts).
   attachDevices(controls, () => pm.mask === 0);
-  // Copy as text: the frame on screen; the fallback textarea pauses (modal).
+  // Copy as text: the frame on screen; the fallback textarea pauses (modal) and covers the 3D view only.
   const copyUi = mountCopy(document, {
     frame: () => (session === null ? null : presentedFrame(session)),
     modal: (open) => pause(Pause.modal, open),
+    ...(view === null ? {} : { host: view }),
   });
 
   // ---------------------------------------------------------------------------
@@ -466,7 +467,7 @@ function boot(): void {
     // A row grow held while the dialog was up applies now: settled in the run's first frames, it would log a resize and void a ?perf=1 run.
     settle(performance.now(), false);
     if (__DEV_TOOLS__ && rec !== null) recOptions = current();
-    if (__DEV_TOOLS__ && bakeoff !== null) trialKeys = mountTrialUi(bakeoff, () => session?.tick ?? 0);
+    if (__DEV_TOOLS__ && bakeoff !== null) trialKeys = mountTrialUi(bakeoff, () => session?.tick ?? 0, view ?? document.body);
     if (__DEV_TOOLS__ && url.perf && layout !== null) startRecorder(layout);
   }
   /** ?perf=1: the recorder and its bar, from Start, so nothing while the dialog was up voids the run; its header has the layout at Start. */

@@ -16,6 +16,9 @@
 //   never on wall time.
 // - The native copy event supplies the text only with a collapsed selection,
 //   outside the fallback textarea and form fields; otherwise it is left alone.
+// - The fallback opens in its host (main.ts: #view, so it covers the 3D view
+//   and never the key legend below it), the body by default; the status line
+//   stays on top, in the body.
 //
 // The clipboard is stubbed in both engines: a synthetic keydown carries no user
 // activation, and neither engine lets a test read the clipboard back without a
@@ -122,12 +125,12 @@ function manualClock(): ManualClock {
   };
 }
 
-function start(timers?: CopyTimers): { h: Harness; ui: CopyUi } {
+function start(timers?: CopyTimers, host?: HTMLElement): { h: Harness; ui: CopyUi } {
   const r = createHarness(document.createElement('canvas'), { level: LEVEL, seed: 42, layout: 'pixel4a-portrait' });
   if (!r.ok) throw new Error(r.reason);
   harness = r.harness;
   const h = r.harness;
-  ui = mountCopy(document, { frame: () => presentedFrame(h.session), modal: (open) => modal.push(open), ...(timers === undefined ? {} : { timers }) });
+  ui = mountCopy(document, { frame: () => presentedFrame(h.session), modal: (open) => modal.push(open), ...(timers === undefined ? {} : { timers }), ...(host === undefined ? {} : { host }) });
   return { h, ui };
 }
 
@@ -316,6 +319,41 @@ describe('copy as text: the fallback', () => {
     expect(shown(copyMessage('failed', meta.cols, meta.viewRows))()).toBe(true);
     expect(fallback()).not.toBeNull();
     expect(modal).toEqual([true]);
+  });
+
+  it('opens in its host, covering it and nothing else (main.ts: #view, never the key legend below it); the status line stays on top, in the body', async () => {
+    stubClipboard('reject');
+    const page = document.createElement('div');
+    Object.assign(page.style, { position: 'fixed', left: '10px', top: '20px', width: '300px', height: '240px', display: 'flex', flexDirection: 'column' });
+    const view = document.createElement('div');
+    Object.assign(view.style, { position: 'relative', flex: '1', minHeight: '0' });
+    const below = document.createElement('div');
+    Object.assign(below.style, { flex: 'none', height: '40px' });
+    page.append(view, below);
+    document.body.append(page);
+    try {
+      start(undefined, view);
+      dispatch(window, shiftC());
+      await within(COPY_FEEDBACK_DEADLINE_MS, () => fallback() !== null, 'the fallback');
+      const box = document.getElementById(COPY_FALLBACK_ID);
+      expect(box?.parentElement).toBe(view);
+      expect(box?.getBoundingClientRect().toJSON()).toEqual(view.getBoundingClientRect().toJSON());
+      const b = below.getBoundingClientRect();
+      expect(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2), 'the strip below the host is not covered').toBe(below);
+      expect(status()?.parentElement).toBe(document.body);
+    } finally {
+      page.remove();
+    }
+  });
+
+  it('opens in the body by default, over the whole page', async () => {
+    stubClipboard('reject');
+    start();
+    dispatch(window, shiftC());
+    await within(COPY_FEEDBACK_DEADLINE_MS, () => fallback() !== null, 'the fallback');
+    const box = document.getElementById(COPY_FALLBACK_ID);
+    expect(box?.parentElement).toBe(document.body);
+    expect(box?.getBoundingClientRect().toJSON()).toEqual(new DOMRect(0, 0, document.documentElement.clientWidth, document.documentElement.clientHeight).toJSON());
   });
 
   it('dispose cancels an in-flight copy: no timer fires, nothing opens, no handler runs', async () => {

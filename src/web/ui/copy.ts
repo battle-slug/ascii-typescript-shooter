@@ -18,7 +18,9 @@
 //   COPY_GIVE_UP_MS opens the fallback: a readonly textarea over the stage,
 //   filled through .value and selected, for the user to copy by hand. Opening
 //   it sets PAUSE_MODAL (deps.modal); Escape or the close button closes it
-//   and clears PAUSE_MODAL. A late success closes it.
+//   and clears PAUSE_MODAL. A late success closes it. It covers its host
+//   (deps.host; main.ts: #view, the 3D view, so the key legend below stays
+//   in sight), the body by default.
 // - The success or failure message (a role=status line) is up within
 //   COPY_FEEDBACK_DEADLINE_MS and stays COPY_MESSAGE_MS. A write still pending
 //   at COPY_PENDING_MS shows the pending message instead, and opens nothing:
@@ -50,6 +52,8 @@ export interface CopyDeps {
   readonly frame: () => CopyFrame | null;
   /** The fallback opened (true) or closed (false): set or clear PAUSE_MODAL. */
   readonly modal: (open: boolean) => void;
+  /** Where the fallback opens, covering it: a positioned element (main.ts: #view) or the body (the default). */
+  readonly host?: HTMLElement;
   /** The timers the copy UI schedules on (default: the window's); tests pass a manual clock. */
   readonly timers?: CopyTimers;
 }
@@ -117,8 +121,9 @@ export function mountCopy(doc: Document, deps: CopyDeps): CopyUi {
     if (box === null) {
       box = doc.createElement('div');
       box.id = COPY_FALLBACK_ID;
+      // Over its host: in #view, above the start and pause dialog (20) and the bottom dev bars (25); the status line (40) stays above it.
       Object.assign(box.style, {
-        position: 'fixed', inset: '0', zIndex: '30', display: 'flex', flexDirection: 'column', gap: '4px', padding: '32px 8px 8px',
+        position: 'absolute', inset: '0', zIndex: '30', display: 'flex', flexDirection: 'column', gap: '4px', padding: '32px 8px 8px',
         background: 'rgba(0, 0, 0, 0.9)', boxSizing: 'border-box',
       });
       area = doc.createElement('textarea');
@@ -138,7 +143,7 @@ export function mountCopy(doc: Document, deps: CopyDeps): CopyUi {
         }
       });
       box.append(area, close);
-      doc.body.append(box);
+      (deps.host ?? doc.body).append(box);
       deps.modal(true);
     }
     if (area !== null) {
