@@ -199,7 +199,8 @@ controls). To change one of these replays, change its bot and re-record.
 - **Game keys count only while the game runs:** while the pause mask
   (`src/core/sim/pause.ts`) is 0, and for keys not aimed at a form field or a
   button. Otherwise a key latches nothing and keeps its default, so the copy
-  fallback's textarea keeps its arrows. A keyup always releases its key.
+  fallback's textarea keeps its arrows. A keyup always releases its key. The
+  dev bars' buttons blur after a click, so they give the keys back.
 - **Every pause releases the held keys, and every resume (the mask back to 0)
   drops all queued input** (`controls.ts dropControls`): the held keys, the
   latched edges and the weapon. Nothing pressed before or during a pause

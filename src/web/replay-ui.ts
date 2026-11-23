@@ -17,7 +17,10 @@ export function mountReplayUi(rec: IntentRecorder, header: () => ReplayHeader): 
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = label;
-    b.addEventListener('click', onClick);
+    b.addEventListener('click', () => {
+      onClick();
+      b.blur(); // the keyboard ignores keys aimed at a button: give them back to the game
+    });
     bar.append(b);
     return b;
   };
