@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FONT_CREDITS } from '../../src/core/font/credits.ts';
 import { DIALOG_TEXT } from '../../src/core/input/dialog.ts';
+import { IMMORTAL_LABEL, immortalMessage } from '../../src/core/input/immortal.ts';
 import { PLAYER_LEGEND } from '../../src/core/input/legend.ts';
 import { CVD_RGB, ENTRIES } from '../../src/core/typeset/palette.gen.ts';
 import { stampCsp } from '../../tools/csp.ts';
@@ -35,6 +36,8 @@ const TRIAL_MARKS = ['glyph-trial-ui', 'font-trial-v1', 'id=bakeoff'];
 const DIALOG_ID = 'glyph-dialog';
 /** src/web/ui/legend.ts: the key legend's dev group (Shift+L's action), dev and preview only. */
 const DEV_LEGEND_MARK = 'context loss';
+/** src/web/ui/immortal.ts IMMORTAL_ID and IMMORTAL_STATUS_ID: immortal mode's label and status line (production UI). */
+const IMMORTAL_IDS = ['glyph-immortal', 'glyph-immortal-status'];
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VITE = join(ROOT, 'node_modules/vite/bin/vite.js');
@@ -179,6 +182,11 @@ describe('the built page', () => {
     expect(FORBIDDEN.filter((f) => 'legend'.includes(f) || PLAYER_LEGEND.some((e) => e.action.includes(f)))).toEqual([]);
     expect(production.includes(DEV_LEGEND_MARK)).toBe(false);
     expect(preview.includes(DEV_LEGEND_MARK)).toBe(true);
+  });
+
+  it("production ships immortal mode's label and status line: their ids, the label and both messages; none of it is a dev-only string", () => {
+    for (const t of [...IMMORTAL_IDS, IMMORTAL_LABEL, immortalMessage(true), immortalMessage(false)]) expect(production, t).toContain(t);
+    expect(FORBIDDEN.filter((f) => IMMORTAL_IDS.some((id) => id.includes(f)) || [IMMORTAL_LABEL, immortalMessage(true), immortalMessage(false)].some((t) => t.includes(f)))).toEqual([]);
   });
 
   it('production and preview, stamped: the CSP hashes recomputed from the page are exactly its policy', () => {

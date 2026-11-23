@@ -226,6 +226,19 @@ controls). To change one of these replays, change its bot and re-record.
   - The labels name US key positions: on Dvorak the KeyI key prints C. A
     screen reader's browse mode (NVDA, JAWS) takes Shift+I before the page,
     as it already takes W, A, S, D, E, 1 and 2.
+- **Immortal mode's indicator** (`src/web/ui/immortal.ts`, its text
+  `src/core/input/immortal.ts`), in every build: while the mode is on,
+  `IMMORTAL` in a black box at the top right of the 3D view
+  (`#glyph-immortal`, aria-hidden), and on each change a visually hidden
+  `role=status` line (`#glyph-immortal-status`) says `Immortal mode on` or
+  `Immortal mode off`. main.ts shows the Session's mode (`Session.immortal`)
+  on every frame it uploads and writes the DOM only on a change, so the label
+  follows the sim, never the keydown: a toggle dropped at a resume, cancelled
+  by a second press, or pressed by a dead player shows nothing. It is page
+  DOM, never cells: not in the copy text, the goldens or the hashes. At the
+  top right it never meets the dev HUD (top left) from 320 CSS px wide; it is
+  under the dialog, the bottom dev bars and the copy fallback, and a
+  `?perf=1` run's bar covers it.
 - **Game keys count only while the game runs:** while the pause mask
   (`src/core/sim/pause.ts`) is 0, and for keys not aimed at a form field or a
   button. Otherwise a key latches nothing and keeps its default, so the copy

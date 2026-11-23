@@ -31,6 +31,10 @@
 //   in #view and never cover it, and only the text screen hides it (with the
 //   shell). Dev and preview builds add the dev keys to it, but not in a
 //   ?perf=1 run: its strip is production's, so the grid it measures is too.
+// - Immortal mode (Shift+I, sim state): its label and screen-reader status
+//   line (ui/immortal.ts) mount in #view at boot, after the legend, and show
+//   the Session's mode on every frame uploaded (uploadCurrent), so they follow
+//   the sim, never the keydown; the text screen hides them with the shell.
 // - Copy as text (task 1.10, ui/copy.ts): Shift+C and the native copy event
 //   copy the last presented frame; the fallback textarea sets PAUSE_MODAL.
 //   Every buffer uploaded here is presented in the same task, so the
@@ -106,6 +110,7 @@ import { createPaletteSync, paletteFor } from './render-options.ts';
 import { mountReplayUi } from './replay-ui.ts';
 import { mountCopy, presentedFrame } from './ui/copy.ts';
 import { mountDialog, type DialogUi } from './ui/dialog.ts';
+import { mountImmortal } from './ui/immortal.ts';
 import { legendGroups, mountLegend, playerEntries } from './ui/legend.ts';
 import { readUrlOptions } from './url.ts';
 import { watchVisibility } from './visibility.ts';
@@ -164,6 +169,8 @@ function boot(): void {
   // The dialog lists the same groups' player entries. A ?perf=1 run's is production's, so the grid it measures is too.
   const keyGroups = legendGroups({ record: rec !== null, bakeoff: bakeoff !== null, perf: url.perf });
   if (legend !== null) mountLegend(legend, keyGroups);
+  // Immortal mode's label and status line, over the 3D view: uploadCurrent shows the Session's mode.
+  const immortalUi = mountImmortal(view ?? document.body);
 
   // ---------------------------------------------------------------------------
   // The Session (created at the first layout) and the perf recorder
@@ -182,11 +189,12 @@ function boot(): void {
   /** The next frame's work time is not representative (a resume, a layout change). */
   let disturbed = true;
 
-  /** Uploads the Session's current frame. */
+  /** Uploads the Session's current frame, and shows its immortal mode (a DOM write only when it changed). */
   function uploadCurrent(): void {
     if (session === null) return;
     syncPalette(renderer, session.options);
     renderer.upload(session.frame('cells').gpu, session.overlay.gpu);
+    immortalUi.show(session.immortal);
     if (__DEV_TOOLS__ && hud !== null) hud(session);
   }
 
