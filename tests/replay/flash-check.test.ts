@@ -105,8 +105,8 @@ describe('the threshold', () => {
     expect(presetFlashArea('nope')).toBeUndefined();
   });
 
-  it('WARN_MAX hitscan warnings, even in the largest CSS cell, stay under the flash area', () => {
-    expect(WARN_MAX * maxCssCellArea()).toBeLessThan(FLASH_AREA_CSS_PX2);
+  it('WARN_MAX hitscan warnings, even in the largest CSS cell, stay under half the flash area (the plan’s bound)', () => {
+    expect(WARN_MAX * maxCssCellArea()).toBeLessThan(0.5 * FLASH_AREA_CSS_PX2);
     expect(WARN_MAX).toBeLessThan(N_THR_MIN);
   });
 });
