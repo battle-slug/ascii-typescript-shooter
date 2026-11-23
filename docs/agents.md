@@ -294,7 +294,7 @@ controls). To change one of these replays, change its bot and re-record.
 ## In the browser: window.__glyph
 
 Dev (`npm run dev`) and preview (`npm run build:preview`) builds only; the
-production build compiles it out (`tests/dist/dist.test.ts` checks).
+production build compiles it out (`tests/build/dist.test.ts` checks).
 
 - `?agent=1` installs `window.__glyph`: `session`, `start()`, `clock` (`pause`,
   `resume`, `advance(ticks, intent?)`, `paused`), `frameText()`, `copy()`

@@ -1,6 +1,6 @@
 // window.__glyph (plan: "Session API and agent interfaces"): dev and preview
 // builds only, with `?agent=1`; compiled out of production (main.ts installs it
-// behind __DEV_TOOLS__, and tests/dist/dist.test.ts checks the built page).
+// behind __DEV_TOOLS__, and tests/build/dist.test.ts checks the built page).
 //
 //   session              the live Session (core/session.ts)
 //   start()              the start and pause dialog's button (ui/dialog.ts): Start, or

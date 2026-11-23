@@ -18,7 +18,7 @@ export const PACE_TIER_TOLERANCE = 0.1;
 export const TIER30_PRESENT_FACTOR = 1.5;
 /** Ticks per presented frame at the 30 Hz tier (the base of its n formula). */
 export const TIER30_MIN_TICKS = 2;
-/** P is the median rAF delta over this long after boot (ms of wall time, measured in src/web). */
+/** P is the median rAF delta over this long after Start (ms of wall time, measured in src/web; no rAF runs before Start). */
 export const PACE_MEASURE_MS = 2000;
 
 // ---------------------------------------------------------------------------
