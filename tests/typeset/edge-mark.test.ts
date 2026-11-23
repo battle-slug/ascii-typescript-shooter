@@ -192,10 +192,10 @@ describe('an off-grid warning gets an edge mark on the side of its bearing', () 
 
 describe('the partial pan column', () => {
   /** A yaw with a sub-cell pan, and a creature on the centre ray of bearing col0 + j. */
-  function atColumn(w: World, j: number): { bam: number; at: { x: number; y: number } } {
-    const bam = bamForCol256(w.proj, 100 * 256 + 128);
+  function atColumn(w: World, j: number, frac = 128): { bam: number; at: { x: number; y: number } } {
+    const bam = bamForCol256(w.proj, 100 * 256 + frac);
     const ry = renderYawFor(w.proj, bam);
-    expect(ry.frac).toBeGreaterThan(0);
+    expect(ry.frac).toBe(frac);
     const b = (ry.col0 + j + w.proj.M) % w.proj.M;
     const g = 2 * b; // the bearing's left ray: its centre is inside the column
     const d = 8;
@@ -216,6 +216,27 @@ describe('the partial pan column', () => {
     render(w, [{ ...at, ent: 1, warn: true }], bam);
     expect(letterCol(w.buf, 1)).toBe(-1);
     expect(marks(w.ov)).toMatchObject([{ col: LEFT.col, glyph: LEFT.glyph, role: Role.marker }]);
+  });
+
+  // The pan cuts frac/256 of a cell off column 0 and shows that much of column N:
+  // a letter in the column the pan shows half of or less is in the partial pan column.
+  it.each([
+    [0, 240, LEFT],
+    [0, 129, LEFT],
+    [0, 128, LEFT],
+    [0, 127, null],
+    [0, 16, null],
+    [N, 240, null],
+    [N, 129, null],
+    [N, 128, RIGHT],
+    [N, 16, RIGHT],
+  ] as const)('a warning letter in column %i at frac %i: %o', (j, frac, side) => {
+    const w = world();
+    const { bam, at } = atColumn(w, j, frac);
+    render(w, [{ ...at, ent: 1, warn: true }], bam);
+    expect(letterCol(w.buf, 1)).toBe(j);
+    if (side === null) expect(marks(w.ov)).toEqual([]);
+    else expect(marks(w.ov)).toMatchObject([{ col: side.col, glyph: side.glyph, role: Role.marker }]);
   });
 
   it('one column in (the last full column) gets none', () => {

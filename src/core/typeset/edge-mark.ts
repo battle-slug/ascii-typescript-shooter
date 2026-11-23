@@ -2,9 +2,10 @@
 // lifecycle; "Cell buffer contract": the OverlayBuffer holds debug edge marks).
 // #4's bearing ring replaces it later.
 //
-// A hitscan warning whose attacker letter is not drawn in a fully visible
-// column — off-grid (behind the player, beside the view, above or below it,
-// or hidden) or in a spare column, the one the sub-cell pan shows in part —
+// A hitscan warning whose attacker letter is not drawn in a visible column —
+// off-grid (behind the player, beside the view, above or below it, or hidden),
+// in the left spare column, or in the partial pan column: column 0 or the
+// right spare column N, whichever the sub-cell pan shows half of or less —
 // gets one overlay cell at the screen edge on the side of the attacker's
 // bearing: `<` in column 0 or `>` in column cols − 1, in the marker role
 // (ROLE_RULES.marker owns `< >`, so the R3 lint holds) at the marker family's
@@ -49,15 +50,21 @@ export interface EdgeMarks {
 
 export const createEdgeMarks = (): EdgeMarks => ({ written: new Int32Array(WARN_MAX), n: 0 });
 
-/** Whether entity ent's warning letter holds a fully visible scene cell (logical columns 0..N−1). */
-function letterOnGrid(ap: ActorPass, ent: number): boolean {
+/**
+ * Whether entity ent's warning letter holds a visible scene cell: logical
+ * columns 1..N−2, column 0 while the pan cuts less than half of it off
+ * (frac < 128), column N−1 always, and column N once the pan shows more than
+ * half of it (frac > 128). The pan shows cellW − panPx of column 0 and panPx
+ * of column N (render/pixel-map.ts), panPx ≈ frac · cellW / 256.
+ */
+function letterOnGrid(ap: ActorPass, ent: number, frac: number): boolean {
   const cb = ap.claims;
   const stride = ap.stride;
   for (let k = 0; k < cb.n; k++) {
     const i = cb.touched[k] ?? 0;
     if (cb.ent[i] !== ent || cb.role[i] !== Role.creatureLetter) continue;
     const col = (i % stride) - 1;
-    if (col >= 0 && col < ap.N) return true;
+    if (col > 0 ? col < ap.N || (col === ap.N && frac > 128) : col === 0 && frac < 128) return true;
   }
   return false;
 }
@@ -89,7 +96,7 @@ export function drawEdgeMarks(em: EdgeMarks, ap: ActorPass, c: Caster, pose: Pos
   for (let k = 0; k < actors.count && em.n < WARN_MAX; k++) {
     if (actors.warn[k] !== 1) continue;
     const ent = actors.entity[k] ?? 0;
-    if (ent === 0 || letterOnGrid(ap, ent)) continue;
+    if (ent === 0 || letterOnGrid(ap, ent, ry.frac)) continue;
     // The side of the attacker's bearing, from the cross product with the
     // view direction (bearings grow to screen-right); dead behind goes left.
     const dx = (actors.x[k] ?? 0) - pose.x;
