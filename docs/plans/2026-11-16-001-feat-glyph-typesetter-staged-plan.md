@@ -298,6 +298,8 @@ flowchart LR
   CB --> PR[Perf recorder]
 ```
 
+The first two nodes were revised before Stage 2: they were "Input events" and "Pending input: latched edges, BAM mouse delta", and the keyboard is now the only input.
+
 #### Render cadence (new in deepening)
 
 - **Tick frame (canonical).** `frame = typeset(cast(world, poseAt(tick)), simView, renderState)`. It runs at a completed tick's pose, with no position or yaw interpolation. `RenderState`, including the flash governor, advances once per typeset. When it advances, it consumes `elapsedTicks`, the number of ticks since the previous typeset (1 to `MAX_TICKS_PER_FRAME`; 0 for a layout re-render), so its timings stay in ticks at every cadence (fixed in verification).
@@ -697,7 +699,7 @@ The pure math lives in `src/core/layout/solve.ts` and is unit-tested in Node. `s
 7. **Columns.** Any change to the column count rebuilds M, the direction table and the column-keyed `RenderState` (hysteresis ring, crowd offsets).
 8. **Presets.** `?layout=<preset>` (dev and preview only) and `Session.setLayout()` bypass measurement with a `LAYOUT_PRESETS` entry, letterboxing on larger screens. Goldens and the agent hook use presets.
 
-**Expected grids** (6×12 cell; from research, before HUD, deck, key legend and browser chrome). This table is the first, failing `test.each` for `solveLayout`, in `tests/layout/solve.test.ts`. The legend strip costs the measured grid at most 3 rows on every preset; the presets and the goldens are unchanged (revised before Stage 2; Phase 1 status, Changes requested before Stage 2).
+**Expected grids** (6×12 cell; from research, before HUD, deck, key legend and browser chrome). This table is the first, failing `test.each` for `solveLayout`, in `tests/layout/solve.test.ts`. The production legend strip costs the measured grid at most 3 rows on every preset. A dev or preview build's strip also lists the dev keys, so it costs at most 5, and 4 or 5 on each portrait phone preset outside the font trials; every device procedure runs those builds. The presets and the goldens are unchanged (revised before Stage 2; Phase 1 status, Changes requested before Stage 2).
 
 | Device | Portrait | Landscape |
 |---|---|---|
@@ -1509,7 +1511,7 @@ Two changes came after the review:
 - `look-check`: against `docs/playtests/reference-stills/`, by the developer plus one tester. In Stage 1's tone-only look, the near ceiling and floor read as dense `#`; Stage 2 edges and Stage 3 textures break that up.
 - `font-trials`: the 0.3 trials, with `?font=` and `?bakeoff=1` (device protocol, section 2).
 - `copy-paste`: `docs/testing/copy-as-text.md`.
-- `ios-replay-hashes`: the iOS Safari spot check of the replay hashes, with `?agent=1&lockstep=1&layout=<preset>` on the preview deploy, calling `__glyph.start()` first (Determinism and golden frames; `docs/agents.md`, "Browser tests").
+- `ios-replay-hashes`: the iOS Safari spot check of the replay hashes, with `?agent=1&lockstep=1&layout=<preset>` on the preview deploy, calling `__glyph.start()` first (revised before Stage 2: the start dialog holds the clock until then; Determinism and golden frames; `docs/agents.md`, "Browser tests").
 - `preview-deploy`: task 0.10, the Cloudflare Pages preview behind an Access policy (`docs/testing/preview-deploy.md`).
 
 **Follow-ups:**
@@ -1550,7 +1552,10 @@ A follow-up came while it was being built: "The keys should be listed on the ini
   - `?record=1` takes its header's options at Start; tick 0 is still the first recorded tick. `?bakeoff=1`'s R and T keys and its trial bar wait for Start.
   - The bottom dev bars (`?record=1`, `?bakeoff=1`) moved into `#view`, above the dialog and clear of the strip. The replay and perf bars blur their buttons after a click, as the trial bar already did, since keys aimed at a button no longer reach the game. Shift+L and N are named constants (`src/web/dev-keys.ts`), which the handler and the legend both read.
 - **The key legend** (`ui/legend.ts`, its table `core/input/legend.ts`). `#legend` is a static strip below `#view`, for the whole session: `W/Up forward`, `S/Down back`, `A/D strafe`, `Left/Right turn`, `Space fire`, `E use`, `1/2 weapon`, `Shift+C copy`, `Esc pause`. The table is generated from the bindings (`KEY_BUTTONS`, `KEY_WEAPONS`, `COPY_KEY_CODE`, `PAUSE_KEY_CODE`). Dev and preview builds add F6 to F10, Shift+L, N with `?record=1` and R and T with `?bakeoff=1`; `?bakeoff=1` leaves out the game keys, which drive nothing there. The dialog, the copy fallback, `#hint` and the bottom dev bars sit in `#view`, so nothing covers the strip, and copy as text never includes it. `html` has `-webkit-text-size-adjust: 100%`, so iOS does not enlarge it on rotation.
-- **What the legend costs.** The 3D view is the shell less the strip, so the measured grid loses rows: at most 3 on every layout preset, whatever the browser's chrome leaves (`tests/gl/legend.browser.test.ts`). Its text is 12 px, 10 px under 480 CSS px wide (a portrait phone) and 9 px under 360 px. The exception, open for the user's sign-off: at scale 1 on a 2x phone under 600 CSS px wide (the 568x320 iPhone SE of 2016), its two lines cost 6 rows. The presets and the goldens are unchanged.
+- **What the legend costs.** The 3D view is the shell less the strip, so the measured grid loses rows (`tests/gl/legend.browser.test.ts`).
+  - **Production's strip** costs at most 3 on every layout preset, whatever the browser's chrome leaves. Its text is 12 px, 10 px under 480 CSS px wide (a portrait phone) and 9 px under 360 px. The exception, open for the user's sign-off: at scale 1 on a 2x phone under 600 CSS px wide (the 568x320 iPhone SE of 2016), its two lines cost 6 rows.
+  - **A dev or preview build's strip** also lists the dev keys: F6 to F10 and Shift+L always, N with `?record=1`, R and T with `?bakeoff=1`. So it takes 3 or 4 lines on a portrait phone and costs at most 5 rows on every preset, whatever the chrome leaves. At each preset's own size, in a plain run or with `?record=1`, that is 4 or 5 on every portrait phone, 2 or 3 more than production's: the iPhone 11 in portrait gets a 69×69 grid, against production's 69×72. With `?bakeoff=1`, which leaves out the game keys, it is 1 or 2 more. It is 5 on `iphonese2-landscape` (production's: 3), and with `?record=1` 5 on the floor landscape presets too. On a landscape phone it is 0 to 2 more than production's in every run. A `?perf=1` run's strip is a plain run's: `main.ts` builds it from `?record=1` and `?bakeoff=1` alone.
+  - The presets and the goldens are unchanged.
 - **The tuning re-bless.** `MOUSE_BAM_PER_COUNT`, `MOUSE_MAX_COUNTS`, the `TOUCH_*` constants and `EDGE_GUARD_PX` left `TUNING`, so the `tuning=` hash on line 4 of the 4 session goldens went from `9db6f6ca` to `56dbc130`, in a commit of its own. No frame body, replay or hash file changed. The turn accumulator (`mouseBam`, `mouseRemainder`, `addMouse`) went too. `intent=v1` and `format=v1` are unchanged, and `turnBam` is still any Int32.
 - **A boot test.** `tests/gl/main.browser.test.ts` boots `main.ts` itself, for the legend, the dialog's keys, the copy fallback and the dev bars. `main.ts`'s context-loss path still has no browser test (Follow-ups above).
 
@@ -1569,9 +1574,12 @@ A follow-up came while it was being built: "The keys should be listed on the ini
 - `4fb472b` the browser test that boots `main.ts` on the page;
 - `645d2d6` the key legend takes two lines on a 320 px phone;
 - `b67ee5a` the start dialog fits a 568x270 view without scrolling;
-- then the documentation that records it.
+- `3a356e8` the documentation that records it;
+- `d4dc00d` the test of what a dev or preview build's key legend strip costs the grid;
+- `b5e9c53` the test that a pause after a run's last frame, before the export, still voids it;
+- then the documentation's corrections after its review: a preview build's smaller grid, the R20 bias, export before pausing, the playtest harness status and three revision marks.
 
-Checks at `b67ee5a`, all passing: typecheck; 1,270 Node tests; 426 browser tests in Chromium and WebKit together; the build, the dist check and the size gate. The typeset library is 14.5 KB gzipped (limit 20 KB) and the page is 51.5 KB (limit 60 KB).
+Checks at `b67ee5a`, all passing: typecheck; 1,270 Node tests; 426 browser tests in Chromium and WebKit together; the build, the dist check and the size gate. The typeset library is 14.5 KB gzipped (limit 20 KB) and the page is 51.5 KB (limit 60 KB). After the review, at `b5e9c53`: 1,271 Node tests and 462 browser tests, all passing, and the same build, dist check and sizes; the page is unchanged since `b67ee5a`.
 
 **Follow-ups:**
 - **A slow-turn key.** The keyboard turns at one rate, 120°/s (`KEY_TURN_BAM_PER_TICK`), six times the motion-legibility limit of about 20°/s (Projection and turning math, step 8). Threat calls made while turning sit above that limit, and R12's on-device check and the playtest's "Look" turn at the key rate. A slow-turn modifier was out of scope here. Its rate would go in `tuning.ts`, and so in `TUNING`, which changes the goldens' `tuning=` hash again.
@@ -1580,6 +1588,8 @@ Checks at `b67ee5a`, all passing: typecheck; 1,270 Node tests; 426 browser tests
 - **AZERTY labels.** The legend names physical keys by their US-layout names (`KeyboardEvent.code`), as the bindings do, so on AZERTY the keys it calls W and A are marked Z and Q. Naming the player's own keys needs `navigator.keyboard.getLayoutMap`, which only Chromium has.
 - **On the phones.** Nobody has played with a paired keyboard on the reference phones yet. Task 0.11 and the device matrix's week-one log now check that every key on the legend works there.
 - **The 568x320 exception** above waits for the user's sign-off.
+- **The smaller grid in every device procedure,** also for the user's sign-off. The R20 perf runs, the playtests (with `?record=1`), the font trials and the week-one log all run preview builds, whose strip lists the dev keys (What the legend costs, above). At the preset sizes, on a portrait phone (the binding iPhone 11 and SE 2020 included), the perf runs, the playtests and the log see a grid 2 or 3 rows shorter than production's: the strip takes 4 or 5 rows, where the design accepted 1 to 3. The font trials' strip leaves out the game keys, so their grid is 1 or 2 rows shorter. In landscape the gap is 0 to 2 rows: 2 on the iPhone SE 2020, none on the floor phones without `?record=1`.
+- **The R20 work numbers are slightly optimistic.** A `?perf=1` run draws that smaller grid. On a portrait phone that is 3 to 6% fewer cells and samples than production draws at the preset sizes, and a little more under the browser's bars, which leave fewer rows. The debug readout is kept out of `?perf=1` runs so that they measure production's frame work (`url-params.ts debugHudWanted`), but the strip's dev group is not. Leaving it out of the strip in a `?perf=1` run is a code change for the user to decide. Until then, read the work gates with that bias (`docs/testing/device-protocol.md`).
 - **The missing keyup after Cmd on macOS** (Phase 0) matters more now that the keyboard is the only input: a key released while Cmd is held stays down until a blur, a pause or its next keyup.
 
 #### Phase 2: Stage 2 "Structure and feedback". Estimate 8–10 days, plus the gate.
@@ -1683,7 +1693,7 @@ Origin R22 Stage 3 scope: R1 surface, floor and ceiling textures; R13 (including
 ### Interaction Graph (revised in deepening)
 
 1. A key event writes `pending` input while the game runs: held levels, OR-latched press edges and a latched weapon. A pause releases the held keys, and every resume drops all of it (revised before Stage 2: the keyboard is the only input, so there is no mouse or touch event and no BAM mouse delta).
-2. On a rAF, the pacing rule (`sim/loop.ts` `pace()`) decides how many ticks to run (0–3). The first tick takes the edges and the weapon. No rAF runs before Start or while any pause bit is set.
+2. On a rAF, the pacing rule (`sim/loop.ts` `pace()`) decides how many ticks to run (0–3). The first tick takes the edges and the weapon. No rAF runs before Start or while any pause bit is set (revised before Stage 2: the first tick took the edges and the mouse delta, and the page had no start dialog).
 3. Each tick runs the in-tick order: intent and fire, damage, line of sight, warnings, slot release and grant, render flags. It also moves projectiles (recording their world history), doors and lifts, and emits `LightEvent`s and damage events. The sim never reads layout or render options.
 4. When a new tick frame is due, the caster reads `WorldGrid` and the tick pose and writes spans and samples. The typesetter then runs the light pass with the governor's amplitude scales, the dense pass, claims, the composite and the overlay. It advances `RenderState` once.
 5. The cell buffers are read by:

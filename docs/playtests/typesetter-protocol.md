@@ -11,7 +11,7 @@ The playtest run at each stage gate. It measures the origin's Success Criteria t
   3. **Desktop:** the keyboard, 1366×768 or larger.
   4. **Monochrome:** the portrait block again with `?mono=1`.
   5. **CVD simulation** (at least one tester per gate): `?cvd=d`, then `?cvd=t`, portrait.
-- **Build:** the preview build of the gate commit. Write the commit hash on the sheet.
+- **Build:** the preview build of the gate commit. Write the commit hash on the sheet. Its key legend strip also lists the dev keys, and N with `?record=1`, so its 3D view is a little smaller than production's: at the preset sizes, 2 or 3 grid rows shorter on a portrait phone, the binding device included (the plan's Phase 1 status, "Changes requested before Stage 2").
 
 ## Reproducible conditions
 
@@ -28,11 +28,15 @@ The playtest run at each stage gate. It measures the origin's Success Criteria t
 
 ## Harness status
 
-The test level, its scenes and the preview deploy exist (the deploy still has to be set up). The playtest needs these Stage 1 pieces before the first gate. None of them is built yet:
+These exist:
+- the test level and its scenes (`levels/typesetter-test.txt`);
 - `?record=1` session recording (preview builds);
-- the `?cvd=d` and `?cvd=t` simulations (`?mono=1` already works);
-- creatures, alert states, warnings and projectiles (Stage 1 content);
-- for the hitscan trials, a preview-only trial trigger that starts the far gunner's warning at a set delay, with player damage off.
+- the `?mono=1` view (every build) and the `?cvd=d` and `?cvd=t` simulations (preview builds);
+- the Stage 1 creatures, alert states, hitscan warnings and projectiles.
+
+Two things are still missing:
+- the preview deploy, which is written up in [../testing/preview-deploy.md](../testing/preview-deploy.md) but not set up yet;
+- for the hitscan trials, a preview-only trial trigger that starts the far gunner's warning at a set delay, with player damage off. It is needed before the first gate.
 
 ## Scenes
 
