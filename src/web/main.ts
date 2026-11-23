@@ -62,11 +62,12 @@
 //   production): `?agent=1` installs window.__glyph (agent-hook.ts; its
 //   start() is the dialog's button), with `&lockstep=1` the rAF chain runs no
 //   ticks and the agent's clock advances the game; `?perf=1` records frames
-//   from Start (perf/recorder.ts: a held row grow is applied first, and a pause
-//   mid-run logs a `pause`, which voids the run); Shift+L loses the WebGL
-//   context and N marks a ?record=1 tick (dev-keys.ts, which the legend lists
-//   too); a debug health readout (debug-hud.ts) sits over the stage, except
-//   in a ?perf=1 run.
+//   from Start (perf/recorder.ts: a held row grow is applied first, and every
+//   pause reason set mid-run, the dialog, the copy fallback, a lost context or
+//   a hidden page, logs a `pause` valued by its bit, which voids the run; its
+//   key legend is production's); Shift+L loses the WebGL context and N marks
+//   a ?record=1 tick (dev-keys.ts, which the legend lists too); a debug health
+//   readout (debug-hud.ts) sits over the stage, except in a ?perf=1 run.
 // - The degradation latch (core/perf/degrade.ts): each typeset frame's work
 //   time feeds it once P is measured; when it engages a lever the Session's
 //   degrade step follows, and when it is exhausted the pacing drops to the
@@ -340,7 +341,11 @@ function boot(): void {
     },
   };
   function pause(bit: PauseBit, on: boolean): void {
-    if (on) releaseControls(controls);
+    if (on) {
+      releaseControls(controls);
+      // A pause mid-run makes a ?perf=1 run INVALID: each reason newly set from Start (the dialog, the copy fallback, a lost context, a hidden page) logs a `pause`, valued by its bit.
+      if (recorder !== null && (pm.mask & bit) === 0) recorder.event(performance.now(), 'pause', bit);
+    }
     setPause(pm, sched, bit, on);
   }
 
@@ -494,11 +499,8 @@ function boot(): void {
   }
   // The dialog owns Pause.user; pm and sched exist by now, and the first kick comes after it.
   dialog = mountDialog(view ?? document.body, {
-    opened: (state) => {
-      // A pause mid-run makes a ?perf=1 run INVALID.
-      if (state === 'paused') recorder?.event(performance.now(), 'pause', 1);
-      pause(Pause.user, true);
-    },
+    // A pause mid-run logs its `pause` in pause() (a ?perf=1 run's recorder exists from Start, so the start dialog logs none).
+    opened: () => pause(Pause.user, true),
     closed: (state) => {
       if (state === 'start') begin();
       pause(Pause.user, false);

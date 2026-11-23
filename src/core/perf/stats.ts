@@ -14,7 +14,8 @@
 // - INVALID: requested tier 60 with P ≈ 33 ms and work p50 < 16 ms (Low Power
 //   Mode, thermal mitigation, an untouched iframe, Energy Saver); a framed page;
 //   a visibility, DPR or size change mid-run; a pause mid-run (the `pause`
-//   event: the player paused the game); a dev-server build; the floor profile
+//   event: the pause dialog, the copy fallback, a lost WebGL context or a
+//   hidden page paused the game); a dev-server build; the floor profile
 //   without ?tier=30.
 // - Warnings (the run's optional `warnings` log, core/perf/warn-log.ts): a
 //   warning whose shot landed after fewer than WARN_MIN_PRESENTED presented
@@ -70,7 +71,7 @@ export const voidsRun = (kind: PerfEventKind): boolean => VOIDING_EVENT_KINDS.in
 export interface PerfEvent {
   /** rAF time, ms. */
   readonly t: number;
-  /** `pause`: the game was paused mid-run (value 1). */
+  /** `pause`: the game was paused mid-run, valued by its reason's bit (core/sim/pause.ts Pause: hidden 1, ctxLost 2, user 4, modal 16). */
   readonly kind: PerfEventKind;
   readonly value: number;
 }

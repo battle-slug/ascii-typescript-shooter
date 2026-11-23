@@ -315,10 +315,13 @@ production build compiles it out (`tests/dist/dist.test.ts` checks).
   run: a row grow held meanwhile is applied first, and the header's `devW` and
   `devH` are the layout at Start. Its key legend strip is production's (the
   player's keys, no dev group), so the grid it measures is production's too
-  (`tests/gl/main-perf.browser.test.ts`). A pause mid-run (Esc, a blur, a
-  hidden page) logs a `pause` event, which makes the run INVALID, as a
-  visibility change does (`stats.ts PERF_EVENT_KINDS`). Per warning id it also
-  logs the frames presented while the warning was active and whether its shot
+  (`tests/gl/main-perf.browser.test.ts`). Every pause mid-run logs a `pause`
+  event, valued by its reason's bit (`Pause`), which makes the run INVALID, as
+  a visibility change does (`stats.ts PERF_EVENT_KINDS`): the dialog (Esc, a
+  blur, a hidden page), the copy fallback, a lost WebGL context and the hidden
+  page itself. Those events have slots of their own in the recorder, so a full
+  hitch log never drops one. Per warning id it also logs the frames presented
+  while the warning was active and whether its shot
   landed (`src/core/perf/warn-log.ts`, a ring keyed by id, fed from
   `Session.firedWarnIds` after every tick and `Session.warnIds` every frame),
   exported as the run's `warnings` (`id`, `presented`, `fired`); a fired

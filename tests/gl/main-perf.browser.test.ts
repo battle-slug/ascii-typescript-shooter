@@ -1,8 +1,11 @@
 // src/web/main.ts booted with ?perf=1, an R20 perf run's URL, in Chromium and
 // WebKit, on index.html's own style and #shell (tests/gl/page.ts), at the CSS
-// size of a portrait phone preset. main.ts boots when it is imported, once per
-// test file (tests/gl/main.browser.test.ts boots it with ?record=1&bakeoff=1);
-// the tests run in order, on the one boot.
+// size of a portrait phone preset, with ?agent=1&lockstep=1 for the hook
+// (window.__glyph; in lockstep a blur or a hidden page does not open the
+// dialog, so the test runner's own focus changes cannot pause the run; the
+// strip and the pause rule read neither param). main.ts boots when it is
+// imported, once per test file (tests/gl/main.browser.test.ts boots it with
+// ?record=1&bakeoff=1); the tests run in order, on the one boot.
 //
 // - The key legend is production's: the player's keys, never the dev group
 //   the other dev and preview runs show (core/input/legend.ts
@@ -11,17 +14,27 @@
 //   production's strip leaves of this view, measured before the boot
 //   (negative control: the dev strip, measured the same way, leaves fewer
 //   rows).
+// - Every pause from Start on voids the run: each pause reason newly set (the
+//   copy fallback, a lost WebGL context, the dialog's Esc, a hidden page) logs
+//   a `pause` event valued by its bit, and the page's verdict names it. Until
+//   the first one the run has no voiding event (the control), and a reason
+//   already set logs nothing more (a pagehide while hidden).
 
 import { beforeAll, describe, expect, it } from 'vitest';
+import { userEvent } from 'vitest/browser';
 import { PLAYER_LEGEND, playerLegend, type LegendEntry } from '../../src/core/input/legend.ts';
 import { LAYOUT_PRESETS } from '../../src/core/layout/presets.ts';
 import { solveLayout } from '../../src/core/layout/solve.ts';
+import { evaluateRun, voidsRun, type PerfEvent } from '../../src/core/perf/stats.ts';
+import { Pause } from '../../src/core/sim/pause.ts';
+import type { GlyphHook } from '../../src/web/agent-hook.ts';
+import { COPY_FALLBACK_ID } from '../../src/web/ui/copy.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { legendGroups, mountLegend, type LegendGroup } from '../../src/web/ui/legend.ts';
 import { mountPage, type PageLayout } from './page.ts';
 
 /** The run's params, as main.ts reads them (dev and preview builds; the browser tests are dev builds). */
-const QUERY = 'perf=1';
+const QUERY = 'perf=1&agent=1&lockstep=1';
 /** The portrait phone preset whose CSS size the page takes. */
 const PRESET = 'pixel4a-portrait';
 
@@ -117,5 +130,90 @@ describe('main.ts with ?perf=1, on a portrait phone', () => {
     expect([Number(m?.[1]), Number(m?.[2])], what).toEqual(gridOf(production));
     expect(dev.strip, what).toBeGreaterThan(production.strip);
     expect(gridOf(dev)[1], what).toBeLessThan(gridOf(production)[1]);
+  });
+});
+
+describe('main.ts with ?perf=1: every pause from Start on voids the run', () => {
+  const hook = (): GlyphHook => {
+    const g = window.__glyph;
+    if (g === undefined) throw new Error('no window.__glyph');
+    return g;
+  };
+  /** The run's events that void it (stats.ts voidsRun), as [kind, value]. */
+  const voiding = (): [PerfEvent['kind'], number][] => (hook().perf()?.events ?? []).filter((e) => voidsRun(e.kind)).map((e) => [e.kind, e.value]);
+  /** The page's own verdict reasons for the run so far. */
+  const reasons = (): readonly string[] => {
+    const run = hook().perf();
+    if (run === null) throw new Error('no perf run');
+    return evaluateRun(run, 'mid').reasons;
+  };
+  const pauseReasons = (): string[] => reasons().filter((r) => r.startsWith('a pause mid-run'));
+  /** Resolves in the task after `type` fires on `target` (a restore must wait for the loss event's dispatch to end). */
+  const after = (target: EventTarget, type: string): Promise<void> => new Promise((resolve) => target.addEventListener(type, () => setTimeout(resolve, 0), { once: true }));
+
+  it('from Start the recorder runs, with no voiding event (the control)', async () => {
+    await until(() => hook().session !== null, 'the Session');
+    expect(hook().perf(), 'no recorder before Start').toBeNull();
+    hook().start();
+    expect(document.getElementById(DIALOG_ID)?.style.display, 'started').toBe('none');
+    expect(hook().clock.paused).toBe(false);
+    expect(voiding()).toEqual([]);
+    expect(pauseReasons()).toEqual([]);
+  });
+
+  it('the copy fallback opening mid-run (Pause.modal) logs a pause, and the verdict names it', async () => {
+    const clip = navigator.clipboard as Clipboard | undefined;
+    const reject = (): Promise<void> => Promise.reject(new DOMException('denied', 'NotAllowedError'));
+    if (clip === undefined) Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: reject } });
+    else Object.defineProperty(clip, 'writeText', { configurable: true, value: reject });
+    try {
+      await expect(hook().copy()).rejects.toThrow('copy failed');
+      expect(document.getElementById(COPY_FALLBACK_ID), 'the fallback is open').not.toBeNull();
+      expect(hook().clock.paused).toBe(true);
+      expect(voiding()).toEqual([['pause', Pause.modal]]);
+      const t = hook().perf()?.events.find((e) => e.kind === 'pause')?.t ?? NaN;
+      // The verdict gives the time to the microsecond (stats.ts round3).
+      expect(pauseReasons()).toEqual([`a pause mid-run at ${Math.round(t * 1000) / 1000} ms`]);
+    } finally {
+      if (clip === undefined) delete (navigator as { clipboard?: unknown }).clipboard;
+      else delete (clip as { writeText?: unknown }).writeText;
+      document.querySelector<HTMLButtonElement>(`#${COPY_FALLBACK_ID} button`)?.click();
+    }
+    expect(document.getElementById(COPY_FALLBACK_ID)).toBeNull();
+    expect(hook().clock.paused, 'the fallback closed: playing again').toBe(false);
+  });
+
+  it('a lost WebGL context mid-run (Pause.ctxLost) logs a pause', async () => {
+    const canvas = page.stage.querySelector('canvas');
+    if (canvas === null) throw new Error('no canvas');
+    const lost = after(canvas, 'webglcontextlost');
+    hook().loseContext();
+    await lost;
+    expect(hook().clock.paused).toBe(true);
+    expect(voiding()).toEqual([['pause', Pause.modal], ['pause', Pause.ctxLost]]);
+    const restored = after(canvas, 'webglcontextrestored');
+    hook().restoreContext();
+    await restored;
+    await until(() => !hook().clock.paused, 'the restore resumes');
+    expect(voiding(), 'the restore logs nothing').toHaveLength(2);
+  });
+
+  it("the dialog's Esc (Pause.user) and a hidden page (Pause.hidden) log one each; a pagehide while hidden logs nothing more", async () => {
+    await userEvent.keyboard('{Escape}');
+    expect(document.getElementById(DIALOG_ID)?.style.display, 'paused').toBe('flex');
+    expect(voiding().slice(2)).toEqual([['pause', Pause.user]]);
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    try {
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(voiding().slice(3)).toEqual([['pause', Pause.hidden], ['visibility', 0]]);
+      window.dispatchEvent(new Event('pagehide'));
+      expect(voiding(), 'Pause.hidden was set already').toHaveLength(5);
+    } finally {
+      delete (document as { hidden?: boolean }).hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+    expect(voiding().slice(5)).toEqual([['visibility', 1]]);
+    // Still paused (the dialog is up), so no rAF loop runs on after the file.
+    expect(hook().clock.paused).toBe(true);
   });
 });
