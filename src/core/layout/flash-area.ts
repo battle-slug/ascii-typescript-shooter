@@ -72,7 +72,7 @@ export function maxCssCellArea(): number {
   return m;
 }
 
-/** N_thr at the largest CSS cell (about 19 cells): the lower bound of every layout's threshold. */
+/** N_thr at the largest preset CSS cell (about 19 cells): the lower bound of every preset's threshold (a display that is not a preset can go lower; see governorNThr). */
 export const N_THR_MIN = ceilish(FLASH_AREA_CSS_PX2 / maxCssCellArea());
 
 /**

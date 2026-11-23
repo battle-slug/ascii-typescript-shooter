@@ -400,8 +400,10 @@ Dev and preview builds show a debug health readout over the stage
   A layout is judged in its own CSS cells (device cell / dpr): the window is
   341 × 256 CSS px in those cells, and `N_thr(L) = ceil(21,824 / CSS cell
   area)`, e.g. 304 on an iPhone, 19 on `desktop-2560` (`presetFlashArea(id)`;
-  a non-preset layout counts as dpr 1). `N_THR_MIN` (19, the largest CSS cell)
-  is the lower bound; the governor classifies against it. Each run also reports
+  a non-preset layout counts as dpr 1). `N_THR_MIN` (19, the largest CSS cell
+  of any preset) is the lower bound of every preset's `N_thr`; a display that
+  is not a preset can go lower (a 4K monitor at dpr 1: 9), so the governor
+  classifies against `governorNThr` (below). Each run also reports
   `strict`: `N_THR_MIN` in a 6 × 12 cell's window, task 1.8's single threshold.
   It is advisory and never sets the exit code. A bare `createFlashCheck()` uses
   the strict area; `runFlashCheck` sets the layout's own (again after a

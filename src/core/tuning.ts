@@ -279,7 +279,7 @@ export const FLASH_SUSTAINED_GAP_TICKS = 30;
 /**
  * The smallest light change (0–255) the governor treats as able to move a
  * surface cell by FLASH_DELTA: at the headroom gain a one-level change can
- * cross a ladder step (tests/replay/flash-check.test.ts derives it).
+ * cross a ladder step (tests/render/flash-governor.test.ts derives it).
  */
 export const FLASH_LIGHT_DELTA = 1;
 /** The firing glow: its held intensity, how long it holds after a shot, and its fade's time constant. */
