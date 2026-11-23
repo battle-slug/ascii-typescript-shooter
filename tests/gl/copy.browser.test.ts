@@ -7,10 +7,13 @@
 //   message within COPY_FEEDBACK_DEADLINE_MS. A click handler may copy too.
 // - e.repeat and modifier chords are ignored (negative control: the same key
 //   without repeat copies).
-// - A rejected write (or one still pending at COPY_PENDING_MS) opens the
-//   readonly fallback textarea, filled through .value and selected; it sets the
-//   modal pause and exits pointer lock, and the failure message shows within
-//   the deadline. A late success closes it again.
+// - A rejected write opens the readonly fallback textarea, filled through
+//   .value and selected; it sets the modal pause and exits pointer lock, and
+//   the failure message shows within the deadline. A write still pending at
+//   COPY_PENDING_MS shows the pending message (so a message is up by the
+//   deadline) and opens nothing: a late success never pauses or unlocks. One
+//   still pending at COPY_GIVE_UP_MS fails over. These run on a manual clock
+//   (CopyDeps.timers), never on wall time.
 // - The native copy event supplies the text only with a collapsed selection,
 //   outside the fallback textarea and form fields; otherwise it is left alone.
 //
@@ -20,9 +23,9 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { copyTextOfGolden } from '../../src/core/cells/text.ts';
-import { COPY_FEEDBACK_DEADLINE_MS, COPY_PENDING_MS, copyMessage } from '../../src/core/input/copy.ts';
+import { COPY_FEEDBACK_DEADLINE_MS, COPY_GIVE_UP_MS, COPY_PENDING_MS, copyMessage } from '../../src/core/input/copy.ts';
 import { createHarness, type Harness } from '../../src/web/harness.ts';
-import { COPY_FALLBACK_ID, COPY_STATUS_ID, mountCopy, presentedFrame, type CopyUi } from '../../src/web/ui/copy.ts';
+import { COPY_FALLBACK_ID, COPY_STATUS_ID, mountCopy, presentedFrame, type CopyTimers, type CopyUi } from '../../src/web/ui/copy.ts';
 import { level } from '../determinism/shared.ts';
 
 const LEVEL = level('typesetter-test');
@@ -82,13 +85,56 @@ function dispatch(target: EventTarget, e: Event): boolean {
 const shiftC = (over: KeyboardEventInit = {}): KeyboardEvent =>
   new KeyboardEvent('keydown', { code: 'KeyC', key: 'C', shiftKey: true, bubbles: true, cancelable: true, ...over });
 
-function start(): { h: Harness; ui: CopyUi } {
+/** A manual clock for CopyDeps.timers: callbacks run only from advance(), in due order. */
+interface ManualClock extends CopyTimers {
+  advance(ms: number): void;
+  readonly live: number;
+}
+function manualClock(): ManualClock {
+  let now = 0;
+  let next = 1;
+  const due = new Map<number, { at: number; fn: () => void }>();
+  return {
+    set(fn, ms) {
+      const id = next++;
+      due.set(id, { at: now + ms, fn });
+      return id;
+    },
+    clear(id) {
+      due.delete(id);
+    },
+    advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        let id = 0;
+        let at = Infinity;
+        for (const [k, t] of due) if (t.at <= end && t.at < at) [id, at] = [k, t.at];
+        if (id === 0) break;
+        const t = due.get(id)!;
+        due.delete(id);
+        now = t.at;
+        t.fn();
+      }
+      now = end;
+    },
+    get live() {
+      return due.size;
+    },
+  };
+}
+
+function start(timers?: CopyTimers): { h: Harness; ui: CopyUi } {
   const r = createHarness(document.createElement('canvas'), { level: LEVEL, seed: 42, layout: 'pixel4a-portrait' });
   if (!r.ok) throw new Error(r.reason);
   harness = r.harness;
   const h = r.harness;
-  ui = mountCopy(document, { frame: () => presentedFrame(h.session), modal: (open) => modal.push(open), exitPointerLock: () => (exits += 1) });
+  ui = mountCopy(document, { frame: () => presentedFrame(h.session), modal: (open) => modal.push(open), exitPointerLock: () => (exits += 1), ...(timers === undefined ? {} : { timers }) });
   return { h, ui };
+}
+
+/** Lets the write's promise handlers run (microtasks and a task or two; no clock time passes on a manual clock). */
+async function settleHandlers(): Promise<void> {
+  for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0));
 }
 
 /** Resolves when `cond` holds, polling each task; rejects after `ms`. Returns the time it took. */
@@ -219,19 +265,80 @@ describe('copy as text: the fallback', () => {
     expect(modal).toEqual([true, false, true, false]);
   });
 
-  it('a write still pending at COPY_PENDING_MS fails over in time; a late success closes the fallback', async () => {
+  it('a write still pending at COPY_PENDING_MS shows the pending message by the deadline; a late success never pauses or exits pointer lock', async () => {
+    const clock = manualClock();
     const clip = stubClipboard('pending');
-    const { h } = start();
-    const t0 = performance.now();
+    const { h } = start(clock);
     dispatch(window, shiftC());
     const { meta } = h.session.frame('cells');
-    await within(COPY_FEEDBACK_DEADLINE_MS, shown(copyMessage('failed', meta.cols, meta.viewRows)), 'the failure message');
-    expect(performance.now() - t0).toBeGreaterThanOrEqual(COPY_PENDING_MS - 1);
-    expect(fallback()).not.toBeNull();
+    clock.advance(COPY_PENDING_MS - 1);
+    expect(shown(copyMessage('pending', meta.cols, meta.viewRows))()).toBe(false);
+    clock.advance(1);
+    expect(COPY_PENDING_MS).toBeLessThan(COPY_FEEDBACK_DEADLINE_MS);
+    expect(shown(copyMessage('pending', meta.cols, meta.viewRows))(), 'the pending message').toBe(true);
+    expect(fallback()).toBeNull();
     clip.settle(true);
-    await within(COPY_FEEDBACK_DEADLINE_MS, shown(copyMessage('copied', meta.cols, meta.viewRows)), 'the late success message');
+    await settleHandlers();
+    expect(shown(copyMessage('copied', meta.cols, meta.viewRows))(), 'the late success message').toBe(true);
+    expect(fallback()).toBeNull();
+    expect(modal).toEqual([]);
+    expect(exits).toBe(0);
+    // The give-up timer was cleared with the success.
+    clock.advance(COPY_GIVE_UP_MS);
+    expect(fallback()).toBeNull();
+    expect(exits).toBe(0);
+  });
+
+  it('a write still pending at COPY_GIVE_UP_MS fails over; a later success closes the fallback', async () => {
+    const clock = manualClock();
+    const clip = stubClipboard('pending');
+    const { h } = start(clock);
+    dispatch(window, shiftC());
+    const { meta } = h.session.frame('cells');
+    clock.advance(COPY_GIVE_UP_MS - 1);
+    expect(fallback()).toBeNull();
+    clock.advance(1);
+    expect(shown(copyMessage('failed', meta.cols, meta.viewRows))(), 'the failure message').toBe(true);
+    expect(fallback()).not.toBeNull();
+    expect(modal).toEqual([true]);
+    expect(exits).toBe(1);
+    clip.settle(true);
+    await settleHandlers();
+    expect(shown(copyMessage('copied', meta.cols, meta.viewRows))(), 'the late success message').toBe(true);
     expect(fallback()).toBeNull();
     expect(modal).toEqual([true, false]);
+  });
+
+  it('a pending rejection opens the fallback when it rejects, not before', async () => {
+    const clock = manualClock();
+    const clip = stubClipboard('pending');
+    const { h } = start(clock);
+    dispatch(window, shiftC());
+    const { meta } = h.session.frame('cells');
+    clock.advance(COPY_PENDING_MS);
+    expect(fallback()).toBeNull();
+    clip.settle(false);
+    await settleHandlers();
+    expect(shown(copyMessage('failed', meta.cols, meta.viewRows))()).toBe(true);
+    expect(fallback()).not.toBeNull();
+    expect(modal).toEqual([true]);
+    expect(exits).toBe(1);
+  });
+
+  it('dispose cancels an in-flight copy: no timer fires, nothing opens, no handler runs', async () => {
+    const clock = manualClock();
+    const clip = stubClipboard('pending');
+    const { ui } = start(clock);
+    dispatch(window, shiftC());
+    ui.dispose();
+    expect(clock.live, 'every timer cleared').toBe(0);
+    clock.advance(COPY_GIVE_UP_MS);
+    clip.settle(false);
+    await settleHandlers();
+    expect(document.getElementById(COPY_FALLBACK_ID)).toBeNull();
+    expect(status()).toBeNull();
+    expect(modal).toEqual([]);
+    expect(exits).toBe(0);
   });
 });
 

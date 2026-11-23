@@ -15,14 +15,18 @@
 //   selection is collapsed and the target is neither the fallback textarea nor
 //   a form field; otherwise it returns without preventDefault.
 // - A rejected write, a missing Clipboard API, or a write still pending at
-//   COPY_PENDING_MS opens the fallback: a readonly textarea over the stage,
+//   COPY_GIVE_UP_MS opens the fallback: a readonly textarea over the stage,
 //   filled through .value and selected, for the user to copy by hand. Opening
 //   it sets PAUSE_MODAL (deps.modal) and exits pointer lock; Escape or the
 //   close button closes it and clears PAUSE_MODAL. A late success closes it.
 // - The success or failure message (a role=status line) is up within
-//   COPY_FEEDBACK_DEADLINE_MS and stays COPY_MESSAGE_MS.
+//   COPY_FEEDBACK_DEADLINE_MS and stays COPY_MESSAGE_MS. A write still pending
+//   at COPY_PENDING_MS shows the pending message instead, and opens nothing:
+//   a write that then succeeds never paused the game or left pointer lock.
+// - dispose() clears every timer, and an in-flight copy's handlers do nothing
+//   after it.
 
-import { COPY_MESSAGE_MS, COPY_PENDING_MS, copyMessage, isCopyShortcut, nativeCopyActs, type CopyOutcome, type CopyTarget } from '../../core/input/copy.ts';
+import { COPY_GIVE_UP_MS, COPY_MESSAGE_MS, COPY_PENDING_MS, copyMessage, isCopyShortcut, nativeCopyActs, type CopyOutcome, type CopyTarget } from '../../core/input/copy.ts';
 import type { Session } from '../../core/session.ts';
 
 export const COPY_STATUS_ID = 'glyph-copy-status';
@@ -48,6 +52,14 @@ export interface CopyDeps {
   readonly modal: (open: boolean) => void;
   /** Leave pointer lock (the fallback needs the cursor). */
   readonly exitPointerLock: () => void;
+  /** The timers the copy UI schedules on (default: the window's); tests pass a manual clock. */
+  readonly timers?: CopyTimers;
+}
+
+/** setTimeout and clearTimeout, injectable. */
+export interface CopyTimers {
+  set(fn: () => void, ms: number): number;
+  clear(id: number): void;
 }
 
 export interface CopyUi {
@@ -61,6 +73,22 @@ export function mountCopy(doc: Document, deps: CopyDeps): CopyUi {
   const win = doc.defaultView ?? window;
   const ac = new AbortController();
   const opts = { signal: ac.signal };
+  const clock: CopyTimers = deps.timers ?? { set: (fn, ms) => win.setTimeout(fn, ms), clear: (id) => win.clearTimeout(id) };
+  /** Live timer ids, cleared by dispose(); after it nothing schedules or opens. */
+  const live = new Set<number>();
+  let disposed = false;
+  function later(fn: () => void, ms: number): number {
+    const id = clock.set(() => {
+      live.delete(id);
+      if (!disposed) fn();
+    }, ms);
+    live.add(id);
+    return id;
+  }
+  function cancel(id: number): void {
+    if (!live.delete(id)) return;
+    clock.clear(id);
+  }
 
   const status = doc.createElement('div');
   status.id = COPY_STATUS_ID;
@@ -72,11 +100,11 @@ export function mountCopy(doc: Document, deps: CopyDeps): CopyUi {
   });
   doc.body.append(status);
   let statusTimer = 0;
-  function say(outcome: CopyOutcome, f: CopyFrame): void {
+  function say(outcome: CopyOutcome | 'pending', f: CopyFrame): void {
     status.textContent = copyMessage(outcome, f.cols, f.rows);
     status.hidden = false;
-    if (statusTimer !== 0) win.clearTimeout(statusTimer);
-    statusTimer = win.setTimeout(() => {
+    if (statusTimer !== 0) cancel(statusTimer);
+    statusTimer = later(() => {
       status.hidden = true;
       statusTimer = 0;
     }, COPY_MESSAGE_MS);
@@ -147,21 +175,26 @@ export function mountCopy(doc: Document, deps: CopyDeps): CopyUi {
     }
     let failedOver = false;
     const fail = (): void => {
-      if (failedOver) return;
+      if (failedOver || disposed) return;
       failedOver = true;
       openFallback(text);
       say('failed', f);
     };
-    const pending = win.setTimeout(fail, COPY_PENDING_MS);
+    // Pending at COPY_PENDING_MS: a message by the deadline, nothing opened. Pending at COPY_GIVE_UP_MS: the fallback.
+    const pending = later(() => say('pending', f), COPY_PENDING_MS);
+    const giveUp = later(fail, COPY_GIVE_UP_MS);
     return write.then(
       () => {
-        win.clearTimeout(pending);
+        cancel(pending);
+        cancel(giveUp);
+        if (disposed) return 'copied';
         if (failedOver) closeFallback();
         say('copied', f);
         return 'copied';
       },
       () => {
-        win.clearTimeout(pending);
+        cancel(pending);
+        cancel(giveUp);
         fail();
         return 'failed';
       },
@@ -204,8 +237,11 @@ export function mountCopy(doc: Document, deps: CopyDeps): CopyUi {
     closeFallback,
     dispose() {
       ac.abort();
-      if (statusTimer !== 0) win.clearTimeout(statusTimer);
+      for (const id of live) clock.clear(id);
+      live.clear();
+      statusTimer = 0;
       closeFallback();
+      disposed = true;
       status.remove();
     },
   };
