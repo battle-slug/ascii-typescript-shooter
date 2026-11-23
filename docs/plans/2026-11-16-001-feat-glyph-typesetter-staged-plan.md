@@ -1345,10 +1345,10 @@ A three-area review with adversarial verification found two real bugs, both fixe
 
 **Follow-ups:**
 - ~~**Allocations.** `alloc-check` runs in CI but does not block yet: the frame path still produces 2–4 minor GCs per 3,000 frames. The causes are `FrameMeta` replaced every frame, `RenderYaw` objects and boxed `uint32` yaws. Make the frame path allocation-free, then make the check blocking.~~ Done in Stage 1: `FrameMeta` is rewritten in place (`cells/buffer.ts setFrameMeta`), the `RenderYaw` is one slot (`math/angle.ts renderYawInto`), the uint32 yaw never crosses a call (`detSinCosIn`, `playerFire` and `renderYawInto` read it from the player), the actor pass is sized for the Session's views, `Session.options` is cached, and no frame-path helper takes or returns a double (projectile and pickup claims, `sampleBeyond`, the light keys, the caster's step helpers, `moveBodyIn`, `emitLights`, `buildFlowField`, `aimTarget`, `pace`, the latch's whole-bin p95). The check is blocking in CI with the thresholds under Performance, Node gates; every golden and replay hash is unchanged.
-- **Page size.** The page grew to 27.3 KB gzipped because the Session's golden, annotated and plane-hash methods are not tree-shaken. Split them out of the production entry.
-- **Phase 1 test infrastructure.** The `stress`, `warn-at-tick-100` and `crowd-alert` replays need actors. The browser Vitest projects (Playwright, with Chromium and WebKit) are not installed yet.
+- **Page size.** The page grew to 27.3 KB gzipped because the Session's golden, annotated and plane-hash methods are not tree-shaken. Split them out of the production entry. *Not done in Stage 1: the page is 50.6 KB gzipped, inside its 60 KB budget.*
+- ~~**Phase 1 test infrastructure.** The `stress`, `warn-at-tick-100` and `crowd-alert` replays need actors. The browser Vitest projects (Playwright, with Chromium and WebKit) are not installed yet.~~ Done in Stage 1: the `stress-arena`, `warn-at-tick-100` and `crowd-alert` replays (the stress one on `levels/stress-arena.txt`), and the Chromium and WebKit projects (task 1.11).
 - ~~**Task 0.3 harness.** Build `?font=`, the 15-tick reveal key and per-trial glyph assignment before the font trials.~~ Built (task 0.3: `levels/bakeoff.txt`, `src/core/trial/`, `src/web/font-trial.ts`).
-- **Identity letters (task 1.1).** `letter-screen` shows that only `p r m` pass every provisional gate, and `t` fails against `|` and `?`. The reserved look-alikes `{ } ^ ~ @ &` sit near their thresholds.
+- ~~**Identity letters (task 1.1).** `letter-screen` shows that only `p r m` pass every provisional gate, and `t` fails against `|` and `?`. The reserved look-alikes `{ } ^ ~ @ &` sit near their thresholds.~~ Chosen in task 1.1: `m` (hitscan) and `p` (projectile), the only pair that passes, gated by `npm run letter-screen:gate` (`docs/architecture/typesetter.md`, Identity letters). Provisional until the 0.3 trials recalibrate the gates.
 - **Low-severity review items, not fixed:**
   - ~~`tools/play.ts --record` keeps the wrong intents across branching restores.~~ Done in Stage 1: a restore goes back to the intents taken up to its snapshot, and with `--record` only a snapshot the REPL took can be restored (`tests/tools/play.test.ts`).
   - ~~`Session.setLayout` should validate input, throw `SessionError` and regrid atomically.~~ Done in Stage 1: `layout/solve.ts layoutError` (and `LAYOUT_MAX_ROWS`), everything built before anything is replaced (`tests/session/session.test.ts`).
@@ -1436,6 +1436,87 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
   - The iOS Safari spot check of the replay hashes.
 
 **Exit criteria:** the full R22 exit gate passes for Stage 1. That is R20 on the reference and floor devices, R21, the readability playtest in color and monochrome, the Look check, the flash check, the stage checks, and no regressions. If the readability gate fails only on iPhone portrait, the 7x14 R15 trade (P1 note) goes to the user.
+
+#### Phase 1 status and follow-ups (recorded 2026-11-23, after `/ce:work` and the review)
+
+**Status.** The Stage 1 code is complete on `feat/glyph-typesetter`, in 37 commits after `74198ea`. It covers:
+- tasks 1.11, 1.1–1.10 and 1.5b;
+- the scriptable part of 1.12: `npm run gate:stage1 -- --json` and the CI `gate-stage1` job;
+- the Phase 0 follow-ups that are struck through above: allocations, lift headroom, the 0.3 harness, `play --record`, `setLayout`, context loss during renderer start-up, the CSP test and the golden test.
+
+Checks at `c48b006`, all passing:
+- typecheck;
+- 1,276 Node tests;
+- 206 browser tests in Chromium and WebKit, run twice;
+- `gen:check`, the build, the dist check and the size gate. The typeset library is 14.6 KB gzipped (limit 20 KB) and the page is 50.6 KB (limit 60 KB).
+
+`gate:stage1` passes every scriptable check (flash-check is WARN, which passes: 357 runs, no FAIL, and all 17 negative controls FAIL; bench is advisory) and then waits on the human items below. The production build renders the test level in portrait and in landscape.
+
+**Review.** Four review areas: sim and combat, the typesetter and creatures, flash safety, and the web layer and tools. Each finding was adversarially verified, and two fixers then worked test-first. Of 25 findings, 24 were confirmed (5 high, 7 medium, 12 low) and 1 was refuted.
+
+The fixes, by severity:
+- **High.**
+  - A projectile trail across the projection wrap seam painted a whole row (`6d3df65`).
+  - After a pause, the one-way degradation latch judged a single slow frame (`ed8fb71`).
+  - The flash checker's per-cell rate gate missed flashes spread over several cells, and the first 6 transitions of any burst (`021ca77`).
+  - The CI gate job passed even when the gate failed, because the shell had no `pipefail` (`3098eb1`).
+- **Medium.**
+  - A gunner killed while queued kept its place in the FIFO, and restore rejected the sim's own snapshot (`0b4d3f3`).
+  - The edge mark missed a letter in the partly shown pan column 0 (`711a336`).
+  - A restore after `render: 'none'` steps diverged from its source (`53dabfc`).
+  - The governor's predicted area ignored round-half-up, and its threshold ignored large DPR-1 displays (`55235de`).
+  - A small counter-step split a flash edge in the checker (`021ca77`).
+- **Low.**
+  - The BANDS latches now carry across layout changes (`20f5e57`).
+  - The bound in the `WARN_MAX` area test was corrected (`ebd761c`).
+  - The governor has an area budget and spaces its falls (`55235de`).
+  - Area and layout changes no longer reset the checker's counts (`021ca77`).
+  - A slow clipboard write paused the game, and a dispose during a copy left the fallback able to open (`b801926`).
+  - A partial `--only` gate run no longer reports a pass (`4c9b1f8`).
+  - `?perf=1` runs no longer mount the debug HUD (`23068d3`).
+- **The two flaky tests** found in verification. The pending copy test now runs on an injected clock (`b801926`), and the stress-arena bot steps without typesetting (`ec25696`).
+
+Two changes came after the review:
+- The `20f5e57` fix let a restore into another grid keep the session's own latches instead of the snapshot's. `cc642cc` fixes it and bumps `SNAPSHOT_VERSION` to 4 for the governor's larger state.
+- The flickering-line-of-sight test (sim-2) is `tests/sim/warn-flicker.test.ts` (`c48b006`). Its rule is restated under Actor channel, Edge Cases.
+
+**Deviations from the plan as written.** Each one is also marked where it applies.
+- **Flash safety is judged per layout.** Each layout is judged against its own WCAG area threshold, `N_thr(L) = ceil(21,824 / CSS cell area)`: 19 on `desktop-2560`, 304 on an iPhone. Task 1.8's single `N_THR_MIN` threshold remains only as an advisory strict verdict. That single threshold was about 16 times stricter than WCAG on phones, where a 10° window holds about 300 cells, and it counted crowd motion as flashing. The first fix judged only surface cells, which weakened the gate because it ignored actors. In review, the per-cell rate gate gave way to window counts of every large transition, and an identity rule now excludes actor motion.
+- **The governor** classifies against the smaller of `N_THR_MIN` and the live layout's own threshold. It adds up small changes over ±2 ticks and spaces large falls 20 ticks apart.
+- **The hitscan flicker rule** is 3 flashes a second, not 3 state changes.
+- **The 0.3 bakeoff scene** is its own level, `levels/bakeoff.txt`. The bakeoff rectangle in `typesetter-test` is now unused.
+- **The debug edge mark** ships in every build until #4's bearing ring replaces it. Copy text, goldens and the flash checker include it.
+- **A clipboard write still pending at `COPY_PENDING_MS`** shows a pending message. The fallback opens only on rejection, or at `COPY_GIVE_UP_MS` (3 s).
+- **`alloc-check` lowers V8's tier-up thresholds**, so it checks the optimized steady state.
+- **The page-size split was not done.** That is the Phase 0 follow-up to split out the Session's golden, annotated and plane-hash methods. The page is 50.6 KB gzipped, within its budget.
+
+**Still needs the user.** These are the gate's `pending_human` items:
+- `device-r20`: the 10-minute protocol, 3 runs per device, with the floor device in the 30 Hz tier. Use the preview build with `?perf=1` and `?tier=30` (`docs/testing/device-protocol.md`).
+- `readability-playtest`: in colour and in mono, plus the CVD pass.
+- `look-check`: against `docs/playtests/reference-stills/`, by the developer plus one tester. In Stage 1's tone-only look, the near ceiling and floor read as dense `#`; Stage 2 edges and Stage 3 textures break that up.
+- `font-trials`: the 0.3 trials, with `?font=` and `?bakeoff=1` (device protocol, section 2).
+- `copy-paste`: `docs/testing/copy-as-text.md`.
+- `ios-replay-hashes`: the iOS Safari spot check of the replay hashes.
+- `preview-deploy`: task 0.10, the Cloudflare Pages preview behind an Access policy (`docs/testing/preview-deploy.md`).
+
+**Follow-ups:**
+- **Gates that could be stronger.** These are review lows that were not fixed.
+  - sim-3: the unwarned-hit detector sees only recorded hitscan hits. It should record projectile hits too, and check each tick's health and armor drop against the recorded sources.
+  - sim-4: snapshot decoding checks value ranges, not sim invariants. A snapshot could put a body inside a wall or above its floor, or a spitter or an unaware creature in a warn slot. Only hand-made snapshots can reach this.
+  - sim-6: the vanish detector flags only absences of 1 to 6 frames, and it counts outline cells as presence. It should get line of sight and the view frustum, and require a letter cell for every alerted creature in sight.
+- **Flash safety.**
+  - An actor that blinks by vanishing and reappearing in place counts as motion, so it is not counted as a flash. No Stage 1 content does this, but an effect sprite could.
+  - A transition on the first frame after a grid change goes unseen, because that frame has no per-cell history. The window counts do carry over.
+  - There is no margin at `desktop-2560` headroom. The governed stress replay reaches exactly 6 large transitions a second, and FAIL is above 6.
+  - Camera motion: at the headroom gain, non-stress replays reach 7 a second on `desktop-1920` and `desktop-2560`, from walking and turning over lit surfaces. By design the gate judges only the stress replay at that gain, because the shipped palette's brightest surface is about 0.05. The textures and brighter lights of Stages 2 and 3 will need a rule for this.
+  - Feel: with falls spaced, the muzzle glow and lamps step down at most every 20 ticks. Check fades in the playtest.
+- **Render options.** `weapon` arrives with the Stage 2 art. `reducedFlash` and `reducedMotion` do nothing yet (tasks 2.6 and 3.3). Nobody has clicked through `?record=1` in a real dev server yet.
+- **Edge mark.** An actor in the scene cell under it shows through, because actors win over the overlay. The Stage 2 weapon pass must not clear the mark rows.
+- **Context loss.** `main.ts`'s path for a context lost at boot, and its restore watchdog, have no browser tests. The harness and the renderer do.
+- **Copy.** The resolve and reject copy browser tests still assert 200 ms wall-clock windows. Move them to the injected clock if they flake.
+- **Test time.** The Node suite takes about 3 minutes, and `gate:stage1` about 7 minutes locally, mostly the R3 lint, vanish and flash runs. The flash-stress matrix and the every-tick snapshot restores could share runs, and the CI gate job runs the flash gate a second time.
+- **Bots.** The stress-arena replay's comment says it turns at the keyboard rate, but its bot turns up to twice `KEY_TURN_BAM_PER_TICK`. `docs/agents.md` records this.
+- **Still open from Phase 0:** input queued while paused, the missing keyup after Cmd on macOS, and the pinned GitHub Action SHAs.
 
 #### Phase 2: Stage 2 "Structure and feedback". Estimate 8–10 days, plus the gate.
 
