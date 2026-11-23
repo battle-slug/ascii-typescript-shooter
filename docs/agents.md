@@ -227,8 +227,11 @@ controls). To change one of these replays, change its bot and re-record.
     copies the frame behind it, and the dev keys work. A click or a tap on
     the button starts or resumes too.
   - **The copy fallback comes first:** while it is open (`Pause.modal`), the
-    dialog leaves every key to it and nothing pauses, so the fallback's Escape
-    closes the fallback only.
+    dialog leaves every key to it, so the fallback's Escape closes the
+    fallback only. A blur or a hidden page still opens the dialog then, in
+    `paused` under the fallback, which keeps the focus: so the game stays
+    paused when the fallback closes, even by itself, when a slow write
+    succeeds late with nobody there.
   - **It lists the keys** in both states, between its intro and its prompt:
     the key legend strip's player entries (`ui/legend.ts playerEntries`),
     rendered by the strip's own function, so the two never disagree, and
@@ -600,11 +603,13 @@ Dev and preview builds show a debug health readout over the stage
   button closes it and clears
   `PAUSE_MODAL`, and a late success closes it too. That Escape closes the
   fallback only: while the fallback is open the start and pause dialog leaves
-  every key to it, and nothing pauses. Shift+C works behind the dialog too
-  (before Start it copies the tick-0 frame). A `role=status` message
-  (`#glyph-copy-status`) says which, within `COPY_FEEDBACK_DEADLINE_MS` (200);
-  a write still pending at `COPY_PENDING_MS` shows a pending message and opens
-  nothing, so a slow write that succeeds never pauses the game.
+  every key to it. A blur or a hidden page meanwhile opens the pause dialog
+  under it, so the game stays paused when the fallback closes, a late success
+  included (`tests/gl/dialog.browser.test.ts`). Shift+C works behind the
+  dialog too (before Start it copies the tick-0 frame). A `role=status`
+  message (`#glyph-copy-status`) says which, within `COPY_FEEDBACK_DEADLINE_MS`
+  (200); a write still pending at `COPY_PENDING_MS` shows a pending message and
+  opens nothing, so a slow write that succeeds never pauses the game.
   `__glyph.copy()` takes the same path.
 - **Copy as text never includes the key legend**: the text is the frame, and
   the legend is page DOM outside it. The legend is `user-select: none`, so a

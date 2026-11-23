@@ -18,7 +18,11 @@
 // - A window blur, a hidden page or a pagehide while playing opens it in
 //   'paused', and it stays up when the page is back; not with pauseOnLeave
 //   false (lockstep). While the copy fallback is open (Pause.modal), the
-//   dialog leaves every key to it: the fallback's Escape closes the fallback only.
+//   dialog leaves every key to it: the fallback's Escape closes the fallback
+//   only. A blur, a hide or a pagehide then still opens it, in 'paused' under
+//   the fallback, which keeps the focus: so when the fallback closes (its
+//   Escape, or a slow write's late success) the game stays paused (negative
+//   control: with nobody leaving, the late success resumes it).
 // - The key list, in both states: exactly the strip's player entries, the
 //   same text in the same order (one renderer), never the dev entries the
 //   strip has in this dev build (negative control: a list built from another
@@ -35,13 +39,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { createControls, dropControls, releaseControls, type Controls } from '../../src/core/input/controls.ts';
+import { COPY_GIVE_UP_MS } from '../../src/core/input/copy.ts';
 import { DIALOG_TEXT, type DialogState } from '../../src/core/input/dialog.ts';
 import { PLAYER_LEGEND, playerLegend, type LegendEntry } from '../../src/core/input/legend.ts';
 import { LAYOUT_PRESETS } from '../../src/core/layout/presets.ts';
 import { IDLE_INTENT, takeIntent } from '../../src/core/sim/input.ts';
 import { createPauseMask, kick, Pause, setPause, type FrameScheduler, type PauseBit, type PauseMask } from '../../src/core/sim/pause.ts';
 import { attachDevices } from '../../src/web/input/devices.ts';
-import { COPY_FALLBACK_ID, mountCopy } from '../../src/web/ui/copy.ts';
+import { COPY_FALLBACK_ID, mountCopy, type CopyTimers } from '../../src/web/ui/copy.ts';
 import { DIALOG_ID, mountDialog, type DialogDeps, type DialogUi } from '../../src/web/ui/dialog.ts';
 import { legendGroups, mountLegend, playerEntries, type LegendGroup, type LegendRun } from '../../src/web/ui/legend.ts';
 import { mountPage, restoreFrame } from './page.ts';
@@ -413,7 +418,7 @@ describe('a blur or a hidden page pauses', () => {
 });
 
 describe('the copy fallback keeps its keys', () => {
-  it("the fallback's own Escape closes the fallback only, playing or paused; Esc, Enter and a blur never reach the dialog while it is open", async () => {
+  it("the fallback's own Escape closes the fallback only, playing or paused; Esc and Enter never reach the dialog while it is open", async () => {
     const r = mount();
     r.ui.resume();
     stubClipboard('reject');
@@ -424,8 +429,6 @@ describe('the copy fallback keeps its keys', () => {
     await copy.copy();
     await until(() => fallback() !== null, 'the fallback opens');
     expect(r.pm.mask).toBe(Pause.modal);
-    window.dispatchEvent(new Event('blur'));
-    expect(r.ui.state, 'a blur behind the fallback').toBeNull();
     await userEvent.keyboard('{Escape}');
     expect(fallback()).toBeNull();
     expect(r.ui.state, 'the Escape closed the fallback only').toBeNull();
@@ -441,6 +444,115 @@ describe('the copy fallback keeps its keys', () => {
     expect(r.ui.state).toBe('paused');
     expect(r.pm.mask).toBe(Pause.user);
     await userEvent.keyboard('{Enter}');
+    expect(r.ui.state).toBeNull();
+    expect(r.pm.mask).toBe(0);
+  });
+});
+
+describe('a blur or a hidden page while the copy fallback is open still pauses', () => {
+  afterEach(showPage);
+
+  /** A manual clock for CopyDeps.timers: a callback runs only from advance(), once its time has come. */
+  function manualClock(): CopyTimers & { advance(ms: number): void } {
+    let now = 0;
+    let next = 1;
+    const due = new Map<number, { at: number; fn: () => void }>();
+    return {
+      set(fn, ms) {
+        const id = next++;
+        due.set(id, { at: now + ms, fn });
+        return id;
+      },
+      clear: (id) => void due.delete(id),
+      advance(ms) {
+        now += ms;
+        for (const [id, t] of [...due].sort((a, b) => a[1].at - b[1].at)) {
+          if (t.at > now || !due.delete(id)) continue;
+          t.fn();
+        }
+      },
+    };
+  }
+
+  /** Lets a settled write's handlers run (microtasks and a task or two; no time passes on the manual clock). */
+  const settleHandlers = async (): Promise<void> => {
+    for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0));
+  };
+  const fallbackArea = (): HTMLTextAreaElement | null => document.querySelector(`#${COPY_FALLBACK_ID} textarea`);
+
+  /**
+   * Playing, then a copy whose write is still pending at COPY_GIVE_UP_MS: the fallback opens over the view, with the focus
+   * (Pause.modal). Returns the write's settle: a success then closes the fallback by itself, as a slow clipboard can.
+   */
+  function playingWithFallback(r: Rig): (ok: boolean) => void {
+    let pending: { resolve: () => void; reject: (e: unknown) => void } | null = null;
+    const writeText = (): Promise<void> => new Promise((resolve, reject) => (pending = { resolve, reject }));
+    const nav = navigator as { clipboard?: Clipboard };
+    if (nav.clipboard === undefined) {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+      cleanups.push(() => delete (navigator as { clipboard?: unknown }).clipboard);
+    } else {
+      const clip = nav.clipboard;
+      Object.defineProperty(clip, 'writeText', { configurable: true, value: writeText });
+      cleanups.push(() => delete (clip as { writeText?: unknown }).writeText);
+    }
+    const clock = manualClock();
+    const copy = mountCopy(document, { frame: () => FRAME, modal: (open) => r.pause(Pause.modal, open), host: r.host, timers: clock });
+    cleanups.push(() => copy.dispose());
+    r.ui.resume();
+    void copy.copy();
+    clock.advance(COPY_GIVE_UP_MS);
+    expect(fallbackArea(), 'the fallback opened').not.toBeNull();
+    expect(document.activeElement, 'with the focus').toBe(fallbackArea());
+    expect(r.pm.mask).toBe(Pause.modal);
+    return (ok) => (ok ? pending?.resolve() : pending?.reject(new DOMException('denied', 'NotAllowedError')));
+  }
+
+  const LEAVES: readonly (readonly [string, () => void])[] = [
+    ['a window blur', () => window.dispatchEvent(new Event('blur'))],
+    ['a hidden page', () => setHidden(true)],
+    ['a pagehide', () => window.dispatchEvent(new Event('pagehide'))],
+  ];
+  for (const [name, leave] of LEAVES) {
+    it(`${name} opens the dialog in paused under the fallback, which keeps the focus; when a slow write's late success closes the fallback, the game stays paused`, async () => {
+      const r = mount();
+      const settle = playingWithFallback(r);
+      const area = fallbackArea();
+      leave();
+      expect(r.ui.state).toBe('paused');
+      expect(r.pm.mask).toBe(Pause.modal | Pause.user);
+      expect(document.activeElement, 'the fallback keeps the focus').toBe(area);
+      settle(true);
+      await settleHandlers();
+      expect(fallbackArea(), 'the late success closed the fallback').toBeNull();
+      expect(r.ui.state).toBe('paused');
+      expect(shown()).toBe(true);
+      expect(r.pm.mask, 'still paused, with nobody back').toBe(Pause.user);
+      expect(r.log.filter((x) => x === 'resume'), 'only the Start resumed').toHaveLength(1);
+    });
+  }
+
+  it("the fallback keeps its keys under that dialog: its Escape closes the fallback only, the dialog stays, and Enter then resumes", async () => {
+    const r = mount();
+    playingWithFallback(r);
+    window.dispatchEvent(new Event('blur'));
+    await userEvent.keyboard('{Enter}');
+    expect(fallbackArea(), 'Enter went to the fallback').not.toBeNull();
+    await userEvent.keyboard('{Escape}');
+    expect(fallbackArea()).toBeNull();
+    expect(r.ui.state).toBe('paused');
+    expect(r.pm.mask).toBe(Pause.user);
+    await userEvent.keyboard('{Enter}');
+    expect(r.ui.state).toBeNull();
+    expect(r.pm.mask).toBe(0);
+  });
+
+  it('negative control: with nobody leaving, the late success closes the fallback and the game resumes', async () => {
+    const r = mount();
+    const settle = playingWithFallback(r);
+    settle(true);
+    await settleHandlers();
+    expect(fallbackArea()).toBeNull();
     expect(r.ui.state).toBeNull();
     expect(r.pm.mask).toBe(0);
   });

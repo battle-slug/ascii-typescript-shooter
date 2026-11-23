@@ -19,12 +19,17 @@
 //   listener never latches them and the key that starts the game never reaches
 //   the sim. Other keys pass. While playing, the pause key opens it in 'paused'.
 //   While the copy fallback is open (deps.modalOpen) it leaves every key to the
-//   fallback and does not pause: the fallback's Escape closes the fallback only.
+//   fallback: the fallback's Escape closes the fallback only.
 // - A window blur, or the page being hidden (visibilitychange, pagehide), while
 //   playing opens it in 'paused' too; it stays up when the page is back. Not
 //   with deps.pauseOnLeave false (lockstep, where the agent owns the clock).
-// - The button takes clicks and taps. Opening focuses it; closing blurs it, so
-//   the keys go back to the page. pause() and resume() are idempotent.
+//   With the copy fallback open it opens all the same, under the fallback,
+//   which keeps the focus and its keys: so the game stays paused when the
+//   fallback closes, by its Escape or its button, or by itself when a slow
+//   clipboard write succeeds late, with nobody there.
+// - The button takes clicks and taps. Opening focuses it (not under the copy
+//   fallback); closing blurs it, so the keys go back to the page. pause() and
+//   resume() are idempotent.
 // - The box lists the player's keys in both states, between the intro and the
 //   prompt: title, intro (start only), keys, prompt, button. deps.keys is the
 //   key legend strip's player entries (main.ts), rendered by the strip's own
@@ -53,7 +58,7 @@ export interface DialogDeps {
   readonly opened: (state: DialogState) => void;
   /** It closed: 'start' is the Start (the run begins), 'paused' a Resume. Clear Pause.user. */
   readonly closed: (state: DialogState) => void;
-  /** The copy fallback is open (Pause.modal): it keeps every key, and nothing pauses. */
+  /** The copy fallback is open (Pause.modal): it keeps every key and the focus; a blur or a hide still opens the dialog, under it. */
   readonly modalOpen: () => boolean;
   /** A blur or a hidden page pauses (default true; main.ts passes false in lockstep). */
   readonly pauseOnLeave?: boolean;
@@ -64,7 +69,7 @@ export interface DialogDeps {
 export interface DialogUi {
   /** 'start' or 'paused' while it is open; null while playing. */
   readonly state: DialogState | null;
-  /** The pause (Esc, a blur, a hidden page): opens it in 'paused'. Only while playing and the copy fallback is closed. */
+  /** The pause (Esc, a blur, a hidden page): opens it in 'paused', only while playing. With the copy fallback open (a blur or a hide), under the fallback. */
   pause(): void;
   /** The button: Start, or Resume. Closes it; nothing while it is closed. */
   resume(): void;
@@ -139,11 +144,13 @@ export function mountDialog(host: HTMLElement, deps: DialogDeps): DialogUi {
     render(next);
     overlay.style.display = 'flex';
     deps.opened(next);
-    button.focus();
+    // Under the copy fallback (a blur or a hide while it is open), the fallback keeps the focus, and with it its keys.
+    if (!deps.modalOpen()) button.focus();
   }
 
+  /** Esc never gets here while the copy fallback is open (the key listener leaves it every key); a blur or a hide does. */
   function pause(): void {
-    if (disposed || state !== null || deps.modalOpen()) return;
+    if (disposed || state !== null) return;
     open('paused');
   }
 

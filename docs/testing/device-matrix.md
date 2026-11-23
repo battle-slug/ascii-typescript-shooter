@@ -89,6 +89,7 @@ Browser CI runs Chromium and WebKit only, where `tests/gl/dialog.browser.test.ts
 - [ ] Enter starts the game. Reload: Space starts it without firing (`AM` does not drop). Reload: a click on Start starts it.
 - [ ] While playing, Esc opens the dialog as `Paused`. Esc, Enter, Space and a click on Resume each resume the game.
 - [ ] Switching to another window pauses the game, and it stays paused when you come back.
+- [ ] With the copy fallback open (on a page with no Clipboard API: docs/testing/copy-as-text.md), switching to another window and back leaves the text box on top, its text still selected; Escape closes it, and the game stays paused under the `Paused` dialog.
 - [ ] With the dialog up, Shift+C copies the frame behind it (the copy message appears at the top).
 
 Note the Firefox version and the OS in the stage gate notes.
