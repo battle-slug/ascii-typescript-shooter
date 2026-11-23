@@ -229,13 +229,41 @@ controls). To change one of these replays, change its bot and re-record.
   - **The copy fallback comes first:** while it is open (`Pause.modal`), the
     dialog leaves every key to it and nothing pauses, so the fallback's Escape
     closes the fallback only.
-  - It is an overlay in `#view` (over the 3D view, under the copy fallback
-    and its status line, never over the dev bars), not a native `<dialog>`:
-    Chromium's close watcher lets Esc, or Android back, dismiss a modal
-    `<dialog>` before any user activation. Its text is printable ASCII
-    (`tests/input/dialog.test.ts`), and it fits a small landscape phone's
-    view (`tests/gl/dialog.browser.test.ts`, with real keys and clicks through
-    Vitest's `userEvent`).
+  - It is an overlay in `#view` (over the 3D view, never the key legend below
+    it; under the dev bars, the copy fallback and its status line), not a
+    native `<dialog>`: Chromium's close watcher lets Esc, or Android back,
+    dismiss a modal `<dialog>` before any user activation. Its text is
+    printable ASCII (`tests/input/dialog.test.ts`), and it fits a small
+    landscape phone's view (`tests/gl/dialog.browser.test.ts`, with real keys
+    and clicks through Vitest's `userEvent`).
+- **The key legend** (`src/web/ui/legend.ts`, its table
+  `src/core/input/legend.ts`) is `#legend`, a strip below `#view` in `#shell`,
+  for the whole session: `W/Up forward`, `S/Down back`, `A/D strafe`,
+  `Left/Right turn`, `Space fire`, `E use`, `1/2 weapon`,
+  `Shift+C copy view as text`, `Esc pause`.
+  - The table is generated from the bindings (`controls.ts KEY_BUTTONS` and
+    `KEY_WEAPONS`, `copy.ts COPY_KEY_CODE` with Shift, `dialog.ts
+    PAUSE_KEY_CODE`), so it never lists a key the page does not bind nor
+    misses one it does (`tests/input/legend.test.ts`). Labels are printable
+    ASCII and name physical keys (`KeyboardEvent.code`), as the bindings do.
+  - It is static: built once at boot, before the stage is first measured, so
+    it is in the first layout, with no DOM write after it. A list labelled
+    `Controls` of `kbd` keys, `user-select: none`, nothing focusable; a key
+    and its action never split across lines.
+  - It is always in sight: the dialog, the copy fallback, `#hint` and the
+    bottom dev bars (the `?record=1` and `?bakeoff=1` bars) sit in `#view`,
+    above it. Only the text screen hides it, with the shell. It costs the
+    measured grid rows: 1 on a desktop (one line), 2 to 3 on a phone in
+    landscape (two lines) and 4 to 5 in portrait (three lines); the presets
+    and the goldens are unchanged.
+  - Dev and preview builds add the dev keys after the player's: F6 to F10
+    (`OPTION_DEFS`), Shift+L and, with `?record=1`, N (`src/web/dev-keys.ts`,
+    which main.ts's handler reads too), and with `?bakeoff=1` R and T
+    (`TRIAL_KEYS`). `?bakeoff=1` leaves the game keys out (the harness turns
+    the view and the keys drive nothing): copy and pause stay. Production
+    compiles the dev group out (`tools/dist-check.ts` forbids its `context
+    loss`).
+  - Copy as text never includes it (below).
 
 ## In the browser: window.__glyph
 
@@ -273,7 +301,8 @@ production build compiles it out (`tests/dist/dist.test.ts` checks).
   (`stats.ts shortWarnings`, `verdict.warnings`).
 - Dev keys: Shift+L loses or restores the WebGL context; F6, F7 and F8 toggle
   `mono`, `reducedFlash` and `reducedMotion`; F9 steps `threatPreset` and F10
-  `cvd` through their values. A change shows on the next frame, no reload.
+  `cvd` through their values. A change shows on the next frame, no reload. The
+  key legend lists them, with N and R and T in the runs that have them.
 - `?cvd=p|d|t` draws every frame with palette row 3: the colour palette under a
   protan, deutan or tritan simulation (`src/core/typeset/palette.ts`);
   `?threatPreset=deutan|protan|tritan` draws with row 2.
@@ -369,6 +398,12 @@ one; `npx playwright install chromium webkit` once):
   main.ts). The dialog's key tests use real input, `userEvent` from
   `vitest/browser`: a synthetic `KeyboardEvent` never activates a native
   button, nor the browser's own Escape handling. Firefox is not in browser CI.
+- `tests/gl/legend.browser.test.ts`: the key legend on the page's own layout
+  (`index.html`'s style and `#shell`, imported raw, at a set viewport size,
+  wired as in main.ts): in sight for a whole session and unchanged in the DOM,
+  the dev group per run, and copy as text never taking it.
+  `tests/gl/dev-bars.browser.test.ts`: the dev bars give the keys back after a
+  click, and the bottom ones sit in `#view`, usable over the open dialog.
 - **The iOS Safari replay-hash spot check** (a stage-gate sign-off,
   `ios-replay-hashes`) runs on a real iPhone, through `window.__glyph` on the
   preview deploy, with `?agent=1&lockstep=1&layout=<preset>`. Call
@@ -523,8 +558,9 @@ Dev and preview builds show a debug health readout over the stage
   the handler. Ctrl/Cmd+C with a collapsed selection, outside the fallback and
   form fields, supplies the same text through the copy event; with a selection
   it is left alone. A rejected write, no Clipboard API, or a write still pending
-  at `COPY_GIVE_UP_MS` (3000) opens a readonly textarea with the text selected
-  and sets `PAUSE_MODAL`; Escape or its close button closes it and clears
+  at `COPY_GIVE_UP_MS` (3000) opens a readonly textarea over the 3D view
+  (`#view`) with the text selected and sets `PAUSE_MODAL`; Escape or its close
+  button closes it and clears
   `PAUSE_MODAL`, and a late success closes it too. That Escape closes the
   fallback only: while the fallback is open the start and pause dialog leaves
   every key to it, and nothing pauses. Shift+C works behind the dialog too
@@ -533,6 +569,10 @@ Dev and preview builds show a debug health readout over the stage
   a write still pending at `COPY_PENDING_MS` shows a pending message and opens
   nothing, so a slow write that succeeds never pauses the game.
   `__glyph.copy()` takes the same path.
+- **Copy as text never includes the key legend**: the text is the frame, and
+  the legend is page DOM outside it. The legend is `user-select: none`, so a
+  stray double-click on it selects nothing and Ctrl/Cmd+C still copies the
+  frame, not a key name (`tests/gl/legend.browser.test.ts`).
 - The manual paste checks (Discord, Slack, VS Code, TextEdit) are
   `docs/testing/copy-as-text.md`.
 

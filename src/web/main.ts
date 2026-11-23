@@ -23,6 +23,12 @@
 //   held keys, and every resume drops all queued input (controls.ts
 //   dropControls), so nothing pressed before or during a pause reaches the
 //   first tick after it. Nothing captures or hides the cursor.
+// - The key legend (ui/legend.ts, its table core/input/legend.ts): #legend,
+//   a static strip below #view listing every key, for the whole session. It
+//   mounts at boot, before the stage is first measured, so it is in the first
+//   layout; the dialog, the copy fallback, #hint and the bottom dev bars sit
+//   in #view and never cover it, and only the text screen hides it (with the
+//   shell). Dev and preview builds add the dev keys to it.
 // - Copy as text (task 1.10, ui/copy.ts): Shift+C and the native copy event
 //   copy the last presented frame; the fallback textarea sets PAUSE_MODAL.
 //   Every buffer uploaded here is presented in the same task, so the
@@ -56,7 +62,8 @@
 //   ticks and the agent's clock advances the game; `?perf=1` records frames
 //   from Start (perf/recorder.ts: a held row grow is applied first, and a pause
 //   mid-run logs a `pause`, which voids the run); Shift+L loses the WebGL
-//   context; a debug health readout (debug-hud.ts) sits over the stage, except
+//   context and N marks a ?record=1 tick (dev-keys.ts, which the legend lists
+//   too); a debug health readout (debug-hud.ts) sits over the stage, except
 //   in a ?perf=1 run.
 // - The degradation latch (core/perf/degrade.ts): each typeset frame's work
 //   time feeds it once P is measured; when it engages a lever the Session's
@@ -85,6 +92,7 @@ import { debugHudWanted } from '../core/url-params.ts';
 import { PACE_MEASURE_MS, WARN_MAX } from '../core/tuning.ts';
 import { installAgentHook } from './agent-hook.ts';
 import { mountDebugHud } from './debug-hud.ts';
+import { CONTEXT_LOSS_KEY, MARK_KEY, pressesKey } from './dev-keys.ts';
 import { mountCredits } from './credits.ts';
 import { mountTrialUi } from './font-trial.ts';
 import { createRenderer, type Renderer } from './gl/renderer.ts';
@@ -95,6 +103,7 @@ import { createPaletteSync, paletteFor } from './render-options.ts';
 import { mountReplayUi } from './replay-ui.ts';
 import { mountCopy, presentedFrame } from './ui/copy.ts';
 import { mountDialog, type DialogUi } from './ui/dialog.ts';
+import { legendGroups, mountLegend } from './ui/legend.ts';
 import { readUrlOptions } from './url.ts';
 import { watchVisibility } from './visibility.ts';
 
@@ -107,11 +116,12 @@ const RESTORE_WATCHDOG_MS = 5000;
 const STEP_NO_RENDER: StepOptions = Object.freeze({ render: 'none' });
 
 const app = document.getElementById('app');
-/** The page: #shell (the safe area) > #view (the 3D view: #stage, the dialog, #hint). */
+/** The page: #shell (the safe area) > #view (the 3D view: #stage, the dialog, #hint, the copy fallback, the bottom dev bars), then #legend. */
 const shell = document.getElementById('shell');
 const view = document.getElementById('view');
 const stage = document.getElementById('stage');
 const hint = document.getElementById('hint');
+const legend = document.getElementById('legend');
 
 const tierNumber = (t: PacingTier): number => (t === 'acc' ? 0 : t);
 
@@ -147,6 +157,8 @@ function boot(): void {
     if (app !== null) app.textContent = `glyph needs WebGL2. ${message}`;
   }
   stage.removeAttribute('hidden');
+  // The key legend, for the whole session: before the stage is first measured, so its height is in the first layout and never resizes the stage later.
+  if (legend !== null) mountLegend(legend, legendGroups({ record: rec !== null, bakeoff: bakeoff !== null }));
 
   // ---------------------------------------------------------------------------
   // The Session (created at the first layout) and the perf recorder
@@ -495,8 +507,8 @@ function boot(): void {
   if (__DEV_TOOLS__) {
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
-      if (e.code === 'KeyL' && e.shiftKey) renderer.debugContext('toggle');
-      if (e.code === 'KeyN' && rec !== null) rec.mark();
+      if (pressesKey(e, CONTEXT_LOSS_KEY)) renderer.debugContext('toggle');
+      if (pressesKey(e, MARK_KEY) && rec !== null) rec.mark();
       if (trialKeys?.(e.code) === true) {
         e.preventDefault();
         return;

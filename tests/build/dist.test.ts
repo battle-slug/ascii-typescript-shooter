@@ -5,7 +5,8 @@
 // is the control (it must contain what production must not). Neither build
 // ships what BANNED lists: pointer lock, mouse look, a hidden cursor (the game
 // is keyboard-only) or "doom" (an original game). Production ships the page
-// shell and the start and pause dialog, which are production UI.
+// shell, the start and pause dialog and the key legend strip, which are
+// production UI; the legend's dev group is compiled out.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -16,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FONT_CREDITS } from '../../src/core/font/credits.ts';
 import { DIALOG_TEXT } from '../../src/core/input/dialog.ts';
+import { PLAYER_LEGEND } from '../../src/core/input/legend.ts';
 import { CVD_RGB, ENTRIES } from '../../src/core/typeset/palette.gen.ts';
 import { stampCsp } from '../../tools/csp.ts';
 import { BANNED, checkCsp, checkDist, FORBIDDEN, REQUIRED } from '../../tools/dist-check.ts';
@@ -31,6 +33,8 @@ const REPLAY_UI_ID = 'glyph-replay-ui';
 const TRIAL_MARKS = ['glyph-trial-ui', 'font-trial-v1', 'id=bakeoff'];
 /** src/web/ui/dialog.ts DIALOG_ID: the start and pause dialog's element id (production UI). */
 const DIALOG_ID = 'glyph-dialog';
+/** src/web/ui/legend.ts: the key legend's dev group (Shift+L's action), dev and preview only. */
+const DEV_LEGEND_MARK = 'context loss';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VITE = join(ROOT, 'node_modules/vite/bin/vite.js');
@@ -89,7 +93,7 @@ describe('checkCsp', () => {
 
 describe('checkDist', () => {
   it('forbids the dev-only strings and requires the font notice', () => {
-    expect(FORBIDDEN).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS]));
+    expect(FORBIDDEN).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK]));
     expect(REQUIRED).toEqual(expect.arrayContaining(['Frederic Cambus', 'THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS']));
     for (const r of REQUIRED) expect(FONT_CREDITS.replace(/\s+/g, ' ')).toContain(r);
   });
@@ -155,6 +159,15 @@ describe('the built page', () => {
     expect(FORBIDDEN.filter((f) => DIALOG_ID.includes(f) || 'shell view'.includes(f))).toEqual([]);
   });
 
+  it('production ships the key legend strip below the view, every player action, and the iOS text-size rule; its dev group only in preview (the control)', () => {
+    expect(production).toMatch(/<div id="view">[\s\S]*<\/div>\s*<div id="legend"><\/div>\s*<\/div>/);
+    for (const e of PLAYER_LEGEND) expect(production, e.action).toContain(e.action);
+    expect(production).toMatch(/html\s*\{[^}]*-webkit-text-size-adjust:\s*100%/);
+    expect(FORBIDDEN.filter((f) => 'legend'.includes(f) || PLAYER_LEGEND.some((e) => e.action.includes(f)))).toEqual([]);
+    expect(production.includes(DEV_LEGEND_MARK)).toBe(false);
+    expect(preview.includes(DEV_LEGEND_MARK)).toBe(true);
+  });
+
   it('production and preview, stamped: the CSP hashes recomputed from the page are exactly its policy', () => {
     expect(checkCsp(production)).toEqual({ ok: true, errors: [] });
     expect(checkCsp(preview)).toEqual({ ok: true, errors: [] });
@@ -169,7 +182,7 @@ describe('the built page', () => {
 
   it('preview (the control): the dev tools are in the bundle, and still nothing banned', () => {
     const r = checkDist(preview);
-    expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS]));
+    expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK]));
     expect(r.banned).toEqual([]);
     expect(r.missing).toEqual([]);
   });

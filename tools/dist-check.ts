@@ -2,7 +2,8 @@
 // dist/index.html must not contain the dev and preview tools (window.__glyph,
 // WEBGL_lose_context, the perf recorder's export format, the debug health
 // readout's and the ?record=1 export bar's element ids, the font-trial
-// harness's bar id, log format and bakeoff level, an unreplaced __DEV_TOOLS__),
+// harness's bar id, log format and bakeoff level, the key legend's dev group
+// (its Shift+L action, 'context loss'), an unreplaced __DEV_TOOLS__),
 // nor what no page may ever ship (BANNED: pointer lock, mouse look or a hidden
 // cursor, since the game is keyboard-only, and "doom" in any case, since it is
 // an original game), and must carry the full Spleen BSD-2 notice (font/credits.ts),
@@ -21,7 +22,7 @@ import { emit, parseArgs, runTool, ToolError } from './lib/cli.ts';
 import { ROOT } from './lib/files.ts';
 
 /** The dev and preview tools: never in production (the preview build, the control, carries them). */
-export const FORBIDDEN = Object.freeze(['__glyph', 'WEBGL_lose_context', '__DEV_TOOLS__', 'perf-v1', 'glyph-debug-hud', 'glyph-replay-ui', 'glyph-trial-ui', 'font-trial-v1', 'id=bakeoff']);
+export const FORBIDDEN = Object.freeze(['__glyph', 'WEBGL_lose_context', '__DEV_TOOLS__', 'perf-v1', 'glyph-debug-hud', 'glyph-replay-ui', 'glyph-trial-ui', 'font-trial-v1', 'id=bakeoff', 'context loss']);
 
 /** A string no page may ship, in any build, by the name a report gives it. */
 export interface Banned {

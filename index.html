@@ -7,6 +7,7 @@
     <title>glyph</title>
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #ccc; overscroll-behavior: none; }
+      html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
       body { font: 16px/1.25 ui-monospace, monospace; }
       #app { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
       #app:empty { display: none; }
@@ -25,6 +26,7 @@
       #stage, #stage canvas { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
       #stage canvas { display: block; width: 100%; height: 100%; }
       #hint { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px; text-align: center; background: #000; }
+      #legend { flex: none; }
       [hidden] { display: none !important; }
     </style>
   </head>
@@ -34,6 +36,7 @@
         <div id="stage" hidden><canvas></canvas></div>
         <div id="hint" hidden>Rotate or enlarge the window.</div>
       </div>
+      <div id="legend"></div>
     </div>
     <div id="app"></div>
     <script type="module" src="/src/web/main.ts"></script>
