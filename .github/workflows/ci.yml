@@ -11,6 +11,13 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# An explicit bash runs `bash --noprofile --norc -eo pipefail {0}`; GitHub's
+# default for an unspecified shell is `bash -e {0}`, without pipefail, so a
+# piped step (`gate | tee gate.json`) would take tee's exit status.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   node:
     runs-on: ubuntu-24.04
@@ -60,7 +67,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      # GitHub's bash runs with pipefail: the step fails with the gate.
+      # `shell: bash` (the workflow default above) has pipefail: the step fails with the gate.
       - run: npm run --silent gate:stage1 -- --json | tee gate.json
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
