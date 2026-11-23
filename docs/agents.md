@@ -416,6 +416,12 @@ one; `npx playwright install chromium webkit` once):
   as text never taking it.
   `tests/gl/dev-bars.browser.test.ts`: the dev bars give the keys back after a
   click, and the bottom ones sit in `#view`, usable over the open dialog.
+- `tests/gl/main.browser.test.ts` boots `src/web/main.ts` itself, once, on
+  `index.html`'s own `#shell` with `?record=1&bakeoff=1`: the strip is in the
+  first layout, the start dialog lists the strip's player entries and none of
+  its dev ones, and the copy fallback and both bottom dev bars open in `#view`.
+  The other browser tests wire the modules as main.ts does; this one checks
+  main.ts's own wiring.
 - **The iOS Safari replay-hash spot check** (a stage-gate sign-off,
   `ios-replay-hashes`) runs on a real iPhone, through `window.__glyph` on the
   preview deploy, with `?agent=1&lockstep=1&layout=<preset>`. Call
