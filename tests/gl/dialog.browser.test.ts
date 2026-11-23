@@ -28,7 +28,9 @@
 // - It covers its host (the 3D view) and nothing else, never moves the stage,
 //   and the box, button included, fits without scrolling in the view of every
 //   layout preset, at its CSS size less the key legend strip (the page's own
-//   layout, tests/gl/page.ts), in both states.
+//   layout, tests/gl/page.ts), in both states; and in a 568x270 view below
+//   them, where its spacing is tighter (negative control: the full spacing
+//   scrolls there).
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
@@ -562,13 +564,54 @@ describe('layout', () => {
   });
 
   const inside = (r: DOMRect, v: DOMRect): boolean => r.top >= v.top && r.bottom <= v.bottom && r.left >= v.left && r.right <= v.right;
+
+  /**
+   * The page's own layout at w x h CSS px, a strip of `groups` below the view and the dialog in the view, wired as in main.ts;
+   * `tweak` runs on the overlay first. In each state the overlay covers the view and the stage never moves; does the box, button
+   * included, lie in the view without the overlay scrolling?
+   */
+  async function fitIn(w: number, h: number, groups: readonly LegendGroup[], tweak?: (el: HTMLElement) => void): Promise<{ state: DialogState; fits: boolean; what: string }[]> {
+    const page = await mountPage(w, h);
+    const strip = mountLegend(page.legend, groups);
+    cleanups.push(() => {
+      strip.dispose();
+      page.dispose();
+    });
+    const r = mount({}, undefined, { host: page.view, stage: page.stage });
+    tweak?.(overlay());
+    const v = page.view.getBoundingClientRect();
+    expect(page.legend.getBoundingClientRect().top, 'the strip is below the view').toBe(v.bottom);
+    const before = page.stage.getBoundingClientRect().toJSON();
+    const out: { state: DialogState; fits: boolean; what: string }[] = [];
+    for (const state of ['start', 'paused'] as const) {
+      if (state === 'paused') {
+        r.ui.resume();
+        r.ui.pause();
+      }
+      const el = overlay();
+      expect(el.getBoundingClientRect().toJSON(), state).toEqual(v.toJSON());
+      expect(page.stage.getBoundingClientRect().toJSON(), state).toEqual(before);
+      const box = el.firstElementChild?.getBoundingClientRect();
+      const b = button().getBoundingClientRect();
+      const scrolls = el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth;
+      out.push({
+        state,
+        fits: box !== undefined && inside(box, v) && inside(b, v) && !scrolls,
+        what: `${state}: the box ${JSON.stringify(box)} and the button ${JSON.stringify(b)} in the view ${JSON.stringify(v)}; scroll ${el.scrollWidth}/${el.clientWidth} x ${el.scrollHeight}/${el.clientHeight}`,
+      });
+    }
+    return out;
+  }
+
+  /** Production's strip: the player's keys. */
+  const PRODUCTION_STRIP: readonly LegendGroup[] = [{ kind: 'player', entries: PLAYER_LEGEND }];
   /**
    * Every layout preset at its CSS size (device px / dpr, rounded down), on the page's own layout: the view is that size less the
    * key legend strip below it. The smallest landscape views are among them: iphonese2-landscape (667x375) and motog7play- and
    * a10-landscape (756x360 and 760x360). The strip: production's (the player's keys) and this dev build's (the dev group too, taller).
    */
   const STRIPS: readonly [string, readonly LegendGroup[]][] = [
-    ['the production strip', [{ kind: 'player', entries: PLAYER_LEGEND }]],
+    ['the production strip', PRODUCTION_STRIP],
     ['the dev strip', legendGroups(PLAIN)],
   ];
   for (const [id, p] of Object.entries(LAYOUT_PRESETS)) {
@@ -576,33 +619,27 @@ describe('layout', () => {
     const h = Math.floor(p.devH / p.dpr);
     for (const [name, groups] of STRIPS) {
       it(`${id}, ${w}x${h} CSS px less ${name}: the box, button included, fits in the view without scrolling, in both states`, async () => {
-        const page = await mountPage(w, h);
-        const strip = mountLegend(page.legend, groups);
-        cleanups.push(() => {
-          strip.dispose();
-          page.dispose();
-        });
-        const r = mount({}, undefined, { host: page.view, stage: page.stage });
-        const v = page.view.getBoundingClientRect();
-        expect(page.legend.getBoundingClientRect().top, 'the strip is below the view').toBe(v.bottom);
-        const before = page.stage.getBoundingClientRect().toJSON();
-        for (const state of ['start', 'paused'] as const) {
-          if (state === 'paused') {
-            r.ui.resume();
-            r.ui.pause();
-          }
-          const el = overlay();
-          expect(el.getBoundingClientRect().toJSON(), state).toEqual(v.toJSON());
-          const box = el.firstElementChild?.getBoundingClientRect();
-          const b = button().getBoundingClientRect();
-          expect(box, state).toBeDefined();
-          if (box !== undefined) expect(inside(box, v), `${state}: the box ${JSON.stringify(box)} in the view ${JSON.stringify(v)}`).toBe(true);
-          expect(inside(b, v), `${state}: the button ${JSON.stringify(b)} in the view ${JSON.stringify(v)}`).toBe(true);
-          expect(el.scrollHeight, `${state}: no scrolling`).toBeLessThanOrEqual(el.clientHeight);
-          expect(el.scrollWidth, `${state}: no scrolling`).toBeLessThanOrEqual(el.clientWidth);
-          expect(page.stage.getBoundingClientRect().toJSON(), state).toEqual(before);
-        }
+        for (const f of await fitIn(w, h, groups)) expect(f.fits, f.what).toBe(true);
       });
     }
   }
+
+  /**
+   * Below the presets: 568x270 CSS px, the iPhone SE of 2016 in landscape under Safari's bars, a view of 234 CSS px over the
+   * production strip. Under 300 CSS px of height the box is spaced tighter (index.html sets --dialog-inset, --dialog-pad and
+   * --dialog-gap, which ui/dialog.ts reads), so it still fits (negative control: with the full spacing, the start box scrolls).
+   */
+  const SHORT = { w: 568, h: 270 };
+  it(`${SHORT.w}x${SHORT.h} CSS px less the production strip, below the presets: the box, button included, still fits without scrolling, in both states`, async () => {
+    for (const f of await fitIn(SHORT.w, SHORT.h, PRODUCTION_STRIP)) expect(f.fits, f.what).toBe(true);
+  });
+
+  it(`negative control: at ${SHORT.w}x${SHORT.h} CSS px, with the full spacing of a taller view, the start box scrolls`, async () => {
+    const full = (el: HTMLElement): void => {
+      for (const [k, v] of [['--dialog-inset', '8px'], ['--dialog-pad', '12px 16px'], ['--dialog-gap', '8px']] as const) el.style.setProperty(k, v);
+    };
+    const [start] = await fitIn(SHORT.w, SHORT.h, PRODUCTION_STRIP, full);
+    expect(start?.state).toBe('start');
+    expect(start?.fits, start?.what).toBe(false);
+  });
 });

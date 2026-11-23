@@ -240,7 +240,10 @@ controls). To change one of these replays, change its bot and re-record.
     printable ASCII (`tests/input/dialog.test.ts`), and its box, button
     included, fits without scrolling in the view of every layout preset at
     its CSS size, less the strip (`tests/gl/dialog.browser.test.ts`, with real
-    keys and clicks through Vitest's `userEvent`).
+    keys and clicks through Vitest's `userEvent`). Below the presets, in a
+    viewport under 300 CSS px tall (a 568x270 phone under Safari's bars), its
+    spacing is tighter (`index.html` sets `--dialog-inset`, `--dialog-pad`
+    and `--dialog-gap`), so it still fits there.
 - **The key legend** (`src/web/ui/legend.ts`, its table
   `src/core/input/legend.ts`) is `#legend`, a strip below `#view` in `#shell`,
   for the whole session: `W/Up forward`, `S/Down back`, `A/D strafe`,

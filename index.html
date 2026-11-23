@@ -31,6 +31,8 @@
       @media (max-width: 479px) { #legend { font-size: 10px; } }
       /* Narrower than the device matrix (a 320 px iPhone): 9 px keys in tight boxes (ui/legend.ts reads --legend-key-pad), still two lines. */
       @media (max-width: 359px) { #legend { font-size: 9px; --legend-key-pad: 0; } }
+      /* A short view, below the layout presets (a 568x270 phone under Safari's bars): the dialog spaced tighter (ui/dialog.ts reads these), so it still fits. */
+      @media (max-height: 299px) { #view { --dialog-inset: 4px; --dialog-pad: 6px 16px; --dialog-gap: 4px; } }
       [hidden] { display: none !important; }
     </style>
   </head>

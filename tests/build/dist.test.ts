@@ -153,10 +153,15 @@ describe('the built page', () => {
     expect(checkDist(production)).toEqual({ ok: true, forbidden: [], banned: [], missing: [] });
   });
 
-  it('production ships the page shell and the start and pause dialog: its id and every string of its text', () => {
+  it('production ships the page shell and the start and pause dialog: its id, every string of its text, and its tighter spacing in a view under 300 px tall', () => {
     const strings = Object.values(DIALOG_TEXT).flatMap((t) => [t.title, ...t.intro, t.prompt, t.button]);
     for (const s of ['<div id="shell">', '<div id="view">', '<div id="stage" hidden>', DIALOG_ID, ...strings]) expect(production, s).toContain(s);
     expect(FORBIDDEN.filter((f) => DIALOG_ID.includes(f) || 'shell view'.includes(f))).toEqual([]);
+    // The minifier may write the query as (max-height:299px) or (height<=299px), and reorder the declarations.
+    for (const [name, tight, full] of [['inset', '4px', '8px'], ['pad', '6px 16px', '12px 16px'], ['gap', '4px', '8px']] as const) {
+      expect(production, name).toMatch(new RegExp(`@media[^{]*\\b299px\\)\\s*\\{\\s*#view\\s*\\{[^}]*--dialog-${name}:\\s*${tight}\\s*[;}]`));
+      expect(production, name).toContain(`var(--dialog-${name}, ${full})`);
+    }
   });
 
   it('production ships the key legend strip below the view, every player action, its 12 px text, 10 px under 480 px wide and 9 px in tight key boxes under 360 px, and the iOS text-size rule; its dev group only in preview (the control)', () => {

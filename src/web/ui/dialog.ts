@@ -86,15 +86,17 @@ export function mountDialog(host: HTMLElement, deps: DialogDeps): DialogUi {
   overlay.setAttribute('aria-modal', 'true');
   overlay.setAttribute('aria-labelledby', TITLE_ID);
   overlay.setAttribute('aria-describedby', `${TEXT_ID} ${KEYS_ID} ${PROMPT_ID}`);
+  // The spacing reads --dialog-inset, --dialog-pad and --dialog-gap, which index.html tightens in a view under 300 CSS px tall
+  // (a landscape phone under its browser's bars, below the layout presets), so the box still fits there without scrolling.
   Object.assign(overlay.style, {
-    position: 'absolute', inset: '0', zIndex: DIALOG_Z, display: 'none', overflow: 'auto', padding: '8px', boxSizing: 'border-box',
+    position: 'absolute', inset: '0', zIndex: DIALOG_Z, display: 'none', overflow: 'auto', padding: 'var(--dialog-inset, 8px)', boxSizing: 'border-box',
     background: 'rgba(0, 0, 0, 0.5)',
   });
   // margin: auto centres the box in the flex overlay, and keeps its top in view if it ever overflows.
   const box = doc.createElement('div');
   Object.assign(box.style, {
-    margin: 'auto', maxWidth: '36em', padding: '12px 16px', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px',
-    textAlign: 'center', background: '#000', color: '#ccc', border: '1px solid #ccc', font: '16px/1.25 ui-monospace, monospace',
+    margin: 'auto', maxWidth: '36em', padding: 'var(--dialog-pad, 12px 16px)', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'center',
+    gap: 'var(--dialog-gap, 8px)', textAlign: 'center', background: '#000', color: '#ccc', border: '1px solid #ccc', font: '16px/1.25 ui-monospace, monospace',
   });
   const title = doc.createElement('h2');
   title.id = TITLE_ID;
