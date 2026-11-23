@@ -155,6 +155,30 @@ describe.each(CASES)('$name: restore re-renders the uninterrupted frames', (c) =
 
 const intents = (c: (typeof CASES)[number]): TickIntent[] => expandReplay(readReplay(replayPath(c.name)));
 
+describe.each(CASES)('$name: a snapshot taken after untypeset ticks', (c) => {
+  it(`restores to the same bytes, and the twin then typesets the same frames (${STRIDE}-tick segments, the last 3 ticks of each with render 'none')`, () => {
+    const { s, intents: all } = open(c);
+    const twin = open(c).s;
+    const bad: string[] = [];
+    for (let p = 0; p + STRIDE <= all.length && bad.length < 5; p += STRIDE) {
+      for (let t = p; t < p + STRIDE; t++) {
+        const mode = t >= p + STRIDE - 3 ? 'none' : 'every';
+        s.step(all[t]!, { render: mode });
+        if (p > 0) {
+          twin.step(all[t]!, { render: mode });
+          if (mode === 'every' && JSON.stringify(twin.planeHashes()) !== JSON.stringify(s.planeHashes())) bad.push(`frame at ${t + 1}`);
+        }
+      }
+      const snap = s.snapshot();
+      if (p > 0 && !Buffer.from(twin.snapshot()).equals(Buffer.from(snap))) bad.push(`twin's snapshot at ${p + STRIDE}`);
+      twin.restore(snap);
+      if (!Buffer.from(twin.snapshot()).equals(Buffer.from(snap))) bad.push(`snapshot(restore(s)) at ${p + STRIDE}`);
+      if (!Buffer.from(s.snapshot()).equals(Buffer.from(snap))) bad.push(`snapshot() changed the source at ${p + STRIDE}`);
+    }
+    expect(bad).toEqual([]);
+  }, 120_000);
+});
+
 describe('the render section', () => {
   const at = (t: number): Session => {
     const o = open(CASES[0]);

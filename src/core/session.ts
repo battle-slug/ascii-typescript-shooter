@@ -590,13 +590,20 @@ export function createSession(cfg: SessionConfig): Session {
       if (!res.ok) throw new SessionError(`snapshot: ${res.reason}`);
       if (governor !== null) decodeGovernor(governor, gv);
       const p = caster.proj;
-      if (v.getUint16(r + 4, true) === p.N && v.getUint16(r + 6, true) === p.rows && v.getUint16(r + 8, true) === p.M) decodeActorRender(typesetter.actors, ar);
+      const sameGrid = v.getUint16(r + 4, true) === p.N && v.getUint16(r + 6, true) === p.rows && v.getUint16(r + 8, true) === p.M;
+      if (sameGrid) decodeActorRender(typesetter.actors, ar);
       else resetActorRender(typesetter.actors);
       options = restored;
       degradeStep = step;
       optionsView = null;
       untypeset = waiting;
       render();
+      // That typeset only shows the restored state: the render state goes back to
+      // the snapshot's, so the next typeset continues from it as the source would.
+      untypeset = waiting;
+      if (governor !== null) decodeGovernor(governor, gv);
+      if (sameGrid) decodeActorRender(typesetter.actors, ar);
+      else resetActorRender(typesetter.actors);
     },
     state: () => summarise(sim),
     simHash: () => simHash(sim),
