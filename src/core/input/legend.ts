@@ -2,16 +2,21 @@
 // ASCII label and what it does, for the strip under the 3D view (and the start
 // and pause dialog); src/web/ui/legend.ts renders it. Pure, and generated from
 // the bindings, so the legend never lists a key the page does not bind and
-// never misses one it does (tests/input/legend.test.ts):
+// never misses one it does (tests/input/legend.test.ts, with a discovery test
+// that presses every letter, digit, arrow and function key, with and without
+// Shift):
 // - the game keys: controls.ts KEY_BUTTONS and KEY_WEAPONS;
+// - the immortal mode toggle: controls.ts IMMORTAL_KEY, Shift+I;
 // - the copy shortcut: copy.ts COPY_KEY_CODE, with Shift (isCopyShortcut);
 // - the pause key: dialog.ts PAUSE_KEY_CODE, Escape (isPauseKey).
 //
 // - Entries group pairs: A/D strafe (left, right), Left/Right turn, 1/2 weapon.
 //   A button with no key drops its entry, which the tests catch.
 // - Actions are short: Shift+C, which copies the view as text, is "copy". On a
-//   360 px phone the whole table fits the strip's two lines, so the strip
-//   takes at most 3 rows of the grid (tests/gl/legend.browser.test.ts).
+//   360 px phone the ten entries take three compact lines of the strip
+//   (index.html), so production's strip takes at most 3 rows of the grid on
+//   every layout preset; a dev or preview build's, with its dev keys, at most
+//   5 (tests/gl/legend.browser.test.ts).
 // - Labels name the physical key, as the bindings do (KeyboardEvent.code): W is
 //   the key in the W position of a US layout, whatever another layout prints
 //   on it. They are printable ASCII: Up, not an arrow glyph.
@@ -26,7 +31,7 @@
 //   every golden header.
 
 import { Button, type ButtonBit } from '../sim/input.ts';
-import { isGameKey, KEY_BUTTONS, KEY_WEAPONS } from './controls.ts';
+import { IMMORTAL_KEY, isGameKey, KEY_BUTTONS, KEY_WEAPONS } from './controls.ts';
 import { COPY_KEY_CODE } from './copy.ts';
 import { PAUSE_KEY_CODE } from './dialog.ts';
 
@@ -34,9 +39,9 @@ import { PAUSE_KEY_CODE } from './dialog.ts';
 export interface LegendKey {
   /** KeyboardEvent.code. */
   readonly code: string;
-  /** Held with Shift (the copy shortcut). */
+  /** Held with Shift (the immortal toggle, the copy shortcut). */
   readonly shift: boolean;
-  /** Its name, printable ASCII: W, Up, Space, Shift+C, Esc. */
+  /** Its name, printable ASCII: W, Up, Space, Shift+I, Shift+C, Esc. */
   readonly label: string;
 }
 
@@ -73,11 +78,12 @@ const BUTTON_ENTRIES: readonly (readonly [action: string, buttons: readonly Butt
 
 const buttonKeys = (buttons: readonly ButtonBit[]): LegendKey[] => buttons.flatMap((b) => KEY_BUTTONS.filter((k) => k.button === b).map((k) => legendKey(k.code)));
 
-/** The player's keys: the game keys, then copy (the view as text: Shift+C, as isCopyShortcut wants) and pause (Esc). */
+/** The player's keys: the game keys (immortal mode's Shift+I after the weapons), then copy (the view as text: Shift+C, as isCopyShortcut wants) and pause (Esc). */
 export const PLAYER_LEGEND: readonly LegendEntry[] = Object.freeze(
   [
     ...BUTTON_ENTRIES.map(([action, buttons]) => entry(action, buttonKeys(buttons))),
     entry('weapon', KEY_WEAPONS.map((k) => legendKey(k.code))),
+    entry('immortal', [legendKey(IMMORTAL_KEY.code, IMMORTAL_KEY.shift)]),
     entry('copy', [legendKey(COPY_KEY_CODE, true)]),
     entry('pause', [legendKey(PAUSE_KEY_CODE)]),
   ].filter((e) => e.keys.length > 0),

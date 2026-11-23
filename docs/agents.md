@@ -293,13 +293,16 @@ controls). To change one of these replays, change its bot and re-record.
 - **The key legend** (`src/web/ui/legend.ts`, its table
   `src/core/input/legend.ts`) is `#legend`, a strip below `#view` in `#shell`,
   for the whole session: `W/Up forward`, `S/Down back`, `A/D strafe`,
-  `Left/Right turn`, `Space fire`, `E use`, `1/2 weapon`, `Shift+C copy` (the
-  view as text), `Esc pause`.
-  - The table is generated from the bindings (`controls.ts KEY_BUTTONS` and
-    `KEY_WEAPONS`, `copy.ts COPY_KEY_CODE` with Shift, `dialog.ts
-    PAUSE_KEY_CODE`), so it never lists a key the page does not bind nor
-    misses one it does (`tests/input/legend.test.ts`). Labels are printable
-    ASCII and name physical keys (`KeyboardEvent.code`), as the bindings do.
+  `Left/Right turn`, `Space fire`, `E use`, `1/2 weapon`, `Shift+I immortal`,
+  `Shift+C copy` (the view as text), `Esc pause`.
+  - The table is generated from the bindings (`controls.ts KEY_BUTTONS`,
+    `KEY_WEAPONS` and `IMMORTAL_KEY`, `copy.ts COPY_KEY_CODE` with Shift,
+    `dialog.ts PAUSE_KEY_CODE`), so it never lists a key the page does not
+    bind nor misses one it does (`tests/input/legend.test.ts`, whose
+    discovery test presses every letter, digit, arrow and function key, with
+    and without Shift). Labels are printable ASCII and name physical keys
+    (`KeyboardEvent.code`), as the bindings do. `?bakeoff=1` leaves Shift+I
+    out with the other game keys.
   - It is static: built once at boot, before the stage is first measured, so
     it is in the first layout, with no DOM write after it. A list labelled
     `Controls` of `kbd` keys, `user-select: none`, nothing focusable; a key
@@ -307,22 +310,42 @@ controls). To change one of these replays, change its bot and re-record.
   - It is always in sight: the dialog, the copy fallback, `#hint` and the
     bottom dev bars (the `?record=1` and `?bakeoff=1` bars) sit in `#view`,
     above it. Only the text screen hides it, with the shell.
-  - It costs the measured grid at most 3 rows on every layout preset,
-    whatever the browser's chrome leaves of the screen
+  - **Production's strip** costs the measured grid at most 3 rows on every
+    layout preset, whatever the browser's chrome leaves of the screen
     (`tests/gl/legend.browser.test.ts`): 1 on a desktop (one line), 1 to 3 on
-    a landscape phone (one or two lines of 12 px text), and 2 or 3 on a
-    portrait phone, where its text is 10 px (`index.html`, under 480 CSS px
-    wide), so it takes two lines, not three. On a 320 px phone, narrower than
-    the device matrix (the iPhone SE of 2016, or an iPhone in Display Zoom),
-    its text is 9 px in key boxes with no side padding (under 360 px): still
-    two lines and at most 3 rows. The presets and the goldens are unchanged.
-  - The exception, open for the user's sign-off: on a landscape phone under
-    600 CSS px wide at dpr 2 (the 568x320 iPhone SE of 2016) the grid is at
-    scale 1, so its rows are 6 CSS px and 3 of them (18 px) are less than one
-    line of the strip. Its two lines (36 px, what 3 rows take on a 2x phone at
-    scale 2) cost 6 rows there; the whole table would fit one line only in
-    text of 8.5 px or smaller. On a narrower phone still (a folded Galaxy Fold,
-    280 px wide) the strip takes three lines.
+    a landscape phone (two lines of 12 px text), and 3 on a portrait phone.
+    Under 560 CSS px wide (`index.html`) its text is 10 px in compact lines:
+    line-height 1.1, no row gap, 1 px vertical padding and key boxes with side
+    borders only (`--legend-gap`, `--legend-pad` and `--legend-key-border`,
+    which the strip's inline styles read), so its ten entries take three
+    lines, 35 CSS px, and no key box's top or bottom edge crosses into the
+    next line. On a 320 px phone, narrower than the device matrix (the iPhone
+    SE of 2016, or an iPhone in Display Zoom), its text is 9 px in key boxes
+    with no side padding (under 360 px): three compact lines, 31.67 CSS px,
+    and at most 3 rows at dpr 2 and 3. The dialog's list keeps full key boxes
+    and its row gap. The presets and the goldens are unchanged.
+  - **A dev or preview build's strip**, with the dev keys below, costs at most
+    5 rows on every layout preset: on a portrait phone 1 or 2 more than
+    production's (the same as production's with `?bakeoff=1`, which leaves out
+    the game keys), on a landscape phone 0 to 2 more.
+  - **Off the presets** the bound is in CSS px: production's strip is at most
+    36 CSS px tall on any view 320 CSS px wide or more (two lines of 12 px, or
+    three compact lines of 10 px), at most 4 lines and 48 px narrower, and its
+    text is never under 9 px (the test sweeps every width from 280 to 1100 CSS
+    px). The rows that costs follow from the row height: where a grid row is
+    under 12 CSS px it costs more than 3 rows, reported for the user's
+    sign-off.
+    - The scale-1 class. On a 2x landscape phone under about 600 CSS px wide
+      (the 568x320 iPhone SE of 2016) the grid is at scale 1 with rows of 6
+      CSS px, so 3 rows (18 px) are less than one line of the strip: its two
+      lines of 12 px (36 px) cost 6 rows. On a 1.5-dpr phone the grid is at
+      scale 1 with rows of 8 CSS px: 320x569 (three compact lines, 31.67 px)
+      costs 4 rows, 360x640 (three, 35 px) 5, and 640x360 (two lines of 12
+      px, 36 px) 5. A folded Galaxy Fold (280x653 at dpr 3) has rows of 8 CSS
+      px at scale 2: its three compact lines of 9 px cost 4.
+    - With ten entries no one-line strip of 9 px fits a 1.5-dpr landscape
+      phone: one line of 9 px text is 711 to 730 CSS px wide, and at 640 px
+      even 8 px text takes two lines. So there is no such rule.
   - Dev and preview builds add the dev keys after the player's: F6 to F10
     (`OPTION_DEFS`), Shift+L and, with `?record=1`, N (`src/web/dev-keys.ts`,
     which main.ts's handler reads too), and with `?bakeoff=1` R and T
@@ -474,9 +497,12 @@ one; `npx playwright install chromium webkit` once):
   button, nor the browser's own Escape handling. Firefox is not in browser CI.
 - `tests/gl/legend.browser.test.ts`: the key legend on the page's own layout
   (`index.html`'s style and `#shell`, imported raw, at a set viewport size,
-  wired as in main.ts): in sight for a whole session and unchanged in the DOM,
-  at most 3 grid rows on every layout preset and on a 320 px phone (6 at scale
-  1 on a 2x phone), the dev group per run, and copy as text never taking it.
+  wired as in main.ts): in sight for a whole session and unchanged in the DOM;
+  production's strip at most 3 grid rows on every layout preset and on a 320
+  px phone at dpr 2 and 3, and off the presets at most 36 CSS px from 320 px
+  wide (4 lines and 48 px narrower; 6 rows at scale 1 on a 2x phone), a dev or
+  preview build's at most 5 rows on the presets; the dev group per run; and
+  copy as text never taking it.
   `tests/gl/dev-bars.browser.test.ts`: the dev bars give the keys back after a
   click, and the bottom ones sit in `#view`, usable over the open dialog.
 - `tests/gl/main.browser.test.ts` boots `src/web/main.ts` itself, once, on

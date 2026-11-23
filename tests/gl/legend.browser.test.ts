@@ -5,26 +5,43 @@
 // - The strip: the player entries in order, one list item each, its keys as
 //   kbd elements and then its action; a list labelled Controls; nothing in it
 //   is focusable; user-select: none; an item never splits across lines.
-// - What it costs the 3D view: on every layout preset, at its CSS size, the
-//   production strip takes at most 3 rows of the measured grid, whatever the
-//   browser's chrome leaves of the screen. On a portrait phone its text is
-//   10 px, so it takes two lines (negative controls: 12 px keys, or the long
-//   copy action, take three lines and 4 or 5 rows on a 360 px phone). On a
-//   320 px phone, narrower than the device matrix, 9 px in tight key boxes:
-//   still two lines and at most 3 rows (negative control: the 10 px keys take
-//   three lines and 4 rows). The exception: at scale 1 on a 2x phone
-//   (568x320) rows are 6 CSS px and even one entry takes more than 3, so the
-//   strip's two lines cost 6 rows there.
+// - What production's strip costs the 3D view: on every layout preset, at its
+//   CSS size, at most 3 rows of the measured grid, whatever the browser's
+//   chrome leaves of the screen. Under 560 CSS px wide its text is 10 px in
+//   compact lines (index.html: line-height 1.1, no row gap, 1 px vertical
+//   padding, key boxes with side borders only), so on a portrait phone its ten
+//   entries take three lines, 35 CSS px; on a 320 px phone, narrower than the
+//   device matrix, 9 px in tight key boxes, three lines, 31.67 px (negative
+//   controls: without the compaction they take 3 lines and more than 3 rows on
+//   both; 12 px keys take more than 3 rows on a 360 px phone).
+// - Off the presets the bound is in CSS px: at most 36 on any view 320 CSS px
+//   wide or more (two lines of 12 px, or three compact lines of 10 px), at most
+//   4 lines and 48 px narrower, and the text never under 9 px. The pins: a
+//   1.5-dpr phone at 320x569, 360x640 and 640x360, and a folded Fold (280x653);
+//   and a sweep of every view width from 280 to 1100 CSS px (negative control:
+//   with the compaction under 480 px only, a 480 px view's strip takes three
+//   lines of 12 px, 53 px). The rows that costs follow from the row height:
+//   where a row is under 12 CSS px it costs more rows than on a preset: 6 CSS
+//   px rows at scale 1 on a 2x landscape phone under about 600 CSS px wide, so
+//   6 rows at 568x320 (the control: even one entry, one line, takes more than
+//   3 there); 8 CSS px rows at scale 1 on a 1.5-dpr phone, so 4 or 5 rows, and
+//   on the folded Fold at dpr 3 (scale 2), so 4.
+// - No key box's top or bottom edge crosses into the next line: in the compact
+//   lines the key boxes have no top or bottom border, so where they meet the
+//   next line's (by at most 1 px: 12 px boxes at an 11 px pitch, half a pixel
+//   past each line) only their 1 px side borders run; on wider strips no two
+//   key boxes on adjacent lines meet (negative control: full borders in the
+//   compact lines meet the next line's by 3 px).
 // - What a dev or preview build's strip costs: with the dev group it takes 3
-//   or 4 lines on a portrait phone, so at most 5 rows on every preset, in
+//   to 5 lines on a portrait phone, so at most 5 rows on every preset, in
 //   every run, whatever the chrome leaves; at each portrait phone preset's
-//   size 4 or 5, 2 or 3 more than production's (with ?bakeoff=1, which leaves
-//   out the game keys, 1 or 2 more), and 5 on iphonese2-landscape (with
-//   ?record=1, on the floor landscape presets too). The device procedures run
-//   those builds, so the grid they see is smaller than production's; but a
-//   ?perf=1 run's strip is production's on every preset (negative control: a
-//   plain run's takes more rows on every portrait phone), so the R20 perf runs
-//   measure production's grid.
+//   size 3 to 5, 1 or 2 more than production's (with ?bakeoff=1, which leaves
+//   out the game keys, the same as production's), and 5 on
+//   iphonese2-landscape and the floor landscape presets. The device
+//   procedures run those builds, so the grid they see is smaller than
+//   production's; but a ?perf=1 run's strip is production's on every preset
+//   (negative control: a plain run's takes more rows on every portrait phone),
+//   so the R20 perf runs measure production's grid.
 // - The dev group (dev and preview builds; the browser tests are dev builds):
 //   F6 to F10 from OPTION_DEFS and Shift+L always, N with ?record=1, R and T
 //   with ?bakeoff=1, where the game keys are left out; never with ?perf=1.
@@ -40,7 +57,7 @@
 //   by the same double-click, and the copy is left to the browser).
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page as browserPage, userEvent } from 'vitest/browser';
 import { createControls, dropControls, releaseControls } from '../../src/core/input/controls.ts';
 import { PLAYER_LEGEND, playerLegend, type LegendEntry } from '../../src/core/input/legend.ts';
 import { LAYOUT_PRESETS, type LayoutPreset } from '../../src/core/layout/presets.ts';
@@ -176,7 +193,7 @@ describe('the strip', () => {
     expect(list?.getAttribute('aria-label')).toBe(LEGEND_LABEL);
     expect(LEGEND_LABEL).toBe('Controls');
     expect(list?.getAttribute('role'), 'a list, even under list-style: none (Safari)').toBe('list');
-    expect(items(host).map((li) => li.textContent)).toEqual(['W/Up forward', 'S/Down back', 'A/D strafe', 'Left/Right turn', 'Space fire', 'E use', '1/2 weapon', 'Shift+C copy', 'Esc pause']);
+    expect(items(host).map((li) => li.textContent)).toEqual(['W/Up forward', 'S/Down back', 'A/D strafe', 'Left/Right turn', 'Space fire', 'E use', '1/2 weapon', 'Shift+I immortal', 'Shift+C copy', 'Esc pause']);
     expect(items(host).map((li) => [...li.querySelectorAll('kbd')].map((k) => k.textContent))).toEqual(PLAYER_LEGEND.map((e) => e.keys.map((k) => k.label)));
     expect(items(host).map((li) => li.dataset['group'])).toEqual(PLAYER_LEGEND.map(() => 'player'));
   });
@@ -226,24 +243,45 @@ describe('the strip', () => {
   });
 });
 
-describe("what it costs the 3D view: production's strip at most 3 rows of the measured grid on every layout preset and a 320 px phone, whatever the browser's chrome leaves, 6 at scale 1 on a 2x phone; a dev or preview build's at most 5", () => {
+describe("what it costs the 3D view: production's strip at most 3 rows of the measured grid on every layout preset, whatever the browser's chrome leaves; off the presets at most 36 CSS px from 320 px wide, 4 lines and 48 px narrower; a dev or preview build's at most 5 rows", () => {
   /** Production's strip: the player's keys (production compiles the dev group out: tests/build/dist.test.ts). */
   const PRODUCTION: readonly LegendGroup[] = [{ kind: 'player', entries: playerLegend({ gameKeys: true }) }];
-  /** The bound the design accepts: a phone's measured grid loses 1 to 3 rows to the strip. */
+  /** The bound on every layout preset: production's strip costs at most 3 rows of the measured grid. */
   const MAX_ROWS = 3;
+  /** The bound off the presets, in CSS px, on any view 320 CSS px wide or more: two lines of 12 px, or three compact lines of 10 px. */
+  const MAX_PX = 36;
+  /** Narrower than 320 CSS px: at most 4 lines and 48 CSS px. */
+  const NARROWER_MAX = { lines: 4, px: 48 } as const;
+  /** The strip's text is never smaller than this. */
+  const MIN_FONT_PX = 9;
+  /** Below this width the strip's lines are compact (index.html): 10 px or 9 px text, line-height 1.1, no row gap, side-only key boxes. */
+  const COMPACT_BELOW = 560;
+  /** The compaction undone, on #legend (an inline style beats the media rule): line-height 1.25, a 2 px row gap, 2 px padding, full key boxes. */
+  const UNCOMPACT: Readonly<Record<string, string>> = { 'line-height': '1.25', '--legend-gap': '2px 1ch', '--legend-pad': '2px 4px', '--legend-key-border': '1px' };
+
+  interface Strip {
+    /** Its height in CSS px. */
+    readonly px: number;
+    readonly lines: number;
+    /** Its text's computed size in CSS px. */
+    readonly fontPx: number;
+  }
+
+  /** The lines a strip's items take. */
+  const linesOf = (host: HTMLElement): number => new Set(items(host).map((li) => Math.round(rect(li).top))).size;
 
   /**
-   * The page's strip at `p`'s CSS size (device px / dpr, rounded down: never wider than the device), its keys at `fontSize` if
-   * given: its height in CSS px and its lines. The page is removed once measured, so a test can measure several strips.
+   * The page's strip at `p`'s CSS size (device px / dpr, rounded down: never wider than the device), with `style` set on #legend
+   * first: its height in CSS px, its lines and its text size. The page is removed once measured, so a test can measure several.
    */
-  async function stripAt(p: LayoutPreset, groups: readonly LegendGroup[] = PRODUCTION, fontSize?: string): Promise<{ px: number; lines: number }> {
+  async function stripAt(p: LayoutPreset, groups: readonly LegendGroup[] = PRODUCTION, style: Readonly<Record<string, string>> = {}): Promise<Strip> {
     const page = await mountPageLayout(Math.floor(p.devW / p.dpr), Math.floor(p.devH / p.dpr));
     try {
-      if (fontSize !== undefined) page.legend.style.fontSize = fontSize;
+      for (const [k, v] of Object.entries(style)) page.legend.style.setProperty(k, v);
       mountLegend(page.legend, groups);
       const px = rect(page.legend).height;
       expect(rect(page.view).height + px, "the view loses the strip's height").toBeCloseTo(rect(page.shell).height, 3);
-      return { px, lines: new Set(items(page.legend).map((li) => Math.round(rect(li).top))).size };
+      return { px, lines: linesOf(page.legend), fontPx: parseFloat(getComputedStyle(page.legend).fontSize) };
     } finally {
       page.dispose(); // the shell, with the strip in it
     }
@@ -282,39 +320,180 @@ describe("what it costs the 3D view: production's strip at most 3 rows of the me
 
   /**
    * Phones narrower than the device matrix, whose narrowest is 360 CSS px: 320 px wide, the iPhone SE of 2016 and an iPhone 12
-   * to 14 in Display Zoom. Under 360 px the strip's text is 9 px in tight key boxes (index.html), so it still takes two lines
-   * and at most 3 rows (negative control below: the 10 px text of a wider portrait phone takes three lines there).
+   * to 14 in Display Zoom, at dpr 2 and 3. Under 360 px the strip's text is 9 px in tight key boxes (index.html), so its ten
+   * entries take three compact lines, 31.67 CSS px, and at most 3 rows (negative control below: without the compaction, more).
    */
   const NARROWER: readonly LayoutPreset[] = [
     { devW: 640, devH: 1136, dpr: 2, label: 'iPhone SE (2016), portrait' },
     { devW: 960, devH: 2079, dpr: 3, label: 'an iPhone 12 to 14 in Display Zoom, portrait' },
   ];
   for (const p of NARROWER) {
-    it(`${p.label} (${cssSize(p)}): narrower than the device matrix, the production strip still takes two lines and at most ${MAX_ROWS} rows`, async () => {
-      expect(await expectRows(p, MAX_ROWS)).toBe(2);
+    it(`${p.label} (${cssSize(p)}): narrower than the device matrix, the production strip takes three compact lines and at most ${MAX_ROWS} rows`, async () => {
+      expect(await expectRows(p, MAX_ROWS)).toBe(3);
     });
   }
 
-  it('negative control: on a 320 px phone, the 10 px text of a wider portrait phone, even in the tight key boxes, takes 3 lines and more than 3 rows', async () => {
-    const p = NARROWER[0];
-    if (p === undefined) throw new Error('no 320 px phone');
-    const { px, lines } = await stripAt(p, PRODUCTION, '10px');
+  /** The narrowest phones of the matrix: 360 CSS px wide (motog7play-portrait, a10-portrait). */
+  const NARROW = LAYOUT_PRESETS['motog7play-portrait'];
+  const P320 = NARROWER[0];
+
+  it('negative control: without the compaction (line-height 1.25, a 2 px row gap, 2 px padding, full key boxes) the ten entries take 3 lines and more than 3 rows: 45.5 CSS px on a 360 px phone, 41.75 on a 320 px phone', async () => {
+    if (NARROW === undefined || P320 === undefined) throw new Error('no 360 or 320 px phone');
+    const at360 = await stripAt(NARROW, PRODUCTION, UNCOMPACT);
+    const at320 = await stripAt(P320, PRODUCTION, UNCOMPACT);
+    expect([at360.lines, at320.lines]).toEqual([3, 3]);
+    expect(at360.px).toBeCloseTo(45.5, 1);
+    expect(at320.px).toBeCloseTo(41.75, 1);
+    expect(rowsTaken(NARROW, at360.px).most).toBeGreaterThan(MAX_ROWS);
+    expect(rowsTaken(P320, at320.px).most).toBeGreaterThan(MAX_ROWS);
+  });
+
+  it('negative control: on a 360 px phone, 12 px keys take 3 lines and more than 3 rows', async () => {
+    if (NARROW === undefined) throw new Error('no motog7play-portrait');
+    const { px, lines } = await stripAt(NARROW, PRODUCTION, { 'font-size': '12px' });
     expect(lines).toBe(3);
-    expect(rowsTaken(p, px).most).toBeGreaterThan(MAX_ROWS);
+    expect(rowsTaken(NARROW, px).most).toBeGreaterThan(MAX_ROWS);
+  });
+
+  /** A strip's key boxes by line, top line first. */
+  function keyLines(host: HTMLElement): DOMRect[][] {
+    const byTop = new Map<number, DOMRect[]>();
+    for (const li of items(host)) {
+      const top = Math.round(rect(li).top);
+      byTop.set(top, [...(byTop.get(top) ?? []), ...[...li.querySelectorAll('kbd')].map(rect)]);
+    }
+    return [...byTop.entries()].sort((a, b) => a[0] - b[0]).map(([, boxes]) => boxes);
+  }
+  /** How far boxes a and b overlap: [across, down], each 0 when they do not. */
+  const overlap = (a: DOMRect, b: DOMRect): [number, number] => [Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)), Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))];
+  /** The pairs of key boxes on adjacent lines that overlap, and the most any pair overlaps down. */
+  function adjacentOverlaps(host: HTMLElement): { pairs: number; down: number } {
+    const lines = keyLines(host);
+    let pairs = 0;
+    let down = 0;
+    for (let i = 1; i < lines.length; i++) {
+      for (const a of lines[i - 1] ?? []) {
+        for (const b of lines[i] ?? []) {
+          const [x, y] = overlap(a, b);
+          if (x > 0 && y > 0) {
+            pairs++;
+            down = Math.max(down, y);
+          }
+        }
+      }
+    }
+    return { pairs, down };
+  }
+
+  it(`no key box's top or bottom edge crosses into the next line: under ${COMPACT_BELOW} CSS px every key box has side borders only and the list 1 px 4 px of padding, and boxes on adjacent lines meet by at most 1 px; wider, full boxes, 2 px 4 px, and no two boxes on adjacent lines meet; at every layout preset and both 320 px phones`, async () => {
+    for (const [id, p] of [...Object.entries(LAYOUT_PRESETS), ...NARROWER.map((q): [string, LayoutPreset] => [q.label, q])]) {
+      const w = Math.floor(p.devW / p.dpr);
+      const page = await mountPageLayout(w, Math.floor(p.devH / p.dpr));
+      try {
+        mountLegend(page.legend, PRODUCTION);
+        const compact = w < COMPACT_BELOW;
+        const list = page.legend.querySelector('ul');
+        if (list === null) throw new Error('no list');
+        const l = getComputedStyle(list);
+        expect([l.paddingTop, l.paddingRight, l.paddingBottom, l.paddingLeft], id).toEqual(compact ? ['1px', '4px', '1px', '4px'] : ['2px', '4px', '2px', '4px']);
+        for (const k of page.legend.querySelectorAll('kbd')) {
+          const cs = getComputedStyle(k);
+          const what = `${id}: ${k.textContent}`;
+          expect([cs.borderTopWidth, cs.borderBottomWidth], what).toEqual(compact ? ['0px', '0px'] : ['1px', '1px']);
+          expect([cs.borderLeftWidth, cs.borderRightWidth, cs.borderLeftStyle, cs.borderLeftColor], what).toEqual(['1px', '1px', 'solid', 'rgb(119, 119, 119)']);
+        }
+        const o = adjacentOverlaps(page.legend);
+        if (compact) expect(o.down, `${id}: ${JSON.stringify(o)}`).toBeLessThanOrEqual(1);
+        else expect(o.pairs, `${id}: ${JSON.stringify(o)}`).toBe(0);
+      } finally {
+        page.dispose();
+      }
+    }
+  });
+
+  it("negative control: full key boxes in the compact lines of a 360 px phone meet the next line's, by more than 1 px", async () => {
+    if (NARROW === undefined) throw new Error('no motog7play-portrait');
+    const page = await mountPageLayout(Math.floor(NARROW.devW / NARROW.dpr), Math.floor(NARROW.devH / NARROW.dpr));
+    try {
+      page.legend.style.setProperty('--legend-key-border', '1px');
+      mountLegend(page.legend, PRODUCTION);
+      expect(linesOf(page.legend)).toBe(3);
+      const o = adjacentOverlaps(page.legend);
+      expect(o.pairs).toBeGreaterThan(0);
+      expect(o.down).toBeGreaterThan(1);
+    } finally {
+      page.dispose();
+    }
   });
 
   /**
-   * The exception, where no legible strip fits 3 rows: a grid at scale 1 on a 2x phone (a landscape phone under 600 CSS px
-   * wide: the iPhone SE of 2016 at 568x320), whose rows are 6 CSS px. Three of them are 18 px, less than one line of the strip
-   * (the control below: a single entry takes more than 3 rows), and the whole table fits one line of 568 px only in text of
-   * 8.5 px or smaller. There the strip takes two lines, 36 CSS px (what 3 rows take on a 2x phone at scale 2), and costs 6 rows:
-   * open for the user's sign-off (docs/agents.md).
+   * Off the presets the bound is in CSS px: production's strip is at most 36 CSS px tall on any view 320 CSS px wide or more,
+   * at most 4 lines and 48 px narrower, and its text never smaller than 9 px. The pins are views whose grid rows are 8 CSS px
+   * (12 device px), so the strip costs more rows than on a preset (`rows`, at the view's size): phones at dpr 1.5, whose grid
+   * solves at scale 1 (portrait 320x569 and 360x640, landscape 640x360), and a folded Galaxy Fold, 280x653 at dpr 3 (scale 2).
+   */
+  const OFF_PRESETS: readonly (LayoutPreset & { readonly lines: number; readonly rows: number })[] = [
+    { devW: 480, devH: 854, dpr: 1.5, label: 'a 1.5-dpr phone, portrait, 320 CSS px wide', lines: 3, rows: 4 },
+    { devW: 540, devH: 960, dpr: 1.5, label: 'a 1.5-dpr phone, portrait, 360 CSS px wide', lines: 3, rows: 5 },
+    { devW: 960, devH: 540, dpr: 1.5, label: 'a 1.5-dpr phone, landscape, 640 CSS px wide', lines: 2, rows: 5 },
+    { devW: 840, devH: 1959, dpr: 3, label: 'a folded Galaxy Fold, 280 CSS px wide', lines: 3, rows: 4 },
+  ];
+  for (const p of OFF_PRESETS) {
+    const w = Math.floor(p.devW / p.dpr);
+    const bound = w >= 320 ? `at most ${MAX_PX} CSS px` : `at most ${NARROWER_MAX.lines} lines and ${NARROWER_MAX.px} CSS px`;
+    it(`${p.label} (${cssSize(p)}): off the presets, the production strip takes ${p.lines} lines, ${bound}, in text of at least ${MIN_FONT_PX} px; ${p.rows} rows of 8 CSS px`, async () => {
+      const s = await stripAt(p);
+      const L = solveLayout(p);
+      const r = rowsTaken(p, s.px);
+      const what = `${s.lines} lines, ${s.px} CSS px, ${s.fontPx} px text; the grid ${L.cols}x${L.rows} at scale ${L.s}, rows of ${L.cellH / p.dpr} CSS px: ${r.at} rows at the size, at most ${r.most}`;
+      expect(s.lines, what).toBe(p.lines);
+      expect(s.fontPx, what).toBeGreaterThanOrEqual(MIN_FONT_PX);
+      if (w >= 320) expect(s.px, what).toBeLessThanOrEqual(MAX_PX);
+      else {
+        expect(s.lines, what).toBeLessThanOrEqual(NARROWER_MAX.lines);
+        expect(s.px, what).toBeLessThanOrEqual(NARROWER_MAX.px);
+      }
+      expect(r.same, what).toBe(true);
+      expect([L.cellH / p.dpr, r.at], what).toEqual([8, p.rows]);
+    });
+  }
+
+  it(`every view width from 280 to 1100 CSS px: from 320 px wide production's strip is at most ${MAX_PX} CSS px tall, narrower at most ${NARROWER_MAX.lines} lines and ${NARROWER_MAX.px} px, its text never under ${MIN_FONT_PX} px`, async () => {
+    const page = await mountPageLayout(280, 700);
+    try {
+      mountLegend(page.legend, PRODUCTION);
+      const over: string[] = [];
+      for (let w = 280; w <= 1100; w++) {
+        await browserPage.viewport(w, 700);
+        const px = rect(page.legend).height;
+        const lines = linesOf(page.legend);
+        const font = parseFloat(getComputedStyle(page.legend).fontSize);
+        const ok = font >= MIN_FONT_PX && (w >= 320 ? px <= MAX_PX : lines <= NARROWER_MAX.lines && px <= NARROWER_MAX.px);
+        if (!ok) over.push(`${w} px: ${lines} lines, ${px} CSS px, ${font} px text`);
+      }
+      expect(over).toEqual([]);
+    } finally {
+      page.dispose();
+    }
+  });
+
+  it(`negative control: with the compaction under 480 CSS px only, as it was first designed, a 480 px view's strip takes three lines of 12 px, more than ${MAX_PX} CSS px`, async () => {
+    const s = await stripAt({ devW: 480, devH: 700, dpr: 1, label: '480 px' }, PRODUCTION, { 'font-size': '12px', ...UNCOMPACT });
+    expect(s.lines).toBe(3);
+    expect(s.px).toBeGreaterThan(MAX_PX);
+  });
+
+  /**
+   * The scale-1 class, where no legible strip fits 3 rows: a 2x landscape phone under about 600 CSS px wide (the iPhone SE of
+   * 2016 at 568x320), whose grid is at scale 1, so its rows are 6 CSS px. Three of them are 18 px, less than one line of the
+   * strip (the control below: a single entry takes more than 3 rows). There the strip takes two lines of 12 px, 36 CSS px (the
+   * bound off the presets), and costs 6 rows: reported to the user (docs/agents.md).
    */
   const SCALE_1: LayoutPreset = { devW: 1136, devH: 640, dpr: 2, label: 'iPhone SE (2016), landscape' };
   /** Two lines of 12 px text: what the strip costs a grid at scale 1 on a 2x phone, in its 6 CSS px rows. */
   const SCALE_1_ROWS = 6;
 
-  it(`${SCALE_1.label} (${cssSize(SCALE_1)}): scale 1, rows of 6 CSS px; the exception: the strip takes two lines, 36 CSS px, so ${SCALE_1_ROWS} rows`, async () => {
+  it(`${SCALE_1.label} (${cssSize(SCALE_1)}): scale 1, rows of 6 CSS px; the strip takes two lines, 36 CSS px, so ${SCALE_1_ROWS} rows`, async () => {
     const L = solveLayout(SCALE_1);
     expect([L.s, L.cellH / SCALE_1.dpr], 'scale 1, rows of 6 CSS px').toEqual([1, 6]);
     expect(await expectRows(SCALE_1, SCALE_1_ROWS)).toBe(2);
@@ -326,33 +505,15 @@ describe("what it costs the 3D view: production's strip at most 3 rows of the me
     expect(rowsTaken(SCALE_1, px).most).toBeGreaterThan(MAX_ROWS);
   });
 
-  /** The narrowest phones: 360 CSS px wide (motog7play-portrait, a10-portrait). */
-  const NARROW = LAYOUT_PRESETS['motog7play-portrait'];
-  it('negative control: on a 360 px phone, 12 px keys take 3 lines and more than 3 rows', async () => {
-    if (NARROW === undefined) throw new Error('no motog7play-portrait');
-    const { px, lines } = await stripAt(NARROW, PRODUCTION, '12px');
-    expect(lines).toBe(3);
-    expect(rowsTaken(NARROW, px).most).toBeGreaterThan(MAX_ROWS);
-  });
-
-  it("negative control: on a 360 px phone, the long copy action ('copy view as text') takes 3 lines and more than 3 rows", async () => {
-    if (NARROW === undefined) throw new Error('no motog7play-portrait');
-    const long: readonly LegendGroup[] = [{ kind: 'player', entries: PLAYER_LEGEND.map((e) => (e.action === 'copy' ? { ...e, action: 'copy view as text' } : e)) }];
-    expect(long[0]?.entries.map(line)).toContain('Shift+C copy view as text');
-    const { px, lines } = await stripAt(NARROW, long);
-    expect(lines).toBe(3);
-    expect(rowsTaken(NARROW, px).most).toBeGreaterThan(MAX_ROWS);
-  });
-
   /**
    * The dev and preview strip: the player's keys, then the dev group (F6 to F10 and Shift+L always, N with ?record=1, R and T
    * with ?bakeoff=1, which leaves out the game keys). The device procedures run those builds: the playtests (?record=1), the
-   * font trials (?bakeoff=1) and the week-one log (the dev-only data-layout). On a portrait phone the strip takes 3 or 4
+   * font trials (?bakeoff=1) and the week-one log (the dev-only data-layout). On a portrait phone the strip takes 3 to 5
    * lines, so the grid those procedures see is smaller than production's (docs/testing/device-matrix.md; the plan's Phase 1
    * status, "Changes requested before Stage 2"). The R20 perf runs are the exception: a ?perf=1 run's strip leaves the dev
    * group out (core/input/legend.ts legendGroupsWith), so it is production's, and so is the grid it measures.
    */
-  describe("the dev and preview strip, which the other device procedures see: at most 5 rows on every layout preset; 2 or 3 more than production's on a portrait phone (1 or 2 with ?bakeoff=1); a ?perf=1 run's is production's", () => {
+  describe("the dev and preview strip, which the other device procedures see: at most 5 rows on every layout preset; 1 or 2 more than production's on a portrait phone (the same with ?bakeoff=1); a ?perf=1 run's is production's", () => {
     /** The bound for dev and preview builds: production's 3, plus what the dev group's lines cost. */
     const DEV_MAX_ROWS = 5;
     const RECORD: LegendRun = { record: true, bakeoff: false, perf: false };
@@ -380,7 +541,7 @@ describe("what it costs the 3D view: production's strip at most 3 rows of the me
       return p;
     };
 
-    it(`more than production's ${MAX_ROWS}: on every portrait phone preset 4 or 5 rows at its size, 2 or 3 more than production's, in a plain run and with ?record=1 (the playtests'), and 1 or 2 more with ?bakeoff=1 (the font trials'); 0 to 2 more on a landscape phone; 5 on iphonese2-landscape, and with ?record=1 on the floor landscape presets`, async () => {
+    it(`at least production's ${MAX_ROWS}: on every portrait phone preset 3 to 5 rows at its size, 1 or 2 more than production's, in a plain run and with ?record=1 (the playtests'), and the same as production's with ?bakeoff=1 (the font trials'); 0 to 2 more on a landscape phone; 5 on iphonese2-landscape and the floor landscape presets`, async () => {
       const phones = Object.entries(LAYOUT_PRESETS).filter(([id]) => !id.startsWith('desktop-'));
       const portrait = phones.filter(([, p]) => p.devW < p.devH);
       expect(portrait.map(([id]) => id)).toEqual(['iphone11-portrait', 'iphonese2-portrait', 'pixel4a-portrait', 'a51-portrait', 'motog7play-portrait', 'a10-portrait']);
@@ -389,12 +550,12 @@ describe("what it costs the 3D view: production's strip at most 3 rows of the me
         for (const [run, r] of DEV_RUNS.slice(0, 2)) {
           const dev = await rowsAt(p, legendGroups(r));
           const what = `${id}, ${run}: ${dev} rows, production's ${production}`;
-          expect(dev, what).toBeGreaterThan(MAX_ROWS);
+          expect(dev, what).toBeGreaterThanOrEqual(MAX_ROWS);
           expect(dev, what).toBeLessThanOrEqual(DEV_MAX_ROWS);
-          expect([2, 3], what).toContain(dev - production);
+          expect([1, 2], what).toContain(dev - production);
         }
         const trials = await rowsAt(p, legendGroups({ record: false, bakeoff: true, perf: false }));
-        expect([1, 2], `${id}, ?bakeoff=1: ${trials} rows, production's ${production}`).toContain(trials - production);
+        expect([0], `${id}, ?bakeoff=1: ${trials} rows, production's ${production}`).toContain(trials - production);
       }
       for (const [id, p] of phones.filter(([, q]) => q.devW >= q.devH)) {
         const production = await rowsAt(p, PRODUCTION);
@@ -403,11 +564,9 @@ describe("what it costs the 3D view: production's strip at most 3 rows of the me
           expect([0, 1, 2], `${id}, ${run}: the strip takes ${more} more rows than production's`).toContain(more);
         }
       }
-      const se = preset('iphonese2-landscape');
-      expect([await rowsAt(se, PRODUCTION), await rowsAt(se, legendGroups(PLAIN)), await rowsAt(se, legendGroups(RECORD))], 'iphonese2-landscape: production, plain, ?record=1').toEqual([3, 5, 5]);
-      for (const id of ['motog7play-landscape', 'a10-landscape']) {
+      for (const id of ['iphonese2-landscape', 'motog7play-landscape', 'a10-landscape']) {
         const p = preset(id);
-        expect([await rowsAt(p, PRODUCTION), await rowsAt(p, legendGroups(PLAIN)), await rowsAt(p, legendGroups(RECORD))], `${id}: production, plain, ?record=1`).toEqual([3, 3, 5]);
+        expect([await rowsAt(p, PRODUCTION), await rowsAt(p, legendGroups(PLAIN)), await rowsAt(p, legendGroups(RECORD))], `${id}: production, plain, ?record=1`).toEqual([3, 5, 5]);
       }
     });
 

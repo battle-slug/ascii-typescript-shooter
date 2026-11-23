@@ -10,10 +10,11 @@
 // - The key legend is production's: the player's keys, never the dev group
 //   the other dev and preview runs show (core/input/legend.ts
 //   legendGroupsWith), and the start dialog lists the same keys. So the grid
-//   the run measures is production's: its first layout is the grid that
-//   production's strip leaves of this view, measured before the boot
-//   (negative control: the dev strip, measured the same way, leaves fewer
-//   rows).
+//   the run measures is production's: its first layout is the stage and the
+//   grid that production's strip leaves of this view, measured before the
+//   boot (negative control: the dev strip, measured the same way, leaves a
+//   shorter stage; on this portrait phone one compact line, 11 CSS px, so its
+//   grid may keep the same rows, never more).
 // - Every pause from Start on voids the run: each pause reason newly set (the
 //   copy fallback, a lost WebGL context, the dialog's Esc, a hidden page) logs
 //   a `pause` event valued by its bit, and the page's verdict names it. Until
@@ -119,17 +120,22 @@ describe('main.ts with ?perf=1, on a portrait phone', () => {
     expect(listed).toEqual(PLAYER_LEGEND.map(line));
   });
 
-  it("its first layout is the grid production's strip leaves of this view; the dev strip leaves fewer rows (the control)", () => {
+  it("its first layout is the stage and grid production's strip leaves of this view; the dev strip leaves a shorter stage (the control)", () => {
     if (first === null) throw new Error('no layout');
     const at = first;
     const what = `the first layout ${at.layout}; production's strip ${production.strip} CSS px, the dev strip ${dev.strip}`;
     expect(at.strip, what).toBe(production.strip);
     expect(at.h, what).toBe(production.h);
-    const m = /\bgrid=(\d+)x(\d+) /.exec(at.layout);
+    const m = /^dev=(\d+)x(\d+) .*\bgrid=(\d+)x(\d+) /.exec(at.layout);
     expect(m, what).not.toBeNull();
-    expect([Number(m?.[1]), Number(m?.[2])], what).toEqual(gridOf(production));
+    const devH = Number(m?.[2]);
+    expect(Math.abs(devH - production.h * devicePixelRatio), `${what}: the stage is production's view`).toBeLessThanOrEqual(1);
+    expect([Number(m?.[3]), Number(m?.[4])], what).toEqual(gridOf(production));
+    // The control: the dev strip is taller and leaves a stage that much shorter. In the compact lines of a portrait phone it
+    // is one line (11 CSS px) taller, under one of this frame's rows, so its grid may keep the same rows; it never has more.
     expect(dev.strip, what).toBeGreaterThan(production.strip);
-    expect(gridOf(dev)[1], what).toBeLessThan(gridOf(production)[1]);
+    expect(Math.abs(devH - dev.h * devicePixelRatio), `${what}: not the dev strip's view`).toBeGreaterThan(1);
+    expect(gridOf(dev)[1], what).toBeLessThanOrEqual(gridOf(production)[1]);
   });
 });
 
