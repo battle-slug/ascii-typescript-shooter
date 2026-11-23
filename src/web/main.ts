@@ -29,7 +29,8 @@
 //   mounts at boot, before the stage is first measured, so it is in the first
 //   layout; the dialog, the copy fallback, #hint and the bottom dev bars sit
 //   in #view and never cover it, and only the text screen hides it (with the
-//   shell). Dev and preview builds add the dev keys to it.
+//   shell). Dev and preview builds add the dev keys to it, but not in a
+//   ?perf=1 run: its strip is production's, so the grid it measures is too.
 // - Copy as text (task 1.10, ui/copy.ts): Shift+C and the native copy event
 //   copy the last presented frame; the fallback textarea sets PAUSE_MODAL.
 //   Every buffer uploaded here is presented in the same task, so the
@@ -159,8 +160,8 @@ function boot(): void {
   }
   stage.removeAttribute('hidden');
   // The key legend, for the whole session: before the stage is first measured, so its height is in the first layout and never resizes the stage later.
-  // The dialog lists the same groups' player entries.
-  const keyGroups = legendGroups({ record: rec !== null, bakeoff: bakeoff !== null });
+  // The dialog lists the same groups' player entries. A ?perf=1 run's is production's, so the grid it measures is too.
+  const keyGroups = legendGroups({ record: rec !== null, bakeoff: bakeoff !== null, perf: url.perf });
   if (legend !== null) mountLegend(legend, keyGroups);
 
   // ---------------------------------------------------------------------------

@@ -66,7 +66,7 @@ afterEach(async () => {
   await restoreFrame();
 });
 
-const PLAIN: LegendRun = { record: false, bakeoff: false };
+const PLAIN: LegendRun = { record: false, bakeoff: false, perf: false };
 
 /** A view-sized host with a stage (or the page's own #view), the keyboard and the dialog, wired as in main.ts, then main.ts's first kick. */
 function mount(over: Partial<DialogDeps> = {}, size: { w: number; h: number } = { w: 640, h: 360 }, view?: { host: HTMLElement; stage: HTMLElement }): Rig {
@@ -480,7 +480,7 @@ describe('the key list', () => {
   }
   const stripItems = (strip: HTMLElement, group: LegendGroup['kind']): string[] => [...strip.querySelectorAll(`li[data-group="${group}"]`)].map((li) => li.textContent ?? '');
 
-  const RUNS: readonly LegendRun[] = [PLAIN, { record: true, bakeoff: false }, { record: false, bakeoff: true }];
+  const RUNS: readonly LegendRun[] = [PLAIN, { record: true, bakeoff: false, perf: false }, { record: false, bakeoff: true, perf: false }];
   for (const run of RUNS) {
     it(`${JSON.stringify(run)}: exactly the strip's player entries, the same text in the same order, in both states; never its dev entries`, () => {
       const { rig, strip } = withStrip(run);

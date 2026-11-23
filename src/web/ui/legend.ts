@@ -33,29 +33,21 @@
 //   OPTION_DEFS, Shift+L (dev-keys.ts), N with ?record=1 (dev-keys.ts), and R
 //   and T with ?bakeoff=1 (font-trial.ts TRIAL_KEYS). Under ?bakeoff=1 the
 //   player group keeps copy and pause only: the harness turns the view, and
-//   the game keys drive nothing there.
+//   the game keys drive nothing there. A ?perf=1 run shows no dev group: its
+//   strip is production's, so the grid R20's work gates measure is too
+//   (core/input/legend.ts legendGroupsWith, which puts the groups together).
 // - Built with createElement and textContent and styled through the CSSOM, as
 //   the CSP requires (no style attributes, no HTML strings).
 
-import { legendKey, playerLegend, type LegendEntry, type LegendKey } from '../../core/input/legend.ts';
+import { legendGroupsWith, legendKey, type LegendEntry, type LegendGroup, type LegendKey, type LegendRun } from '../../core/input/legend.ts';
 import { OPTION_DEFS } from '../../core/options.ts';
 import { CONTEXT_LOSS_KEY, MARK_KEY } from '../dev-keys.ts';
 import { TRIAL_KEYS } from '../font-trial.ts';
 
+export type { LegendGroup, LegendRun } from '../../core/input/legend.ts';
+
 /** The strip's accessible name. */
 export const LEGEND_LABEL = 'Controls';
-
-/** A group of entries: the player's keys, or the dev and preview keys. */
-export interface LegendGroup {
-  readonly kind: 'player' | 'dev';
-  readonly entries: readonly LegendEntry[];
-}
-
-/** What the run changes: ?record=1 (N marks a tick) and ?bakeoff=1 (R and T run the trials, the game keys drive nothing). */
-export interface LegendRun {
-  readonly record: boolean;
-  readonly bakeoff: boolean;
-}
 
 const devEntry = (action: string, key: LegendKey): LegendEntry => Object.freeze({ keys: Object.freeze([key]), action });
 
@@ -70,11 +62,9 @@ function devLegend(run: LegendRun): readonly LegendEntry[] {
   ];
 }
 
-/** The strip's groups for a run: the player's keys (copy and pause only under ?bakeoff=1), then, in dev and preview builds, the dev keys. */
+/** The strip's groups for a run: the player's keys (copy and pause only under ?bakeoff=1), then, in dev and preview builds, the dev keys, except with ?perf=1. */
 export function legendGroups(run: LegendRun): readonly LegendGroup[] {
-  const player: LegendGroup = { kind: 'player', entries: playerLegend({ gameKeys: !run.bakeoff }) };
-  const dev = devLegend(run);
-  return dev.length === 0 ? [player] : [player, { kind: 'dev', entries: dev }];
+  return legendGroupsWith(run, devLegend(run));
 }
 
 /** The player's entries of the strip's groups: what the start and pause dialog lists (never the dev keys). */

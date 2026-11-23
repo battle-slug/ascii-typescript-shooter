@@ -28,7 +28,7 @@ import { mountPage, type PageLayout } from './page.ts';
 /** The run's params, as main.ts reads them (dev and preview builds; the browser tests are dev builds). */
 const QUERY = 'record=1&bakeoff=1';
 /** The groups main.ts must show for that run. */
-const GROUPS = legendGroups({ record: true, bakeoff: true });
+const GROUPS = legendGroups({ record: true, bakeoff: true, perf: false });
 
 /** The first layout main.ts applied (dev builds write it to #stage's data-layout), with the page as it was then. */
 interface FirstLayout {

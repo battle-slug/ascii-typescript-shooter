@@ -20,13 +20,15 @@
 //   every run, whatever the chrome leaves; at each portrait phone preset's
 //   size 4 or 5, 2 or 3 more than production's (with ?bakeoff=1, which leaves
 //   out the game keys, 1 or 2 more), and 5 on iphonese2-landscape (with
-//   ?record=1, on the floor landscape presets too). Every device
-//   procedure runs those builds (a ?perf=1 run's strip is a plain run's), so
-//   the grid it sees is smaller than production's.
+//   ?record=1, on the floor landscape presets too). The device procedures run
+//   those builds, so the grid they see is smaller than production's; but a
+//   ?perf=1 run's strip is production's on every preset (negative control: a
+//   plain run's takes more rows on every portrait phone), so the R20 perf runs
+//   measure production's grid.
 // - The dev group (dev and preview builds; the browser tests are dev builds):
 //   F6 to F10 from OPTION_DEFS and Shift+L always, N with ?record=1, R and T
-//   with ?bakeoff=1, where the game keys are left out. The keys are the
-//   handlers' own constants.
+//   with ?bakeoff=1, where the game keys are left out; never with ?perf=1.
+//   The keys are the handlers' own constants.
 // - The page: the strip is #legend, below #view, and in sight for the whole
 //   session: beside the start dialog, while playing and paused, with #hint up
 //   and with the copy fallback open (both over the view only), with the
@@ -65,7 +67,7 @@ afterEach(async () => {
   await restoreFrame();
 });
 
-const PLAIN: LegendRun = { record: false, bakeoff: false };
+const PLAIN: LegendRun = { record: false, bakeoff: false, perf: false };
 const FRAME = { text: 'the tick-0 frame\n', cols: 16, rows: 1 };
 /** An entry as the strip prints it: its key labels joined by '/', then its action. */
 const line = (e: LegendEntry): string => `${e.keys.map((k) => k.label).join('/')} ${e.action}`;
@@ -344,22 +346,24 @@ describe("what it costs the 3D view: production's strip at most 3 rows of the me
 
   /**
    * The dev and preview strip: the player's keys, then the dev group (F6 to F10 and Shift+L always, N with ?record=1, R and T
-   * with ?bakeoff=1, which leaves out the game keys). Every device procedure runs those builds: the R20 perf runs (main.ts
-   * builds the strip from ?record=1 and ?bakeoff=1 alone, so a ?perf=1 run's is a plain run's), the playtests (?record=1), the
+   * with ?bakeoff=1, which leaves out the game keys). The device procedures run those builds: the playtests (?record=1), the
    * font trials (?bakeoff=1) and the week-one log (the dev-only data-layout). On a portrait phone the strip takes 3 or 4
    * lines, so the grid those procedures see is smaller than production's (docs/testing/device-matrix.md; the plan's Phase 1
-   * status, "Changes requested before Stage 2").
+   * status, "Changes requested before Stage 2"). The R20 perf runs are the exception: a ?perf=1 run's strip leaves the dev
+   * group out (core/input/legend.ts legendGroupsWith), so it is production's, and so is the grid it measures.
    */
-  describe("the dev and preview strip, which every device procedure sees: at most 5 rows on every layout preset; 2 or 3 more than production's on a portrait phone (1 or 2 with ?bakeoff=1)", () => {
+  describe("the dev and preview strip, which the other device procedures see: at most 5 rows on every layout preset; 2 or 3 more than production's on a portrait phone (1 or 2 with ?bakeoff=1); a ?perf=1 run's is production's", () => {
     /** The bound for dev and preview builds: production's 3, plus what the dev group's lines cost. */
     const DEV_MAX_ROWS = 5;
-    const RECORD: LegendRun = { record: true, bakeoff: false };
-    /** The runs a device procedure uses: a plain one (a ?perf=1 run's strip), the playtests' (?record=1), the font trials'. */
+    const RECORD: LegendRun = { record: true, bakeoff: false, perf: false };
+    /** A ?perf=1 run (the R20 perf runs): production's strip. */
+    const PERF: LegendRun = { record: false, bakeoff: false, perf: true };
+    /** The runs a device procedure uses with the dev group: a plain one, the playtests' (?record=1), the font trials'. */
     const DEV_RUNS: readonly (readonly [string, LegendRun])[] = [
-      ['a plain run (?perf=1)', PLAIN],
+      ['a plain run', PLAIN],
       ['?record=1', RECORD],
-      ['?bakeoff=1', { record: false, bakeoff: true }],
-      ['?record=1&bakeoff=1', { record: true, bakeoff: true }],
+      ['?bakeoff=1', { record: false, bakeoff: true, perf: false }],
+      ['?record=1&bakeoff=1', { record: true, bakeoff: true, perf: false }],
     ];
 
     for (const [id, p] of Object.entries(LAYOUT_PRESETS)) {
@@ -376,7 +380,7 @@ describe("what it costs the 3D view: production's strip at most 3 rows of the me
       return p;
     };
 
-    it(`more than production's ${MAX_ROWS}: on every portrait phone preset 4 or 5 rows at its size, 2 or 3 more than production's, in a plain run (a ?perf=1 run's) and with ?record=1 (the playtests'), and 1 or 2 more with ?bakeoff=1 (the font trials'); 0 to 2 more on a landscape phone; 5 on iphonese2-landscape, and with ?record=1 on the floor landscape presets`, async () => {
+    it(`more than production's ${MAX_ROWS}: on every portrait phone preset 4 or 5 rows at its size, 2 or 3 more than production's, in a plain run and with ?record=1 (the playtests'), and 1 or 2 more with ?bakeoff=1 (the font trials'); 0 to 2 more on a landscape phone; 5 on iphonese2-landscape, and with ?record=1 on the floor landscape presets`, async () => {
       const phones = Object.entries(LAYOUT_PRESETS).filter(([id]) => !id.startsWith('desktop-'));
       const portrait = phones.filter(([, p]) => p.devW < p.devH);
       expect(portrait.map(([id]) => id)).toEqual(['iphone11-portrait', 'iphonese2-portrait', 'pixel4a-portrait', 'a51-portrait', 'motog7play-portrait', 'a10-portrait']);
@@ -389,7 +393,7 @@ describe("what it costs the 3D view: production's strip at most 3 rows of the me
           expect(dev, what).toBeLessThanOrEqual(DEV_MAX_ROWS);
           expect([2, 3], what).toContain(dev - production);
         }
-        const trials = await rowsAt(p, legendGroups({ record: false, bakeoff: true }));
+        const trials = await rowsAt(p, legendGroups({ record: false, bakeoff: true, perf: false }));
         expect([1, 2], `${id}, ?bakeoff=1: ${trials} rows, production's ${production}`).toContain(trials - production);
       }
       for (const [id, p] of phones.filter(([, q]) => q.devW >= q.devH)) {
@@ -406,6 +410,17 @@ describe("what it costs the 3D view: production's strip at most 3 rows of the me
         expect([await rowsAt(p, PRODUCTION), await rowsAt(p, legendGroups(PLAIN)), await rowsAt(p, legendGroups(RECORD))], `${id}: production, plain, ?record=1`).toEqual([3, 3, 5]);
       }
     });
+
+    it("a ?perf=1 run's strip is production's: on every layout preset the same lines and CSS px, so the R20 perf runs measure production's grid; the control: on every portrait phone preset a plain run's leaves fewer rows", async () => {
+      for (const [id, p] of Object.entries(LAYOUT_PRESETS)) {
+        const production = await stripAt(p, PRODUCTION);
+        expect(await stripAt(p, legendGroups(PERF)), `${id}: ?perf=1 against production`).toEqual(production);
+        if (p.devW < p.devH) {
+          const plain = rowsTaken(p, (await stripAt(p, legendGroups(PLAIN))).px).at;
+          expect(plain, `${id}: a plain run's rows against ?perf=1's`).toBeGreaterThan(rowsTaken(p, production.px).at);
+        }
+      }
+    });
   });
 });
 
@@ -417,14 +432,14 @@ describe('the dev group (dev and preview builds; the browser tests are dev build
   it('F6 to F10 from OPTION_DEFS and Shift+L always; N with ?record=1; R and T with ?bakeoff=1, after the player keys', () => {
     expect(options).toEqual(['F6 mono', 'F7 reducedFlash', 'F8 reducedMotion', 'F9 threatPreset', 'F10 cvd']);
     expect(dev(PLAIN)).toEqual([...options, 'Shift+L context loss']);
-    expect(dev({ record: true, bakeoff: false })).toEqual([...options, 'Shift+L context loss', 'N mark']);
-    expect(dev({ record: false, bakeoff: true })).toEqual([...options, 'Shift+L context loss', 'R reveal', 'T next trial']);
-    expect(dev({ record: true, bakeoff: true })).toEqual([...options, 'Shift+L context loss', 'N mark', 'R reveal', 'T next trial']);
+    expect(dev({ record: true, bakeoff: false, perf: false })).toEqual([...options, 'Shift+L context loss', 'N mark']);
+    expect(dev({ record: false, bakeoff: true, perf: false })).toEqual([...options, 'Shift+L context loss', 'R reveal', 'T next trial']);
+    expect(dev({ record: true, bakeoff: true, perf: false })).toEqual([...options, 'Shift+L context loss', 'N mark', 'R reveal', 'T next trial']);
     expect(legendGroups(PLAIN).map((g) => g.kind)).toEqual(['player', 'dev']);
   });
 
   it('the keys are the handlers\' own data: OPTION_DEFS debugKey, the Shift+L and N constants main.ts reads, and TRIAL_KEYS', () => {
-    const keys = legendGroups({ record: true, bakeoff: true }).find((g) => g.kind === 'dev')?.entries.flatMap((e) => e.keys) ?? [];
+    const keys = legendGroups({ record: true, bakeoff: true, perf: false }).find((g) => g.kind === 'dev')?.entries.flatMap((e) => e.keys) ?? [];
     expect(keys.map((k) => [k.code, k.shift])).toEqual([
       ...OPTION_DEFS.map((d) => [d.debugKey, false]),
       [CONTEXT_LOSS_KEY.code, true],
@@ -441,14 +456,20 @@ describe('the dev group (dev and preview builds; the browser tests are dev build
 
   it('?bakeoff=1 leaves the game keys out: the harness turns the view and they drive nothing; copy and pause stay', () => {
     expect(player(PLAIN)).toEqual(PLAYER_LEGEND.map(line));
-    expect(player({ record: false, bakeoff: true })).toEqual(['Shift+C copy', 'Esc pause']);
+    expect(player({ record: false, bakeoff: true, perf: false })).toEqual(['Shift+C copy', 'Esc pause']);
+  });
+
+  it("none of it with ?perf=1, whatever else the run has: its strip is production's, the player's keys (the control: the same run without ?perf=1 has it)", () => {
+    for (const record of [false, true]) expect(legendGroups({ record, bakeoff: false, perf: true }), `?record=${Number(record)}`).toEqual([{ kind: 'player', entries: PLAYER_LEGEND }]);
+    expect(dev({ record: true, bakeoff: true, perf: true })).toEqual([]);
+    expect(dev({ record: true, bakeoff: true, perf: false })).not.toEqual([]);
   });
 
   it('the strip prints the dev items after the player items, marked as dev', () => {
-    const host = stripIn(1200, legendGroups({ record: true, bakeoff: false }));
+    const host = stripIn(1200, legendGroups({ record: true, bakeoff: false, perf: false }));
     expect(items(host).map((li) => [li.dataset['group'], li.textContent])).toEqual([
       ...PLAYER_LEGEND.map((e) => ['player', line(e)]),
-      ...dev({ record: true, bakeoff: false }).map((t) => ['dev', t]),
+      ...dev({ record: true, bakeoff: false, perf: false }).map((t) => ['dev', t]),
     ]);
   });
 });
@@ -518,7 +539,7 @@ describe('on the page: #legend below #view, in sight for the whole session', () 
   }
 
   it('the bottom dev bars sit in the view, clear of the strip', async () => {
-    const r = wire(await mountPage(667, 375), { record: true, bakeoff: true });
+    const r = wire(await mountPage(667, 375), { record: true, bakeoff: true, perf: false });
     cleanups.push(mountReplayUi(createIntentRecorder(), () => recordingHeader({ level: 'typesetter-test', seed: 0, layout: 'pixel4a-portrait', options: DEFAULT_RENDER_OPTIONS, degradeStep: 0, build: 'dev' }), r.view));
     const b = createBakeoff(level('bakeoff'), { seed: DEFAULT_TRIAL_SEED, font: 'spleen-6x12', layout: 'measured' });
     b.select(0);

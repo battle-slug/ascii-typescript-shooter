@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 import { createControls, isGameKey, KEY_BUTTONS, KEY_WEAPONS, keyDown } from '../../src/core/input/controls.ts';
 import { COPY_KEY_CODE, isCopyShortcut } from '../../src/core/input/copy.ts';
 import { isPauseKey, PAUSE_KEY_CODE } from '../../src/core/input/dialog.ts';
-import { keyLabel, legendKey, PLAYER_LEGEND, playerLegend, type LegendEntry, type LegendKey } from '../../src/core/input/legend.ts';
+import { keyLabel, legendGroupsWith, legendKey, PLAYER_LEGEND, playerLegend, type LegendEntry, type LegendKey, type LegendRun } from '../../src/core/input/legend.ts';
 import { Button } from '../../src/core/sim/input.ts';
 
 const PRINTABLE = /^[\x20-\x7E]+$/;
@@ -165,5 +165,34 @@ describe('the player legend for a run', () => {
     expect(pageKeys.map((e) => e.action)).toEqual(['copy', 'pause']);
     for (const e of pageKeys) for (const k of e.keys) expect(isGameKey(k.code), k.code).toBe(false);
     expect(Object.isFrozen(pageKeys)).toBe(true);
+  });
+});
+
+describe("the strip's groups for a run (legendGroupsWith, given the dev entries of the build: src/web/ui/legend.ts)", () => {
+  /** A dev or preview build's dev entries (any will do: the rule never reads them). */
+  const DEV: readonly LegendEntry[] = [
+    { keys: [legendKey('F6')], action: 'mono' },
+    { keys: [legendKey('KeyL', true)], action: 'context loss' },
+  ];
+  const run = (over: Partial<LegendRun> = {}): LegendRun => ({ record: false, bakeoff: false, perf: false, ...over });
+  /** Production's strip: its build has no dev entries. */
+  const PRODUCTION = legendGroupsWith(run(), []);
+
+  it("production's is the player's keys only", () => {
+    expect(PRODUCTION).toEqual([{ kind: 'player', entries: PLAYER_LEGEND }]);
+  });
+
+  it('a dev or preview run lists the player keys, then the dev entries; under ?bakeoff=1 copy and pause, then the dev entries', () => {
+    const plain = [{ kind: 'player', entries: PLAYER_LEGEND }, { kind: 'dev', entries: DEV }];
+    expect(legendGroupsWith(run(), DEV)).toEqual(plain);
+    expect(legendGroupsWith(run({ record: true }), DEV)).toEqual(plain);
+    expect(legendGroupsWith(run({ bakeoff: true }), DEV)).toEqual([{ kind: 'player', entries: playerLegend({ gameKeys: false }) }, { kind: 'dev', entries: DEV }]);
+  });
+
+  it("a ?perf=1 run's strip is production's, whatever dev entries its build has, so it measures production's grid; the control: the same build's plain run lists them", () => {
+    for (const r of [run({ perf: true }), run({ perf: true, record: true })]) expect(legendGroupsWith(r, DEV), JSON.stringify(r)).toEqual(PRODUCTION);
+    // With ?bakeoff=1 too: copy and pause, and still no dev entry.
+    expect(legendGroupsWith(run({ perf: true, bakeoff: true }), DEV)).toEqual([{ kind: 'player', entries: playerLegend({ gameKeys: false }) }]);
+    expect(legendGroupsWith(run(), DEV)).not.toEqual(PRODUCTION);
   });
 });

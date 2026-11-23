@@ -283,7 +283,9 @@ controls). To change one of these replays, change its bot and re-record.
     (`TRIAL_KEYS`). `?bakeoff=1` leaves the game keys out (the harness turns
     the view and the keys drive nothing): copy and pause stay. Production
     compiles the dev group out (`tools/dist-check.ts` forbids its `context
-    loss`).
+    loss`). A `?perf=1` run shows no dev group either, so its strip, and the
+    grid it measures, are production's (`src/core/input/legend.ts
+    legendGroupsWith`).
   - Copy as text never includes it (below).
 
 ## In the browser: window.__glyph
@@ -311,9 +313,11 @@ production build compiles it out (`tests/dist/dist.test.ts` checks).
   runs use preview builds; a dev-server run is INVALID. The recorder and its
   bar start at Start, not at load, so nothing while the dialog is up voids the
   run: a row grow held meanwhile is applied first, and the header's `devW` and
-  `devH` are the layout at Start. A pause mid-run (Esc, a blur, a hidden page)
-  logs a `pause` event, which makes the run INVALID, as a visibility change
-  does (`stats.ts PERF_EVENT_KINDS`). Per warning id it also
+  `devH` are the layout at Start. Its key legend strip is production's (the
+  player's keys, no dev group), so the grid it measures is production's too
+  (`tests/gl/main-perf.browser.test.ts`). A pause mid-run (Esc, a blur, a
+  hidden page) logs a `pause` event, which makes the run INVALID, as a
+  visibility change does (`stats.ts PERF_EVENT_KINDS`). Per warning id it also
   logs the frames presented while the warning was active and whether its shot
   landed (`src/core/perf/warn-log.ts`, a ring keyed by id, fed from
   `Session.firedWarnIds` after every tick and `Session.warnIds` every frame),
@@ -431,7 +435,9 @@ one; `npx playwright install chromium webkit` once):
   first layout, the start dialog lists the strip's player entries and none of
   its dev ones, and the copy fallback and both bottom dev bars open in `#view`.
   The other browser tests wire the modules as main.ts does; this one checks
-  main.ts's own wiring.
+  main.ts's own wiring. `tests/gl/main-perf.browser.test.ts` boots it with
+  `?perf=1` at a portrait phone preset's CSS size: the strip is production's,
+  so its first layout is the grid production's strip leaves.
 - **The iOS Safari replay-hash spot check** (a stage-gate sign-off,
   `ios-replay-hashes`) runs on a real iPhone, through `window.__glyph` on the
   preview deploy, with `?agent=1&lockstep=1&layout=<preset>`. Call

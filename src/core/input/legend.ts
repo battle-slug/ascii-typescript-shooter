@@ -19,7 +19,9 @@
 //   nothing, so that legend leaves them out (playerLegend, gameKeys false).
 // - The dev and preview keys (F6 to F10, Shift+L, N, R and T) are not here:
 //   OPTION_DEFS is core-render's and TRIAL_KEYS is src/web's, and this project
-//   imports neither. src/web/ui/legend.ts adds them behind __DEV_TOOLS__.
+//   imports neither. src/web/ui/legend.ts adds them behind __DEV_TOOLS__, and
+//   legendGroupsWith puts them after the player's, but never in a ?perf=1
+//   run, whose strip is production's, so the grid it measures is too.
 // - UI text, not sim tuning: none of it goes in tuning.ts, whose hash is in
 //   every golden header.
 
@@ -90,4 +92,29 @@ const PAGE_LEGEND: readonly LegendEntry[] = Object.freeze(PLAYER_LEGEND.filter((
  */
 export function playerLegend(run: { readonly gameKeys: boolean }): readonly LegendEntry[] {
   return run.gameKeys ? PLAYER_LEGEND : PAGE_LEGEND;
+}
+
+/** A group of the strip's entries: the player's keys, or the dev and preview keys (src/web/ui/legend.ts). */
+export interface LegendGroup {
+  readonly kind: 'player' | 'dev';
+  readonly entries: readonly LegendEntry[];
+}
+
+/** What a run changes in the strip: ?record=1 (N marks a tick), ?bakeoff=1 (R and T run the trials; the game keys drive nothing) and ?perf=1. */
+export interface LegendRun {
+  readonly record: boolean;
+  readonly bakeoff: boolean;
+  /** ?perf=1, an R20 perf run: the strip is production's. */
+  readonly perf: boolean;
+}
+
+/**
+ * The strip's groups for a run, given the dev entries of its build (src/web/ui/legend.ts; none in production): the player's
+ * keys (copy and pause only under ?bakeoff=1), then the dev entries. Never in a ?perf=1 run: its strip is production's, so
+ * the grid R20's work gates measure is production's too (the dev group costs a portrait phone 2 or 3 rows, 3 to 6% of its
+ * cells: tests/gl/legend.browser.test.ts), as the debug readout is kept out of it (url-params.ts debugHudWanted).
+ */
+export function legendGroupsWith(run: LegendRun, dev: readonly LegendEntry[]): readonly LegendGroup[] {
+  const player: LegendGroup = { kind: 'player', entries: playerLegend({ gameKeys: !run.bakeoff }) };
+  return run.perf || dev.length === 0 ? [player] : [player, { kind: 'dev', entries: dev }];
 }
