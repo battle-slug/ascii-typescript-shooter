@@ -15,7 +15,8 @@
 //          with sight fires (its attacker lands in `fired`);
 //       3. the cancelled and fired warnings free their slots;
 //       4. the free slots go to the FIFO head, in order: the granted warning
-//          starts at count 0 with a fresh id.
+//          starts at count 0 with a fresh id (a dead head leaves the FIFO
+//          instead; stepCreatures also drops a creature killed while queued).
 //     The render flags (ActorView.warn) are set from `state` afterwards.
 //   A kill on the firing tick therefore always cancels the shot, and a
 //   warning is on screen for exactly warnTicks ticks before its shot.
@@ -122,6 +123,12 @@ export function resolveWarnings(w: WarnState, sees: Uint8Array, dead: Uint8Array
     const i = w.queue[0] ?? 0;
     for (let r = 1; r < w.qLen; r++) w.queue[r - 1] = w.queue[r] ?? 0;
     w.qLen -= 1;
+    if (dead[i] === 1) {
+      // Died while queued: it leaves the FIFO, and the slot goes to the next in line.
+      w.state[i] = Warn.none;
+      s--;
+      continue;
+    }
     w.slot[s] = i;
     w.state[i] = Warn.warning;
     w.count[i] = 0;

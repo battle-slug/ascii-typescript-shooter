@@ -241,6 +241,48 @@ describe('warnings in the sim', () => {
     }
   });
 
+  it('a queued gunner that dies leaves the FIFO: it is never granted a slot, and the snapshot round-trips on every tick', () => {
+    // WARN_MAX gunners take the slots; the last one, in the aim line, waits in the queue.
+    const things = ['player 1.5 3.5 0', 'gunner 8.5 1.5 180', 'gunner 8.5 2.5 180', 'gunner 8.5 4.5 180'];
+    for (let k = 3; k < WARN_MAX; k++) things.push(`gunner 10.5 ${1.5 + k - 3} 180`);
+    things.push('gunner 8.5 3.5 180');
+    const lv = room(things);
+    const s = createSim(lv, 7);
+    run(s, 3);
+    const q = WARN_MAX;
+    expect(queued(s.act.warn)).toEqual([q]);
+    s.act.cHealth[q] = 1;
+    stepSim(s, intent({ fire: 1 }));
+    expect(s.act.cState[q]).toBe(CreatureState.dead);
+    const twin = createSim(lv, 7);
+    for (let t = 0; t < 3 * (WARN_TICKS + REWARN_COOLDOWN); t++) {
+      const w = s.act.warn;
+      expect(w.state[q], `tick ${s.tick}`).toBe(Warn.none);
+      expect(queued(w), `tick ${s.tick}`).not.toContain(q);
+      expect([...w.slot], `tick ${s.tick}`).not.toContain(q);
+      expect(decodeSimInto(twin, encodeSim(s)), `tick ${s.tick}`).toEqual({ ok: true });
+      stepSim(s, IDLE_INTENT);
+    }
+  });
+
+  it('resolveWarnings never grants a slot to a dead creature at the FIFO head; the live one behind it gets it on that resolve', () => {
+    const w = createWarnState(WARN_MAX + 2);
+    const all = Array.from({ length: w.n }, () => 1);
+    for (let i = 0; i < w.n; i++) requestWarn(w, i);
+    tickW(w, all);
+    expect(queued(w)).toEqual([WARN_MAX, WARN_MAX + 1]);
+    // The queue head dies, and slot 0's attacker loses sight: one slot frees.
+    const sees = all.slice();
+    sees[0] = 0;
+    sees[WARN_MAX] = 0;
+    const dead: number[] = [];
+    dead[WARN_MAX] = 1;
+    tickW(w, sees, dead);
+    expect(w.slot[0]).toBe(WARN_MAX + 1);
+    expect(w.state[WARN_MAX]).toBe(Warn.none);
+    expect(queued(w)).toEqual([]);
+  });
+
   it('a snapshot with a corrupt queue or slot is refused and changes nothing', () => {
     const things = ['player 1.5 3.5 0'];
     for (let k = 0; k < WARN_MAX + 1; k++) things.push(`gunner 8.5 ${1.5 + k} 180`);

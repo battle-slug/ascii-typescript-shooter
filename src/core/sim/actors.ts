@@ -573,7 +573,10 @@ export function stepCreatures(a: ActorState, world: World, p: Body): void {
     let st = a.cState[i] ?? CreatureState.dead;
     a.cDead[i] = st === CreatureState.dead ? 1 : 0;
     a.cSees[i] = 0;
-    if (st === CreatureState.dead) continue;
+    if (st === CreatureState.dead) {
+      leaveQueue(w, i); // killed while queued (a warning in a slot is cancelled by resolveWarnings)
+      continue;
+    }
     const b = a.cBody[i] as Body;
     const sees = alive && inSight(a, g, b, CREATURE_EYE_HEIGHT, p, EYE_HEIGHT);
     a.cSees[i] = sees ? 1 : 0;
