@@ -1,10 +1,17 @@
 // DOM wiring for the keyboard, the only game input (plan: "Browser lifecycle
-// and input", task 0.8). Thin by design: every rule lives in
-// core/input/controls.ts and is tested in Node; this file only translates events.
+// and input", task 0.8). Thin by design: the input rules live in
+// core/input/controls.ts and are tested in Node; this file translates events
+// and filters them by pause and target (tests/gl/devices.browser.test.ts).
 //
 // - Keys: window keydown/keyup by KeyboardEvent.code. A keydown with Ctrl, Meta
 //   or Alt is left to the browser; a keyup always counts. Game keys prevent
 //   their default (arrow and Space scrolling).
+// - Only while the game runs (`active`: main.ts passes the pause mask at 0, so
+//   not behind the dialog, the copy fallback, a hidden page or a lost context)
+//   and only for keys not aimed at a form field or a button: otherwise a key
+//   latches nothing and keeps its default, so the fallback's textarea keeps its
+//   arrows and a button its Space. A keyup still releases a held key, so a key
+//   held into a pause or onto a button never sticks.
 // - Release: blur, visibilitychange to hidden and pagehide release every held
 //   key.
 // - No mouse, touch or gamepad input and no pointer lock: the cursor is never
@@ -17,8 +24,17 @@ export interface Devices {
   dispose(): void;
 }
 
-/** Attaches the keyboard and its release rules to the window. */
-export function attachDevices(c: Controls): Devices {
+/** A form field or a button: a key aimed at it is its own, never the game's. */
+function isControl(t: EventTarget | null): boolean {
+  if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t instanceof HTMLButtonElement) return true;
+  return t instanceof HTMLElement && t.isContentEditable;
+}
+
+/**
+ * Attaches the keyboard and its release rules to the window. Game keys count
+ * only while `active()` (main.ts: the pause mask is 0).
+ */
+export function attachDevices(c: Controls, active: () => boolean): Devices {
   const ac = new AbortController();
   const opts = { signal: ac.signal };
 
@@ -29,6 +45,7 @@ export function attachDevices(c: Controls): Devices {
     'keydown',
     (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!active() || isControl(e.target)) return;
       if (keyDown(c, e.code, e.repeat)) e.preventDefault();
     },
     opts,
@@ -36,7 +53,7 @@ export function attachDevices(c: Controls): Devices {
   window.addEventListener(
     'keyup',
     (e) => {
-      if (keyUp(c, e.code)) e.preventDefault();
+      if (keyUp(c, e.code) && active() && !isControl(e.target)) e.preventDefault();
     },
     opts,
   );

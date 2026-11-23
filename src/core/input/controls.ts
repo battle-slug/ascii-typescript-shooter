@@ -9,8 +9,13 @@
 //   double an edge.
 // - Key repeat is ignored: a repeat never latches an edge, and one for a key
 //   the game does not hold (after a blur release) does not bring the level back.
-// - releaseControls (blur, hide) drops every held key. Edges already latched
-//   for the next tick are kept.
+// - releaseControls (blur, hide, and the start of every pause) drops every
+//   held key. Edges already latched for the next tick are kept.
+// - dropControls (every resume: the pause mask back to 0) drops all queued
+//   input, held keys, latched edges and the weapon, so nothing pressed before
+//   or during a pause reaches the first tick after it (the plan's open item
+//   "input queued while paused": it is dropped). A key still down must be
+//   pressed again.
 
 import { Button, createPendingInput, selectWeapon, type ButtonBit, type PendingInput } from '../sim/input.ts';
 
@@ -83,8 +88,14 @@ export function keyUp(c: Controls, code: string): boolean {
   return true;
 }
 
-/** Blur or hide: releases every held key. Latched edges are kept. */
+/** Blur, hide or a pause: releases every held key. Latched edges are kept. */
 export function releaseControls(c: Controls): void {
   c.keys.length = 0;
   sync(c);
+}
+
+/** A resume: drops all queued input, everything takeIntent would take (held keys, latched edges, the weapon). */
+export function dropControls(c: Controls): void {
+  c.keys.length = 0;
+  Object.assign(c.pending, createPendingInput());
 }

@@ -189,6 +189,23 @@ controls). To change one of these replays, change its bot and re-record.
   keyboard rate; `turnFactor` 1 does not reproduce it), and holds fire; with
   all dead it fires bursts, taps, pauses, then holds fire. 900 ticks.
 
+## Input and pause (the page)
+
+- **Keyboard only**, on every device (`src/core/input/controls.ts`, wired by
+  `src/web/input/devices.ts`): W S A D move and strafe, the arrows turn (Up
+  and Down move), Space fires, E uses, 1 and 2 pick a weapon, by
+  `KeyboardEvent.code`. Nothing captures or hides the cursor, and page
+  buttons take clicks and taps as usual.
+- **Game keys count only while the game runs:** while the pause mask
+  (`src/core/sim/pause.ts`) is 0, and for keys not aimed at a form field or a
+  button. Otherwise a key latches nothing and keeps its default, so the copy
+  fallback's textarea keeps its arrows. A keyup always releases its key.
+- **Every pause releases the held keys, and every resume (the mask back to 0)
+  drops all queued input** (`controls.ts dropControls`): the held keys, the
+  latched edges and the weapon. Nothing pressed before or during a pause
+  reaches the first tick after it, and a key still down must be pressed
+  again. Blur and hide release the held keys too.
+
 ## In the browser: window.__glyph
 
 Dev (`npm run dev`) and preview (`npm run build:preview`) builds only; the

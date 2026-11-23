@@ -12,7 +12,10 @@
 //   and settles (row hysteresis); a change is applied synchronously, re-rendering
 //   at the current tick pose with no sim tick, before that paint.
 // - Input (task 0.8): the keyboard only; input/devices.ts feeds
-//   core/input/controls.ts. Nothing captures or hides the cursor.
+//   core/input/controls.ts while the pause mask is 0. Every pause releases the
+//   held keys, and every resume drops all queued input (controls.ts
+//   dropControls), so nothing pressed before or during a pause reaches the
+//   first tick after it. Nothing captures or hides the cursor.
 // - Copy as text (task 1.10, ui/copy.ts): Shift+C and the native copy event
 //   copy the last presented frame; the fallback textarea sets PAUSE_MODAL.
 //   Every buffer uploaded here is presented in the same task, so the
@@ -55,7 +58,7 @@
 import levelText from '../../levels/typesetter-test.txt?raw';
 import bakeoffText from '../../levels/bakeoff.txt?raw';
 import { fontFor } from '../core/font/registry.ts';
-import { createControls } from '../core/input/controls.ts';
+import { createControls, dropControls, releaseControls } from '../core/input/controls.ts';
 import { presetLayout } from '../core/layout/presets.ts';
 import { createRowHysteresis, placeLayout, settleLayout, solveLayout, type Layout } from '../core/layout/solve.ts';
 import { parseLevel } from '../core/level/format.ts';
@@ -302,9 +305,12 @@ function boot(): void {
       resume(loop);
       prevT = -1;
       disturbed = true;
+      // Input queued before or during the pause never reaches the first tick after it.
+      dropControls(controls);
     },
   };
   function pause(bit: PauseBit, on: boolean): void {
+    if (on) releaseControls(controls);
     setPause(pm, sched, bit, on);
   }
 
@@ -414,8 +420,8 @@ function boot(): void {
     },
     () => measurer.remeasure(),
   );
-  // Input: the keyboard, released on blur and hide (devices.ts).
-  attachDevices(controls);
+  // Input: the keyboard, only while the mask is 0, released on blur and hide (devices.ts).
+  attachDevices(controls, () => pm.mask === 0);
   // Copy as text: the frame on screen; the fallback textarea pauses (modal).
   const copyUi = mountCopy(document, {
     frame: () => (session === null ? null : presentedFrame(session)),

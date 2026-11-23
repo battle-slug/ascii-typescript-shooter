@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createControls, keyDown, keyUp, releaseControls } from '../../src/core/input/controls.ts';
-import { Button, createPendingInput, IDLE_INTENT, intentsForFrame, takeIntent } from '../../src/core/sim/input.ts';
+import { createControls, dropControls, keyDown, keyUp, releaseControls } from '../../src/core/input/controls.ts';
+import { Button, createPendingInput, IDLE_INTENT, intentsForFrame, takeIntent, type TickIntent } from '../../src/core/sim/input.ts';
+import { createPauseMask, kick, Pause, setPause, type FrameScheduler, type PauseBit } from '../../src/core/sim/pause.ts';
 import { KEY_TURN_BAM_PER_TICK } from '../../src/core/tuning.ts';
 
 describe('keyboard', () => {
@@ -106,5 +107,51 @@ describe('keyboard', () => {
     expect(takeIntent(c.pending, true)).toEqual(IDLE_INTENT);
     expect(keyUp(c, 'KeyW')).toBe(true);
     expect(takeIntent(c.pending, true)).toEqual(IDLE_INTENT);
+  });
+
+  it('dropControls (every resume) drops all queued input: held keys, latched edges and the weapon', () => {
+    const c = createControls();
+    keyDown(c, 'KeyW', false);
+    keyDown(c, 'ArrowLeft', false);
+    keyDown(c, 'Space', false);
+    keyUp(c, 'Space'); // pressed and released between two ticks: a latched edge only
+    keyDown(c, 'KeyE', false);
+    keyDown(c, 'Digit2', false);
+    expect(c.pending).toEqual({ held: Button.Forward | Button.TurnLeft | Button.Use, pressed: Button.Forward | Button.TurnLeft | Button.Fire | Button.Use, weapon: 2 });
+    dropControls(c);
+    expect(c.pending).toEqual(createPendingInput());
+    expect(c.keys).toEqual([]);
+    expect(intentsForFrame(c.pending, 2)).toEqual([IDLE_INTENT, IDLE_INTENT]);
+    // A key still down is not held any more: its repeat brings nothing back, and its keyup is harmless.
+    keyDown(c, 'KeyW', true);
+    expect(keyUp(c, 'KeyW')).toBe(true);
+    expect(takeIntent(c.pending, true)).toEqual(IDLE_INTENT);
+    // Pressed again after the drop, it counts as usual.
+    keyDown(c, 'KeyW', false);
+    expect(takeIntent(c.pending, true)).toEqual({ ...IDLE_INTENT, move: 1 });
+  });
+
+  it('input queued before a pause never reaches the first tick after the resume, for every pause reason (main.ts: release on pause, drop on resume)', () => {
+    /** A held key, a press latched between two ticks and a weapon, then a pause and its resume: the first tick's intent. */
+    const firstTickAfter = (bit: PauseBit, drop: boolean): TickIntent => {
+      const c = createControls();
+      const pm = createPauseMask();
+      const sched: FrameScheduler = { request: () => {}, cancel: () => {}, resume: () => (drop ? dropControls(c) : undefined) };
+      kick(pm, sched);
+      keyDown(c, 'KeyD', false);
+      keyDown(c, 'Space', false);
+      keyUp(c, 'Space');
+      keyDown(c, 'Digit1', false);
+      releaseControls(c); // main.ts pause(bit, true): the held keys go, the edges stay
+      setPause(pm, sched, bit, true);
+      setPause(pm, sched, bit, false);
+      expect(pm.mask).toBe(0);
+      return takeIntent(c.pending, true);
+    };
+    for (const bit of Object.values(Pause)) {
+      expect(firstTickAfter(bit, true), `bit ${bit}`).toEqual(IDLE_INTENT);
+      // The control: the release alone leaves the latched presses (D, Space) and the weapon for that tick.
+      expect(firstTickAfter(bit, false), `bit ${bit}`).toEqual({ ...IDLE_INTENT, strafe: 1, fire: 1, weapon: 1 });
+    }
   });
 });

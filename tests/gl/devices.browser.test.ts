@@ -7,6 +7,11 @@
 //   browser's. The cursor is never captured or hidden.
 // - The control: the same listeners are live, since a key still drives the
 //   controls by KeyboardEvent.code and prevents its default.
+// - The keyboard takes game keys only while the game runs: while paused (the
+//   injected predicate; main.ts passes the pause mask at 0) and for keys aimed
+//   at a form field or a button, a key latches nothing and keeps its default,
+//   so the copy fallback's textarea keeps its arrows and a button its Space.
+//   A keyup still releases a held key, so none sticks.
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { createControls, type Controls } from '../../src/core/input/controls.ts';
@@ -35,14 +40,30 @@ function spy(proto: object, name: string): { calls: number } {
   return counter;
 }
 
-function mount(): { c: Controls; s: HTMLElement } {
+function mount(active: () => boolean = () => true): { c: Controls; s: HTMLElement } {
   const s = document.createElement('div');
   Object.assign(s.style, { position: 'fixed', left: '0', top: '0', width: '400px', height: '300px' });
   document.body.append(s);
   stage = s;
   const c = createControls();
-  devices = attachDevices(c);
+  devices = attachDevices(c, active);
   return { c, s };
+}
+
+/** Dispatches a keydown or keyup at `target` (bubbling to the window); returns whether its default was prevented. */
+function key(target: EventTarget, type: 'keydown' | 'keyup', code: string, over: KeyboardEventInit = {}): boolean {
+  const e = new KeyboardEvent(type, { code, bubbles: true, cancelable: true, ...over });
+  target.dispatchEvent(e);
+  return e.defaultPrevented;
+}
+
+/** Elements a test added (form fields, buttons), removed after it. */
+const added: HTMLElement[] = [];
+function add<K extends keyof HTMLElementTagNameMap>(tag: K): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  document.body.append(el);
+  added.push(el);
+  return el;
 }
 
 afterEach(() => {
@@ -50,6 +71,7 @@ afterEach(() => {
   devices = null;
   stage?.remove();
   stage = null;
+  for (const el of added.splice(0)) el.remove();
   for (const restore of restores.splice(0).reverse()) restore();
 });
 
@@ -85,5 +107,52 @@ describe('keyboard only', () => {
     expect(c.pending.held).toBe(Button.Forward);
     window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW', key: 'w', bubbles: true, cancelable: true }));
     expect(c.pending.held).toBe(0);
+  });
+});
+
+describe('the keyboard takes game keys only while the game runs', () => {
+  const GAME_KEYS = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyE', 'Digit1', 'Digit2'];
+
+  it('while paused, no game key latches or loses its default, and a keyup still releases; running again, keys count', () => {
+    let running = true;
+    const { c } = mount(() => running);
+    expect(key(window, 'keydown', 'KeyW'), 'running: a game key prevents its default').toBe(true);
+    expect(c.pending.held).toBe(Button.Forward);
+    running = false;
+    for (const code of GAME_KEYS) {
+      expect(key(document.body, 'keydown', code), `${code} down while paused`).toBe(false);
+      expect(key(document.body, 'keyup', code), `${code} up while paused`).toBe(false);
+    }
+    // W was held into the pause: its keyup released it, so nothing sticks; the edge it latched while running stays.
+    expect(c.keys).toEqual([]);
+    expect(c.pending).toEqual({ ...createPendingInput(), pressed: Button.Forward });
+    c.pending.pressed = 0;
+    running = true;
+    expect(key(document.body, 'keydown', 'Space')).toBe(true);
+    expect(c.pending).toEqual({ held: Button.Fire, pressed: Button.Fire, weapon: 0 });
+  });
+
+  it('a game key aimed at a form field or a button latches nothing and keeps its default; a key held on the page is released by its keyup there', () => {
+    const { c } = mount(() => true);
+    const area = add('textarea');
+    const input = add('input');
+    const select = add('select');
+    const button = add('button');
+    const editable = add('div');
+    editable.contentEditable = 'true';
+    for (const target of [area, input, select, button, editable]) {
+      for (const [code, shift] of [['ArrowLeft', false], ['ArrowRight', true], ['Space', false], ['KeyW', false], ['Digit2', false]] as const) {
+        expect(key(target, 'keydown', code, { shiftKey: shift }), `${code} down on ${target.tagName}`).toBe(false);
+        expect(key(target, 'keyup', code, { shiftKey: shift }), `${code} up on ${target.tagName}`).toBe(false);
+      }
+    }
+    expect(c.pending).toEqual(createPendingInput());
+    expect(c.keys).toEqual([]);
+    // Held on the page, released while a button has focus: the keyup reaches the controls, so the key never sticks.
+    expect(key(document.body, 'keydown', 'KeyA')).toBe(true);
+    expect(c.pending.held).toBe(Button.StrafeLeft);
+    expect(key(button, 'keyup', 'KeyA')).toBe(false);
+    expect(c.pending.held).toBe(0);
+    expect(c.keys).toEqual([]);
   });
 });
