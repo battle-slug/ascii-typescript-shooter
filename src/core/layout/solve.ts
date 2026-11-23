@@ -13,6 +13,9 @@
 // applies once the same target row count has held for LAYOUT_GROW_HOLD_MS of rAF
 // time (absorbs iOS toolbar show and hide). Meanwhile the held grid is recentred
 // in the new stage size, so the canvas always matches the stage.
+// settleLayoutNow applies the target at once, a held grow included: main.ts
+// calls it at Start, so a grow held while the start dialog was up never
+// settles in the run's first frames (a ?perf=1 run would log a resize).
 
 import { FONT_CELL_H, FONT_CELL_W } from '../font/glyphs.gen.ts';
 import {
@@ -181,4 +184,13 @@ export function settleLayout(h: RowHysteresis, target: Layout, nowMs: number): L
   if (cur !== null && sameLayout(cur, next)) return cur;
   h.applied = next;
   return next;
+}
+
+/** settleLayout with the hold already over: `target` applies now, and no grow is left pending. */
+export function settleLayoutNow(h: RowHysteresis, target: Layout): Layout {
+  h.pendingRows = -1;
+  const cur = h.applied;
+  if (cur !== null && sameLayout(cur, target)) return cur;
+  h.applied = target;
+  return target;
 }

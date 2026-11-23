@@ -4,7 +4,8 @@
 // Builds production and preview into temporary directories; the preview build
 // is the control (it must contain what production must not). Neither build
 // ships what BANNED lists: pointer lock, mouse look, a hidden cursor (the game
-// is keyboard-only) or "doom" (an original game).
+// is keyboard-only) or "doom" (an original game). Production ships the page
+// shell and the start and pause dialog, which are production UI.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -14,6 +15,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FONT_CREDITS } from '../../src/core/font/credits.ts';
+import { DIALOG_TEXT } from '../../src/core/input/dialog.ts';
 import { CVD_RGB, ENTRIES } from '../../src/core/typeset/palette.gen.ts';
 import { stampCsp } from '../../tools/csp.ts';
 import { BANNED, checkCsp, checkDist, FORBIDDEN, REQUIRED } from '../../tools/dist-check.ts';
@@ -27,6 +29,8 @@ const DEBUG_HUD_ID = 'glyph-debug-hud';
 const REPLAY_UI_ID = 'glyph-replay-ui';
 /** The font-trial harness (task 0.3, dev and preview only): its bar's element id, its log format and the bakeoff level. */
 const TRIAL_MARKS = ['glyph-trial-ui', 'font-trial-v1', 'id=bakeoff'];
+/** src/web/ui/dialog.ts DIALOG_ID: the start and pause dialog's element id (production UI). */
+const DIALOG_ID = 'glyph-dialog';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VITE = join(ROOT, 'node_modules/vite/bin/vite.js');
@@ -143,6 +147,12 @@ describe('the built page', () => {
 
   it('production: no agent hook, perf recorder, debug context loss, debug health readout or font-trial harness; nothing banned; the BSD-2 notice ships', () => {
     expect(checkDist(production)).toEqual({ ok: true, forbidden: [], banned: [], missing: [] });
+  });
+
+  it('production ships the page shell and the start and pause dialog: its id and every string of its text', () => {
+    const strings = Object.values(DIALOG_TEXT).flatMap((t) => [t.title, ...t.lines, t.button]);
+    for (const s of ['<div id="shell">', '<div id="view">', '<div id="stage" hidden>', DIALOG_ID, ...strings]) expect(production, s).toContain(s);
+    expect(FORBIDDEN.filter((f) => DIALOG_ID.includes(f) || 'shell view'.includes(f))).toEqual([]);
   });
 
   it('production and preview, stamped: the CSP hashes recomputed from the page are exactly its policy', () => {

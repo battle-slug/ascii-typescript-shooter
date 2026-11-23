@@ -1,0 +1,69 @@
+// The start and pause dialog's rules: its text, the pause key, and what the
+// open dialog does with a key. Pure: src/web/ui/dialog.ts builds the DOM and
+// does what these rules say.
+//
+// - The page opens on the dialog in 'start', and nothing ticks until Start.
+//   While playing, the pause key (Escape, plain, not a repeat) reopens it in
+//   'paused'; so do a window blur and a hidden page.
+// - While it is open, Enter and Space close it (Start or Resume), Escape
+//   closes it only when paused, and Tab keeps focus on its button. The dialog
+//   consumes all four, repeats and Ctrl, Meta or Alt chords included, so none
+//   reaches the keyboard's listener, and a key held into the pause never
+//   resumes it. Every other key passes: Shift+C still copies the frame behind
+//   it, and the dev keys still work.
+// - The text is printable ASCII. The title is the working name; the public
+//   name is undecided.
+
+/** The pause key's physical key (KeyboardEvent.code); the legend lists it. */
+export const PAUSE_KEY_CODE = 'Escape';
+
+export type DialogState = 'start' | 'paused';
+
+export interface DialogText {
+  readonly title: string;
+  readonly lines: readonly string[];
+  readonly button: string;
+}
+
+export const DIALOG_TEXT: { readonly [K in DialogState]: DialogText } = Object.freeze({
+  start: Object.freeze({
+    title: 'glyph',
+    lines: Object.freeze(['Keyboard only. The keys are listed at the bottom of the screen.', 'Press Enter or Space, or click Start.']),
+    button: 'Start',
+  }),
+  paused: Object.freeze({
+    title: 'Paused',
+    lines: Object.freeze(['Press Esc, Enter or Space, or click Resume.']),
+    button: 'Resume',
+  }),
+});
+
+/** The KeyboardEvent fields the rules read. */
+export interface DialogKey {
+  readonly code: string;
+  readonly shiftKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly altKey: boolean;
+  readonly repeat: boolean;
+}
+
+const chord = (k: DialogKey): boolean => k.ctrlKey || k.metaKey || k.altKey;
+
+/** The pause key: Escape with no Ctrl, Meta, Alt or Shift, and not a repeat. */
+export function isPauseKey(k: DialogKey): boolean {
+  return k.code === PAUSE_KEY_CODE && !chord(k) && !k.shiftKey && !k.repeat;
+}
+
+/**
+ * What the open dialog does with a keydown: close it (Start or Resume), keep
+ * focus on its button, swallow the key, or let it pass to the other listeners.
+ */
+export type DialogKeyAction = 'close' | 'focus' | 'swallow' | 'pass';
+
+export function dialogKeyAction(k: DialogKey, state: DialogState): DialogKeyAction {
+  if (k.code === 'Tab') return 'focus';
+  if (k.code === PAUSE_KEY_CODE) return state === 'paused' && isPauseKey(k) ? 'close' : 'swallow';
+  if (k.code !== 'Enter' && k.code !== 'NumpadEnter' && k.code !== 'Space') return 'pass';
+  return k.repeat || chord(k) ? 'swallow' : 'close';
+}

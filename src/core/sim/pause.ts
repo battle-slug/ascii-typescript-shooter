@@ -7,9 +7,13 @@
 // Pure: the scheduler is injected, so Node tests drive it with a fake.
 
 export const Pause = Object.freeze({
+  /** The page is hidden (web/visibility.ts). */
   hidden: 0b00001,
+  /** The WebGL context is lost, until the restore presents. */
   ctxLost: 0b00010,
+  /** The start and pause dialog is up (web/ui/dialog.ts): from load until Start, and after Esc, a blur or a hide. */
   user: 0b00100,
+  /** The copy fallback is open (web/ui/copy.ts). */
   modal: 0b10000,
 } as const);
 export type PauseBit = (typeof Pause)[keyof typeof Pause];

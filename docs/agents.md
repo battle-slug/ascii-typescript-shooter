@@ -205,24 +205,65 @@ controls). To change one of these replays, change its bot and re-record.
   latched edges and the weapon. Nothing pressed before or during a pause
   reaches the first tick after it, and a key still down must be pressed
   again. Blur and hide release the held keys too.
+- **The start and pause dialog** (`src/web/ui/dialog.ts`, rules and text in
+  `src/core/input/dialog.ts`) owns `Pause.user`. The page opens on it in
+  `start` (title `glyph`, button Start), so no tick and no rAF runs before
+  Start; the tick-0 frame shows behind it, and a layout change, an option
+  change or a context restore re-presents it with no tick. Start is a resume
+  like any other: P is measured over the 2 s after it.
+  - **Pause:** while playing, Esc (`PAUSE_KEY_CODE`, with no Ctrl, Meta, Alt
+    or Shift, not a repeat) opens it in `paused` (button Resume); so do a
+    window blur and a hidden page (`visibilitychange`, `pagehide`), except in
+    `?lockstep=1`, and the game stays paused when the page is back.
+    `Pause.hidden` works as before, alongside it.
+  - **Keys while it is open** (a window keydown listener in the capture
+    phase, before every other one): Enter or Space starts or resumes, Escape
+    resumes when paused and does nothing at the start, and Tab keeps focus on
+    the button. It consumes those four (`preventDefault` and
+    `stopImmediatePropagation`), repeats and Ctrl, Meta or Alt chords
+    included, so the key that starts the game never reaches the sim and a key
+    held into the pause never resumes it. Every other key passes: Shift+C
+    copies the frame behind it, and the dev keys work. A click or a tap on
+    the button starts or resumes too.
+  - **The copy fallback comes first:** while it is open (`Pause.modal`), the
+    dialog leaves every key to it and nothing pauses, so the fallback's Escape
+    closes the fallback only.
+  - It is an overlay in `#view` (over the 3D view, under the copy fallback
+    and its status line, never over the dev bars), not a native `<dialog>`:
+    Chromium's close watcher lets Esc, or Android back, dismiss a modal
+    `<dialog>` before any user activation. Its text is printable ASCII
+    (`tests/input/dialog.test.ts`), and it fits a small landscape phone's
+    view (`tests/gl/dialog.browser.test.ts`, with real keys and clicks through
+    Vitest's `userEvent`).
 
 ## In the browser: window.__glyph
 
 Dev (`npm run dev`) and preview (`npm run build:preview`) builds only; the
 production build compiles it out (`tests/dist/dist.test.ts` checks).
 
-- `?agent=1` installs `window.__glyph`: `session`, `clock` (`pause`, `resume`,
-  `advance(ticks, intent?)`), `frameText()`, `copy()` (ui/copy.ts), `loseContext()`,
-  `restoreContext()`, `layout()`, `perf()`.
-- `?agent=1&lockstep=1&layout=<preset>`: the rAF loop runs no ticks; only
-  `__glyph.clock.advance()` does, one typeset per tick, and the frames are
-  byte-equal to a Node Session with the same level, seed (0 in the browser),
-  layout and intents. `advance` returns 0 while the page is paused (hidden, or
-  the WebGL context is lost).
+- `?agent=1` installs `window.__glyph`: `session`, `start()`, `clock` (`pause`,
+  `resume`, `advance(ticks, intent?)`, `paused`), `frameText()`, `copy()`
+  (ui/copy.ts), `loseContext()`, `restoreContext()`, `layout()`, `perf()`.
+- **`__glyph.start()` first.** The page opens on the start dialog, and while
+  it is up `clock.paused` is true and `advance()` returns 0. `start()` is the
+  dialog's button, the same path as a click: Start, or Resume after a pause
+  (Esc pauses in every run). It may come before the first layout (wait for
+  `__glyph.session` to read the frame).
+- `?agent=1&lockstep=1&layout=<preset>`, then `__glyph.start()`: the rAF loop
+  runs no ticks; only `__glyph.clock.advance()` does, one typeset per tick,
+  and the frames are byte-equal to a Node Session with the same level, seed
+  (0 in the browser), layout and intents. `advance` returns 0 while the page
+  is paused (the dialog up, the page hidden, or the WebGL context lost). In
+  lockstep a blur or a hidden page does not open the dialog.
 - `?perf=1` records every frame (delta, work, sim, cast, typeset, upload, submit,
   ticks, dropped ticks, tier) into preallocated rings, with copy and save buttons
   for the JSON. `tools/perf-report.ts` gives the same verdict as the page. Perf
-  runs use preview builds; a dev-server run is INVALID. Per warning id it also
+  runs use preview builds; a dev-server run is INVALID. The recorder and its
+  bar start at Start, not at load, so nothing while the dialog is up voids the
+  run: a row grow held meanwhile is applied first, and the header's `devW` and
+  `devH` are the layout at Start. A pause mid-run (Esc, a blur, a hidden page)
+  logs a `pause` event, which makes the run INVALID, as a visibility change
+  does (`stats.ts PERF_EVENT_KINDS`). Per warning id it also
   logs the frames presented while the warning was active and whether its shot
   landed (`src/core/perf/warn-log.ts`, a ring keyed by id, fed from
   `Session.firedWarnIds` after every tick and `Session.warnIds` every frame),
@@ -238,8 +279,9 @@ production build compiles it out (`tests/dist/dist.test.ts` checks).
 - `?record=1` records every tick's intent from tick 0 (`src/core/replay/recorder.ts`)
   and shows `copy replay` and `save replay` buttons with the run as
   `.replay.txt` (the header has the level, seed 0, `?layout=` or
-  `pixel4a-portrait` for a measured grid, the options at the start, and
-  `build=dev|preview`); key N adds a `# mark n<k>` at the current tick.
+  `pixel4a-portrait` for a measured grid, the options in force at Start, and
+  `build=dev|preview`); key N adds a `# mark n<k>` at the current tick. No
+  tick runs before Start, so the first recorded tick is still tick 0.
 - `?tier=30` starts in the 30 Hz pacing tier (the floor gate protocol).
 - **The URL** (`src/core/url-params.ts`, read by `src/web/url.ts`): the first
   256 characters, raw text against fixed allowlists. In every build
@@ -269,7 +311,8 @@ section 2.
   (it turns to the view), and `b.reveal(s.tick)` shows the view on the next
   `BAKEOFF_REVEAL_TICKS` (15) ticks; otherwise the view is blank but for the
   `>` `<` reticle. `b.log()` / `b.logText()` is the `font-trial-v1` log. In
-  the page, R reveals, T selects the next trial, and a bar copies or saves the log.
+  the page, R reveals, T selects the next trial, and a bar copies or saves the log;
+  the keys and the bar wait for Start (the start dialog is up until then).
 - `?trials=<seed>` reseeds the trial order (`src/core/trial/trials.ts`
   `generateTrials`); the sheet in the protocol is `DEFAULT_TRIAL_SEED`'s.
 - The probe (`render/contracts.ts ProbeView`, `SessionConfig.probe`) is a
@@ -319,6 +362,17 @@ one; `npx playwright install chromium webkit` once):
   `loseDuringBoot` in `tests/gl/util.ts`) gives a sink with `isLost()` true and
   no event from inside `createRenderer`; nothing is drawn until the restore,
   which finishes the build. A compile error on a live context still fails.
+- `tests/gl/devices.browser.test.ts` (keyboard only: no mouse, pen or touch
+  input; no keys while paused or aimed at a form field or a button) and
+  `tests/gl/dialog.browser.test.ts` (the start and pause dialog, wired as in
+  main.ts). The dialog's key tests use real input, `userEvent` from
+  `vitest/browser`: a synthetic `KeyboardEvent` never activates a native
+  button, nor the browser's own Escape handling. Firefox is not in browser CI.
+- **The iOS Safari replay-hash spot check** (a stage-gate sign-off,
+  `ios-replay-hashes`) runs on a real iPhone, through `window.__glyph` on the
+  preview deploy, with `?agent=1&lockstep=1&layout=<preset>`. Call
+  `__glyph.start()` first: until then the start dialog holds the clock, and
+  `__glyph.clock.advance()` returns 0.
 
 ## Allocation check
 
@@ -470,7 +524,10 @@ Dev and preview builds show a debug health readout over the stage
   it is left alone. A rejected write, no Clipboard API, or a write still pending
   at `COPY_GIVE_UP_MS` (3000) opens a readonly textarea with the text selected
   and sets `PAUSE_MODAL`; Escape or its close button closes it and clears
-  `PAUSE_MODAL`, and a late success closes it too. A `role=status` message
+  `PAUSE_MODAL`, and a late success closes it too. That Escape closes the
+  fallback only: while the fallback is open the start and pause dialog leaves
+  every key to it, and nothing pauses. Shift+C works behind the dialog too
+  (before Start it copies the tick-0 frame). A `role=status` message
   (`#glyph-copy-status`) says which, within `COPY_FEEDBACK_DEADLINE_MS` (200);
   a write still pending at `COPY_PENDING_MS` shows a pending message and opens
   nothing, so a slow write that succeeds never pauses the game.

@@ -1,0 +1,188 @@
+// The start and pause dialog: the page opens on it, so the game never starts
+// before the player is ready, and Esc, a blur or a hidden page brings it back.
+// Thin DOM glue: its text and key rules are core/input/dialog.ts. Built with
+// createElement and textContent and styled through the CSSOM, as the CSP
+// requires (no style attributes, no HTML strings).
+//
+// - It owns Pause.user (main.ts): deps.opened sets it, deps.closed clears it.
+//   No tick runs while it is up, and the frame behind it (tick 0 before Start)
+//   stays on screen; Start is a resume like any other.
+// - An overlay in its host (main.ts: #view, over the 3D view only, never the
+//   key legend; under the copy fallback and its status line), translucent, with
+//   a centred box. Not a native <dialog>: Chromium's close watcher lets Esc, or
+//   Android back, dismiss a modal <dialog> before any user activation, even
+//   with `cancel` prevented. role=dialog, aria-modal, aria-labelledby its title.
+// - Keys, in a window keydown listener in the capture phase, so it runs before
+//   every other listener: while it is open, Enter and Space close it, Escape
+//   closes it when paused, and Tab keeps focus on its button; it consumes those
+//   four (preventDefault and stopImmediatePropagation), so the keyboard's
+//   listener never latches them and the key that starts the game never reaches
+//   the sim. Other keys pass. While playing, the pause key opens it in 'paused'.
+//   While the copy fallback is open (deps.modalOpen) it leaves every key to the
+//   fallback and does not pause: the fallback's Escape closes the fallback only.
+// - A window blur, or the page being hidden (visibilitychange, pagehide), while
+//   playing opens it in 'paused' too; it stays up when the page is back. Not
+//   with deps.pauseOnLeave false (lockstep, where the agent owns the clock).
+// - The button takes clicks and taps. Opening focuses it; closing blurs it, so
+//   the keys go back to the page. pause() and resume() are idempotent.
+// - dispose() removes it and its listeners without resuming (main.ts: the
+//   text screen).
+
+import { DIALOG_TEXT, dialogKeyAction, isPauseKey, type DialogState } from '../../core/input/dialog.ts';
+
+/** The overlay's element id (production UI: never on tools/dist-check.ts's FORBIDDEN list). */
+export const DIALOG_ID = 'glyph-dialog';
+const TITLE_ID = 'glyph-dialog-title';
+const TEXT_ID = 'glyph-dialog-text';
+/** Over the stage and the hint; under the copy fallback (30) and its status line (40). */
+const DIALOG_Z = '20';
+
+export interface DialogDeps {
+  /** It opened: 'start' at mount, 'paused' after a pause. Set Pause.user. */
+  readonly opened: (state: DialogState) => void;
+  /** It closed: 'start' is the Start (the run begins), 'paused' a Resume. Clear Pause.user. */
+  readonly closed: (state: DialogState) => void;
+  /** The copy fallback is open (Pause.modal): it keeps every key, and nothing pauses. */
+  readonly modalOpen: () => boolean;
+  /** A blur or a hidden page pauses (default true; main.ts passes false in lockstep). */
+  readonly pauseOnLeave?: boolean;
+}
+
+export interface DialogUi {
+  /** 'start' or 'paused' while it is open; null while playing. */
+  readonly state: DialogState | null;
+  /** The pause (Esc, a blur, a hidden page): opens it in 'paused'. Only while playing and the copy fallback is closed. */
+  pause(): void;
+  /** The button: Start, or Resume. Closes it; nothing while it is closed. */
+  resume(): void;
+  dispose(): void;
+}
+
+/** Mounts the dialog into `host` and opens it in 'start'. */
+export function mountDialog(host: HTMLElement, deps: DialogDeps): DialogUi {
+  const doc = host.ownerDocument;
+  const win = doc.defaultView ?? window;
+  const ac = new AbortController();
+  const opts = { signal: ac.signal };
+  let state: DialogState | null = null;
+  let disposed = false;
+
+  const overlay = doc.createElement('div');
+  overlay.id = DIALOG_ID;
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-labelledby', TITLE_ID);
+  overlay.setAttribute('aria-describedby', TEXT_ID);
+  Object.assign(overlay.style, {
+    position: 'absolute', inset: '0', zIndex: DIALOG_Z, display: 'none', overflow: 'auto', padding: '8px', boxSizing: 'border-box',
+    background: 'rgba(0, 0, 0, 0.5)',
+  });
+  // margin: auto centres the box in the flex overlay, and keeps its top in view if it ever overflows.
+  const box = doc.createElement('div');
+  Object.assign(box.style, {
+    margin: 'auto', maxWidth: '36em', padding: '12px 16px', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px',
+    textAlign: 'center', background: '#000', color: '#ccc', border: '1px solid #ccc', font: '16px/1.25 ui-monospace, monospace',
+  });
+  const title = doc.createElement('h2');
+  title.id = TITLE_ID;
+  Object.assign(title.style, { margin: '0', font: 'inherit', fontWeight: 'bold' });
+  const text = doc.createElement('div');
+  text.id = TEXT_ID;
+  Object.assign(text.style, { display: 'flex', flexDirection: 'column', gap: '4px' });
+  const button = doc.createElement('button');
+  button.type = 'button';
+  Object.assign(button.style, { font: 'inherit', color: '#000', background: '#ccc', border: '1px solid #ccc', padding: '4px 16px', minWidth: '8em' });
+  box.append(title, text, button);
+  overlay.append(box);
+  host.append(overlay);
+
+  function render(s: DialogState): void {
+    const t = DIALOG_TEXT[s];
+    title.textContent = t.title;
+    text.replaceChildren(
+      ...t.lines.map((line) => {
+        const p = doc.createElement('p');
+        p.style.margin = '0';
+        p.textContent = line;
+        return p;
+      }),
+    );
+    button.textContent = t.button;
+  }
+
+  function open(next: DialogState): void {
+    state = next;
+    render(next);
+    overlay.style.display = 'flex';
+    deps.opened(next);
+    button.focus();
+  }
+
+  function pause(): void {
+    if (disposed || state !== null || deps.modalOpen()) return;
+    open('paused');
+  }
+
+  function resume(): void {
+    if (disposed || state === null) return;
+    const was = state;
+    state = null;
+    button.blur();
+    overlay.style.display = 'none';
+    deps.closed(was);
+  }
+
+  const consume = (e: Event): void => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  win.addEventListener(
+    'keydown',
+    (e) => {
+      if (deps.modalOpen()) return;
+      if (state === null) {
+        if (!isPauseKey(e)) return;
+        consume(e);
+        pause();
+        return;
+      }
+      const action = dialogKeyAction(e, state);
+      if (action === 'pass') return;
+      consume(e);
+      if (action === 'close') resume();
+      else if (action === 'focus') button.focus();
+    },
+    { capture: true, signal: ac.signal },
+  );
+  button.addEventListener('click', resume, opts);
+  const leave = (): void => {
+    if (deps.pauseOnLeave !== false) pause();
+  };
+  // Only the window's own blur (focus leaving the page), not an element's blur seen on its way down.
+  win.addEventListener('blur', (e) => {
+    if (e.target === win) leave();
+  }, opts);
+  win.addEventListener('pagehide', leave, opts);
+  doc.addEventListener(
+    'visibilitychange',
+    () => {
+      if (doc.hidden) leave();
+    },
+    opts,
+  );
+
+  open('start');
+  return {
+    get state() {
+      return state;
+    },
+    pause,
+    resume,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      ac.abort();
+      overlay.remove();
+    },
+  };
+}

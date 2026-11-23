@@ -10,23 +10,31 @@
       body { font: 16px/1.25 ui-monospace, monospace; }
       #app { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
       #app:empty { display: none; }
-      #stage {
+      #shell {
         position: fixed;
+        z-index: 0;
         top: env(safe-area-inset-top);
         left: env(safe-area-inset-left);
         right: env(safe-area-inset-right);
         height: calc(100svh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-        overflow: hidden;
+        display: flex;
+        flex-direction: column;
       }
+      #view { position: relative; flex: 1; min-height: 0; }
+      #stage { position: absolute; inset: 0; overflow: hidden; }
       #stage, #stage canvas { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
       #stage canvas { display: block; width: 100%; height: 100%; }
-      #hint { position: fixed; left: 0; right: 0; bottom: env(safe-area-inset-bottom); padding: 4px; text-align: center; background: #000; }
+      #hint { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px; text-align: center; background: #000; }
       [hidden] { display: none !important; }
     </style>
   </head>
   <body>
-    <div id="stage" hidden><canvas></canvas></div>
-    <div id="hint" hidden>Rotate or enlarge the window.</div>
+    <div id="shell">
+      <div id="view">
+        <div id="stage" hidden><canvas></canvas></div>
+        <div id="hint" hidden>Rotate or enlarge the window.</div>
+      </div>
+    </div>
     <div id="app"></div>
     <script type="module" src="/src/web/main.ts"></script>
   </body>

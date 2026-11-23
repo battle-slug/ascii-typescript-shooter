@@ -1,0 +1,100 @@
+// The start and pause dialog's rules (src/core/input/dialog.ts; the DOM is
+// src/web/ui/dialog.ts, tested in tests/gl/dialog.browser.test.ts): its text,
+// string by string and printable ASCII; the pause key, Escape, plain and not a
+// repeat; and what the open dialog does with a key: Enter and Space close it
+// (Start or Resume), Escape closes it only when paused, Tab keeps focus on its
+// button, repeats and chords of those four are swallowed, and every other key
+// passes (Shift+C, the dev keys, the game keys).
+
+import { describe, expect, it } from 'vitest';
+import { DIALOG_TEXT, dialogKeyAction, isPauseKey, PAUSE_KEY_CODE, type DialogKey, type DialogKeyAction, type DialogState } from '../../src/core/input/dialog.ts';
+
+const key = (code: string, over: Partial<DialogKey> = {}): DialogKey => ({ code, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, repeat: false, ...over });
+const PRINTABLE = /^[\x20-\x7E]+$/;
+const CHORDS: readonly Partial<DialogKey>[] = [{ ctrlKey: true }, { metaKey: true }, { altKey: true }];
+
+describe('the dialog text', () => {
+  it('start: the working name, keyboard only, how to start', () => {
+    expect(DIALOG_TEXT.start).toEqual({
+      title: 'glyph',
+      lines: ['Keyboard only. The keys are listed at the bottom of the screen.', 'Press Enter or Space, or click Start.'],
+      button: 'Start',
+    });
+  });
+
+  it('paused: how to resume', () => {
+    expect(DIALOG_TEXT.paused).toEqual({ title: 'Paused', lines: ['Press Esc, Enter or Space, or click Resume.'], button: 'Resume' });
+  });
+
+  it('every string is printable ASCII (negative control: a dash or an ellipsis is not)', () => {
+    for (const state of ['start', 'paused'] as const) {
+      const t = DIALOG_TEXT[state];
+      for (const s of [t.title, ...t.lines, t.button]) expect(s, `${state}: ${s}`).toMatch(PRINTABLE);
+    }
+    expect('glyph — press Start').not.toMatch(PRINTABLE);
+    expect('Paused…').not.toMatch(PRINTABLE);
+  });
+
+  it('is frozen', () => {
+    expect(Object.isFrozen(DIALOG_TEXT)).toBe(true);
+    expect(Object.isFrozen(DIALOG_TEXT.start)).toBe(true);
+    expect(Object.isFrozen(DIALOG_TEXT.start.lines)).toBe(true);
+    expect(Object.isFrozen(DIALOG_TEXT.paused.lines)).toBe(true);
+  });
+});
+
+describe('the pause key', () => {
+  it('is Escape by physical key, plain and not a repeat', () => {
+    expect(PAUSE_KEY_CODE).toBe('Escape');
+    expect(isPauseKey(key('Escape'))).toBe(true);
+    expect(isPauseKey(key('Escape', { repeat: true }))).toBe(false);
+    for (const chord of [...CHORDS, { shiftKey: true }]) expect(isPauseKey(key('Escape', chord)), JSON.stringify(chord)).toBe(false);
+    for (const code of ['KeyP', 'Space', 'Enter', 'Backquote', 'F1']) expect(isPauseKey(key(code)), code).toBe(false);
+  });
+});
+
+describe('keys while the dialog is open', () => {
+  const STATES: readonly DialogState[] = ['start', 'paused'];
+  const action = (k: DialogKey, state: DialogState): DialogKeyAction => dialogKeyAction(k, state);
+
+  it('Enter (either one) and Space close it, Start or Resume, Shift or not', () => {
+    for (const state of STATES) {
+      for (const code of ['Enter', 'NumpadEnter', 'Space']) {
+        expect(action(key(code), state), `${state} ${code}`).toBe('close');
+        expect(action(key(code, { shiftKey: true }), state), `${state} Shift+${code}`).toBe('close');
+      }
+    }
+  });
+
+  it('Escape resumes when paused and does nothing at the start (both swallowed)', () => {
+    expect(action(key('Escape'), 'paused')).toBe('close');
+    expect(action(key('Escape'), 'start')).toBe('swallow');
+  });
+
+  it('a repeat or a Ctrl, Meta or Alt chord of Enter, Space or Escape is swallowed, never a close (a key held into the pause never resumes it)', () => {
+    for (const state of STATES) {
+      for (const code of ['Enter', 'NumpadEnter', 'Space', 'Escape']) {
+        expect(action(key(code, { repeat: true }), state), `${state} ${code} repeat`).toBe('swallow');
+        for (const chord of CHORDS) expect(action(key(code, chord), state), `${state} ${code} ${JSON.stringify(chord)}`).toBe('swallow');
+      }
+    }
+    expect(action(key('Escape', { shiftKey: true }), 'paused')).toBe('swallow');
+  });
+
+  it('Tab and Shift+Tab keep focus on the button', () => {
+    for (const state of STATES) {
+      expect(action(key('Tab'), state)).toBe('focus');
+      expect(action(key('Tab', { shiftKey: true }), state)).toBe('focus');
+    }
+  });
+
+  it('every other key passes: Shift+C copies, the dev keys work, game keys reach the keyboard (which ignores them while paused)', () => {
+    const others = ['KeyC', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'KeyE', 'Digit1', 'Digit2', 'F6', 'F10', 'KeyL', 'KeyN', 'KeyR', 'KeyT', 'KeyP'];
+    for (const state of STATES) {
+      for (const code of others) {
+        expect(action(key(code), state), `${state} ${code}`).toBe('pass');
+        expect(action(key(code, { shiftKey: true }), state), `${state} Shift+${code}`).toBe('pass');
+      }
+    }
+  });
+});

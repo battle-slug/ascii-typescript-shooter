@@ -6,8 +6,15 @@
 //   uploaded to the GPU sink. The Session is created at the first layout.
 // - One rAF chain, owned here and gated by core/sim/pause.ts: only setPause()
 //   cancels or requests it, and every resume primes the pacing loop.
+// - The start and pause dialog (ui/dialog.ts) owns Pause.user. It opens at
+//   boot, once the renderer exists and before the first kick, so no tick and no
+//   rAF runs before Start; the tick-0 frame, presented at the first layout,
+//   shows behind it, and layout changes, option changes and context restores
+//   re-present it with no tick. Start is a resume like any other. Esc, a window
+//   blur or a hidden page reopens it in 'paused' (a blur or a hide not in
+//   lockstep), and the game stays paused until Resume.
 // - Tick pacing is core/sim/loop.ts pace(); P is the median rAF delta over the
-//   first PACE_MEASURE_MS (the accumulator tier runs until then).
+//   first PACE_MEASURE_MS after Start (the accumulator tier runs until then).
 // - Layout: layout/measure.ts reports device pixels; core/layout/solve.ts solves
 //   and settles (row hysteresis); a change is applied synchronously, re-rendering
 //   at the current tick pose with no sim tick, before that paint.
@@ -31,22 +38,25 @@
 //   (palette row 3, the colour row under that simulation) and the threat preset row.
 // - `?record=1` (dev and preview only): every tick's intent is recorded from
 //   tick 0 (core/replay/recorder.ts) and offered as .replay.txt text by copy or
-//   download (replay-ui.ts); key N marks the current tick. The header's layout
-//   is `?layout=`, or RECORD_LAYOUT for a measured one (the sim is
-//   layout-independent).
+//   download (replay-ui.ts); key N marks the current tick. The header's options
+//   are those in force at Start; its layout is `?layout=`, or RECORD_LAYOUT for
+//   a measured one (the sim is layout-independent).
 // - `?tier=30` (dev and preview only): the 30 Hz pacing tier from the start.
 // - The font-trial harness (task 0.3; dev and preview only): `?font=<id>`
 //   draws with a registered font's atlas (core/font/registry.ts; the size gate
 //   measures only the shipped one); `?bakeoff=1` runs the bakeoff scene
 //   (levels/bakeoff.txt) through core/trial/bakeoff.ts instead of the test
 //   level: the harness turns the view, the controls do not move the player,
-//   key R reveals the view for 15 ticks and T selects the next trial
-//   (font-trial.ts); `?trials=<seed>` reseeds the trial order.
+//   and from Start key R reveals the view for 15 ticks and T selects the next
+//   trial (font-trial.ts, its bar mounted at Start); `?trials=<seed>` reseeds
+//   the trial order.
 // - Dev and preview builds only (behind __DEV_TOOLS__, compiled out of
-//   production): `?agent=1` installs window.__glyph (agent-hook.ts), with
-//   `&lockstep=1` the rAF chain runs no ticks and the agent's clock advances
-//   the game; `?perf=1` records frames (perf/recorder.ts); Shift+L loses the
-//   WebGL context; a debug health readout (debug-hud.ts) sits over the stage, except
+//   production): `?agent=1` installs window.__glyph (agent-hook.ts; its
+//   start() is the dialog's button), with `&lockstep=1` the rAF chain runs no
+//   ticks and the agent's clock advances the game; `?perf=1` records frames
+//   from Start (perf/recorder.ts: a held row grow is applied first, and a pause
+//   mid-run logs a `pause`, which voids the run); Shift+L loses the WebGL
+//   context; a debug health readout (debug-hud.ts) sits over the stage, except
 //   in a ?perf=1 run.
 // - The degradation latch (core/perf/degrade.ts): each typeset frame's work
 //   time feeds it once P is measured; when it engages a lever the Session's
@@ -60,7 +70,7 @@ import bakeoffText from '../../levels/bakeoff.txt?raw';
 import { fontFor } from '../core/font/registry.ts';
 import { createControls, dropControls, releaseControls } from '../core/input/controls.ts';
 import { presetLayout } from '../core/layout/presets.ts';
-import { createRowHysteresis, placeLayout, settleLayout, solveLayout, type Layout } from '../core/layout/solve.ts';
+import { createRowHysteresis, placeLayout, settleLayout, settleLayoutNow, solveLayout, type Layout } from '../core/layout/solve.ts';
 import { parseLevel } from '../core/level/format.ts';
 import { toggleForDebugKey, withMotionPreference, type RenderOptions } from '../core/options.ts';
 import { createIntentRecorder, recordingHeader, type IntentRecorder } from '../core/replay/recorder.ts';
@@ -84,6 +94,7 @@ import { createRecorder, mountRecorderUi, type Recorder } from './perf/recorder.
 import { createPaletteSync, paletteFor } from './render-options.ts';
 import { mountReplayUi } from './replay-ui.ts';
 import { mountCopy, presentedFrame } from './ui/copy.ts';
+import { mountDialog, type DialogUi } from './ui/dialog.ts';
 import { readUrlOptions } from './url.ts';
 import { watchVisibility } from './visibility.ts';
 
@@ -96,15 +107,11 @@ const RESTORE_WATCHDOG_MS = 5000;
 const STEP_NO_RENDER: StepOptions = Object.freeze({ render: 'none' });
 
 const app = document.getElementById('app');
+/** The page: #shell (the safe area) > #view (the 3D view: #stage, the dialog, #hint). */
+const shell = document.getElementById('shell');
+const view = document.getElementById('view');
 const stage = document.getElementById('stage');
 const hint = document.getElementById('hint');
-
-/** The text screen: names the requirement instead of showing a blank canvas. */
-function textScreen(message: string): void {
-  stage?.setAttribute('hidden', '');
-  hint?.setAttribute('hidden', '');
-  if (app !== null) app.textContent = `glyph needs WebGL2. ${message}`;
-}
 
 const tierNumber = (t: PacingTier): number => (t === 'acc' ? 0 : t);
 
@@ -129,14 +136,24 @@ function boot(): void {
     __DEV_TOOLS__ && url.bakeoff ? createBakeoff(bakeoffText, { seed: url.trialSeed ?? DEFAULT_TRIAL_SEED, font: fontFor(url.font).id, layout: url.layout ?? 'measured' }) : null;
   bakeoff?.select(0);
   const level = bakeoff !== null ? bakeoffText : levelText;
-  /** The font-trial keys (R, T), once the Session exists. */
+  /** The font-trial keys (R, T), from Start. */
   let trialKeys: ((code: string) => boolean) | null = null;
+  /** The start and pause dialog, mounted before the first kick. */
+  let dialog: DialogUi | null = null;
+  /** The text screen: names the requirement instead of showing a blank canvas. It hides the whole shell, the dialog included. */
+  function textScreen(message: string): void {
+    dialog?.dispose();
+    shell?.setAttribute('hidden', '');
+    if (app !== null) app.textContent = `glyph needs WebGL2. ${message}`;
+  }
   stage.removeAttribute('hidden');
 
   // ---------------------------------------------------------------------------
   // The Session (created at the first layout) and the perf recorder
 
   let session: Session | null = null;
+  /** Start happened (the dialog's first close; an agent's __glyph.start() may come before the first layout). */
+  let started = false;
   let recorder: Recorder | null = null;
   /** The debug health readout (dev and preview only). */
   let hud: ((s: Session) => void) | null = null;
@@ -232,17 +249,13 @@ function boot(): void {
         return;
       }
       if (__DEV_TOOLS__ && debugHudWanted(url)) hud = mountDebugHud(document);
-      if (__DEV_TOOLS__ && bakeoff !== null) trialKeys = mountTrialUi(bakeoff, () => session?.tick ?? 0);
       if (__DEV_TOOLS__ && rec !== null) {
-        recOptions = options;
         const parsed = parseLevel(level);
         const levelId = parsed.ok ? parsed.level.id : 'typesetter-test';
         mountReplayUi(rec, () => recordingHeader({ level: levelId, seed: 0, layout: url.layout ?? RECORD_LAYOUT, options: recOptions, degradeStep: 0, build: __BUILD_KIND__ }));
       }
-      if (__DEV_TOOLS__ && url.perf) {
-        recorder = createRecorder({ requestedTier: url.forceTier30 ? 30 : 60, dpr: window.devicePixelRatio, devW: next.devW, devH: next.devH, layout: url.layout ?? 'measured' });
-        mountRecorderUi(recorder, () => (url.forceTier30 ? 'floor' : 'mid'));
-      }
+      // A Start before the first layout (an early __glyph.start()): the recorder starts with the Session.
+      if (__DEV_TOOLS__ && url.perf && started && recorder === null) startRecorder(next);
     } else {
       // The layout re-render: a typeset at the current tick, no sim tick.
       session.setLayout(next);
@@ -260,11 +273,12 @@ function boot(): void {
     presentCurrent();
   }
 
-  function settle(now: number): void {
+  /** Solves the measured stage and applies the result; `hold` false applies a held row grow at once (Start). */
+  function settle(now: number, hold = true): void {
     if (measured === null) return;
     const [w, h] = measured;
     const target = preset === undefined ? solveLayout({ devW: w, devH: h }) : placeLayout(preset, w, h);
-    const next = settleLayout(hysteresis, target, now);
+    const next = hold ? settleLayout(hysteresis, target, now) : settleLayoutNow(hysteresis, target);
     if (next !== layout) applyLayout(next);
   }
 
@@ -443,6 +457,40 @@ function boot(): void {
   }
   reduceMotion.addEventListener('change', (e) => applyOptions(withMotionPreference(current(), e.matches, url.options.reducedMotion)));
 
+  // ---------------------------------------------------------------------------
+  // Start, and the start and pause dialog
+
+  /** Start, the dialog's first close: the run begins. */
+  function begin(): void {
+    started = true;
+    // A row grow held while the dialog was up applies now: settled in the run's first frames, it would log a resize and void a ?perf=1 run.
+    settle(performance.now(), false);
+    if (__DEV_TOOLS__ && rec !== null) recOptions = current();
+    if (__DEV_TOOLS__ && bakeoff !== null) trialKeys = mountTrialUi(bakeoff, () => session?.tick ?? 0);
+    if (__DEV_TOOLS__ && url.perf && layout !== null) startRecorder(layout);
+  }
+  /** ?perf=1: the recorder and its bar, from Start, so nothing while the dialog was up voids the run; its header has the layout at Start. */
+  function startRecorder(at: Layout): void {
+    lastDpr = window.devicePixelRatio;
+    recorder = createRecorder({ requestedTier: url.forceTier30 ? 30 : 60, dpr: lastDpr, devW: at.devW, devH: at.devH, layout: url.layout ?? 'measured' });
+    mountRecorderUi(recorder, () => (url.forceTier30 ? 'floor' : 'mid'));
+  }
+  // The dialog owns Pause.user; pm and sched exist by now, and the first kick comes after it.
+  dialog = mountDialog(view ?? document.body, {
+    opened: (state) => {
+      // A pause mid-run makes a ?perf=1 run INVALID.
+      if (state === 'paused') recorder?.event(performance.now(), 'pause', 1);
+      pause(Pause.user, true);
+    },
+    closed: (state) => {
+      if (state === 'start') begin();
+      pause(Pause.user, false);
+    },
+    modalOpen: () => (pm.mask & Pause.modal) !== 0,
+    // In lockstep the agent owns the clock: a blur or a hidden page does not pause.
+    pauseOnLeave: !lockstep,
+  });
+
   if (__DEV_TOOLS__) {
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
@@ -495,6 +543,7 @@ function boot(): void {
             return c.advance(ticks);
           },
         },
+        start: () => dialog?.resume(),
         loseContext: () => renderer.debugContext('lose'),
         restoreContext: () => renderer.debugContext('restore'),
         layout: () => layout,

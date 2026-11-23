@@ -3,7 +3,7 @@
 // asymmetric row hysteresis.
 
 import { describe, expect, it } from 'vitest';
-import { createRowHysteresis, placeLayout, sameLayout, settleLayout, solveLayout, type Layout } from '../../src/core/layout/solve.ts';
+import { createRowHysteresis, placeLayout, sameLayout, settleLayout, settleLayoutNow, solveLayout, type Layout } from '../../src/core/layout/solve.ts';
 import { LAYOUT_PRESETS, presetLayout } from '../../src/core/layout/presets.ts';
 import * as T from '../../src/core/tuning.ts';
 
@@ -195,5 +195,32 @@ describe('row hysteresis (asymmetric)', () => {
     expect(settleLayout(h, at(1334), 50)).toBe(a);
     expect(sameLayout(a, at(1334))).toBe(true);
     expect(sameLayout(a, at(1333))).toBe(false); // same grid, different stage size
+  });
+
+  it('settleLayoutNow (the Start of a run) applies a held grow at once and clears it, so no frame applies it later', () => {
+    const h = createRowHysteresis();
+    settleLayout(h, at(1200), 0);
+    expect(settleLayout(h, at(1334), 100).rows).toBe(50); // held
+    const now = settleLayoutNow(h, at(1334));
+    expect(now.rows).toBe(55);
+    expect(h.pendingRows).toBe(-1);
+    expect(h.applied).toBe(now);
+    // Nothing is left to settle: the frames after it see the applied layout itself.
+    expect(settleLayout(h, at(1334), 100 + HOLD)).toBe(now);
+    // The control: without it, that frame would apply the grow then.
+    const c = createRowHysteresis();
+    settleLayout(c, at(1200), 0);
+    const held = settleLayout(c, at(1334), 100);
+    expect(settleLayout(c, at(1334), 100 + HOLD)).not.toBe(held);
+  });
+
+  it('settleLayoutNow applies a shrink or any other change at once too, and returns the applied layout when nothing changes', () => {
+    const h = createRowHysteresis();
+    const a = settleLayoutNow(h, at(1334));
+    expect(a.rows).toBe(55);
+    expect(settleLayoutNow(h, at(1334))).toBe(a);
+    expect(settleLayoutNow(h, at(1100)).rows).toBe(45);
+    const rot = settleLayoutNow(h, solveLayout({ devW: 1334, devH: 750 }));
+    expect({ cols: rot.cols, rows: rot.rows }).toEqual({ cols: 111, rows: 31 });
   });
 });

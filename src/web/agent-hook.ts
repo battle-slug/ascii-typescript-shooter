@@ -3,6 +3,9 @@
 // behind __DEV_TOOLS__, and tests/dist/dist.test.ts checks the built page).
 //
 //   session              the live Session (core/session.ts)
+//   start()              the start and pause dialog's button (ui/dialog.ts): Start, or
+//                        Resume after a pause. Until then clock.paused is true and
+//                        advance() returns 0, as while the page is hidden
 //   clock                pause(), resume(), advance(ticks, intent?): in lockstep
 //                        (`&lockstep=1`) the only thing that runs ticks, one typeset each
 //   frameText()          the current frame as copy text
@@ -11,8 +14,8 @@
 //   loseContext()        WEBGL_lose_context; restoreContext() brings it back
 //   layout()             the applied layout
 //   perf()               the perf recorder's run (with `&perf=1`), or null
-// `?agent=1&lockstep=1&layout=<preset>` gives frames byte-equal to Node's
-// Session for the same replay and tick.
+// `?agent=1&lockstep=1&layout=<preset>`, then start(), gives frames byte-equal
+// to Node's Session for the same replay and tick.
 
 import type { CopyOutcome } from '../core/input/copy.ts';
 import type { Layout } from '../core/layout/solve.ts';
@@ -29,6 +32,8 @@ export interface AgentClock {
 
 export interface AgentDeps {
   readonly session: () => Session | null;
+  /** The dialog's button: Start, or Resume. */
+  readonly start: () => void;
   readonly clock: AgentClock;
   readonly loseContext: () => void;
   readonly restoreContext: () => void;
@@ -40,6 +45,7 @@ export interface AgentDeps {
 
 export interface GlyphHook {
   readonly session: Session | null;
+  start(): void;
   readonly clock: AgentClock;
   frameText(): string;
   copy(): Promise<string>;
@@ -61,6 +67,7 @@ export function installAgentHook(deps: AgentDeps): GlyphHook {
     get session() {
       return deps.session();
     },
+    start: deps.start,
     clock: deps.clock,
     frameText: text,
     async copy() {
