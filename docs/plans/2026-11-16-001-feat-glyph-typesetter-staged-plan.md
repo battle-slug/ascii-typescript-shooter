@@ -826,12 +826,12 @@ export function claim(i: number, prio: number, dq: number,
 
 **Checker** (`tools/flash-check.ts`, which runs in Node per tick in lockstep through the Session):
 1. **Per-cell luminance.** For each cell, `L = c·L_fg + (1−c)·L_bg` in linear light, where `c` is the glyph's ink coverage. A reverse-video cell has `L_bg` = `SIGNAL_WHITE` and `L_fg` = its threat ink (see Palette). Each cell takes the composite of the scene and overlay layers.
-2. **Transitions.** Feed each cell's L into an accumulator. Emit a transition when `|acc| ≥ 0.1` and `min(L) < 0.8`; do not emit again until the sign flips.
+2. **Transitions.** Feed each cell's L into an accumulator. Emit a transition when `|acc| ≥ 0.1` and `min(L) < 0.8`; do not emit again until the sign flips. The accumulator runs from extreme to extreme with hysteresis: a run reverses only once it has come 0.1 back from its extreme, so a small counter-step never splits an edge (revised in review).
 3. **Concurrency.** Transitions within ±2 ticks of each other count as concurrent.
 4. **Area, per layout** (revised in Stage 1 execution). Summed-area tables per sign, over every 10° window (341 × 256 CSS px, in the CSS cells of the layout being checked, clipped to the grid). Each `LayoutPreset` carries its device pixel ratio (`dpr`, from `docs/testing/device-matrix.md`: iPhone 11 and SE 2020 2, Pixel 4a 2.75, Galaxy A51 2.625, Moto G7 Play and Galaxy A10 2, desktop 1, the conservative end of 1–2); a layout's CSS cell is its device cell over that DPR (a non-preset layout is taken at DPR 1). A window registers a transition when its flashing cells reach **`N_thr(L) = ceil(21,824 / CSS cell area)`**: WCAG's 25% of the 10° field, about 304 cells in a phone's 6×12 CSS cell, 255 on the Pixel 4a, 131 to 233 on the A51, and 19 to 76 on the desktops (`src/core/layout/flash-area.ts`).
    - `N_THR_MIN = ceil(21,824 / max CSS cell area)`, about **19 cells** (24×48 at 2560×1440, DPR 1), stays the documented lower bound of every `N_thr(L)`. The governor still classifies "large" rises against it, which only ever dims more.
    - The checker also reports a **strict** verdict: `N_THR_MIN` over the window of the smallest CSS cell (6×12), the single threshold task 1.8 judged every layout by. On a phone it is 7 to 16 times stricter than WCAG, so it is advisory: it is in `--json` and never sets the exit code.
-5. **Layouts** (revised in Stage 1 execution). Run every committed replay at every `LAYOUT_PRESETS` entry, in color, mono and reduced-flash, judging **every cell**: each cell is the composite of the scene and the overlay, actors and trails included. The stress replay is judged at gain 1 and at the headroom gain. No gate judges surface cells alone (task 1.8 did, for the stress replay; `--cells surfaces` survives as a diagnostic).
+5. **Layouts** (revised in Stage 1 execution). Run every committed replay at every `LAYOUT_PRESETS` entry, in color, mono and reduced-flash, judging **every cell**: each cell is the composite of the scene and the overlay, actors and trails included. Each window counts every large transition in it, whichever cells made it (revised in review: task 1.8's per-cell rate gate, which admitted a cell only from its own 7th transition in a second, is gone). Motion is not a flash: a change where an actor (or its outline) came, went or gave way to another restarts that cell's run; an actor flashing in place counts (revised in review). A layout change carries each window's count. The stress replay is judged at gain 1 and at the headroom gain. No gate judges surface cells alone (task 1.8 did, for the stress replay; `--cells surfaces` survives as a diagnostic).
 6. **Verdict.** FAIL at more than 6 transitions (3 flashes) in any second; WARN at 4 or more, and on the 5-second sustained rule.
 7. **Red flashes** are prevented by construction. The palette test fails on any large-area family with `R/(R+G+B) ≥ 0.8`, and splatter, the damage ring and warnings use non-saturated families. There is no separate red pass.
 8. **Fixtures** prove the checker itself. Each is written red first (see task 1.8):
@@ -847,13 +847,19 @@ export function claim(i: number, prio: number, dq: number,
    | Same stress replay, **governor off**, headroom gain, every preset (negative control) | FAIL |
    | Degrade-step change during the stress replay | PASS |
    | Two rotations during the stress replay | PASS |
-   | The governed stress replay at `iphone11-landscape`: the advisory strict verdict (revised in Stage 1 execution) | FAIL, without changing the verdict or the exit code |
+   | The governed stress replay at `iphone11-landscape`: the advisory strict verdict (revised in Stage 1 execution) | Reported, without changing the verdict or the exit code (revised in review: with motion excluded the crowd no longer FAILs it) |
+   | Phase-interleaved strips (2 × 2 Hz, 3 × 1.5 Hz, 4 × 1 Hz) in one window (revised in review) | FAIL |
+   | A 1 s full-view burst at 4, 5 and 6 Hz (revised in review) | FAIL |
+   | A 10 Hz edge split by small counter-steps (revised in review) | FAIL |
+   | A 4 Hz strobe across flash-area changes or rotations every 30 ticks (revised in review) | FAIL |
+   | An actor block moving across the view; the same block flashing in place at 5 Hz (revised in review) | PASS; FAIL |
 
 **Governor** (`src/core/render/flash-governor.ts`; render-side, deterministic):
 - **Interface.** Its inputs are the sim's `LightEvent`s, the layout's cells per window and the render options. Its output is a per-event amplitude scale and the firing-glow envelope. Its state lives in `RenderState`, and it advances once per typeset, consuming the ticks elapsed. It never writes sim state, and the checker runs the same code.
 - **Classify each event by predicted area,** meaning the cells whose luminance would move by ≥ 0.1 in the current layout.
-  - Small events pass, but still count toward a per-window area budget.
+  - Small events pass, but still count toward a per-window area budget: small changes of one sign within ±2 ticks that add up to the threshold are large together. The threshold is the smaller of `N_THR_MIN` and the live layout's own `N_thr` (revised in review).
   - Large events take a global token: **≥ 24 ticks (400 ms) between onsets**. Events within the cooldown merge into the current one.
+  - Large falls are spaced too, ≥ 20 ticks apart (3 a second), so with the onsets no second holds more than 6 large changes (revised in review).
   - After 300 ticks (5 s) of continuous large flashes, the limit drops to ≤ 2 per second, or to below-threshold amplitude.
 - **Rapid fire:**
   - The first shot, or a shot after ≥ 24 idle ticks, gets the full relight.

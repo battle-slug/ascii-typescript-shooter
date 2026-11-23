@@ -17,23 +17,37 @@ import { Flag, Role } from '../../src/core/cells/roles.ts';
 import { FONT_CELL_H, FONT_CELL_W, FONT_ROWS } from '../../src/core/font/glyphs.gen.ts';
 import { LAYOUT_PRESETS, presetLayout } from '../../src/core/layout/presets.ts';
 import { flashArea, presetFlashArea, STRICT_FLASH_AREA, windowCellsFor, type FlashArea } from '../../src/core/layout/flash-area.ts';
-import { cellLuminance, createFlashCheck, flashReport, maxCssCellArea, N_THR_MIN, observeFlashFrame, runFlashCheck, windowCells, worseVerdict, type FlashReport } from '../../src/core/replay/flash-check.ts';
+import { cellLuminance, createFlashCheck, flashReport, maxCssCellArea, N_THR_MIN, observeFlashFrame, runFlashCheck, setFlashArea, windowCells, worseVerdict, type FlashCheck, type FlashReport } from '../../src/core/replay/flash-check.ts';
 import { DEFAULT_RENDER_OPTIONS, optionBits, withOptions } from '../../src/core/options.ts';
 import { PAL_W, PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { COLOR_RGB, CVD_KINDS, SIGNAL_WHITE, THREAT_FG0, THREAT_PRESETS } from '../../src/core/typeset/palette.gen.ts';
 import { cvdRow, paletteTexture } from '../../src/core/typeset/palette.ts';
-import { FLASH_AREA_CSS_PX2, FLASH_FAIL_TRANSITIONS, FLASH_WARN_TRANSITIONS, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, TICK_HZ, WARN_MAX, FLASH_CONCURRENT_TICKS } from '../../src/core/tuning.ts';
+import { FLASH_AREA_CSS_PX2, FLASH_DELTA, FLASH_FAIL_TRANSITIONS, FLASH_WARN_TRANSITIONS, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, TICK_HZ, WARN_MAX, FLASH_CONCURRENT_TICKS } from '../../src/core/tuning.ts';
 import { level, replay } from '../determinism/shared.ts';
 
 const BLANK = 0;
 const HASH = '#'.charCodeAt(0) - 0x20;
 
-/** Runs `seconds` of synthetic frames: cell (c, r) is lit at tick t when on(t, c, r). */
-function synth(cols: number, rows: number, seconds: number, on: (t: number, c: number, r: number) => boolean, area?: FlashArea): FlashReport {
+/** Runs `seconds` of synthetic frames: cell (c, r) is lit at tick t when on(t, c, r). `before` runs ahead of each frame (a layout change). */
+function synth(cols: number, rows: number, seconds: number, on: (t: number, c: number, r: number) => boolean, area?: FlashArea, before?: (check: FlashCheck, t: number) => readonly [number, number] | void): FlashReport {
   const check = createFlashCheck(area === undefined ? {} : { area });
-  const buf: CellBuffer = createCellBuffer({ cols, rows });
   for (let t = 0; t <= seconds * TICK_HZ; t++) {
-    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) writeCell(buf, c, r, BLANK, 0, Role.empty, on(t, c, r) ? Flag.reverse : 0);
+    const [w, h] = before?.(check, t) ?? [cols, rows];
+    const buf: CellBuffer = createCellBuffer({ cols: w, rows: h });
+    for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) writeCell(buf, c, r, BLANK, 0, Role.empty, on(t, c, r) ? Flag.reverse : 0);
+    buf.meta = createFrameMeta({ cols: w, rows: h, tick: t });
+    observeFlashFrame(check, buf);
+  }
+  return flashReport(check);
+}
+
+/** Runs a full-view sequence of (glyph, fg) cells, one per tick, repeated for `ticks` ticks. */
+function synthCells(cols: number, rows: number, ticks: number, seq: readonly (readonly [number, number])[]): FlashReport {
+  const check = createFlashCheck();
+  const buf: CellBuffer = createCellBuffer({ cols, rows });
+  for (let t = 0; t <= ticks; t++) {
+    const [g, fg] = seq[t % seq.length]!;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) writeCell(buf, c, r, g, fg, Role.empty, 0);
     buf.meta = createFrameMeta({ cols, rows, tick: t });
     observeFlashFrame(check, buf);
   }
@@ -170,6 +184,73 @@ describe('synthetic fixtures', () => {
     expect(blink.verdict).toBe('FAIL');
   });
 
+  // Flashes from different parts of one 10° window add up (WCAG counts the
+  // window's flashes, not each cell's): strips out of phase, each alone under
+  // 3 flashes a second, together over it.
+  const strips = (n: number, hz: number, shifts: readonly number[]) => (t: number, c: number): boolean => wave(hz, shifts[Math.min(n - 1, Math.floor((c * n) / 60))]!)(t);
+  it.each([
+    ['2 strips at 2 Hz, a quarter period apart (8 transitions a second)', 2, 2, [0, 7]],
+    ['3 strips at 1.5 Hz, a third apart (9 a second)', 3, 1.5, [0, 13, 27]],
+    ['4 strips at 1 Hz, phase-shifted (8 a second)', 4, 1, [0, 7, 15, 22]],
+  ] as const)('phase-interleaved strips FAIL: %s', (_, n, hz, shifts) => {
+    const r = synth(60, 30, 3, strips(n, hz, shifts));
+    expect(r.verdict, JSON.stringify(r)).toBe('FAIL');
+    expect(r.failPerSecond).toBeGreaterThan(FLASH_FAIL_TRANSITIONS);
+  });
+
+  // A short burst counts from its first flash (an explosion, a damage flash, a lamp burst).
+  it.each([4, 5, 6])('a 1 s full-view burst at %s Hz after half a second of dark FAILs', (hz) => {
+    const r = synth(60, 30, 3, (t) => t >= 30 && t < 90 && wave(hz, 30)(t));
+    expect(r.verdict, JSON.stringify(r)).toBe('FAIL');
+    expect(r.firstFail).not.toBeNull();
+    expect(r.firstFail!).toBeLessThan(90);
+  });
+
+  it('a 10 Hz full-view edge split by small counter-steps still counts, as a clean edge does (extreme to extreme)', () => {
+    // Three cell luminances a < b < c with every step of 0, b, a, c, a, b under FLASH_DELTA but the swing 0 to c over it.
+    const cells: [number, number, number][] = [];
+    for (let g = 0; g < 95; g++) for (let fg = 0; fg < 64; fg++) cells.push([g, fg, cellLuminance(g, fg, 0)]);
+    const near = (L: number): [number, number, number] => cells.reduce((best, x) => (Math.abs(x[2] - L) < Math.abs(best[2] - L) ? x : best));
+    const hi = near(0.16);
+    const b = near(0.09);
+    const a = near(0.075);
+    const zero: [number, number, number] = [BLANK, 0, 0];
+    const seq = [zero, b, a, hi, a, b];
+    for (let i = 0; i < seq.length; i++) expect(Math.abs(seq[(i + 1) % seq.length]![2] - seq[i]![2]), `step ${i}`).toBeLessThan(FLASH_DELTA);
+    expect(hi[2]).toBeGreaterThanOrEqual(FLASH_DELTA);
+    const jittered = synthCells(60, 30, 2 * TICK_HZ, seq.map(([g, fg]) => [g, fg] as const));
+    expect(jittered.verdict, JSON.stringify(jittered)).toBe('FAIL');
+    const clean = synthCells(60, 30, 2 * TICK_HZ, [zero, zero, zero, hi, hi, hi].map(([g, fg]) => [g, fg] as const));
+    expect(clean.verdict).toBe('FAIL');
+  });
+
+  it('actor motion is not a flash (an actor came, went or gave way to another); the same actor cells flashing in place at 5 Hz FAIL', () => {
+    // A lit, full-height actor block (one entity per column) sliding a column a tick, then the same block blinking where it stands.
+    const run = (lit: (t: number, c: number) => boolean, entityOf: (t: number, c: number) => number): FlashReport => {
+      const check = createFlashCheck();
+      const buf: CellBuffer = createCellBuffer({ cols: 60, rows: 30 });
+      for (let t = 0; t <= 2 * TICK_HZ; t++) {
+        for (let r = 0; r < 30; r++) {
+          for (let c = 0; c < 60; c++) {
+            const e = entityOf(t, c);
+            writeCell(buf, c, r, BLANK, 0, e === 0 ? Role.empty : Role.creatureBody, (e === 0 ? 0 : Flag.actor) | (lit(t, c) ? Flag.reverse : 0));
+            buf.entity[r * buf.meta.stride + c + 1] = e;
+          }
+        }
+        buf.meta = createFrameMeta({ cols: 60, rows: 30, tick: t });
+        observeFlashFrame(check, buf);
+      }
+      return flashReport(check);
+    };
+    const inBlock = (t: number, c: number): boolean => c >= (t % 60) - 10 && c < t % 60;
+    const moving = run(inBlock, (t, c) => (inBlock(t, c) ? 1 + ((c - t + 600) % 10) : 0));
+    expect(moving.verdict, JSON.stringify(moving)).toBe('PASS');
+    expect(moving.transitions).toBe(0);
+    const here = (c: number): boolean => c >= 20 && c < 30;
+    const blinking = run((t, c) => here(c) && wave(5)(t), (_, c) => (here(c) ? 1 + c : 0));
+    expect(blinking.verdict, JSON.stringify(blinking)).toBe('FAIL');
+  });
+
   it('a steady frame, or one slow ramp from black to white, is not a flash', () => {
     expect(synth(COLS, ROWS, 1, () => true).verdict).toBe('PASS');
     const ramp = synth(COLS, ROWS, 2, (t) => t >= TICK_HZ);
@@ -218,6 +299,23 @@ describe('per-layout thresholds (revised in Stage 1 execution)', () => {
   });
 });
 
+describe('layout changes keep the count', () => {
+  const desk = presetFlashArea('desktop-2560')!;
+  it('a 4 Hz full-view strobe FAILs although the flash area changes every 30 ticks', () => {
+    expect(synth(60, 30, 4, wave(4)).verdict).toBe('FAIL');
+    const flipped = synth(60, 30, 4, wave(4), undefined, (check, t) => {
+      if (t > 0 && t % 30 === 0) setFlashArea(check, (t / 30) % 2 === 1 ? desk : STRICT_FLASH_AREA);
+    });
+    expect(flipped.verdict, JSON.stringify(flipped)).toBe('FAIL');
+  });
+
+  it('a 4 Hz full-view strobe FAILs although the grid rotates every 30 ticks (between its transitions)', () => {
+    // A rotation's first frame has no per-cell history to compare with, so the rotations fall between transitions.
+    const rotated = synth(60, 30, 4, wave(4), undefined, (_, t) => (Math.floor((t - 4) / 30) % 2 === 0 ? [60, 30] : [30, 60]));
+    expect(rotated.verdict, JSON.stringify(rotated)).toBe('FAIL');
+  });
+});
+
 describe('runFlashCheck: the strict verdict is advisory', () => {
   const REPLAY = replay('stress-arena');
   const LEVEL = level('stress-arena');
@@ -226,9 +324,10 @@ describe('runFlashCheck: the strict verdict is advisory', () => {
     const r = runFlashCheck(REPLAY, LEVEL, { layout: 'iphone11-landscape' });
     expect(r.area).toEqual(presetFlashArea('iphone11-landscape'));
     expect(r.strict.frames).toBe(r.real.frames);
-    // The crowd fight's actor shimmer trips N_THR_MIN in the smallest-cell window, and is far under this layout's own threshold.
-    expect(r.strict.verdict).toBe('FAIL');
+    // The crowd's motion is not a flash under either threshold (the motion rule); the strict area is checked
+    // stricter than the layout's own on synthetic frames above (the 6 × 8 body). The verdict is the two gains' only.
     expect(r.real.verdict, JSON.stringify(r.real)).not.toBe('FAIL');
+    expect(r.strict.verdict, JSON.stringify(r.strict)).not.toBe('FAIL');
     expect(r.verdict).toBe(worseVerdict(r.real.verdict, r.headroom.verdict));
   }, 60_000);
 });

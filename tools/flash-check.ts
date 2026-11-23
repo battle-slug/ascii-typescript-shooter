@@ -81,8 +81,8 @@ function load(path: string): { name: string; replay: Replay; level: string } {
 
 const line = (r: RunRow): string =>
   `${r.verdict.padEnd(4)} ${r.replay.padEnd(18)} ${r.layout.padEnd(24)} ${r.mode.padEnd(7)} ${r.cells.padEnd(8)} N_thr ${String(r.threshold.nThr).padEnd(4)}${r.governor ? '' : ' ungoverned'}` +
-  ` real ${r.real.verdict} (${r.real.failPerSecond}/s fail gate, ${r.real.maxPerSecond}/s warn gate)` +
-  ` headroom ${r.headroom.verdict} (${r.headroom.failPerSecond}/s, ${r.headroom.maxPerSecond}/s)` +
+  ` real ${r.real.verdict} (${r.real.maxPerSecond}/s)` +
+  ` headroom ${r.headroom.verdict} (${r.headroom.maxPerSecond}/s)` +
   ` strict ${r.strict.verdict} (advisory)`;
 
 function main(argv: readonly string[]): number {

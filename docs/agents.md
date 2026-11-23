@@ -385,10 +385,14 @@ Dev and preview builds show a debug health readout over the stage
 
 - **The checker** (`src/core/replay/flash-check.ts`, CLI `tools/flash-check.ts`):
   per-cell linear luminance from glyph coverage and the palette row (colour or
-  mono; reverse video on `SIGNAL_WHITE`), an IRIS-style accumulator per cell,
+  mono; reverse video on `SIGNAL_WHITE`), transitions per cell from extreme to
+  extreme with hysteresis (a small counter-step never splits an edge),
   summed-area tables over every 10° window and per-window counts over every
-  sliding second: FAIL above 6 large transitions, WARN from 4 or on the
-  5-second rule (a WARN passes the gate).
+  sliding second, of every large transition in the window whichever cells made
+  it: FAIL above 6, WARN from 4 or on the 5-second rule (a WARN passes the
+  gate). Motion is not a flash: a change where an actor (or its outline) came,
+  went or gave way to another restarts that cell's run; an actor flashing in
+  place counts. A layout change carries each window's count.
 - **Per-layout thresholds** (`src/core/layout/flash-area.ts`). Each
   `LAYOUT_PRESETS` entry has its device's `dpr` (the device matrix; desktop 1).
   A layout is judged in its own CSS cells (device cell / dpr): the window is
@@ -399,9 +403,7 @@ Dev and preview builds show a debug health readout over the stage
   `strict`: `N_THR_MIN` in a 6 × 12 cell's window, task 1.8's single threshold.
   It is advisory and never sets the exit code. A bare `createFlashCheck()` uses
   the strict area; `runFlashCheck` sets the layout's own (again after a
-  `setLayout`). A cell only counts towards a window once it has
-  itself made that many transitions in the last second (the rate gate), so an
-  actor moving across a cell is not a flash.
+  `setLayout`).
 - **Two gains.** With the shipped palette no surface cell can move by 0.1
   (the brightest is about 0.05), so `runFlashCheck` judges every run twice: at
   gain 1 and at `headroomGain`, as if the brightest lit surface were white.
@@ -416,8 +418,12 @@ Dev and preview builds show a debug health readout over the stage
   top-level `thresholds` per preset, `strictThreshold` and `negativeControls`.
 - **The governor** (`src/core/render/flash-governor.ts`): the Session keeps one
   per session and runs it before every typeset, so the light pass sees governed
-  LightEvents. Large rises (by predicted area) take one global token, 24 ticks
-  apart (30 after 5 s of them); sustained fire is a held firing glow; a
+  LightEvents. Changes are classified by predicted area against the smaller of
+  `N_THR_MIN` and the live layout's own `N_thr` (`governorNThr`); small ones
+  of one sign add up over ±2 ticks (the area budget). Large rises take one
+  global token, 24 ticks apart (30 after 5 s of them); large falls are
+  `FALL_GAP_TICKS` (20) apart, so no second holds more than 6 large changes;
+  sustained fire is a held firing glow; a
   re-render after `setLayout` or `setOptions` advances nothing. Its state is in
   the snapshot. `createSession({ governor: false })` turns it off for the
   negative control only; no option, key or URL can.

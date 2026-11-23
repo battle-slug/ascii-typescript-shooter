@@ -8,26 +8,28 @@
 //    linear light: c is its glyph's ink coverage, L_fg its palette entry's
 //    relative luminance (the colour or the mono row), L_bg black, or
 //    SIGNAL_WHITE for a reverse-video cell.
-// 2. Transitions (IRIS-style accumulator). Each cell sums its luminance
-//    changes while they keep one sign; a change of the other sign starts a new
-//    run from the previous luminance. A run emits one transition when its sum
-//    reaches FLASH_DELTA with its darker end below FLASH_DARK_MAX, and no more
-//    until the sign flips.
+// 2. Transitions (extreme to extreme, with hysteresis). Each cell follows
+//    runs of one direction from the previous run's extreme; a run reverses
+//    only once it has come FLASH_DELTA back from its own extreme, so a small
+//    counter-step never splits an edge. A run emits one transition when it
+//    spans FLASH_DELTA with its darker end below FLASH_DARK_MAX, and no more
+//    until it reverses.
+//    - Motion is not a flash: a change where the cell shows another actor (or
+//      an actor's outline) than on the last frame, or an actor came or went,
+//      restarts the cell's run there. An actor flashing in place, a surface,
+//      the overlay and reverse video always count. (Revised in review: this
+//      replaces task 1.8's per-cell rate gate, which let a cell count only
+//      once it had itself made 7 transitions in the last second, so flashes
+//      from different parts of a window never added up and a burst's first
+//      six transitions were never counted.)
 // 3. Area. Per sign, the cells whose last transition is that sign and in the
 //    last FLASH_CONCURRENT_TICKS + 1 ticks (so any two within
 //    ±FLASH_CONCURRENT_TICKS of each other) go into a summed-area table, and
 //    every 10° window is tested: one holding N_thr or more registers a large
 //    transition in that window. A window that stays registered counts
 //    again every FLASH_CONCURRENT_TICKS + 1 ticks (a continuous flicker keeps
-//    counting). Each window keeps its own count ("any 10 degree visual field").
-//    - The rate gate (a deviation from the plan, task 1.8): a cell counts
-//      towards a window only if it has itself made at least k transitions in
-//      the last second, with k = FLASH_FAIL_TRANSITIONS + 1 for the FAIL count,
-//      FLASH_WARN_TRANSITIONS for the WARN count and
-//      FLASH_SUSTAINED_TRANSITIONS + 1 for the sustained rule. A creature or a
-//      projectile moving across a cell changes it once each way, which is not
-//      a flash; at a 19-cell threshold the edges of the stress arena's crowd
-//      did register without the gate. A strobe's cells pass every gate.
+//    counting). Each window keeps its own count ("any 10 degree visual
+//    field"), of every large transition in it, whichever cells made it.
 //    - Per layout (revised in Stage 1 execution; layout/flash-area.ts): the
 //      window is 341 × 256 CSS px in the layout's own CSS cells (its device
 //      cell over its preset's DPR), clipped to the grid, and N_thr(L) =
@@ -40,7 +42,7 @@
 //      phone it is 7 to 16 times stricter than WCAG. runFlashCheck reports it
 //      as `strict`, advisory: it never decides the verdict.
 // 4. Verdict, over every window and sliding second (TICK_HZ ticks): FAIL above
-//    FLASH_FAIL_TRANSITIONS large transitions (3 flashes) at the FAIL gate; WARN from
+//    FLASH_FAIL_TRANSITIONS large transitions (3 flashes); WARN from
 //    FLASH_WARN_TRANSITIONS, or more than FLASH_SUSTAINED_TRANSITIONS a second
 //    for FLASH_SUSTAINED_TICKS (the 5-second rule); else PASS. A WARN passes
 //    the gate; CI reports it.
@@ -56,9 +58,12 @@
 // surfaces could reach full white, which the governor (render/flash-governor.ts)
 // must keep safe. The gate runs at gain 1 and at headroomGain.
 //
-// The analysis allocates once per grid size; a layout change (a rotation)
-// restarts the per-cell runs from the new frame, never inventing transitions,
-// and keeps the second-by-second count.
+// The analysis allocates once per grid size or flash area. A new flash area
+// keeps the per-cell runs; a new grid (a rotation) restarts them from its
+// first frame, never inventing transitions (a transition on exactly that frame
+// is not seen). Either way every new window carries the count of the old
+// window that counted the most in the last second, so the flashes on both
+// sides of a layout change count in one second.
 
 import { FG, FLAGS, GLYPH, overlayIndex, overlayWins, ROLE, TEXEL_BYTES, type CellView, type OverlayView } from '../cells/buffer.ts';
 import { Flag, Role } from '../cells/roles.ts';
@@ -114,12 +119,12 @@ export interface FlashReport {
   readonly verdict: FlashVerdict;
   /** Frames observed. */
   readonly frames: number;
-  /** Large transitions counted (at the WARN gate). */
+  /** Large transitions counted, over every window. */
   readonly transitions: number;
-  /** The most large transitions in any sliding second at the WARN gate, and the tick that second ends on. */
+  /** The most large transitions in any window's sliding second, and the tick that second ends on. */
   readonly maxPerSecond: number;
   readonly maxAt: number;
-  /** The same at the FAIL gate (the verdict's FAIL count). */
+  /** The same count (one count serves FAIL and WARN since the rate gate went; kept for the report's readers). */
   readonly failPerSecond: number;
   readonly failAt: number;
   /** The longest run of ticks over FLASH_SUSTAINED_TRANSITIONS a second. */
@@ -234,12 +239,13 @@ export const headroomGain = (palette: FlashPalette): number => 1 / maxSurfaceLum
 // ---------------------------------------------------------------------------
 // The analysis
 
-/** Per-cell rate gates: a cell counts towards a window's area only with at least `k` transitions in the last second. */
-const Gate = Object.freeze({ fail: 0, warn: 1, sustained: 2 } as const);
-const GATE_K = Int32Array.of(FLASH_FAIL_TRANSITIONS + 1, FLASH_WARN_TRANSITIONS, FLASH_SUSTAINED_TRANSITIONS + 1);
-const GATES = 3;
-/** Transition ticks remembered per cell: enough for the largest gate. */
-const RING = 8;
+/** Counted ticks remembered per window: more than any verdict needs. */
+const W_RING = 16;
+
+const NEVER = -1e9;
+
+/** An actor's outline: part of its motion (blank cells that move with it), for the motion rule. */
+const OUTLINE_ROLE = Role.outline;
 
 export interface FlashCheck {
   readonly palette: FlashPalette | 'frame';
@@ -252,22 +258,25 @@ export interface FlashCheck {
   area: FlashArea;
   cols: number;
   rows: number;
-  /** Per cell: the last luminance, the run's sum, the run's start luminance, and whether the run has emitted. */
+  /**
+   * Per cell: the last luminance; the current run's direction (+1, −1, or 0
+   * before the first), its start (the previous run's extreme) and its extreme
+   * so far; and whether the run has emitted.
+   */
   L: Float64Array;
-  acc: Float64Array;
+  dir: Int8Array;
   base: Float64Array;
+  ext: Float64Array;
   emitted: Uint8Array;
   /** Per cell: the tick and sign (+1, −1) of its last transition. */
   lastTick: Float64Array;
   lastSign: Int8Array;
-  /** Per cell: its last RING transition ticks (a ring; NEVER when empty), and the write position. */
-  ring: Float64Array;
-  ringAt: Uint8Array;
-  /** Per cell, this tick: its transitions in the last second. */
-  recent: Uint8Array;
   /** Per cell: whether the last frame showed a surface there; and the cell luminanceAt just read. */
   surf: Uint8Array;
   surfNow: number;
+  /** Per cell: the last frame's actor identity (motion rule); and the one luminanceAt just read. */
+  who: Uint32Array;
+  whoNow: number;
   /** Count only surface-to-surface changes (FlashCheckOptions.cells = 'surfaces'). */
   readonly surfacesOnly: boolean;
   /** Summed-area table scratch, (cols + 1) × (rows + 1). */
@@ -277,29 +286,26 @@ export interface FlashCheck {
   wr: number;
   px: number;
   py: number;
-  /** Per window, gate and sign (up, down): the tick it last counted a large transition. */
+  /** Per window and sign (up, down): the tick it last counted a large transition. */
   wCounted: Float64Array;
-  /** Per window and gate: its last W_RING counted ticks (a ring) and the write position. */
+  /** Per window: its last W_RING counted ticks (a ring) and the write position. */
   wRing: Float64Array;
   wAt: Uint8Array;
-  /** Per window: ticks in a row over FLASH_SUSTAINED_TRANSITIONS a second (sustained gate). */
+  /** Per window: ticks in a row over FLASH_SUSTAINED_TRANSITIONS a second. */
   wSustained: Int32Array;
-  /** Per window: whether it has counted at the sustained gate since its run last ended. */
+  /** Per window: whether it has counted since its sustained run last ended. */
   wLive: Uint8Array;
   frames: number;
-  /** Per gate: the most large transitions any window counted in a sliding second, and when. */
-  readonly maxPerSecond: Int32Array;
-  readonly maxAt: Float64Array;
-  /** Large transitions counted, over every window (WARN gate). */
+  /** The tick of the last frame observed (a layout change carries the count from it). */
+  lastFrame: number;
+  /** The most large transitions any window counted in a sliding second, and when. */
+  maxPerSecond: number;
+  maxAt: number;
+  /** Large transitions counted, over every window. */
   transitions: number;
   sustainedTicks: number;
   firstFail: number | null;
 }
-
-/** Counted ticks remembered per window and gate: more than any verdict needs. */
-const W_RING = 16;
-
-const NEVER = -1e9;
 
 export function createFlashCheck(opts: FlashCheckOptions = {}): FlashCheck {
   const z = (): Float64Array => new Float64Array(0);
@@ -312,16 +318,16 @@ export function createFlashCheck(opts: FlashCheckOptions = {}): FlashCheck {
     cols: 0,
     rows: 0,
     L: z(),
-    acc: z(),
+    dir: new Int8Array(0),
     base: z(),
+    ext: z(),
     emitted: new Uint8Array(0),
     lastTick: z(),
     lastSign: new Int8Array(0),
-    ring: z(),
-    ringAt: new Uint8Array(0),
-    recent: new Uint8Array(0),
     surf: new Uint8Array(0),
     surfNow: 0,
+    who: new Uint32Array(0),
+    whoNow: 0,
     surfacesOnly: opts.cells === 'surfaces',
     sat: new Int32Array(0),
     wc: 0,
@@ -334,67 +340,103 @@ export function createFlashCheck(opts: FlashCheckOptions = {}): FlashCheck {
     wSustained: new Int32Array(0),
     wLive: new Uint8Array(0),
     frames: 0,
-    maxPerSecond: new Int32Array(GATES),
-    maxAt: new Float64Array(GATES),
+    lastFrame: NEVER,
+    maxPerSecond: 0,
+    maxAt: 0,
     transitions: 0,
     sustainedTicks: 0,
     firstFail: null,
   };
 }
 
+/** Counted ticks of window p in the second ending at `tick`. */
+function windowCount(c: FlashCheck, p: number, tick: number): number {
+  let n = 0;
+  const o = p * W_RING;
+  for (let q = o; q < o + W_RING; q++) if ((c.wRing[q] ?? NEVER) > tick - TICK_HZ) n++;
+  return n;
+}
+
+/** A new grid: the per-cell runs restart from its first frame (a different grid has no per-cell history), and the windows are laid out again (relayWindows). */
 function resize(c: FlashCheck, cols: number, rows: number): void {
   const n = cols * rows;
   c.cols = cols;
   c.rows = rows;
   c.L = new Float64Array(n);
-  c.acc = new Float64Array(n);
+  c.dir = new Int8Array(n);
   c.base = new Float64Array(n);
+  c.ext = new Float64Array(n);
   c.emitted = new Uint8Array(n);
   c.lastTick = new Float64Array(n).fill(NEVER);
   c.lastSign = new Int8Array(n);
-  c.ring = new Float64Array(n * RING).fill(NEVER);
-  c.ringAt = new Uint8Array(n);
-  c.recent = new Uint8Array(n);
   c.surf = new Uint8Array(n);
+  c.who = new Uint32Array(n);
   c.sat = new Int32Array((cols + 1) * (rows + 1));
-  const [wc, wr] = windowCellsFor(c.area, cols, rows);
+  relayWindows(c);
+}
+
+/**
+ * Lays out the 10° windows for the current grid and area, carrying the count
+ * conservatively: every new window starts with the counted ticks, the
+ * last-counted ticks and the sustained run of the old window that counted the
+ * most in the last second, so the flashes on either side of a layout change
+ * still count in the same second.
+ */
+function relayWindows(c: FlashCheck): void {
+  const oldP = c.px * c.py;
+  let worst = -1;
+  let worstN = 0;
+  let sustained = 0;
+  for (let p = 0; p < oldP; p++) {
+    const n = windowCount(c, p, c.lastFrame);
+    if (n > worstN) {
+      worstN = n;
+      worst = p;
+    }
+    if ((c.wSustained[p] ?? 0) > sustained) sustained = c.wSustained[p] ?? 0;
+  }
+  const carryRing = worst < 0 ? null : c.wRing.slice(worst * W_RING, worst * W_RING + W_RING);
+  const carryAt = worst < 0 ? 0 : (c.wAt[worst] ?? 0);
+  const carryUp = worst < 0 ? NEVER : (c.wCounted[worst * 2] ?? NEVER);
+  const carryDown = worst < 0 ? NEVER : (c.wCounted[worst * 2 + 1] ?? NEVER);
+  const [wc, wr] = windowCellsFor(c.area, c.cols, c.rows);
   c.wc = wc;
   c.wr = wr;
-  c.px = cols - wc + 1;
-  c.py = rows - wr + 1;
+  c.px = c.cols - wc + 1;
+  c.py = c.rows - wr + 1;
   const P = c.px * c.py;
-  c.wCounted = new Float64Array(P * GATES * 2).fill(NEVER);
-  c.wRing = new Float64Array(P * GATES * W_RING).fill(NEVER);
-  c.wAt = new Uint8Array(P * GATES);
-  c.wSustained = new Int32Array(P);
-  c.wLive = new Uint8Array(P);
+  c.wCounted = new Float64Array(P * 2).fill(NEVER);
+  c.wRing = new Float64Array(P * W_RING).fill(NEVER);
+  c.wAt = new Uint8Array(P);
+  c.wSustained = new Int32Array(P).fill(sustained);
+  c.wLive = new Uint8Array(P).fill(sustained > 0 || worstN > 0 ? 1 : 0);
+  if (carryRing === null) return;
+  for (let p = 0; p < P; p++) {
+    c.wRing.set(carryRing, p * W_RING);
+    c.wAt[p] = carryAt;
+    c.wCounted[p * 2] = carryUp;
+    c.wCounted[p * 2 + 1] = carryDown;
+  }
 }
 
 const sameArea = (a: FlashArea, b: FlashArea): boolean => a.cellW === b.cellW && a.cellH === b.cellH && a.dpr === b.dpr && a.nThr === b.nThr;
 
 /**
- * Judges the frames from the next one on in `area` (a layout change). A new
- * area restarts the per-cell runs and windows from the next frame, as a new
- * grid size does, and keeps the second-by-second maxima.
+ * Judges the frames from the next one on in `area` (a layout change). The
+ * per-cell runs go on (the next frame is compared with the last); the windows
+ * are laid out again in the new area and carry the count (relayWindows). A
+ * new grid size restarts the per-cell runs too.
  */
 export function setFlashArea(c: FlashCheck, area: FlashArea): void {
   if (sameArea(c.area, area)) return;
   c.area = area;
-  c.cols = 0;
-  c.rows = 0;
+  if (c.cols > 0) relayWindows(c);
 }
 
-/** Counted ticks of window p at gate gt in the second ending at `tick`. */
-function windowCount(c: FlashCheck, p: number, gt: number, tick: number): number {
-  let n = 0;
-  const o = (p * GATES + gt) * W_RING;
-  for (let q = o; q < o + W_RING; q++) if ((c.wRing[q] ?? NEVER) > tick - TICK_HZ) n++;
-  return n;
-}
-
-/** The composited luminance of logical cell (col, row). */
+/** The composited luminance of logical cell (col, row); sets c.surfNow and c.whoNow. */
 function luminanceAt(c: FlashCheck, view: CellView, overlay: OverlayView | undefined, col: number, row: number): number {
-  const so = (row * view.meta.stride + col + 1) * TEXEL_BYTES;
+  const ci = row * view.meta.stride + col + 1;
+  const so = ci * TEXEL_BYTES;
   const g = view.gpu;
   let src = g;
   let o = so;
@@ -406,20 +448,22 @@ function luminanceAt(c: FlashCheck, view: CellView, overlay: OverlayView | undef
     }
   }
   const flags = src[o + FLAGS] ?? 0;
+  const role = src[o + ROLE] ?? 0;
   const L = cellLuminanceIn(src[o + GLYPH] ?? 0, src[o + FG] ?? 0, flags, c.Y);
   c.surfNow = src === g && (flags & Flag.reverse) === 0 && SURFACE_ROLE[g[so + ROLE] ?? 0] === 1 ? 1 : 0;
+  // The motion rule's identity: an actor (its entity and role) or an outline; 0 for everything else.
+  c.whoNow = src === g && ((flags & Flag.actor) !== 0 || role === OUTLINE_ROLE) ? ((view.entity[ci] ?? 0) * 32 + role + 1) >>> 0 : 0;
   if (c.surfaceGain === 1 || c.surfNow === 0) return L;
   const v = L * c.surfaceGain;
   return v > 1 ? 1 : v;
 }
 
 /**
- * Counts, at gate gt, a large transition of `sign` in every 10° window holding
- * the area's N_thr or more cells whose last transition is that sign, at or after
- * `since`, with at least `k` transitions in the last second (unless that
- * window counted one in the last `gap` ticks).
+ * Counts a large transition of `sign` in every 10° window holding the area's
+ * N_thr or more cells whose last transition is that sign, at or after
+ * `since` (unless that window counted one in the last `gap` ticks).
  */
-function countWindows(c: FlashCheck, gt: number, sd: number, since: number, k: number, tick: number, gap: number): void {
+function countWindows(c: FlashCheck, sd: number, since: number, tick: number, gap: number): void {
   const { cols, rows, sat } = c;
   const sign = sd === 0 ? 1 : -1;
   const W = cols + 1;
@@ -428,7 +472,7 @@ function countWindows(c: FlashCheck, gt: number, sd: number, since: number, k: n
     let run = 0;
     for (let x = 0; x < cols; x++) {
       const i = r * cols + x;
-      if (c.lastSign[i] === sign && (c.lastTick[i] ?? NEVER) >= since && (c.recent[i] ?? 0) >= k) run++;
+      if (c.lastSign[i] === sign && (c.lastTick[i] ?? NEVER) >= since) run++;
       sat[(r + 1) * W + x + 1] = (sat[r * W + x + 1] ?? 0) + run;
     }
     total += run;
@@ -441,22 +485,30 @@ function countWindows(c: FlashCheck, gt: number, sd: number, since: number, k: n
       const s = (sat[(y + wr) * W + x + wc] ?? 0) - (sat[y * W + x + wc] ?? 0) - (sat[(y + wr) * W + x] ?? 0) + (sat[y * W + x] ?? 0);
       if (s < nThr) continue;
       const p = y * px + x;
-      const slot = (p * GATES + gt) * 2 + sd;
+      const slot = p * 2 + sd;
       if (tick - (c.wCounted[slot] ?? NEVER) < gap) continue;
       c.wCounted[slot] = tick;
-      const at = c.wAt[p * GATES + gt] ?? 0;
-      c.wRing[(p * GATES + gt) * W_RING + at] = tick;
-      c.wAt[p * GATES + gt] = (at + 1) % W_RING;
-      if (gt === Gate.sustained) c.wLive[p] = 1;
-      if (gt === Gate.warn) c.transitions++;
-      const n = windowCount(c, p, gt, tick);
-      if (n > (c.maxPerSecond[gt] ?? 0)) {
-        c.maxPerSecond[gt] = n;
-        c.maxAt[gt] = tick;
+      const at = c.wAt[p] ?? 0;
+      c.wRing[p * W_RING + at] = tick;
+      c.wAt[p] = (at + 1) % W_RING;
+      c.wLive[p] = 1;
+      c.transitions++;
+      const n = windowCount(c, p, tick);
+      if (n > c.maxPerSecond) {
+        c.maxPerSecond = n;
+        c.maxAt = tick;
       }
-      if (gt === Gate.fail && n > FLASH_FAIL_TRANSITIONS && c.firstFail === null) c.firstFail = tick;
+      if (n > FLASH_FAIL_TRANSITIONS && c.firstFail === null) c.firstFail = tick;
     }
   }
+}
+
+/** Restarts cell i's run at luminance L (a new grid, or motion). */
+function restart(c: FlashCheck, i: number, L: number): void {
+  c.dir[i] = 0;
+  c.base[i] = L;
+  c.ext[i] = L;
+  c.emitted[i] = 0;
 }
 
 /** Feeds the frame presented at view.meta.tick (the overlay composited over it, when given). */
@@ -468,60 +520,75 @@ export function observeFlashFrame(c: FlashCheck, view: CellView, overlay?: Overl
     c.yBits = view.meta.options;
     c.Y = lumaForOptionBits(c.yBits);
   }
-  let most = 0;
+  let any = false;
+  const since = tick - FLASH_CONCURRENT_TICKS;
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
       const i = row * cols + col;
       const L = luminanceAt(c, view, overlay, col, row);
       const wasSurf = c.surf[i] ?? 0;
+      const wasWho = c.who[i] ?? 0;
       c.surf[i] = c.surfNow;
+      c.who[i] = c.whoNow;
       if (fresh) {
         c.L[i] = L;
-        c.base[i] = L;
+        restart(c, i, L);
         continue;
       }
       const prev = c.L[i] ?? 0;
-      const d = L - prev;
       c.L[i] = L;
-      if (d !== 0 && c.surfacesOnly && (wasSurf === 0 || c.surfNow === 0)) {
-        // Not a surface on both frames: an actor came or went. The run restarts here.
-        c.acc[i] = 0;
-        c.base[i] = L;
-        c.emitted[i] = 0;
-      } else if (d !== 0) {
-        const acc = c.acc[i] ?? 0;
-        if (acc === 0 || d > 0 === acc > 0) c.acc[i] = acc + d;
-        else {
-          c.acc[i] = d;
-          c.base[i] = prev;
-          c.emitted[i] = 0;
-        }
-        const a = c.acc[i] ?? 0;
-        if (c.emitted[i] === 0 && (a >= FLASH_DELTA || a <= -FLASH_DELTA) && Math.min(c.base[i] ?? 0, L) < FLASH_DARK_MAX) {
-          c.emitted[i] = 1;
-          c.lastTick[i] = tick;
-          c.lastSign[i] = a > 0 ? 1 : -1;
-          const at = c.ringAt[i] ?? 0;
-          c.ring[i * RING + at] = tick;
-          c.ringAt[i] = (at + 1) % RING;
+      if (L !== prev) {
+        if (wasWho !== c.whoNow || (c.surfacesOnly && (wasSurf === 0 || c.surfNow === 0))) {
+          // Motion: an actor (or its outline) came, went or gave way to another; or, surfaces only, not a surface on both frames.
+          restart(c, i, L);
+        } else {
+          // Extreme to extreme with hysteresis: a run reverses only once it has come FLASH_DELTA back from its extreme.
+          const dir = c.dir[i] ?? 0;
+          const ext = c.ext[i] ?? 0;
+          if (dir === 0) {
+            const lo = c.base[i] ?? 0;
+            // Before the first run: base and ext hold the lowest and highest seen.
+            const nlo = L < lo ? L : lo;
+            const nhi = L > ext ? L : ext;
+            if (nhi - nlo >= FLASH_DELTA) {
+              const up = L === nhi;
+              c.dir[i] = up ? 1 : -1;
+              c.base[i] = up ? nlo : nhi;
+              c.ext[i] = L;
+            } else {
+              c.base[i] = nlo;
+              c.ext[i] = nhi;
+            }
+          } else if (dir > 0 ? L > ext : L < ext) c.ext[i] = L;
+          else if (dir > 0 ? ext - L >= FLASH_DELTA : L - ext >= FLASH_DELTA) {
+            c.dir[i] = dir > 0 ? -1 : 1;
+            c.base[i] = ext;
+            c.ext[i] = L;
+            c.emitted[i] = 0;
+          }
+          const d = c.dir[i] ?? 0;
+          const a = (c.ext[i] ?? 0) - (c.base[i] ?? 0);
+          if (d !== 0 && c.emitted[i] === 0 && (a >= FLASH_DELTA || a <= -FLASH_DELTA) && Math.min(c.base[i] ?? 0, c.ext[i] ?? 0) < FLASH_DARK_MAX) {
+            c.emitted[i] = 1;
+            c.lastTick[i] = tick;
+            c.lastSign[i] = d;
+          }
         }
       }
-      let n = 0;
-      if ((c.lastTick[i] ?? NEVER) > tick - TICK_HZ) for (let q = i * RING; q < i * RING + RING; q++) if ((c.ring[q] ?? NEVER) > tick - TICK_HZ) n++;
-      c.recent[i] = n;
-      if (n > most) most = n;
+      if (!any && (c.lastTick[i] ?? NEVER) >= since) any = true;
     }
   }
   c.frames++;
-  if (fresh) return;
-  const since = tick - FLASH_CONCURRENT_TICKS;
-  const gap = FLASH_CONCURRENT_TICKS + 1;
-  for (let gt = 0; gt < GATES; gt++) if (most >= (GATE_K[gt] ?? 0)) for (let sd = 0; sd < 2; sd++) countWindows(c, gt, sd, since, GATE_K[gt] ?? 0, tick, gap);
+  c.lastFrame = tick;
+  if (!fresh && any) {
+    const gap = FLASH_CONCURRENT_TICKS + 1;
+    for (let sd = 0; sd < 2; sd++) countWindows(c, sd, since, tick, gap);
+  }
   // The sustained rule, per window (a window with nothing counted in the last second has no run).
   const P = c.px * c.py;
   for (let p = 0; p < P; p++) {
     if ((c.wSustained[p] ?? 0) === 0 && !c.wLive[p]) continue;
-    const run = windowCount(c, p, Gate.sustained, tick) > FLASH_SUSTAINED_TRANSITIONS ? (c.wSustained[p] ?? 0) + 1 : 0;
+    const run = windowCount(c, p, tick) > FLASH_SUSTAINED_TRANSITIONS ? (c.wSustained[p] ?? 0) + 1 : 0;
     if (run === 0) c.wLive[p] = 0;
     c.wSustained[p] = run;
     if (run > c.sustainedTicks) c.sustainedTicks = run;
@@ -529,17 +596,16 @@ export function observeFlashFrame(c: FlashCheck, view: CellView, overlay?: Overl
 }
 
 export function flashReport(c: FlashCheck): FlashReport {
-  const fail = c.maxPerSecond[Gate.fail] ?? 0;
-  const warn = c.maxPerSecond[Gate.warn] ?? 0;
-  const verdict: FlashVerdict = fail > FLASH_FAIL_TRANSITIONS ? 'FAIL' : warn >= FLASH_WARN_TRANSITIONS || c.sustainedTicks >= FLASH_SUSTAINED_TICKS ? 'WARN' : 'PASS';
+  const n = c.maxPerSecond;
+  const verdict: FlashVerdict = n > FLASH_FAIL_TRANSITIONS ? 'FAIL' : n >= FLASH_WARN_TRANSITIONS || c.sustainedTicks >= FLASH_SUSTAINED_TICKS ? 'WARN' : 'PASS';
   return {
     verdict,
     frames: c.frames,
     transitions: c.transitions,
-    maxPerSecond: warn,
-    maxAt: c.maxAt[Gate.warn] ?? 0,
-    failPerSecond: fail,
-    failAt: c.maxAt[Gate.fail] ?? 0,
+    maxPerSecond: n,
+    maxAt: c.maxAt,
+    failPerSecond: n,
+    failAt: c.maxAt,
     sustainedTicks: c.sustainedTicks,
     firstFail: c.firstFail,
   };

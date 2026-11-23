@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { N_THR_MIN, presetFlashArea, windowCellsFor } from '../../src/core/layout/flash-area.ts';
+import { worseVerdict } from '../../src/core/replay/flash-check.ts';
 
 const TOOL = fileURLToPath(new URL('../../tools/flash-check.ts', import.meta.url));
 const STRESS = fileURLToPath(new URL('../replays/stress-arena.replay.txt', import.meta.url));
@@ -38,8 +39,10 @@ describe('flash-check', () => {
     const [wc, wr] = windowCellsFor(area, 149, 34);
     expect(j.strictThreshold).toBe(N_THR_MIN);
     expect(j.runs[0].threshold).toEqual({ nThr: area.nThr, window: [wc, wr], cssCell: [area.cssCellW, area.cssCellH], dpr: 2 });
-    // The strict verdict (N_THR_MIN in the smallest-cell window) FAILs here, advisory only.
-    expect(j.runs[0].strict.verdict).toBe('FAIL');
+    // The strict verdict (N_THR_MIN in the smallest-cell window) is reported for the same frames; the run's
+    // verdict is the real and headroom ones' worse, and the exit code follows it.
+    expect(j.runs[0].strict).toMatchObject({ verdict: expect.stringMatching(/^(PASS|WARN|FAIL)$/), frames: j.runs[0].real.frames });
+    expect(j.runs[0].verdict).toBe(worseVerdict(j.runs[0].real.verdict, j.runs[0].headroom.verdict));
     expect(j.runs[0].verdict).not.toBe('FAIL');
     expect(r.status).toBe(j.verdict === 'WARN' ? 3 : 0);
   }, 60_000);
