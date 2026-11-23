@@ -388,6 +388,17 @@ describe('projectile trails', () => {
     expect(a.length).toBeGreaterThan(0);
     expect(at(-(2 ** 32) / 64)).toEqual(a);
   });
+
+  it('a segment crossing the projection wrap seam (behind the eye) draws nothing on the grid', () => {
+    // The seam is at bearing col0 + M/2, about 145° right of the view centre at FOV 70.
+    const at = (deg: number, d = 1.5): readonly [number, number] => [EYE.x + d * Math.cos((deg * Math.PI) / 180), EYE.y + d * Math.sin((deg * Math.PI) / 180)];
+    for (const [a, b] of [[145, 151], [151, 145], [148, 146], [146, 148]] as const) {
+      const [x, y] = at(a);
+      const buf = render(world(), { shots: [{ x, y, ent: 9, hist: [at(b), at(b + (b - a))] }] });
+      expect(byRole(buf, Role.projectileTrail).length, `${a}→${b}`).toBe(0);
+      expect(byRole(buf, Role.projectileHead).length, `${a}→${b}`).toBe(0);
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------

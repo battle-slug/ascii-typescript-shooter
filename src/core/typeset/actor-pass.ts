@@ -795,7 +795,12 @@ export function claimProjectiles(ap: ActorPass, c: Caster, pose: Pose, ry: Rende
       f[F_PY] = pv.hy[o] ?? 0;
       f[F_PZ] = pv.hz[o] ?? 0;
       if (!projectPoint(ap, c, pose, col0)) break;
-      ap.tCol[np] = f[F_OCOL] ?? 0;
+      // Unwrap against the previous point, so a segment across the wrap seam (bearing col0 + M/2) takes the short way.
+      let tc = f[F_OCOL] ?? 0;
+      const prev = ap.tCol[np - 1] ?? 0;
+      if (tc - prev > p.M / 2) tc -= p.M;
+      else if (tc - prev < -p.M / 2) tc += p.M;
+      ap.tCol[np] = tc;
       ap.tRow[np] = (f[F_OSR] ?? 0) / 4;
       ap.tD[np] = f[F_OD] ?? 0;
       np++;
