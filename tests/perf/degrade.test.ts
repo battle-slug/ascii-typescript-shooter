@@ -80,6 +80,22 @@ describe('the degradation latch', () => {
     expect(rollingP95(l)).toBeLessThanOrEqual(BUDGET);
   });
 
+  it('after a pause the window starts afresh: one slow frame after the resume never engages a lever', () => {
+    // [gap, whether the resume frame was flagged disturbed]: a long gap empties the window even unflagged;
+    // a gap shorter than the window leaves a few stale samples, so it is the flagged resume that restarts it.
+    const cases = [[60_000, true], [60_000, false], [DEGRADE_WINDOW_MS - 3 * DT_MS, true]] as const;
+    for (const [gap, flagged] of cases) {
+      const l = createDegradeLatch(true);
+      expect(run(l, 0, 1000, () => FAST)).toEqual([]);
+      const t = 1000 + gap;
+      expect(feedWork(l, t, FAST, BUDGET, flagged, false)).toBe(false);
+      expect(feedWork(l, t + DT_MS, SLOW * 3, BUDGET, false, false), `gap ${gap}, disturbed ${flagged}`).toBe(false);
+      expect(l.step).toBe(0);
+      // A full fresh window of slow frames still engages.
+      expect(run(l, t + 2 * DT_MS, DEGRADE_WINDOW_MS + 2 * DT_MS, () => SLOW).length).toBeGreaterThan(0);
+    }
+  });
+
   it('holds a step change while `hold` is set (an active hitscan warning) and applies it once clear', () => {
     const l = createDegradeLatch(true);
     const holdUntil = Math.round((2 * DEGRADE_WINDOW_MS) / DT_MS);

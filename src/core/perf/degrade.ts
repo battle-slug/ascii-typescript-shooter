@@ -10,7 +10,9 @@
 // - It never steps back, so it cannot oscillate under thermal throttling.
 //   Once every lever is engaged, the next trigger sets `exhausted`, and the
 //   pacing drops to the 30 Hz tier (sim/loop.ts selectTier).
-// - Disturbed frames (after a resume, a layout change) are not counted.
+// - Disturbed frames (after a resume, a layout change) are not counted, and
+//   they start a fresh window: evidence from before a pause never vouches for
+//   the frames after it. A gap that empties the window starts one too.
 // - `hold` (a tick with an active hitscan warning) defers a change until it clears.
 // - Disabled (lockstep, the Session) it keeps measuring but never changes: the
 //   degrade step is set explicitly there.
@@ -72,6 +74,8 @@ function evict(l: DegradeLatch, t: number): void {
     l.hist[b] = (l.hist[b] ?? 1) - 1;
     l.n -= 1;
   }
+  // Every sample aged out (a gap longer than the window): the evidence starts again.
+  l.since = -1;
 }
 
 function clearWindow(l: DegradeLatch): void {
@@ -126,7 +130,10 @@ export function feedWork(l: DegradeLatch, t: number, workMs: number, budgetMs: n
     engage(l);
     return true;
   }
-  if (disturbed) return false;
+  if (disturbed) {
+    clearWindow(l);
+    return false;
+  }
   evict(l, t);
   const b = binOf(workMs);
   l.t[l.head] = t;
