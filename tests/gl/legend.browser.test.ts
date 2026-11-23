@@ -15,6 +15,14 @@
 //   three lines and 4 rows). The exception: at scale 1 on a 2x phone
 //   (568x320) rows are 6 CSS px and even one entry takes more than 3, so the
 //   strip's two lines cost 6 rows there.
+// - What a dev or preview build's strip costs: with the dev group it takes 3
+//   or 4 lines on a portrait phone, so at most 5 rows on every preset, in
+//   every run, whatever the chrome leaves; at each portrait phone preset's
+//   size 4 or 5, 2 or 3 more than production's (with ?bakeoff=1, which leaves
+//   out the game keys, 1 or 2 more), and 5 on iphonese2-landscape (with
+//   ?record=1, on the floor landscape presets too). Every device
+//   procedure runs those builds (a ?perf=1 run's strip is a plain run's), so
+//   the grid it sees is smaller than production's.
 // - The dev group (dev and preview builds; the browser tests are dev builds):
 //   F6 to F10 from OPTION_DEFS and Shift+L always, N with ?record=1, R and T
 //   with ?bakeoff=1, where the game keys are left out. The keys are the
@@ -216,21 +224,27 @@ describe('the strip', () => {
   });
 });
 
-describe("what it costs the 3D view: at most 3 rows of the measured grid on every layout preset and a 320 px phone, whatever the browser's chrome leaves; 6 at scale 1 on a 2x phone", () => {
+describe("what it costs the 3D view: production's strip at most 3 rows of the measured grid on every layout preset and a 320 px phone, whatever the browser's chrome leaves, 6 at scale 1 on a 2x phone; a dev or preview build's at most 5", () => {
   /** Production's strip: the player's keys (production compiles the dev group out: tests/build/dist.test.ts). */
   const PRODUCTION: readonly LegendGroup[] = [{ kind: 'player', entries: playerLegend({ gameKeys: true }) }];
   /** The bound the design accepts: a phone's measured grid loses 1 to 3 rows to the strip. */
   const MAX_ROWS = 3;
 
-  /** The page's strip at `p`'s CSS size (device px / dpr, rounded down: never wider than the device), its keys at `fontSize` if given: its height in CSS px and its lines. */
+  /**
+   * The page's strip at `p`'s CSS size (device px / dpr, rounded down: never wider than the device), its keys at `fontSize` if
+   * given: its height in CSS px and its lines. The page is removed once measured, so a test can measure several strips.
+   */
   async function stripAt(p: LayoutPreset, groups: readonly LegendGroup[] = PRODUCTION, fontSize?: string): Promise<{ px: number; lines: number }> {
-    const page = await mountPage(Math.floor(p.devW / p.dpr), Math.floor(p.devH / p.dpr));
-    if (fontSize !== undefined) page.legend.style.fontSize = fontSize;
-    const ui = mountLegend(page.legend, groups);
-    cleanups.push(() => ui.dispose());
-    const px = rect(page.legend).height;
-    expect(rect(page.view).height + px, "the view loses the strip's height").toBeCloseTo(rect(page.shell).height, 3);
-    return { px, lines: new Set(items(page.legend).map((li) => Math.round(rect(li).top))).size };
+    const page = await mountPageLayout(Math.floor(p.devW / p.dpr), Math.floor(p.devH / p.dpr));
+    try {
+      if (fontSize !== undefined) page.legend.style.fontSize = fontSize;
+      mountLegend(page.legend, groups);
+      const px = rect(page.legend).height;
+      expect(rect(page.view).height + px, "the view loses the strip's height").toBeCloseTo(rect(page.shell).height, 3);
+      return { px, lines: new Set(items(page.legend).map((li) => Math.round(rect(li).top))).size };
+    } finally {
+      page.dispose(); // the shell, with the strip in it
+    }
   }
 
   /**
@@ -245,11 +259,11 @@ describe("what it costs the 3D view: at most 3 rows of the measured grid on ever
     return { at: full.rows - less.rows, most: Math.ceil(dev / full.cellH), same: less.s === full.s && less.cols === full.cols && less.portrait === full.portrait };
   }
 
-  /** The production strip at `p`'s CSS size takes at most `max` rows of its grid, at its own size and whatever the chrome leaves; its lines. */
-  async function expectRows(p: LayoutPreset, max: number): Promise<number> {
-    const { px, lines } = await stripAt(p);
+  /** The strip of `groups` (production's by default) at `p`'s CSS size takes at most `max` rows of its grid, at its own size and whatever the chrome leaves; its lines. */
+  async function expectRows(p: LayoutPreset, max: number, groups: readonly LegendGroup[] = PRODUCTION, run = 'production'): Promise<number> {
+    const { px, lines } = await stripAt(p, groups);
     const r = rowsTaken(p, px);
-    const what = `${lines} lines, ${px} CSS px: ${r.at} rows at the size, at most ${r.most}`;
+    const what = `${run}: ${lines} lines, ${px} CSS px: ${r.at} rows at the size, at most ${r.most}`;
     expect(r.same, what).toBe(true);
     expect(r.at, what).toBeLessThanOrEqual(r.most);
     expect(r.most, what).toBeLessThanOrEqual(max);
@@ -326,6 +340,72 @@ describe("what it costs the 3D view: at most 3 rows of the measured grid on ever
     const { px, lines } = await stripAt(NARROW, long);
     expect(lines).toBe(3);
     expect(rowsTaken(NARROW, px).most).toBeGreaterThan(MAX_ROWS);
+  });
+
+  /**
+   * The dev and preview strip: the player's keys, then the dev group (F6 to F10 and Shift+L always, N with ?record=1, R and T
+   * with ?bakeoff=1, which leaves out the game keys). Every device procedure runs those builds: the R20 perf runs (main.ts
+   * builds the strip from ?record=1 and ?bakeoff=1 alone, so a ?perf=1 run's is a plain run's), the playtests (?record=1), the
+   * font trials (?bakeoff=1) and the week-one log (the dev-only data-layout). On a portrait phone the strip takes 3 or 4
+   * lines, so the grid those procedures see is smaller than production's (docs/testing/device-matrix.md; the plan's Phase 1
+   * status, "Changes requested before Stage 2").
+   */
+  describe("the dev and preview strip, which every device procedure sees: at most 5 rows on every layout preset; 2 or 3 more than production's on a portrait phone (1 or 2 with ?bakeoff=1)", () => {
+    /** The bound for dev and preview builds: production's 3, plus what the dev group's lines cost. */
+    const DEV_MAX_ROWS = 5;
+    const RECORD: LegendRun = { record: true, bakeoff: false };
+    /** The runs a device procedure uses: a plain one (a ?perf=1 run's strip), the playtests' (?record=1), the font trials'. */
+    const DEV_RUNS: readonly (readonly [string, LegendRun])[] = [
+      ['a plain run (?perf=1)', PLAIN],
+      ['?record=1', RECORD],
+      ['?bakeoff=1', { record: false, bakeoff: true }],
+      ['?record=1&bakeoff=1', { record: true, bakeoff: true }],
+    ];
+
+    for (const [id, p] of Object.entries(LAYOUT_PRESETS)) {
+      it(`${id} (${cssSize(p)}): in every run, the dev and preview strip takes at most ${DEV_MAX_ROWS} rows`, async () => {
+        for (const [run, r] of DEV_RUNS) await expectRows(p, DEV_MAX_ROWS, legendGroups(r), run);
+      });
+    }
+
+    /** The rows a strip takes from `p`'s grid at the preset's own size. */
+    const rowsAt = async (p: LayoutPreset, groups: readonly LegendGroup[]): Promise<number> => rowsTaken(p, (await stripAt(p, groups)).px).at;
+    const preset = (id: string): LayoutPreset => {
+      const p = LAYOUT_PRESETS[id];
+      if (p === undefined) throw new Error(`no ${id}`);
+      return p;
+    };
+
+    it(`more than production's ${MAX_ROWS}: on every portrait phone preset 4 or 5 rows at its size, 2 or 3 more than production's, in a plain run (a ?perf=1 run's) and with ?record=1 (the playtests'), and 1 or 2 more with ?bakeoff=1 (the font trials'); 0 to 2 more on a landscape phone; 5 on iphonese2-landscape, and with ?record=1 on the floor landscape presets`, async () => {
+      const phones = Object.entries(LAYOUT_PRESETS).filter(([id]) => !id.startsWith('desktop-'));
+      const portrait = phones.filter(([, p]) => p.devW < p.devH);
+      expect(portrait.map(([id]) => id)).toEqual(['iphone11-portrait', 'iphonese2-portrait', 'pixel4a-portrait', 'a51-portrait', 'motog7play-portrait', 'a10-portrait']);
+      for (const [id, p] of portrait) {
+        const production = await rowsAt(p, PRODUCTION);
+        for (const [run, r] of DEV_RUNS.slice(0, 2)) {
+          const dev = await rowsAt(p, legendGroups(r));
+          const what = `${id}, ${run}: ${dev} rows, production's ${production}`;
+          expect(dev, what).toBeGreaterThan(MAX_ROWS);
+          expect(dev, what).toBeLessThanOrEqual(DEV_MAX_ROWS);
+          expect([2, 3], what).toContain(dev - production);
+        }
+        const trials = await rowsAt(p, legendGroups({ record: false, bakeoff: true }));
+        expect([1, 2], `${id}, ?bakeoff=1: ${trials} rows, production's ${production}`).toContain(trials - production);
+      }
+      for (const [id, p] of phones.filter(([, q]) => q.devW >= q.devH)) {
+        const production = await rowsAt(p, PRODUCTION);
+        for (const [run, r] of DEV_RUNS) {
+          const more = (await rowsAt(p, legendGroups(r))) - production;
+          expect([0, 1, 2], `${id}, ${run}: the strip takes ${more} more rows than production's`).toContain(more);
+        }
+      }
+      const se = preset('iphonese2-landscape');
+      expect([await rowsAt(se, PRODUCTION), await rowsAt(se, legendGroups(PLAIN)), await rowsAt(se, legendGroups(RECORD))], 'iphonese2-landscape: production, plain, ?record=1').toEqual([3, 5, 5]);
+      for (const id of ['motog7play-landscape', 'a10-landscape']) {
+        const p = preset(id);
+        expect([await rowsAt(p, PRODUCTION), await rowsAt(p, legendGroups(PLAIN)), await rowsAt(p, legendGroups(RECORD))], `${id}: production, plain, ?record=1`).toEqual([3, 3, 5]);
+      }
+    });
   });
 });
 
