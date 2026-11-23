@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest';
 import { cellIndex, createOverlayBuffer, FLAGS, GLYPH, overlayIndex, ROLE, TEXEL_BYTES, type OverlayView } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
-import { expandReplay, parseReplay, type Replay } from '../../src/core/replay/format.ts';
+import { expandReplay, type Replay } from '../../src/core/replay/format.ts';
 import { sessionForReplay } from '../../src/core/replay/run.ts';
 import { createProbeView } from '../../src/core/render/contracts.ts';
 import { createSession, type Session } from '../../src/core/session.ts';
@@ -25,24 +25,8 @@ import { level, REPLAY_TIMEOUT_MS, replay } from '../determinism/shared.ts';
 
 const LANDSCAPE = 'pixel4a-landscape';
 
-/** Both weapons fired and swapped (seed 42, pixel4a-portrait): the rifle's 5 shots, 2 launcher shots, the rifle after them, the launcher again. */
-const WEAPON_SWITCH = `#replay format=v1 intent=v1 level=typesetter-test seed=42 layout=pixel4a-portrait options=mono:0,reducedFlash:0,reducedMotion:0
-# move strafe turnBam fire use weapon  [xN repeats]
-0 0 0 0 0 0 x20
-0 0 -23860929 0 0 0 x7
-0 0 0 1 0 0 x30
-0 0 0 0 0 2
-0 0 0 1 0 0 x60
-0 0 0 0 0 1
-0 0 0 1 0 0 x20
-0 0 0 0 0 2
-0 0 0 0 0 0 x30
-0 0 930576231 0 0 0
-0 0 0 0 0 0 x59
-`;
-const parsed = parseReplay(WEAPON_SWITCH);
-if (!parsed.ok) throw new Error(parsed.reason);
-const SWITCH: Replay = parsed.replay;
+/** tests/replays/weapon-switch.replay.txt: both weapons fired and swapped (the rifle's 5 shots, 2 launcher shots, the rifle after them, the launcher again). */
+const SWITCH: Replay = replay('weapon-switch');
 const SWITCH_INTENTS: readonly TickIntent[] = expandReplay(SWITCH);
 const TS_LEVEL = level('typesetter-test');
 const switchSession = (): Session => sessionForReplay(SWITCH, TS_LEVEL, { name: 'weapon-switch' });

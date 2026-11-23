@@ -1,0 +1,22 @@
+#replay format=v1 intent=v1 level=typesetter-test seed=42 layout=pixel4a-portrait options=mono:0,reducedFlash:0,reducedMotion:0
+# move strafe turnBam fire use weapon  [xN repeats]
+# Both weapons fired and swapped (the weapon view): aim at the lit-room gunner and hold the rifle's
+# fire (5 shots; the 4th kills it), select the launcher and hold fire (2 shots, 40 ticks apart),
+# select the rifle (drawn lowered while the shared cooldown drains, it rises and fires once),
+# select the launcher again, then turn to the spitter closing in and watch it without firing.
+0 0 0 0 0 0 x20
+# mark aim at the lit-room gunner
+0 0 -23860929 0 0 0 x7
+0 0 0 1 0 0 x30
+# mark the launcher
+0 0 0 0 0 2
+0 0 0 1 0 0 x60
+# mark the rifle, lowered after the launcher's shot
+0 0 0 0 0 1
+0 0 0 1 0 0 x20
+# mark the launcher again
+0 0 0 0 0 2
+0 0 0 0 0 0 x30
+# mark turn to the spitter
+0 0 930576231 0 0 0
+0 0 0 0 0 0 x59

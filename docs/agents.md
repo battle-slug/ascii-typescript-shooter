@@ -122,13 +122,17 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
 - Committed replays: `turn-sweep` (turning in place), `walk-route` (lit room to
   the corridor), `door-use` (the mech-room door), `lift-ride` (through the door,
   ride the mech-room lift up, walk off at z 16), `warn-at-tick-100` (the
-  dim-room gunner's warning begins at tick 100, its shot lands at 115) and
+  dim-room gunner's warning begins at tick 100, its shot lands at 115),
   `crowd-alert` (fight to the crowd pen, then one shot alerts all 7 penned
-  creatures on one tick; 1,080 ticks, recorded by an aim-and-walk script) and
+  creatures on one tick; 1,080 ticks, recorded by an aim-and-walk script),
   `stress-arena` (the flash-safety stress replay, on `levels/stress-arena.txt`:
   12 creatures, 20 projectile spawners, 4 point lights, rapid fire held for
-  seconds, then bursts, taps and pauses; 900 ticks). A replay runs on the level
-  its header names.
+  seconds, then bursts, taps and pauses; 900 ticks; it never selects a weapon,
+  so the headroom flash check never sees a swap) and `weapon-switch` (both
+  weapons fired and swapped: 5 rifle shots at the lit-room gunner, 2 launcher
+  shots, the rifle drawn lowered after them, rising and firing once, the
+  launcher again, then a turn to the spitter closing in; 230 ticks, written by
+  hand). A replay runs on the level its header names.
   Their per-tick hashes are in
   `tests/golden/hashes/<replay>.json`, one tick per line:
   `[tick, sim, glyph, fg, semantic, entity, depth]`. On a mismatch the test names

@@ -7,16 +7,19 @@
 // creature cells masked, and a door may stay open on a creature in it.
 // Task 1.5 added warn-at-tick-100 (a natural warning that begins at tick 100
 // and fires at 115) and crowd-alert (the penned crowd alerted by one shot);
-// the stress replay comes with task 1.8.
+// the stress replay comes with task 1.8, and weapon-switch (both weapons fired
+// and swapped) with the weapon view.
 
 import { describe, expect, it } from 'vitest';
-import { cellIndex, FLAGS, GLYPH, ROLE, TEXEL_BYTES, type CellView } from '../../src/core/cells/buffer.ts';
+import { cellIndex, FLAGS, GLYPH, overlayIndex, ROLE, TEXEL_BYTES, type CellView } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { isClosed } from '../../src/core/render/contracts.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
 import type { Session } from '../../src/core/session.ts';
-import { CREATURE_RADIUS, GUNNER_DAMAGE, GUNNER_SPEED, LIFT_SPEED, PLAYER_RADIUS, RIFLE_PERIOD_TICKS, SPITTER_SPEED, WARN_MAX, WARN_TICKS } from '../../src/core/tuning.ts';
+import { CREATURE_RADIUS, GUNNER_DAMAGE, GUNNER_SPEED, LAUNCHER_AMMO, LIFT_SPEED, PLAYER_RADIUS, RIFLE_AMMO, RIFLE_PERIOD_TICKS, SPITTER_SPEED, WARN_MAX, WARN_TICKS } from '../../src/core/tuning.ts';
+import { aimMarkCells } from '../../src/core/typeset/aim.ts';
+import { WEAPON_PIECES, weaponSize } from '../../src/core/typeset/weapon.ts';
 import { level, REPLAY_NAMES as NAMES, REPLAY_TIMEOUT_MS, replay as readReplay } from './shared.ts';
 
 const LEVEL = level('typesetter-test');
@@ -58,7 +61,7 @@ const overlapsCell = (x: number, y: number, r: number, cx: number, cy: number): 
 };
 
 it('the replays are committed', () => {
-  expect(NAMES).toEqual(['crowd-alert', 'door-use', 'lift-ride', 'stress-arena', 'turn-sweep', 'walk-route', 'warn-at-tick-100']);
+  expect(NAMES).toEqual(['crowd-alert', 'door-use', 'lift-ride', 'stress-arena', 'turn-sweep', 'walk-route', 'warn-at-tick-100', 'weapon-switch']);
 });
 
 describe('stress-arena', () => {
@@ -349,4 +352,96 @@ describe('crowd-alert', () => {
       expect(st.player.alive, `tick ${s.tick}`).toBe(true);
     });
   }, REPLAY_TIMEOUT_MS);
+});
+
+describe('weapon-switch', () => {
+  /** Per frame: the selected weapon, the ammo, the player's shells in flight, the overlay, and the drawn muzzle's row. */
+  interface Frame {
+    readonly weapon: number;
+    readonly ammo: number;
+    readonly shells: number;
+    readonly creatureShells: number;
+    readonly overlay: Uint8Array;
+    readonly muzzle: number;
+    readonly mark: boolean;
+  }
+  const frames = new Map<number, Frame>();
+  const record = (s: Session): void => {
+    const st = s.state();
+    const { cols, rows } = s.layout;
+    const ov = s.overlay.gpu;
+    // The art's first inked row in the centre column (the muzzle): a kick moves it down, so does the lowering.
+    let muzzle = -1;
+    for (let r = 0; r < rows && muzzle < 0; r++) {
+      const o = overlayIndex(cols, cols >> 1, r) * TEXEL_BYTES;
+      if (ov[o + ROLE] === Role.weapon && ov[o + GLYPH] !== 0) muzzle = r;
+    }
+    const mark = aimMarkCells(cols, rows).every(([c, r]) => ov[overlayIndex(cols, c, r) * TEXEL_BYTES + ROLE] === Role.aim);
+    frames.set(s.tick, {
+      weapon: st.player.weapon,
+      ammo: st.player.ammo,
+      shells: st.projectiles.filter((p) => p.fromPlayer).length,
+      creatureShells: st.projectiles.filter((p) => !p.fromPlayer).length,
+      overlay: Uint8Array.from(ov),
+      muzzle,
+      mark,
+    });
+  };
+  const at = (t: number): Frame => {
+    if (frames.size === 0) {
+      const rp = readReplay('weapon-switch');
+      record(runReplay(rp, level(rp.header.level), { to: 0 }).session);
+      run('weapon-switch', record);
+    }
+    return frames.get(t)!;
+  };
+
+  it('230 ticks on the test level, pixel4a-portrait (the large art), its header door-use’s', () => {
+    const rp = readReplay('weapon-switch');
+    expect(rp.ticks).toBe(230);
+    expect(rp.header).toMatchObject({ level: 'typesetter-test', seed: 42, layout: 'pixel4a-portrait' });
+    expect(at(230).weapon).toBe(2);
+    expect(weaponSize(60, 65)).toBe(0);
+  });
+
+  it('the rifle until tick 58, the launcher on 58-118, the rifle on 119-139, the launcher from 140', () => {
+    for (let t = 0; t <= 230; t++) expect(at(t).weapon, `tick ${t}`).toBe(t < 58 ? 1 : t < 119 ? 2 : t < 140 ? 1 : 2);
+  });
+
+  it('shots: the rifle on 28, 34, 40, 46, 52 and 139 (1 ammo each), the launcher on 59 and 99 (5 each, a shell of the player’s)', () => {
+    const shots: string[] = [];
+    for (let t = 1; t <= 230; t++) {
+      const spent = at(t - 1).ammo - at(t).ammo;
+      if (spent !== 0) shots.push(`${t}:${spent}`);
+    }
+    expect(shots).toEqual([28, 34, 40, 46, 52].map((t) => `${t}:${RIFLE_AMMO}`).concat([`59:${LAUNCHER_AMMO}`, `99:${LAUNCHER_AMMO}`, `139:${RIFLE_AMMO}`]));
+    // Each launcher shot puts a shell of the player's (ProjectileView fromPlayer) in flight; the rifle never does.
+    for (let t = 0; t < 59; t++) expect(at(t).shells, `tick ${t}`).toBe(0);
+    for (const t of [59, 99]) expect(at(t).shells, `tick ${t}`).toBe(at(t - 1).shells + 1);
+  });
+
+  it('the frame changes on each swap tick, and holds still on the launcher at rest', () => {
+    // No Buffer here: this file runs in the browsers too.
+    const same = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
+    for (const t of [58, 119, 140]) expect(same(at(t).overlay, at(t - 1).overlay), `tick ${t}`).toBe(false);
+    for (let t = 141; t <= 230; t++) expect(same(at(t).overlay, at(140).overlay), `tick ${t}`).toBe(true);
+  });
+
+  it('the aim mark on every frame', () => {
+    for (let t = 0; t <= 230; t++) expect(at(t).mark, `tick ${t}`).toBe(true);
+  });
+
+  it('the weapon’s muzzle row: the launcher kicks 2, 2, 1, 1 on 59-62 and 99-102; the rifle selected on 119 is lowered 10 rows on 119-123, rises a row a tick on 124-132, rests on 133-138 (no kick without a shot) and kicks on 139, its shot', () => {
+    const r0 = 65 - WEAPON_PIECES[1]![0]!.h;
+    expect(r0).toBe(65 - WEAPON_PIECES[2]![0]!.h);
+    const row = (t: number): number => at(t).muzzle - r0;
+    const span = (a: number, b: number): number[] => Array.from({ length: b - a + 1 }, (_, i) => row(a + i));
+    expect(span(58, 63)).toEqual([0, 2, 2, 1, 1, 0]);
+    expect(span(98, 103)).toEqual([0, 2, 2, 1, 1, 0]);
+    expect(span(119, 123)).toEqual([10, 10, 10, 10, 10]);
+    expect(span(124, 132)).toEqual([9, 8, 7, 6, 5, 4, 3, 2, 1]);
+    expect(span(133, 140)).toEqual([0, 0, 0, 0, 0, 0, 1, 0]);
+    // The rifle's own shots kick it 1 row for 2 frames.
+    expect(span(27, 30)).toEqual([0, 1, 1, 0]);
+  });
 });
