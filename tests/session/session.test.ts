@@ -4,7 +4,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { cellIndex, createCellBuffer, GLYPH, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
+import { cellIndex, createCellBuffer, createOverlayBuffer, GLYPH, overlayIndex, ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
+import { Role } from '../../src/core/cells/roles.ts';
 import { parseFrame, toClipboardText } from '../../src/core/cells/text.ts';
 import { GEN_HASH as FONT_HASH } from '../../src/core/font/glyphs.gen.ts';
 import { LAYOUT_PRESET_IDS, presetLayout } from '../../src/core/layout/presets.ts';
@@ -17,7 +18,8 @@ import { createProjection, renderYawFor } from '../../src/core/render/projection
 import { createLockstepClock, createSession, SessionError, type Session } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { GEN_HASH as RAMP_HASH } from '../../src/core/typeset/tone-ramp.gen.ts';
-import { createTypesetter, typesetFrame } from '../../src/core/typeset/typesetter.ts';
+import { aimMarkCells } from '../../src/core/typeset/aim.ts';
+import { createTypesetter, typesetFrame, type OverlayFrame } from '../../src/core/typeset/typesetter.ts';
 import { poseInto } from '../../src/core/sim/player.ts';
 import { createSim } from '../../src/core/sim/state.ts';
 import { KEY_TURN_BAM_PER_TICK, LAYOUT_MAX_COLS_LANDSCAPE, MAX_RANGE, PICKUP_DRAW_RADIUS, PICKUP_FORM_ENTER_COLS, PICKUP_FORM_EXIT_COLS, PLAYER_MAX_HEALTH, PLAYER_START_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
@@ -57,17 +59,38 @@ describe('createSession', () => {
     const ry = renderYawFor(proj, sim.player.yaw);
     castFrame(c, sim.world.grid, pose, ry, MAX_RANGE);
     const buf = createCellBuffer({ cols: L.cols, rows: L.rows, M: proj.M });
-    typesetFrame(createTypesetter(c), c, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, 0, s.frame('cells').meta.layoutId, buf, 0, 0, sim.actors);
+    const ov = createOverlayBuffer(L.cols, L.rows);
+    // The Session's overlay passes at tick 0: the selected rifle at rest and the aim mark.
+    const view: OverlayFrame = { weapon: 1, sinceShot: -1, wait: 0, aim: 1 };
+    typesetFrame(createTypesetter(c), c, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, 0, s.frame('cells').meta.layoutId, buf, 0, 0, sim.actors, sim.projectiles, sim.pickups, undefined, ov, view);
     expect(s.frame('cells').gpu).toEqual(buf.gpu);
-    expect(s.frame('text')).toBe(toClipboardText(buf));
+    expect(s.overlay.gpu).toEqual(ov.gpu);
+    expect(s.frame('text')).toBe(toClipboardText(buf, ov));
+    expect(s.frame('text')).not.toBe(toClipboardText(buf)); // the weapon and the mark are in the copy
   });
 
-  it('exposes the overlay layer at the frame size (empty until weapon art)', () => {
+  it('exposes the overlay layer at the frame size: at tick 0 the weapon and the aim mark only, also after setLayout', () => {
     const s = open();
-    expect(s.overlay).toMatchObject({ cols: s.layout.cols, rows: s.layout.rows });
-    expect(s.overlay.gpu.every((b) => b === 0)).toBe(true);
+    const check = (): void => {
+      const { cols, rows } = s.layout;
+      expect(s.overlay).toMatchObject({ cols, rows });
+      const roles = new Map<number, number>();
+      const aim: [number, number][] = [];
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const role = s.overlay.gpu[overlayIndex(cols, c, r) * TEXEL_BYTES + ROLE]!;
+          roles.set(role, (roles.get(role) ?? 0) + 1);
+          if (role === Role.aim) aim.push([c, r]);
+        }
+      }
+      expect([...roles.keys()].sort((a, b) => a - b)).toEqual([Role.empty, Role.weapon, Role.aim]);
+      expect(roles.get(Role.weapon)).toBeGreaterThan(20);
+      expect(aim).toEqual(aimMarkCells(cols, rows));
+    };
+    check();
     s.setLayout(LANDSCAPE);
     expect(s.overlay.cols).toBe(s.layout.cols);
+    check();
   });
 
   it('rejects a bad level, layout, seed or degrade step with a SessionError', () => {

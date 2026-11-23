@@ -1,8 +1,9 @@
-// The debug health readout (task 1.6; dev and preview builds only). Weapon
-// art and the real HUD come later (#4); until then this DOM line shows the
-// player's health, armor, ammo, weapon and keys over the stage. main.ts mounts
-// it behind __DEV_TOOLS__, so the production build compiles it out
-// (tools/dist-check.ts forbids its element id).
+// The debug health readout (task 1.6; dev and preview builds only). The
+// selected weapon is on screen in every build (its art at the bottom of the
+// view, typeset/weapon.ts); the real HUD comes later (#4). Until then this DOM
+// line shows the player's health, armor, ammo, weapon and keys over the stage.
+// main.ts mounts it behind __DEV_TOOLS__, so the production build compiles it
+// out (tools/dist-check.ts forbids its element id).
 //
 // It reads Session.state(), which allocates, so it refreshes at most every
 // HUD_EVERY_TICKS ticks, never on every frame. A ?perf=1 run never mounts it

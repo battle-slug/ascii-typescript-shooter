@@ -7,6 +7,14 @@
 // are dead it fires 18-tick bursts every 36 ticks for 180 ticks, one tap every
 // 20 ticks until 300, pauses 60 ticks, then holds fire.
 //
+// It never selects a weapon, and must not start to: the flash gate judges the
+// headroom gain on this replay alone, and a weapon swap, or a rifle lowered
+// after a launcher shot rising a row a tick, changes the weapon art's
+// footprint, which that gain counts as transitions where lit surfaces sit
+// behind it. A kick moves the art inside its fixed footprint, so the rifle's
+// fire adds none (typeset/weapon.ts; tests/determinism/replays.shared.test.ts
+// pins the replay's weapon field at 0).
+//
 // Usage: node tools/bots/stress-arena.ts [--out <file>] [--check] [--json]
 // Exit codes: 0 written, or (--check) identical; 1 (--check) different; 2 usage.
 

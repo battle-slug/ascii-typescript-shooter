@@ -63,7 +63,8 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   `reducedMotion` have no effect of their own yet (task 2.6 dims the muzzle
   light, task 3.3 turns off bob and shake); their goldens are
   `tests/golden/session/stress-arena.reduced-*.frame.txt`. A bad option throws
-  `SessionError`. `weapon` (show, lower, hide) comes with the weapon art.
+  `SessionError`. There is no `weapon` option (show, lower, hide) yet (plan
+  task 2.5): the weapon and the aim mark are drawn under every option.
   The degrade step names levers in order: step 1 engages
   `degrade.rangeCut`, step 2 also `degrade.cellLight`. The browser's latch is off
   in a Session, so you set the step yourself.
@@ -599,6 +600,33 @@ Dev and preview builds show a debug health readout over the stage
 - **Pickups**: `{+}` once wide enough (`PICKUP_FORM_ENTER_COLS`), else `$`, with
   hysteresis; key pickups show their door glyph, `{!}` `{?}` `{&}`, in key colour.
 
+## The weapon and the aim mark
+
+Both are overlay texels the Session draws on every typeset, in every build,
+alive or dead, paused or behind the dialog; a Session with a probe view (the
+dev bakeoff) draws neither. They read only sim state that is already encoded,
+so a re-render, `setLayout` and a restore draw them the same, with nothing new
+in the snapshot, and no option changes them.
+
+- **The weapon** (`src/core/typeset/weapon.ts`; art in `src/core/art/weapons/`):
+  the selected weapon at the bottom centre of the 3D view, its barrel on the aim
+  column, at the first of large (12 rows), medium (8), small (6) and tiny (4)
+  within a third of the rows and 2/5 of the columns; tiny on 9-11 rows; none
+  under 9 rows or under `#hint`. After its own shot it kicks inside its fixed
+  footprint (the rifle 1 row for 2 frames, the launcher 2, 2, 1, 1), never for a
+  dead player. The fire cooldown is shared, so after a launcher shot a selected
+  rifle is drawn lowered while the cooldown is above its period and rises a row
+  a tick to rest, then fires in its own rhythm. Every scene actor shows through
+  it. Role `weapon`; `frame('text')` and the goldens include it.
+- **The aim mark** (`src/core/typeset/aim.ts`): `-` on a grid with an odd row
+  count, `_` on an even one, on row `(rows − 1) >> 1`, one cell either side of
+  the aim cells (columns `((cols − 1) >> 1) − 1` and `(cols >> 1) + 1`), never on
+  them; role `aim`, marker white. It is the composite's one exception
+  (`cells/buffer.ts OVERLAY_OVER_ACTOR`): it beats a creature body, while a
+  letter, a warning, a projectile, the lock-on marker and a pickup show through
+  it, as everywhere the layers are composited (copy, goldens, plane hashes, the
+  shader and its mirror, the flash checker).
+
 ## Flash safety (task 1.8)
 
 - **The checker** (`src/core/replay/flash-check.ts`, CLI `tools/flash-check.ts`):
@@ -657,7 +685,8 @@ Dev and preview builds show a debug health readout over the stage
   scene and overlay composite of the 3D view band, `viewRows` lines of `cols`
   characters joined by `\n`, through the 95-entry `GLYPH_CHARS` table, so it
   matches `/^[\x20-\x7E\n]*$/`. Whole logical columns (the pan is ignored),
-  no spare columns, no HUD band; the overlay (weapon art) is included. Reading
+  no spare columns, no HUD band; the overlay (the weapon, the aim mark and the
+  debug edge marks) is included. Reading
   it changes nothing. `copyTextOfGolden(golden)` is the same text from a golden
   frame (its view-band glyph rows without `¦`); in lockstep the two are equal
   (`tests/session/copy.test.ts`).

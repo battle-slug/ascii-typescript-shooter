@@ -22,6 +22,12 @@
 // - A probe view (dev only: the font-trial harness, trial/bakeoff.ts) is a
 //   typesetter input the caller owns and changes between typesets; it never
 //   touches the sim and is not in the snapshot.
+// - The overlay holds the selected weapon and the aim mark (typeset/weapon.ts,
+//   typeset/aim.ts) on every typeset, alive or dead: render() fills one
+//   OverlayFrame from sim state that is already encoded (the weapon, the shared
+//   fire cooldown, the muzzle count, health), so a re-render, a layout change
+//   or a restore draws the same weapon with nothing new in the snapshot. A
+//   session with a probe view (the dev bakeoff) draws neither.
 // - Every input from outside (level text, layout, options, intents, snapshot
 //   bytes) is validated; a bad one throws SessionError and changes nothing.
 
@@ -46,12 +52,12 @@ import type { TickIntent } from './sim/input.ts';
 import { poseInto } from './sim/player.ts';
 import { activeWarnIds, activeWarnings, firedWarnIds, NO_SLOT } from './sim/warn.ts';
 import { createSim, decodeSimInto, encodeSim, simHash, stepSim, type Sim } from './sim/state.ts';
-import { MAX_RANGE, MAX_RANGE_CUT, TUNING } from './tuning.ts';
+import { LAUNCHER_PERIOD_TICKS, MAX_RANGE, MAX_RANGE_CUT, RIFLE_PERIOD_TICKS, TUNING } from './tuning.ts';
 import { GEN_HASH as RAMP_HASH } from './typeset/tone-ramp.gen.ts';
 import { SPECIES_LETTERS } from './typeset/classes.ts';
 import { paletteTexture } from './typeset/palette.ts';
 import { actorRenderValid, carryActorRender, decodeActorRender, encodeActorRender, resetActorRender } from './typeset/actor-pass.ts';
-import { createTypesetter, typesetFrame, type Typesetter } from './typeset/typesetter.ts';
+import { createTypesetter, typesetFrame, type OverlayFrame, type Typesetter } from './typeset/typesetter.ts';
 
 /** A LAYOUT_PRESETS id (layout/presets.ts). */
 export type LayoutPresetId = string;
@@ -421,6 +427,8 @@ export function createSession(cfg: SessionConfig): Session {
   const governView = { proj: caster.proj, pose, col0: 0, nThr: governorNThr(layout, presetDpr(layoutName)) };
   /** The `options` getter's object, rebuilt only when the options or the degrade step change. */
   let optionsView: SessionOptions | null = null;
+  /** The overlay passes' input, refilled before every typeset (overlayFrameInto). */
+  const view: OverlayFrame = { weapon: 1, sinceShot: -1, wait: 0, aim: 1 };
 
   function render(): void {
     const c0 = now === undefined ? 0 : now();
@@ -438,7 +446,8 @@ export function createSession(cfg: SessionConfig): Session {
       count = governor.count;
     }
     untypeset = 0;
-    typesetFrame(typesetter, caster, sim.world.grid, pose, ry, events, count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors, sim.projectiles, sim.pickups, probe, overlay);
+    overlayFrameInto(view, sim, probe !== undefined);
+    typesetFrame(typesetter, caster, sim.world.grid, pose, ry, events, count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors, sim.projectiles, sim.pickups, probe, overlay, view);
     const c2 = now === undefined ? 0 : now();
     phaseMs[PhaseIndex.cast] = (phaseMs[PhaseIndex.cast] ?? 0) + (c1 - c0);
     phaseMs[PhaseIndex.typeset] = (phaseMs[PhaseIndex.typeset] ?? 0) + (c2 - c1);
@@ -632,6 +641,29 @@ export function createSession(cfg: SessionConfig): Session {
     planeHashes: () => planeHashes(buf, overlay),
   };
   return session;
+}
+
+/**
+ * Fills the overlay passes' input for the frame of `sim`'s current tick:
+ * - weapon: the selected weapon; 0 in the dev bakeoff (`hidden`), whose probe view stands in. A dead player keeps
+ *   it, drawn as its frozen cooldown leaves it (playerFire runs only while alive): at rest, or still lowered;
+ * - aim: the aim mark, but in the bakeoff (its reticle stands in);
+ * - sinceShot: the frames since the selected weapon's own shot, while its cooldown is within its period (it equals
+ *   the period on the frame after a shot) and the muzzle count shows a recent shot. The muzzle count is the
+ *   player's shot recency (MUZZLE_TICKS, at least the longest kick), so a rifle selected after a launcher shot never
+ *   kicks without a shot of its own; and a dead player's weapon never kicks (its cooldown freezes, the muzzle count
+ *   does not); −1 for no kick;
+ * - wait: the shared cooldown above the selected weapon's period, which lowers it (a rifle after a launcher shot
+ *   rises to rest as the cooldown drains to 6, then fires in its own rhythm). A kick needs the cooldown within the
+ *   period and a wait needs it above, so the two never meet.
+ */
+function overlayFrameInto(out: OverlayFrame, sim: Sim, hidden: boolean): void {
+  const a = sim.act;
+  const period = a.weapon === 1 ? RIFLE_PERIOD_TICKS : LAUNCHER_PERIOD_TICKS;
+  out.weapon = hidden ? 0 : a.weapon;
+  out.aim = hidden ? 0 : 1;
+  out.sinceShot = a.health > 0 && sim.lights.muzzle > 0 && a.fireCooldown > 0 && a.fireCooldown <= period ? period - a.fireCooldown : -1;
+  out.wait = a.fireCooldown > period ? a.fireCooldown - period : 0;
 }
 
 // ---------------------------------------------------------------------------

@@ -97,6 +97,11 @@ describe('stress-arena', () => {
     // Rapid fire: one shot every RIFLE_PERIOD_TICKS for at least 5 seconds without a break.
     expect(longest).toBeGreaterThanOrEqual(300);
   }, REPLAY_TIMEOUT_MS);
+
+  it('never selects a weapon: the headroom flash check judges this replay alone, and a swap or a rise would move the weapon art’s footprint (tools/bots/stress-arena.ts)', () => {
+    const replay = readReplay('stress-arena');
+    expect(replay.runs.every((r) => r.intent.weapon === 0)).toBe(true);
+  });
 });
 
 describe('turn-sweep', () => {
