@@ -15,8 +15,8 @@
 //     {"cmd":"frame","format":"text"|"annotated"|"golden"}
 //     {"cmd":"options","options":{"mono":true,"degradeStep":1}}
 //     {"cmd":"layout","layout":"pixel4a-landscape"}   or {"devW":1000,"devH":700}
-//     {"cmd":"snapshot"}                              → "snapshot": base64
-//     {"cmd":"restore","snapshot":"<base64>"}
+//     {"cmd":"snapshot"}                              → "snapshot": base64 (SNAPSHOT_VERSION's layout)
+//     {"cmd":"restore","snapshot":"<base64>"}         another version's (an older build's) is a bad command
 //     {"cmd":"state"}
 //   Answers are { ok: true, tick, ... } or { ok: false, error }. A bad command does
 //   not end the REPL. --record writes every tick taken (from tick 0) as a replay

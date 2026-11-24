@@ -81,6 +81,7 @@ import {
   SpanKind,
   TRAIL_SLOTS,
   type ActorView,
+  type HurtView,
   type PickupView,
   type Pose,
   type ProbeView,
@@ -103,6 +104,7 @@ import {
 } from '../tuning.ts';
 import { claim, createClaimBuffer, resetClaims, type ClaimBuffer } from './claim.ts';
 import { SPECIES_LETTERS } from './classes.ts';
+import { SLOT_COUNT } from './creature-art.ts';
 import { Family, SHADES } from './palette.gen.ts';
 import { creatureVisibility, pickupVisible, VIS_HIDDEN, visShade, visUpper } from './visibility.ts';
 
@@ -206,6 +208,12 @@ export interface ActorPass {
   readonly approach: Latch;
   /** BANDS.pickupForm (1 = `{+}`), by pickup entity. */
   readonly pickupForm: Latch;
+  /**
+   * The art's size, by creature entity (0 the letter alone, 1..SLOT_COUNT a slot index + 1, typeset/creature-art.ts):
+   * render state in the snapshot that a layout change forgets. Nothing writes it until the art is drawn (plan task
+   * 2.2), so it holds only what a restore gave it.
+   */
+  readonly size: Latch;
   /** Projected trail points of one projectile: column and row (fractional cells) and distance. */
   readonly tCol: Float64Array;
   readonly tRow: Float64Array;
@@ -303,6 +311,7 @@ export function createActorPass(N: number, rows: number, maxActors: number = MAX
     xDir: new Int8Array(n),
     approach: createLatch(maxProjectiles),
     pickupForm: createLatch(maxPickups),
+    size: createLatch(n),
     tCol: new Float64Array(TRAIL_SLOTS + 1),
     tRow: new Float64Array(TRAIL_SLOTS + 1),
     tD: new Float64Array(TRAIL_SLOTS + 1),
@@ -314,12 +323,13 @@ export function createActorPass(N: number, rows: number, maxActors: number = MAX
 
 /**
  * The state one frame leaves for the next: the crowd's sticky offsets, then
- * the BANDS.approach and BANDS.pickupForm latches. Little-endian:
- * u16 n, n × (u16 entity, i32 key, u8 dir); then per latch u16 n, n × (u16 entity, u8 on).
+ * the BANDS.approach and BANDS.pickupForm latches, then the art's size list.
+ * Little-endian: u16 n, n × (u16 entity, i32 key, u8 dir); then per latch
+ * u16 n, n × (u16 entity, u8 on); then u16 n, n × (u16 entity, u8 size).
  * Allocates (snapshots only, never the frame path).
  */
 export function encodeActorRender(ap: ActorPass): Uint8Array<ArrayBuffer> {
-  const latches = [ap.approach, ap.pickupForm];
+  const latches = [ap.approach, ap.pickupForm, ap.size];
   let len = 2 + 7 * ap.nSticky;
   for (const l of latches) len += 2 + 3 * l.n;
   const out = new Uint8Array(len);
@@ -347,7 +357,7 @@ export function encodeActorRender(ap: ActorPass): Uint8Array<ArrayBuffer> {
 
 /**
  * Whether `bytes` are encodeActorRender's: exact length, entities ≥ 1, keys
- * ≥ 0, directions in SPREAD_DIRS, latch states 0 or 1.
+ * ≥ 0, directions in SPREAD_DIRS, latch states 0 or 1, sizes 0 to SLOT_COUNT.
  */
 export function actorRenderValid(bytes: Uint8Array): boolean {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -363,10 +373,11 @@ export function actorRenderValid(bytes: Uint8Array): boolean {
   for (let s = 0; s < ns; s++, o += 7) {
     if (v.getUint16(o, true) === 0 || v.getInt32(o + 2, true) < 0 || v.getUint8(o + 6) >= SPREAD_DIRS.length) return false;
   }
-  for (let q = 0; q < 2; q++) {
+  // The two latches (0 or 1), then the size list (0..SLOT_COUNT).
+  for (const max of [1, 1, SLOT_COUNT]) {
     const n = count(3);
     if (n < 0) return false;
-    for (let k = 0; k < n; k++, o += 3) if (v.getUint16(o, true) === 0 || v.getUint8(o + 2) > 1) return false;
+    for (let k = 0; k < n; k++, o += 3) if (v.getUint16(o, true) === 0 || v.getUint8(o + 2) > max) return false;
   }
   return o === bytes.length;
 }
@@ -402,20 +413,24 @@ export function decodeActorRender(ap: ActorPass, bytes: Uint8Array): boolean {
   }
   ap.nSticky = ns;
   o = setLatch(ap.approach, v, o);
-  setLatch(ap.pickupForm, v, o);
+  o = setLatch(ap.pickupForm, v, o);
+  setLatch(ap.size, v, o);
   return true;
 }
 
 /**
- * Forgets the bearing-keyed state (the crowd's sticky offsets), as a layout
- * change does (a restore into another grid). The BANDS latches persist across
+ * Forgets the grid-keyed state, as a layout change does (a restore into
+ * another grid): the crowd's sticky offsets (keyed by bearing) and the art's
+ * size list (a slot is a size on this grid). The BANDS latches persist across
  * layout changes (plan: State Lifecycle).
  */
 export function resetActorRender(ap: ActorPass): void {
   ap.nSticky = 0;
+  ap.size.n = 0;
+  ap.size.nNext = 0;
 }
 
-/** Carries `from`'s BANDS latches into `to` (a new layout's pass); `to`'s sticky offsets start afresh. Allocates (layout changes only). */
+/** Carries `from`'s BANDS latches into `to` (a new layout's pass); `to`'s sticky offsets and size list start afresh. Allocates (layout changes only). */
 export function carryActorRender(from: ActorPass, to: ActorPass): void {
   decodeActorRender(to, encodeActorRender(from));
   resetActorRender(to);
@@ -1115,7 +1130,9 @@ export function blankUnshown(ap: ActorPass, buf: CellBuffer, pv: ProbeView): voi
 /**
  * The whole actor pass: claims (creatures, projectiles, pickups, probes),
  * crowd spread, outlines and the composite into buf; with probes, the blank
- * outside their reveal at `tick`.
+ * outside their reveal at `tick`. `hurt` is the frame's hit cues (the Session's
+ * HurtView), which no claim draws yet: the hit tint, the pain pose and the
+ * dying hold arrive with the art (R9; plan task 2.2).
  */
 export function actorPass(
   ap: ActorPass,
@@ -1129,6 +1146,7 @@ export function actorPass(
   buf: CellBuffer,
   probes: ProbeView = NO_PROBES,
   tick = 0,
+  hurt: HurtView | null = null,
 ): void {
   claimActors(ap, c, g, pose, ry, actors);
   claimProjectiles(ap, c, pose, ry, projectiles);

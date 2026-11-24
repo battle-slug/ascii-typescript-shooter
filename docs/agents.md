@@ -43,31 +43,38 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   columns, 1..`LAYOUT_MAX_ROWS` rows); `setLayout` builds the new caster and
   buffers before it replaces anything, so a failed call leaves the session as
   it was.
-- **Snapshots** (version `SNAPSHOT_VERSION`, 5) hold the sim, the options, the
+- **Snapshots** (version `SNAPSHOT_VERSION`, 6) hold the sim, the options, the
   degrade step, the flash governor, the actor pass's render state (the crowd's
-  sticky offsets and the approach-cue and pickup-form latches,
-  `typeset/actor-pass.ts encodeActorRender`, behind the grid they were typeset
-  on) and, last, the shot record (below, 5,953 bytes). A restore re-renders the
-  frame of the snapshot tick, and the run on from it is the uninterrupted
+  sticky offsets, the approach-cue and pickup-form latches and the creature
+  art's size list, `typeset/actor-pass.ts encodeActorRender`, behind the grid
+  they were typeset on), the shot record (below, 5,953 bytes) and, last, the
+  hit record (`src/core/render/hit-record.ts`: each creature's and the
+  player's last hit tick, 8 + 4n bytes for n creatures). A restore re-renders
+  the frame of the snapshot tick, and the run on from it is the uninterrupted
   run's, frame for frame (`tests/session/snapshot.test.ts`); restored into
-  another grid, the snapshot's latches carry and the sticky offsets start
-  afresh, as after a layout change, whatever the session held before, and the
-  shot record (world points) is kept. Another version, version 4 included, is
-  rejected, and so is a bad shot record (`'snapshot has a bad shot record'`).
+  another grid, the snapshot's latches carry and the sticky offsets and the
+  size list start afresh, as after a layout change, whatever the session held
+  before, and the shot record (world points) and the hit record (ticks) are
+  kept. Another version, versions 4 and 5 included, is rejected
+  (`'unsupported snapshot version'`, naming both versions), and so is a bad
+  shot record (`'snapshot has a bad shot record'`) or hit record
+  (`'snapshot has a bad hit record'`: another length, or another creature
+  count than the level's).
 - **The shot record** (`src/core/render/shot-record.ts`): the player's last 96
   shots, the fewest that keep a launcher shot, under continuous rifle fire
   after it, through its shell's longest flight (its time-out, about 180 cells
-  out) and its burst's impact mark: render state the Session keeps from the sim's shot report
-  (`sim/actors.ts`: this tick's shot, its aim target and where autoaim aimed,
-  and the stops of the player's shells; derived and never encoded, so `simHash`
-  and every hash file are unchanged), read after every sim tick on every
-  `step()` path, so a list or `render: 'none'` misses no shot. A rifle hit ends
-  where autoaim aimed (the target's distance along the aim, at its
-  mid-height); a miss at the first cell that blocks the aim at eye height, or
-  40 cells out (far; a hit beyond 40 is far too); a launcher shot is a launch
-  until its shell stops, then a burst at the stop point. `fillShotView` turns
-  it into a typeset's `ShotView` (`render/contracts.ts`): traces at ages 0-3,
-  impacts at 0-7, which the overlay draws (below, the shot trace).
+  out) and its burst's impact mark: render state the Session keeps from the
+  sim's shot report (`sim/actors.ts`: this tick's shot, its aim target and
+  where autoaim aimed, and the stops of the player's shells; derived and never
+  encoded, so `simHash` and every hash file are unchanged), read after every
+  sim tick on every `step()` path, so a list or `render: 'none'` misses no
+  shot. A rifle hit ends where autoaim aimed (the target's distance along the
+  aim, at its mid-height); a miss at the first cell that blocks the aim at eye
+  height, or 40 cells out (far; a hit beyond 40 is far too); a launcher shot
+  is a launch until its shell stops, then a burst at the stop point.
+  `fillShotView` turns it into a typeset's `ShotView` (`render/contracts.ts`):
+  traces at ages 0-3, impacts at 0-7, which the overlay draws (below, the shot
+  trace).
 - **Options** (`src/core/options.ts`, `OPTION_DEFS`) are `mono`, `reducedFlash`,
   `reducedMotion` (booleans), `threatPreset` (`'default'`, `'deutan'`,
   `'protan'`, `'tritan'`: palette row 2) and `cvd` (`null`, `'p'`, `'d'`, `'t'`:
@@ -106,8 +113,8 @@ The sim runs at 60 ticks a second. Yaw 0 faces east (+x); y grows south.
 (the sim header's byte 54, the last tick's toggle, and the actor header's byte
 17, the mode), 0 in a stream that never toggles: every committed hash and the
 sim state version (`SIM_STATE_VERSION`, 3) stay as they were. A snapshot from
-before it (version 4) is refused all the same, since the shot record made
-snapshots version 5 (The Session, above).
+before it (version 4) is refused all the same, since the shot record and then
+the hit record moved snapshots on (The Session, above).
 
 ## Replays
 

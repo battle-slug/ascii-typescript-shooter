@@ -30,7 +30,7 @@ import { Role } from '../cells/roles.ts';
 import type { RenderYaw } from '../math/angle.ts';
 import { leverActive } from '../options.ts';
 import type { Caster } from '../render/caster.ts';
-import { BEYOND, createPickupView, createProjectileView, MAX_ACTORS, SpanKind, type ActorView, type PickupView, type Pose, type ProbeView, type ProjectileView, type ShotView, type WorldGrid } from '../render/contracts.ts';
+import { BEYOND, createPickupView, createProjectileView, MAX_ACTORS, SpanKind, type ActorView, type HurtView, type PickupView, type Pose, type ProbeView, type ProjectileView, type ShotView, type WorldGrid } from '../render/contracts.ts';
 import type { LightEvent } from '../sim/lights.ts';
 import { actorPass, createActorPass, NO_PROBES, type ActorPass } from './actor-pass.ts';
 import { drawAim } from './aim.ts';
@@ -112,6 +112,8 @@ const surfaceFamily = (walls: number, floors: number, ceils: number): number =>
  * c.proj.rows) it also draws the overlay passes there: with `view`, the
  * weapon, the shots and the aim mark; always, the warnings' edge marks.
  * Without `view` none of the three is drawn (each is cleared if drawn before).
+ * `hurt` is the frame's hit cues (render/contracts.ts HurtView, the Session's),
+ * passed on to the actor pass, which draws none of them yet (null: none).
  */
 export function typesetFrame(
   ts: Typesetter,
@@ -132,6 +134,7 @@ export function typesetFrame(
   probes: ProbeView = NO_PROBES,
   overlay: OverlayBuffer | null = null,
   view: Readonly<OverlayFrame> | null = null,
+  hurt: HurtView | null = null,
 ): void {
   const { N, rows, SR, M } = c.proj;
   lightFrame(ts.light, c, g, pose, ry, events, count, leverActive(degradeStep, 'degrade.cellLight'));
@@ -170,7 +173,7 @@ export function typesetFrame(
       writeCell(buf, col, row, TONE_GLYPH[i] ?? 0, TONE_FG[i] ?? 0, covered ? Role.architecture : Role.empty, 0);
     }
   }
-  actorPass(ts.actors, c, g, pose, ry, actors, projectiles, pickups, buf, probes, tick);
+  actorPass(ts.actors, c, g, pose, ry, actors, projectiles, pickups, buf, probes, tick, hurt);
   if (overlay !== null) {
     drawWeapon(ts.weapon, overlay, view);
     drawShots(ts.shots, ts.actors, c, pose, ry, projectiles, view, overlay, buf);

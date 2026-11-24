@@ -16,9 +16,9 @@
 //   sim. The degradation latch is off here: the degrade step is set explicitly.
 // - snapshot() is the sim state (sim/state.ts) plus the render state (options,
 //   degrade step, the flash governor, the actor pass's state between frames,
-//   the shot record), as deterministic bytes; restore() validates before it
-//   changes anything, and a run on from it is the uninterrupted run, frame for
-//   frame.
+//   the shot record, the hit record), as deterministic bytes; restore()
+//   validates before it changes anything, and a run on from it is the
+//   uninterrupted run, frame for frame.
 // - The flash governor (render/flash-governor.ts) scales the sim's LightEvents
 //   before every typeset, advanced by the ticks since the last one; it lives
 //   for the session, so a layout change keeps its envelope.
@@ -27,6 +27,12 @@
 //   path (one intent, a list, any render mode), so a batch misses none. It
 //   lives for the session like the governor, and holds world points, so a
 //   layout change keeps it.
+// - The hit record (render/hit-record.ts) keeps each creature's and the
+//   player's last hit tick, taken around every sim tick on the same paths (the
+//   creatures' health before and after, the sim's derived hurtN). Before every
+//   typeset it fills the frame's HurtView (fillHurtView, at the frame's tick),
+//   and hurtBorder reads it: the frame border's R15 cue for a player hit. It
+//   lives for the session and holds ticks, so a layout change keeps it.
 // - A probe view (dev only: the font-trial harness, trial/bakeoff.ts) is a
 //   typesetter input the caller owns and changes between typesets; it never
 //   touches the sim and is not in the snapshot.
@@ -55,8 +61,9 @@ import { BAM_TURN, createRenderYawSlot, INT32_MAX, INT32_MIN } from './math/angl
 import { fnv1a32, hex32 } from './math/hash.ts';
 import { checkOptionPatch, DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, isDegradeStep, leverActive, optionBits, optionsFromBits, withOptions, type RenderOptions } from './options.ts';
 import { castFrame, createCaster, type Caster } from './render/caster.ts';
-import { createShotView, Species, type ProbeView } from './render/contracts.ts';
+import { createHurtView, createShotView, Species, type ProbeView } from './render/contracts.ts';
 import { createFlashGovernor, decodeGovernor, encodeGovernor, governLights, type FlashGovernor } from './render/flash-governor.ts';
+import { borderOn, createHitRecord, decodeHitRecord, encodeHitRecord, fillHurtView, hitBeforeTick, recordHits } from './render/hit-record.ts';
 import { createProjection, renderYawOf } from './render/projection.ts';
 import { createShotRecord, decodeShotRecord, encodeShotRecord, fillShotView, recordShots, SHOT_VIEW_ROWS } from './render/shot-record.ts';
 import { PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
@@ -226,6 +233,11 @@ export interface Session {
   readonly activeWarnings: number;
   /** Immortal mode is on (no allocation, unlike state(), so the page can read it every frame). */
   readonly immortal: boolean;
+  /**
+   * The frame border shows a player hit: a hit landed within the last BORDER_TICKS ticks (render/hit-record.ts),
+   * immortal mode's included. No allocation, so the page can read it on every upload.
+   */
+  readonly hurtBorder: boolean;
   /** The ids of the hitscan warnings in progress, in slot order (at most WARN_MAX), into out; returns how many. No allocation (the ?perf=1 warning log). */
   warnIds(out: Uint32Array): number;
   /** The ids of the warnings whose shot landed on the last sim tick, into out; returns how many. No allocation. */
@@ -363,16 +375,20 @@ function checkIntent(x: TickIntent, i: number): void {
  * Snapshot layout: "GSES", version, sim length, sim bytes, option bits, degrade
  * step, ticks since the last typeset, governor length, governor bytes (0
  * without one), render length, render bytes, shot-record length, shot-record
- * bytes. The render section is the actor pass's state between frames
- * (typeset/actor-pass.ts encodeActorRender: the crowd's sticky offsets, the
- * approach and pickup-form latches) behind the grid it was typeset on (u16
- * cols, rows, M). Restored into another grid, the latches carry and the sticky
- * offsets start afresh, as on a layout change; the shot record
- * (render/shot-record.ts encodeShotRecord) holds world points and is kept.
- * Version 3 added the render section; version 4 the governor's area budget and
- * fall spacing; version 5 the shot record.
+ * bytes, hit-record length, hit-record bytes (the last section). The render
+ * section is the actor pass's state between frames (typeset/actor-pass.ts
+ * encodeActorRender: the crowd's sticky offsets, the approach and pickup-form
+ * latches, the art's size list) behind the grid it was typeset on (u16 cols,
+ * rows, M). Restored into another grid, the latches carry and the sticky
+ * offsets and the size list start afresh, as on a layout change; the shot
+ * record (render/shot-record.ts encodeShotRecord) holds world points and the
+ * hit record (render/hit-record.ts encodeHitRecord: u32 player, u32 n, n × u32
+ * creature ticks) ticks, so both are kept. Version 3 added the render section;
+ * version 4 the governor's area budget and fall spacing; version 5 the shot
+ * record; version 6 the hit record, the size list and the shot record's 96
+ * entries. A restore takes its own version only.
  */
-export const SNAPSHOT_VERSION = 5;
+export const SNAPSHOT_VERSION = 6;
 const SNAP_MAGIC = [0x47, 0x53, 0x45, 0x53] as const;
 const SNAP_HEAD = 12;
 const SNAP_TAIL = 13;
@@ -397,6 +413,10 @@ export function createSession(cfg: SessionConfig): Session {
   const governor: FlashGovernor | null = cfg.governor === false ? null : createFlashGovernor(sim.lights.sources.length);
   /** The player's last shots (render state like the governor: recorded after every sim tick, in the snapshot). */
   const shots = createShotRecord();
+  /** Each creature's and the player's last hit (render state like the shot record: taken around every sim tick, in the snapshot). */
+  const hits = createHitRecord(sim.act.n);
+  /** The frame's hit cues, refilled from the hit record before every typeset. */
+  const hurt = createHurtView(sim.act.n);
   /** Sim ticks since the last typeset (the governor's elapsed ticks; 0 for a re-render). */
   let untypeset = 0;
   let layoutId = 0;
@@ -464,18 +484,21 @@ export function createSession(cfg: SessionConfig): Session {
     untypeset = 0;
     overlayFrameInto(view, sim, probe !== undefined);
     fillShotView(shots, sim.tick, view.shots);
-    typesetFrame(typesetter, caster, sim.world.grid, pose, ry, events, count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors, sim.projectiles, sim.pickups, probe, overlay, view);
+    fillHurtView(hits, sim, sim.tick, hurt);
+    typesetFrame(typesetter, caster, sim.world.grid, pose, ry, events, count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors, sim.projectiles, sim.pickups, probe, overlay, view, hurt);
     const c2 = now === undefined ? 0 : now();
     phaseMs[PhaseIndex.cast] = (phaseMs[PhaseIndex.cast] ?? 0) + (c1 - c0);
     phaseMs[PhaseIndex.typeset] = (phaseMs[PhaseIndex.typeset] ?? 0) + (c2 - c1);
     typesets += 1;
   }
 
-  /** Runs one tick and records its shot, timing it. */
+  /** Runs one tick and records its shot and its hits, timing it. */
   function tick(intent: TickIntent): void {
     const s0 = now === undefined ? 0 : now();
+    hitBeforeTick(hits, sim);
     stepSim(sim, intent);
     recordShots(shots, sim);
+    recordHits(hits, sim);
     untypeset += 1;
     const s1 = now === undefined ? 0 : now();
     phaseMs[PhaseIndex.sim] = (phaseMs[PhaseIndex.sim] ?? 0) + (s1 - s0);
@@ -535,6 +558,9 @@ export function createSession(cfg: SessionConfig): Session {
     get immortal() {
       return sim.act.immortal === 1;
     },
+    get hurtBorder() {
+      return borderOn(hits, sim.tick);
+    },
     warnIds: (out) => activeWarnIds(sim.act.warn, out),
     firedWarnIds: (out) => firedWarnIds(sim.act.warn, out),
     step(intents, opts) {
@@ -559,8 +585,10 @@ export function createSession(cfg: SessionConfig): Session {
       }
       const s0 = now === undefined ? 0 : now();
       for (let i = 0; i < list.length; i++) {
+        hitBeforeTick(hits, sim);
         stepSim(sim, list[i] as TickIntent);
         recordShots(shots, sim);
+        recordHits(hits, sim);
       }
       untypeset += list.length;
       const s1 = now === undefined ? 0 : now();
@@ -595,7 +623,8 @@ export function createSession(cfg: SessionConfig): Session {
       const ar = encodeActorRender(typesetter.actors);
       const rn = RENDER_GRID + ar.length;
       const sr = encodeShotRecord(shots);
-      const out = new Uint8Array(SNAP_HEAD + s.length + SNAP_TAIL + gv.length + 4 + rn + 4 + sr.length);
+      const hr = encodeHitRecord(hits);
+      const out = new Uint8Array(SNAP_HEAD + s.length + SNAP_TAIL + gv.length + 4 + rn + 4 + sr.length + 4 + hr.length);
       const v = new DataView(out.buffer);
       out.set(SNAP_MAGIC, 0);
       v.setUint32(4, SNAPSHOT_VERSION, true);
@@ -616,13 +645,17 @@ export function createSession(cfg: SessionConfig): Session {
       const q = r + 4 + rn;
       v.setUint32(q, sr.length, true);
       out.set(sr, q + 4);
+      const h = q + 4 + sr.length;
+      v.setUint32(h, hr.length, true);
+      out.set(hr, h + 4);
       return out;
     },
     restore(bytes) {
       if (!(bytes instanceof Uint8Array) || bytes.length < SNAP_HEAD + SNAP_TAIL) throw new SessionError('not a session snapshot (too short)');
       const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       for (let i = 0; i < SNAP_MAGIC.length; i++) if (bytes[i] !== SNAP_MAGIC[i]) throw new SessionError('not a session snapshot (bad magic)');
-      if (v.getUint32(4, true) !== SNAPSHOT_VERSION) throw new SessionError('unsupported snapshot version');
+      const version = v.getUint32(4, true);
+      if (version !== SNAPSHOT_VERSION) throw new SessionError(`unsupported snapshot version ${version}: this build restores version ${SNAPSHOT_VERSION} only`);
       const n = v.getUint32(8, true);
       if (bytes.length < SNAP_HEAD + n + SNAP_TAIL) throw new SessionError('snapshot length does not match its header');
       const t = SNAP_HEAD + n;
@@ -633,7 +666,11 @@ export function createSession(cfg: SessionConfig): Session {
       const q = r + 4 + rn;
       if (bytes.length < q + 4 || rn < RENDER_GRID) throw new SessionError('snapshot length does not match its header');
       const qn = v.getUint32(q, true);
-      if (bytes.length !== q + 4 + qn) throw new SessionError('snapshot length does not match its header');
+      const hq = q + 4 + qn;
+      if (bytes.length < hq + 4) throw new SessionError('snapshot length does not match its header');
+      // The hit record ends the snapshot.
+      const hn = v.getUint32(hq, true);
+      if (bytes.length !== hq + 4 + hn) throw new SessionError('snapshot length does not match its header');
       const bits = v.getUint32(t, true);
       const step = v.getUint8(t + 4);
       const waiting = v.getUint32(t + 5, true);
@@ -641,19 +678,23 @@ export function createSession(cfg: SessionConfig): Session {
       if (governor === null ? gn !== 0 : !decodeGovernor(createFlashGovernor(governor.sources), gv)) throw new SessionError('snapshot has a bad flash governor state');
       const ar = bytes.subarray(r + 4 + RENDER_GRID, q);
       if (!actorRenderValid(ar)) throw new SessionError('snapshot has a bad render state');
-      const sb = bytes.subarray(q + 4);
+      const sb = bytes.subarray(q + 4, hq);
       if (!decodeShotRecord(createShotRecord(), sb)) throw new SessionError('snapshot has a bad shot record');
+      // Its length, and a creature count equal to this level's.
+      const hb = bytes.subarray(hq + 4);
+      if (!decodeHitRecord(createHitRecord(sim.act.n), hb)) throw new SessionError('snapshot has a bad hit record');
       if (!isDegradeStep(step)) throw new SessionError('snapshot has a bad degrade step');
       const restored = optionsFromBits(bits);
       if (restored === null) throw new SessionError('snapshot has unknown option bits');
       const res = decodeSimInto(sim, bytes.subarray(SNAP_HEAD, SNAP_HEAD + n));
       if (!res.ok) throw new SessionError(`snapshot: ${res.reason}`);
       if (governor !== null) decodeGovernor(governor, gv);
-      // World points: kept on any grid. Typesets read it and never write it, so it needs no second decode below.
+      // World points and ticks: kept on any grid. Typesets read them and never write them, so they need no second decode below.
       decodeShotRecord(shots, sb);
+      decodeHitRecord(hits, hb);
       const p = caster.proj;
       const sameGrid = v.getUint16(r + 4, true) === p.N && v.getUint16(r + 6, true) === p.rows && v.getUint16(r + 8, true) === p.M;
-      // On another grid the latches carry and the bearing-keyed offsets reset, as on a layout change.
+      // On another grid the latches carry, and the bearing-keyed offsets and the size list reset, as on a layout change.
       decodeActorRender(typesetter.actors, ar);
       if (!sameGrid) resetActorRender(typesetter.actors);
       options = restored;

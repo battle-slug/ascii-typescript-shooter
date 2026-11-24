@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { expandReplay, parseReplay } from '../../src/core/replay/format.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
-import { createSession } from '../../src/core/session.ts';
+import { createSession, SNAPSHOT_VERSION } from '../../src/core/session.ts';
 import { IDLE_INTENT } from '../../src/core/sim/input.ts';
 import { readLevel, readReplay, replayPath } from '../../tools/lib/files.ts';
 
@@ -89,6 +89,20 @@ describe('play.ts --repl', () => {
     );
     expect(second[0]).toMatchObject({ ok: true, tick: 5 });
     expect((second[1]!['state'] as { tick: number }).tick).toBe(5);
+  });
+
+  it(`a snapshot of another version, an older build's version 5 among them, is refused with an error naming it and this build's ${SNAPSHOT_VERSION}, and the REPL goes on unchanged`, () => {
+    const s = createSession({ level: LEVEL, seed: 42, layout: 'pixel4a-portrait' });
+    s.step(Array(5).fill({ ...IDLE_INTENT, move: 1 }));
+    const snap = s.snapshot();
+    new DataView(snap.buffer).setUint32(4, 5, true);
+    const cmds = [{ cmd: 'step', intent: { strafe: 1 }, repeat: 3 }, { cmd: 'restore', snapshot: Buffer.from(snap).toString('base64') }, { cmd: 'state' }];
+    const r = play(['--repl', '--level', 'typesetter-test'], cmds.map((c) => JSON.stringify(c)).join('\n'));
+    expect(r.code).toBe(2);
+    const out = lines(r.out);
+    expect(out[1]).toMatchObject({ ok: false });
+    expect(out[1]!['error']).toMatch(new RegExp(`version 5\\b.*\\b${SNAPSHOT_VERSION}\\b`));
+    expect((out[2]!['state'] as { tick: number }).tick).toBe(3);
   });
 
   it('a bad command gets a JSON error, the REPL goes on, and the exit code is 2', () => {

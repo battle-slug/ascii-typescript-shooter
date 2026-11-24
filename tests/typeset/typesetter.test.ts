@@ -14,7 +14,7 @@ import { fovFor } from '../../src/core/layout/solve.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { simYaw } from '../../src/core/math/angle.ts';
 import { castFrame, createCaster } from '../../src/core/render/caster.ts';
-import { BEYOND, createActorView, SpanKind, type Pose } from '../../src/core/render/contracts.ts';
+import { BEYOND, createActorView, createHurtView, SpanKind, type HurtView, type Pose } from '../../src/core/render/contracts.ts';
 import { createProjection, renderYawFor } from '../../src/core/render/projection.ts';
 import { LightKind, type LightEvent } from '../../src/core/sim/lights.ts';
 import { poseInto } from '../../src/core/sim/player.ts';
@@ -142,5 +142,33 @@ describe('the test level, player start', () => {
     const text = toClipboardText(buf);
     expect(new Set(text.replace(/\n/g, '')).size).toBeGreaterThanOrEqual(4); // several tone steps, not a blank frame
     await expect(serializeFrame(buf, { header: { layout: 'iphonese2-landscape' } })).toMatchFileSnapshot('../golden/typeset/start.frame.txt');
+  });
+});
+
+describe('the frame’s hit cues (render/contracts.ts HurtView)', () => {
+  it('typesetFrame takes them last and passes them to the actor pass, which draws none yet: a full view leaves every cell as none does', () => {
+    const PATH = fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url));
+    const parsed = parseLevel(readFileSync(PATH, 'utf8'));
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const L = presetLayout('pixel4a-portrait')!;
+    const proj = createProjection(L.cols, L.rows, fovFor(L));
+    const c = createCaster(proj);
+    const sim = createSim(parsed.level, 0);
+    expect(sim.actors.count, 'creatures in view').toBeGreaterThan(0);
+    const pose = poseInto(sim.player, { x: 0, y: 0, eyeZ: 0 });
+    const ry = renderYawFor(proj, sim.player.yaw);
+    // Every creature hit this tick, and the first one dying where it stands.
+    const hurt = createHurtView(sim.act.n);
+    hurt.age.fill(0);
+    const b = sim.act.cBody[0]!;
+    [hurt.x[0], hurt.y[0], hurt.z[0], hurt.radius[0], hurt.height[0]] = [b.x, b.y, b.z / 16, b.radius, b.height / 16];
+    [hurt.species[0], hurt.entity[0], hurt.killAge[0], hurt.count] = [sim.act.cSpecies[0]!, 1, 0, 1];
+    const frame = (h: HurtView | null): Uint8Array => {
+      castFrame(c, sim.world.grid, pose, ry, MAX_RANGE);
+      const buf = createCellBuffer({ cols: L.cols, rows: L.rows, M: proj.M });
+      typesetFrame(createTypesetter(c), c, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, 0, 0, buf, 0, 0, sim.actors, undefined, undefined, undefined, null, null, h);
+      return Uint8Array.from([...buf.gpu, ...new Uint8Array(buf.entity.buffer), ...new Uint8Array(buf.depth.buffer)]);
+    };
+    expect(frame(hurt)).toEqual(frame(null));
   });
 });
