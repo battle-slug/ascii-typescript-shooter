@@ -69,9 +69,11 @@ const CANCEL: readonly (readonly [string, string])[] = [
 
 describe('chords, real keys on the built page', () => {
   const browser = useBrowser();
-  it.each(CASES)('$name', (c) => runCase(browser.open, c));
-  it.each(CASES)('KeyQ instead: the idle twin ($name)', (c) => runCaseWithQ(browser.open, c));
-  it.each(CASES)('its keys eaten at the DOM: the chord does nothing ($name)', (c) => runCaseEaten(browser.open, c));
+  for (const c of CASES) {
+    it(c.name, () => runCase(browser.open, c));
+    it(`KeyQ instead: the idle twin (${c.name})`, () => runCaseWithQ(browser.open, c));
+    it(`its keys eaten at the DOM: the chord does nothing (${c.name})`, () => runCaseEaten(browser.open, c));
+  }
 
   it.each(CANCEL)('%s+%s cancel: the idle twin; each key alone is not (the control)', async (a, b) => {
     const g = await browser.open();

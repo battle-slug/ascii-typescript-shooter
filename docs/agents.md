@@ -623,6 +623,21 @@ runs them). They are Node tests that drive the built page through the
   decoded in the page) match the CPU mirror of the twin's frame
   (`render/frag-mirror.ts`), ink against black; under the Digit2 key-eater the
   launcher's do not.
+- **The mutants** (`npm run e2e:mutants`, `tools/e2e-mutants.ts`; `-- --only
+  id,id`, `-- --engine webkit`, `-- --json`): 24 source mutants, each one
+  exact string replaced in one module (a binding swapped, the Shift+I rule,
+  the immortal guard, main.ts's resume drop and its shared keyboard tick, the
+  pause gate, the pause key, the dialog's click and its
+  `stopImmediatePropagation`, the copy key's Shift, the launcher's art, the
+  rifle's lowering, the shot record, the weapon and the aim mark when dead, a
+  hit's end height, the wall walk, the aim pass, the IMMORTAL label). Each is
+  built into a preview of its own by a transform plugin that fails the build
+  unless the string occurs exactly once in its module, served, and the one e2e
+  test named for it (its file and exact title) must fail; the unmutated
+  baseline must first pass all of them. Exit 0 when every mutant is killed, 1
+  when one survives or the baseline fails, 2 for a build error or a test that
+  did not run as named. `tests/tools/e2e-mutants.test.ts` checks the strings
+  without building. About a minute in Chromium.
 
 ## Allocation check
 

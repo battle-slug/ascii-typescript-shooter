@@ -6,7 +6,10 @@
 //   frames the twin's: the trace, then its impact on the wall;
 // - Left for 7 ticks, then Space, hits gunner 1 (20 to 15), the frames of the hit
 //   and of its impact the twin's (the trace ends at the target's mid-height);
-//   with 6 ticks of Left the shot misses (the aim is one turn short);
+//   closer, after 20 ticks of W toward it, the hit's impact sits below the eye
+//   (at 8 cells the mid-height and the eye's height fall in one row of this
+//   grid; at 6 they do not); with 6 ticks of Left the shot misses (the aim is
+//   one turn short);
 // - E at the mech-room door (door-use's first 186 ticks put the player there,
 //   facing it) opens it on that tick, by DOOR_SPEED;
 // - the trace's controls: Space latched, then dropped by a pause and its resume,
@@ -17,12 +20,13 @@
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { Role } from '../../src/core/cells/roles.ts';
 import { parseReplay } from '../../src/core/replay/format.ts';
 import type { SimSummary } from '../../src/core/session.ts';
 import type { TickIntent } from '../../src/core/sim/input.ts';
 import { DOOR_SPEED, GUNNER_HEALTH, KEY_TURN_BAM_PER_TICK as K, PLAYER_START_AMMO, RIFLE_AMMO, RIFLE_DAMAGE, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { frame, frames, hold, idle, intent, press, runCase, runCaseEaten, runCaseWithQ, startAndSetup, type ControlCase } from './keys.ts';
-import { expectNoShot, stateOf, useBrowser, type Look } from './page.ts';
+import { cellsOf, charAt, expectNoShot, stateOf, useBrowser, type Look } from './page.ts';
 
 const FIRE = intent({ fire: 1 });
 const LEFT = intent({ turnBam: -K });
@@ -73,6 +77,21 @@ const CASES: readonly ControlCase[] = [
     },
   },
   {
+    // At 8 cells (the case above) the mid-height and the eye's height project into the same row; at 6 they do not.
+    name: "ArrowLeft for 7 ticks and W for 20, then a tap of Space: gunner 1, 6 cells off, is hit, and the hit's impact sits below the eye (at its mid-height); the frames of the hit and its impact are the twin frames",
+    steps: [...hold(['ArrowLeft'], 7), ...hold(['KeyW'], 20), press('Space'), ...frames(3)],
+    want: [...Array<TickIntent>(7).fill(LEFT), ...Array<TickIntent>(20).fill(intent({ move: 1 })), FIRE, ...idle(2)],
+    frames: [27, 29],
+    effect(looks) {
+      const v = looks[27] as Look;
+      expect([gunner1(at(looks, 26)), gunner1(at(looks, 27))]).toEqual([GUNNER_HEALTH, GUNNER_HEALTH - RIFLE_DAMAGE]);
+      const impact = cellsOf(v, Role.shotImpact).map(([c, r]) => [c, r, charAt(v, c, r)]);
+      expect(impact, "the hit's impact, `:` over `\"`").toHaveLength(2);
+      // An end at the eye's height projects onto the horizon, row rows >> 1; the mid-height (7/16 cell) is lower.
+      expect(Math.max(...impact.map(([, r]) => r as number)), 'below the eye').toBeGreaterThan(v.rows >> 1);
+    },
+  },
+  {
     name: 'ArrowLeft for 6 ticks, then a tap of Space: the shot is spent and misses gunner 1, off the aim by one tick of turn',
     steps: [...hold(['ArrowLeft'], 6), press('Space'), frame()],
     want: [...Array<TickIntent>(6).fill(LEFT), FIRE],
@@ -96,9 +115,11 @@ const CASES: readonly ControlCase[] = [
 
 describe('firing and using, real keys on the built page', () => {
   const browser = useBrowser();
-  it.each(CASES)('$name', (c) => runCase(browser.open, c));
-  it.each(CASES)('KeyQ instead: the idle twin, and no shot or use ($name)', (c) => runCaseWithQ(browser.open, c));
-  it.each(CASES)('its key eaten at the DOM: no shot or use ($name)', (c) => runCaseEaten(browser.open, c));
+  for (const c of CASES) {
+    it(c.name, () => runCase(browser.open, c));
+    it(`KeyQ instead: the idle twin, and no shot or use (${c.name})`, () => runCaseWithQ(browser.open, c));
+    it(`its key eaten at the DOM: no shot or use (${c.name})`, () => runCaseEaten(browser.open, c));
+  }
 
   it('the trace\'s controls: Space dropped by a resume fires nothing and shows no trace; so does Space with no ammo left', async () => {
     const g = await browser.open();

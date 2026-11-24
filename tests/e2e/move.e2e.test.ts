@@ -43,7 +43,9 @@ const CASES: readonly ControlCase[] = [
 
 describe('moving and turning, real keys on the built page', () => {
   const browser = useBrowser();
-  it.each(CASES)('$name', (c) => runCase(browser.open, c));
-  it.each(CASES)('KeyQ instead: the idle twin, and no step or turn ($name)', (c) => runCaseWithQ(browser.open, c));
-  it.each(CASES)('its key eaten at the DOM: no step or turn ($name)', (c) => runCaseEaten(browser.open, c));
+  for (const c of CASES) {
+    it(c.name, () => runCase(browser.open, c));
+    it(`KeyQ instead: the idle twin, and no step or turn (${c.name})`, () => runCaseWithQ(browser.open, c));
+    it(`its key eaten at the DOM: no step or turn (${c.name})`, () => runCaseEaten(browser.open, c));
+  }
 });

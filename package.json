@@ -18,6 +18,7 @@
     "test:e2e": "CI=1 vitest run --project 'e2e-*'",
     "test:e2e:chromium": "CI=1 vitest run --project e2e-chromium",
     "test:e2e:webkit": "CI=1 vitest run --project e2e-webkit",
+    "e2e:mutants": "node tools/e2e-mutants.ts",
     "golden:accept": "vitest run --project unit --project determinism-node --update",
     "gen": "node tools/generated.ts gen",
     "gen:check": "node tools/generated.ts check",
