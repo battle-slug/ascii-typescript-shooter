@@ -596,6 +596,33 @@ runs them). They are Node tests that drive the built page through the
   checked against a Node twin: a Session on the page's level, seed 0 and
   layout, stepped through the same intents one typeset a tick, as lockstep
   steps it, so its state, hash and frames are the page's.
+- **Every control, with real keys** (`page.keyboard`, into `main.ts` through
+  `__glyph.clock.advance(n, 'keys')`): `start` (Enter and Space on the focused
+  button and with the dialog blurred by a click on its backdrop, and a real
+  click: the first tick is idle), `pause` (Esc; held keys released and
+  latched presses kept; nothing latches while paused, blurred or on the
+  button; the resume drops it all; Space, Enter and NumpadEnter resume;
+  Shift+Esc and a repeat do not pause), `move` (WASD and the arrows),
+  `fire-use` (Space's shots, the hit on gunner 1 and a wall shot frame by
+  frame, E at the mech-room door), `chords`, `weapon` (1 and 2; the rifle
+  lowered after a launcher shot, rising to rest, firing 40 ticks after it: the
+  shared cooldown), `immortal` (Shift+I, its label and status line, one DOM
+  write a toggle), `death` (the rifle and the aim mark stay) and `copy`
+  (Shift+C, the fallback on a rejected write).
+- **At every step** the aim mark is checked (in `start`, `paused` and after
+  every advance: both cells hold it, and the text shows it where it wins the
+  composite), and after every keyboard tick that fires, the next frame holds
+  the shot: a rifle trace from the muzzle cell up with `'` there, or the
+  launcher's streak to its shell's `*`. A test advances one tick at a time
+  around a shot, so every shot's first frame is checked.
+- **Every test fails when its control is broken.** Each binding's case runs as
+  written, with KeyQ (no rule binds it: the idle twin, and the effect fails)
+  and under a key-eater for its keys (capture listeners added before the
+  page's stop the key's events and default: the positive assertion fails).
+  The weapon's pixels on screen (a `page.screenshot` of its rectangle,
+  decoded in the page) match the CPU mirror of the twin's frame
+  (`render/frag-mirror.ts`), ink against black; under the Digit2 key-eater the
+  launcher's do not.
 
 ## Allocation check
 
