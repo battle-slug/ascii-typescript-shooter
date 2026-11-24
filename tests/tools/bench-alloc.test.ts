@@ -156,8 +156,8 @@ describe('tools/alloc-check.ts', () => {
 });
 
 // The creature art's case (R4; plan: "Performance"): the committed replays' measured windows hold no creature at every
-// size, so tools/alloc-typeset.ts drives the typesetter directly with alloc-check's own measurement (measureAlloc: its
-// warm-up, its gc observer and both criteria).
+// size, and no hit, so tools/alloc-typeset.ts drives the typesetter directly with alloc-check's own measurement
+// (measureAlloc: its warm-up, its gc observer and both criteria), the hit cues (R9) on a scripted HurtView.
 describe('tools/alloc-typeset.ts', () => {
   it('refuses to run without --expose-gc (exit 2, JSON error)', () => {
     const r = exec([ALLOC_TYPESET, '--json']);
@@ -167,7 +167,7 @@ describe('tools/alloc-typeset.ts', () => {
 
   const CASE = ['--expose-gc', ALLOC_TYPESET, '--json'];
 
-  it('passes on a creature walking from 12 cells to 0.7 and back at pixel4a-portrait, drawn at every size and in both walk frames through the size epochs: zero minor GC, heap growth within the limit', () => {
+  it('passes on a creature walking from 12 cells to 0.7 and back at pixel4a-portrait, drawn at every size and in both walk frames through the size epochs, and with the hit cues of a scripted HurtView (its tint, a hit warning, a dying row): zero minor GC, heap growth within the limit', () => {
     const r = exec(CASE);
     const v = JSON.parse(r.out);
     expect(v).toMatchObject({ ok: true, layout: 'pixel4a-portrait', warmup: WARMUP_FRAMES, typesets: 20_000, limit: HEAP_GROWTH_LIMIT, minorGc: 0, pass: true });
@@ -178,6 +178,11 @@ describe('tools/alloc-typeset.ts', () => {
     expect(v.walk[0]).toBeGreaterThan(0);
     expect(v.walk[1]).toBeGreaterThan(0);
     expect(v.sizeChanges).toBeGreaterThanOrEqual(100);
+    // The hit cues were drawn in the measured typesets (R9): the walker in the tint, its warning's letter in a hit
+    // warning's ink, and the dying row, each on about the share of the cycle the script gives it.
+    expect(v.cues.tinted).toBeGreaterThan(20_000 / 4);
+    expect(v.cues.hitWarning).toBeGreaterThan(20_000 / 8);
+    expect(v.cues.dying).toBeGreaterThan(20_000 / 4);
     expect(r.code).toBe(0);
   }, 120_000);
 

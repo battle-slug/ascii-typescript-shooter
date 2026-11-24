@@ -19,26 +19,34 @@
 // y axis): a caster facing along x allocates, a finding of its own left out
 // of this case. The typeset is a function called once a frame, as
 // alloc-check's raf() is, so the measured frames run code the warm-up has
-// optimized. The JSON reports how many measured typesets drew each size and
-// each walk frame, and the size changes.
+// optimized. The hit cues (R9) run through the frames on a scripted HurtView,
+// as the Session's fillHurtView fills it, a 60-tick cycle over the warm-up and
+// the measured typesets alike: the walker hit for 12 ticks of every 24 (its
+// tint, and its pain pose unless attacking), warning for 15 ticks of every 30
+// (attacking, its letter reversed: a hit warning while both), and a second
+// creature, killed, held as a dying row for 31 ticks of every 60 where it fell.
+// The JSON reports how many measured typesets drew each size and each walk
+// frame, and the size changes, and how many drew the walker in the tint, a hit
+// warning's letter and the dying row.
 // `--inject-bytes N` (the negative control) allocates N bytes of garbage a
 // typeset.
 //
 // Exit codes: 0 the case passes, 1 it fails, 2 usage (including a missing --expose-gc).
 
 import { setFlagsFromString } from 'node:v8';
-import { createCellBuffer, createOverlayBuffer } from '../src/core/cells/buffer.ts';
+import { createCellBuffer, createOverlayBuffer, FG, Flag, FLAGS, TEXEL_BYTES } from '../src/core/cells/buffer.ts';
 import { presetLayout } from '../src/core/layout/presets.ts';
 import { fovFor } from '../src/core/layout/solve.ts';
 import { parseLevel } from '../src/core/level/format.ts';
 import { simYaw } from '../src/core/math/angle.ts';
 import { castFrame, createCaster } from '../src/core/render/caster.ts';
-import { AlertState, createActorView, createPickupView, createProjectileView, createShotView, Species } from '../src/core/render/contracts.ts';
+import { AlertState, createActorView, createHurtView, createPickupView, createProjectileView, createShotView, HURT_NONE, Species } from '../src/core/render/contracts.ts';
 import { createProjection, renderYawFor } from '../src/core/render/projection.ts';
 import type { LightEvent } from '../src/core/sim/lights.ts';
 import { SHOT_VIEW_ROWS } from '../src/core/render/shot-record.ts';
 import { NO_PROBES } from '../src/core/typeset/actor-pass.ts';
 import { STRIDE } from '../src/core/typeset/creature-art.ts';
+import { HURT_TINT, HURT_WARN } from '../src/core/typeset/palette.gen.ts';
 import { createTypesetter, typesetFrame, type OverlayFrame } from '../src/core/typeset/typesetter.ts';
 import { CREATURE_HEIGHT, CREATURE_RADIUS, EYE_HEIGHT, MAX_RANGE } from '../src/core/tuning.ts';
 import { HEAP_GROWTH_LIMIT, measureAlloc, V8_FLAGS, WARMUP_FRAMES } from './alloc-check.ts';
@@ -69,10 +77,12 @@ interface Result {
   readonly pass: boolean;
   /** Measured typesets by the gunner's latched size (0 the letter alone, 1..6 the slots). */
   readonly sizes: readonly number[];
-  /** Measured typesets drawn as art in walkA and in walkB (by the stride parity of its position). */
+  /** Measured typesets drawn as art in walkA and in walkB (alerted, neither hit nor warning; by the stride parity of its position). */
   readonly walk: readonly [number, number];
   /** Measured typesets whose size differs from the last one's. */
   readonly sizeChanges: number;
+  /** Measured typesets that drew the walker in the tint, a hit warning's letter (reversed, in HURT_WARN) and the dying row. */
+  readonly cues: { readonly tinted: number; readonly hitWarning: number; readonly dying: number };
 }
 
 async function runCase(warmup: number, typesets: number, inject: number, gc: () => void): Promise<Result> {
@@ -102,6 +112,16 @@ async function runCase(warmup: number, typesets: number, inject: number, gc: () 
   actors.radius[0] = CREATURE_RADIUS;
   actors.height[0] = CREATURE_HEIGHT / 16;
   actors.x[0] = pose.x;
+  actors.warnSlot[0] = 0;
+  // The scripted hit cues: the walker's age (by entity), and a dying row, a spitter where it fell beside the walk.
+  const hurt = createHurtView(2);
+  hurt.x[0] = 22.5;
+  hurt.y[0] = 6.5;
+  hurt.radius[0] = CREATURE_RADIUS;
+  hurt.height[0] = CREATURE_HEIGHT / 16;
+  hurt.species[0] = Species.projectile;
+  hurt.entity[0] = 2;
+  const cues = new Float64Array(3);
   const sizes = new Float64Array(7);
   const walk = new Float64Array(2);
   const junk: unknown[] = [];
@@ -114,13 +134,35 @@ async function runCase(warmup: number, typesets: number, inject: number, gc: () 
     const phase = tick % (2 * WALK);
     const u = phase < WALK ? phase / WALK : 2 - phase / WALK;
     actors.y[0] = pose.y + FAR + (NEAR - FAR) * u;
+    const warn = tick % 30 < 15;
+    const hit = tick % 24 < 12;
+    actors.warn[0] = warn ? 1 : 0;
+    actors.alert[0] = warn ? AlertState.attacking : AlertState.alerted;
+    hurt.age[1] = hit ? tick % 12 : HURT_NONE;
+    hurt.killAge[0] = tick % 60;
+    hurt.count = tick % 60 < 31 ? 1 : 0;
     castFrame(caster, g, pose, ry, MAX_RANGE);
-    typesetFrame(ts, caster, g, pose, ry, events, 0, tick, 0, buf, 0, 0, actors, projectiles, pickups, NO_PROBES, overlay, view);
+    typesetFrame(ts, caster, g, pose, ry, events, 0, tick, 0, buf, 0, 0, actors, projectiles, pickups, NO_PROBES, overlay, view, hurt);
     if (inject > 0) junk[0] = new Array<number>(inject >> 3).fill(0);
     // Counted from the first typeset, so the measured frames run no code the warm-up did not.
-    const size = ts.actors.size.n > 0 ? (ts.actors.size.on[0] ?? 0) : 0;
+    let tinted = 0;
+    let hitWarning = 0;
+    let dying = 0;
+    for (let i = 0, o = 0; o < buf.gpu.length; i++, o += TEXEL_BYTES) {
+      const e = buf.entity[i];
+      const fg = buf.gpu[o + FG];
+      if (e === 1 && fg === HURT_TINT) tinted = 1;
+      else if (e === 1 && fg === HURT_WARN && ((buf.gpu[o + FLAGS] ?? 0) & Flag.reverse) !== 0) hitWarning = 1;
+      else if (e === 2) dying = 1;
+    }
+    cues[0] = (cues[0] ?? 0) + tinted;
+    cues[1] = (cues[1] ?? 0) + hitWarning;
+    cues[2] = (cues[2] ?? 0) + dying;
+    const sz = ts.actors.size;
+    let size = 0;
+    for (let k = 0; k < sz.n; k++) if (sz.ent[k] === 1) size = sz.on[k] ?? 0;
     sizes[size] = (sizes[size] ?? 0) + 1;
-    if (size > 0) {
+    if (size > 0 && !hit && !warn) {
       const w = (Math.floor((actors.x[0] ?? 0) / STRIDE) + Math.floor((actors.y[0] ?? 0) / STRIDE)) & 1;
       walk[w] = (walk[w] ?? 0) + 1;
     }
@@ -137,12 +179,13 @@ async function runCase(warmup: number, typesets: number, inject: number, gc: () 
     () => {
       sizes.fill(0);
       walk.fill(0);
+      cues.fill(0);
       changes = 0;
       run(typesets);
     },
     gc,
   );
-  return { ...m, sizes: [...sizes], walk: [walk[0] ?? 0, walk[1] ?? 0], sizeChanges: changes };
+  return { ...m, sizes: [...sizes], walk: [walk[0] ?? 0, walk[1] ?? 0], sizeChanges: changes, cues: { tinted: cues[0] ?? 0, hitWarning: cues[1] ?? 0, dying: cues[2] ?? 0 } };
 }
 
 async function main(argv: readonly string[]): Promise<number> {
@@ -158,7 +201,7 @@ async function main(argv: readonly string[]): Promise<number> {
   emit(
     args.json,
     { ok: true, layout: LAYOUT, warmup, typesets, limit: HEAP_GROWTH_LIMIT, ...r },
-    `${r.pass ? 'ok  ' : 'FAIL'} alloc-typeset ${LAYOUT}: ${typesets} typesets after ${warmup} warm-up, ${r.minorGc} minor GC, heapUsed ${r.heapGrowth >= 0 ? '+' : ''}${r.heapGrowth} B (limit ${HEAP_GROWTH_LIMIT} B); sizes ${r.sizes.join('/')}, walk frames ${r.walk.join('/')}, ${r.sizeChanges} size changes`,
+    `${r.pass ? 'ok  ' : 'FAIL'} alloc-typeset ${LAYOUT}: ${typesets} typesets after ${warmup} warm-up, ${r.minorGc} minor GC, heapUsed ${r.heapGrowth >= 0 ? '+' : ''}${r.heapGrowth} B (limit ${HEAP_GROWTH_LIMIT} B); sizes ${r.sizes.join('/')}, walk frames ${r.walk.join('/')}, ${r.sizeChanges} size changes; tinted ${r.cues.tinted}, hit warning ${r.cues.hitWarning}, dying ${r.cues.dying}`,
   );
   return r.pass ? 0 : 1;
 }
