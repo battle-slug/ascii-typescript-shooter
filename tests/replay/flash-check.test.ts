@@ -12,13 +12,15 @@
 // window), which the older fixtures below keep.
 
 import { describe, expect, it } from 'vitest';
-import { createCellBuffer, writeCell, createFrameMeta, type CellBuffer } from '../../src/core/cells/buffer.ts';
+import { createCellBuffer, createOverlayBuffer, writeCell, createFrameMeta, FLAGS, GLYPH, ROLE, TEXEL_BYTES, type CellBuffer, type OverlayView } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
 import { FONT_CELL_H, FONT_CELL_W, FONT_ROWS } from '../../src/core/font/glyphs.gen.ts';
-import { LAYOUT_PRESETS, presetLayout } from '../../src/core/layout/presets.ts';
+import { LAYOUT_PRESETS, presetDpr, presetLayout } from '../../src/core/layout/presets.ts';
 import { flashArea, presetFlashArea, STRICT_FLASH_AREA, windowCellsFor, type FlashArea } from '../../src/core/layout/flash-area.ts';
 import { cellLuminance, createFlashCheck, flashReport, maxCssCellArea, N_THR_MIN, observeFlashFrame, runFlashCheck, setFlashArea, windowCells, worseVerdict, type FlashCheck, type FlashReport } from '../../src/core/replay/flash-check.ts';
-import { DEFAULT_RENDER_OPTIONS, optionBits, withOptions } from '../../src/core/options.ts';
+import { DEFAULT_RENDER_OPTIONS, optionBits, optionsFromPairs, withOptions } from '../../src/core/options.ts';
+import { expandReplay } from '../../src/core/replay/format.ts';
+import { createSession } from '../../src/core/session.ts';
 import { PAL_W, PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { COLOR_RGB, CVD_KINDS, SIGNAL_WHITE, THREAT_FG0, THREAT_PRESETS } from '../../src/core/typeset/palette.gen.ts';
 import { cvdRow, paletteTexture } from '../../src/core/typeset/palette.ts';
@@ -297,6 +299,66 @@ describe('per-layout thresholds (revised in Stage 1 execution)', () => {
     expect(synth(L.cols, L.rows, 2, wave(4), area).verdict).toBe('FAIL');
     expect(synth(L.cols, L.rows, 2, wave(2.5), area).verdict).not.toBe('FAIL');
   });
+});
+
+// The shot trace on DPR-1 monitors: the trace and impact marks are below
+// FLASH_DELTA as drawn (tests/typeset/shots.test.ts), so they never make a
+// gain-1 transition however small the flash threshold, with no area or
+// actor-identity argument. A layout that is not a preset is taken at DPR 1, so
+// these run the stress replay at monitor sizes whose N_thr is 9, 3 and 1, each
+// frame observed as presented and, the negative control, with every shot cell
+// rewritten to a bright, full-coverage `#` in reverse video. The presented
+// runs keep the verdict, maximum and transition count the replay had before
+// the trace (measured on 8586aec's export: 0, 0 and 76 transitions).
+// runFlashCheck takes only a preset, so each drives its own session.
+describe('the shot trace on DPR-1 monitors', () => {
+  const STRESS = replay('stress-arena');
+  const STRESS_TEXT = level('stress-arena');
+  const SHOT_ROLES = new Set<number>([Role.shotTrace, Role.shotImpact]);
+
+  it.each([
+    [3840, 2160, 9, 0, 0, 7],
+    [7680, 4320, 3, 0, 0, 12],
+    [15360, 8640, 1, 2, 76, 16],
+  ] as const)('%i×%i at DPR 1 (N_thr %i): the stress replay with its traces PASSes at gain 1 (%i/s, %i transitions); with each shot cell a reverse-video `#` it FAILs (%i/s)', (devW, devH, nThr, perSecond, transitions, brightPerSecond) => {
+    const opts = optionsFromPairs(STRESS.header.options);
+    if (!opts.ok) throw new Error(opts.reason);
+    const s = createSession({ level: STRESS_TEXT, seed: STRESS.header.seed, name: 'stress-arena', options: opts.options, layout: { devW, devH } });
+    expect(s.layoutName).toBe('custom');
+    const area = flashArea(s.layout, presetDpr(s.layoutName));
+    expect(area.nThr).toBe(nThr);
+    const real = createFlashCheck({ palette: 'frame', area });
+    const bright = createFlashCheck({ palette: 'frame', area });
+    const twin = createOverlayBuffer(s.layout.cols, s.layout.rows);
+    let shotCells = 0;
+    const observe = (ov: OverlayView): void => {
+      const v = s.frame('cells');
+      observeFlashFrame(real, v, ov);
+      twin.gpu.set(ov.gpu);
+      for (let o = 0; o < twin.gpu.length; o += TEXEL_BYTES) {
+        if (!SHOT_ROLES.has(twin.gpu[o + ROLE]!)) continue;
+        shotCells++;
+        twin.gpu[o + GLYPH] = HASH;
+        twin.gpu[o + FLAGS] = twin.gpu[o + FLAGS]! | Flag.reverse;
+      }
+      observeFlashFrame(bright, v, twin);
+    };
+    observe(s.overlay);
+    for (const x of expandReplay(STRESS)) {
+      s.step(x, { render: 'every' });
+      observe(s.overlay);
+    }
+    const r = flashReport(real);
+    const b = flashReport(bright);
+    expect(r.frames).toBe(STRESS.ticks + 1);
+    expect(shotCells).toBeGreaterThan(1000);
+    expect(r.verdict, JSON.stringify(r)).toBe('PASS');
+    expect(r.maxPerSecond, JSON.stringify(r)).toBe(perSecond);
+    expect(r.transitions, JSON.stringify(r)).toBe(transitions);
+    expect(b.verdict, JSON.stringify(b)).toBe('FAIL');
+    expect(b.maxPerSecond).toBeGreaterThan(FLASH_FAIL_TRANSITIONS);
+    expect(b.maxPerSecond).toBe(brightPerSecond);
+  }, 120_000);
 });
 
 describe('layout changes keep the count', () => {
