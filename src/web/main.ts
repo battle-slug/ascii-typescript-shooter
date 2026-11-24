@@ -35,6 +35,12 @@
 //   line (ui/immortal.ts) mount in #view at boot, after the legend, and show
 //   the Session's mode on every frame uploaded (uploadCurrent), so they follow
 //   the sim, never the keydown; the text screen hides them with the shell.
+// - The frame border (R15's margins turn red for a moment when the player is
+//   hit): uploadCurrent gives the renderer the Session's hurtBorder with every
+//   frame uploaded, so the rAF frame, a layout or option change, a degrade
+//   step, a replaced canvas and lockstep's frames all show it, a context
+//   restore keeps it, and a pause keeps the last frame's. The shader draws it
+//   (gl/shader.ts): no DOM, no CSS.
 // - Copy as text (task 1.10, ui/copy.ts): Shift+C and the native copy event
 //   copy the last presented frame; the fallback textarea sets PAUSE_MODAL.
 //   Every buffer uploaded here is presented in the same task, so the
@@ -192,11 +198,12 @@ function boot(): void {
   /** The next frame's work time is not representative (a resume, a layout change). */
   let disturbed = true;
 
-  /** Uploads the Session's current frame, and shows its immortal mode (a DOM write only when it changed). */
+  /** Uploads the Session's current frame, and shows its frame border (no DOM) and its immortal mode (a DOM write only when it changed). */
   function uploadCurrent(): void {
     if (session === null) return;
     syncPalette(renderer, session.options);
     renderer.upload(session.frame('cells').gpu, session.overlay.gpu);
+    renderer.setBorder(session.hurtBorder);
     immortalUi.show(session.immortal);
     if (__DEV_TOOLS__ && hud !== null) hud(session);
   }

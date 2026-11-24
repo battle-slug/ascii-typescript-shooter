@@ -24,7 +24,7 @@ import { FONT_CELL_W as CELL_W } from '../font/glyphs.gen.ts';
 
 /** A letterbox pixel (outside the grid): black, or the frame border's colour while it shows (inBorder). */
 export const LETTERBOX = -1;
-/** A scene pixel the shake exposes beyond the texture (edge rows): black. */
+/** A scene pixel the shake exposes beyond the texture (edge rows): black, or the frame border's colour in its band while it shows. */
 export const EXPOSED = -2;
 
 /** The integer geometry of a layout, in device pixels. `Layout` satisfies it. */
