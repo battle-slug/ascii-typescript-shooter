@@ -3,7 +3,12 @@
 // frame while a bare sim with its own shot record steps beside it.
 // - A hit on a creature that survives it ends on or next to the creature's
 //   cells (its entity id) in the scene's entity plane: the end point projected
-//   into that frame with Math.atan2 here, not the actor pass's projection.
+//   into that frame with Math.atan2 here, not the actor pass's projection. The
+//   creature's art fills less than its projected box (its holes, and its size
+//   latch, which may draw it a size smaller for up to an epoch while it nears):
+//   where the drawn cells miss the end point, it must lie in or next to the
+//   creature's projected box, its body circle's edges and its height, from the
+//   sim's body by the same projection.
 // - A wall shot ends within a cell of the caster's depth on the two rays
 //   nearest the aim, at the horizon's sample rows (eye height).
 // Controls: the same checks against a creature the shot did not hit (the live
@@ -54,9 +59,25 @@ function idsNear(frame: CellView, proj: Projection, pose: Pose, x: number, y: nu
   return out;
 }
 
+/** Whether the projection of (x, y, z) (z in cells) is in or next to the projected box of `body` (its sim units: z and height in sixteenths). */
+function nearBox(frame: CellView, proj: Projection, pose: Pose, x: number, y: number, z: number, body: { readonly x: number; readonly y: number; readonly z: number; readonly radius: number; readonly height: number }): boolean {
+  const row = (wz: number, d: number): number => Math.floor((proj.horizon - (proj.Fs * (wz - pose.eyeZ)) / d) / 4);
+  const d = Math.hypot(x - pose.x, y - pose.y);
+  const col = Math.floor(columnOf(proj, frame.meta.col0, Math.atan2(y - pose.y, x - pose.x)));
+  const bd = Math.hypot(body.x - pose.x, body.y - pose.y);
+  const th = Math.atan2(body.y - pose.y, body.x - pose.x);
+  const half = Math.atan(body.radius / bd);
+  const c0 = Math.floor(columnOf(proj, frame.meta.col0, th - half));
+  const c1 = Math.floor(columnOf(proj, frame.meta.col0, th + half));
+  const r = row(z, d);
+  return col >= c0 - 1 && col <= c1 + 1 && r >= row((body.z + body.height) / 16, bd) - 1 && r <= row(body.z / 16, bd) + 1;
+}
+
 interface Tally {
   hits: number;
   hitsFound: number;
+  /** Of those, the hits found only in the target's projected box (its drawn cells a size behind it, or a hole). */
+  hitsInBox: number;
   /** Hits where another live creature's id was found there instead (the control: must stay under hits). */
   othersFound: number;
   walls: number;
@@ -75,7 +96,7 @@ function check(name: string, layout: string): Tally {
   const r = createShotRecord();
   const proj = createProjection(s.layout.cols, s.layout.rows, fovFor(s.layout));
   const caster = createCaster(proj);
-  const t: Tally = { hits: 0, hitsFound: 0, othersFound: 0, walls: 0, wallsNear: 0, shortNear: 0 };
+  const t: Tally = { hits: 0, hitsFound: 0, hitsInBox: 0, othersFound: 0, walls: 0, wallsNear: 0, shortNear: 0 };
   for (const i of expandReplay(rp)) {
     s.step(i, { render: 'every' });
     stepSim(sim, i);
@@ -91,6 +112,10 @@ function check(name: string, layout: string): Tally {
       t.hits++;
       const near = idsNear(s.frame('cells'), proj, pose, ex, ey, ez);
       if (near.has(a.cId[a.shotTarget]!)) t.hitsFound++;
+      else if (nearBox(s.frame('cells'), proj, pose, ex, ey, ez, a.cBody[a.shotTarget]!)) {
+        t.hitsFound++;
+        t.hitsInBox++;
+      }
       // The control: the live creature the shot did not hit that stands farthest from the end point.
       let other = -1;
       let far = -1;
@@ -103,7 +128,7 @@ function check(name: string, layout: string): Tally {
           other = c;
         }
       }
-      if (other >= 0 && near.has(a.cId[other]!)) t.othersFound++;
+      if (other >= 0 && (near.has(a.cId[other]!) || nearBox(s.frame('cells'), proj, pose, ex, ey, ez, a.cBody[other]!))) t.othersFound++;
     } else if (r.kind[k] === RecordKind.wall) {
       t.walls++;
       const d = Math.hypot(ex - ox, ey - oy);
@@ -128,6 +153,8 @@ describe.each(['crowd-alert', 'stress-arena', 'weapon-switch'])('%s: every rifle
     expect(t.hits, `hits on survivors (${all})`).toBeGreaterThan(0);
     expect(t.walls, `wall shots (${all})`).toBeGreaterThan(0);
     expect(t.hitsFound, `hits found on the target's cells (${all})`).toBe(t.hits);
+    // Most hits land on the drawn cells themselves.
+    expect(t.hitsInBox, `hits found only in the target's projected box (${all})`).toBeLessThanOrEqual(t.hits / 10);
     expect(t.wallsNear, `wall shots within a cell (${all})`).toBe(t.walls);
     // The controls fail on every shot: another creature's id is never there, and no end 1.5 cells short is near.
     expect(t.othersFound, `the control: another creature's cells there (${all})`).toBe(0);

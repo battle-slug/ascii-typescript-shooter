@@ -4,11 +4,14 @@
 // typeset) until it is cancelled or its shot lands, and the presented-frames
 // invariant (every warning presented on ≥ WARN_MIN_PRESENTED frames before its
 // shot, plan: "Render cadence") holds for the mark when the letter is
-// off-grid, driven through pace() with a fake clock. Its negative control
-// drops the catch-up cap and must fail.
+// off-grid, driven through pace() with a fake clock: a frame presents a warning
+// by its mark, or by its reversed letter where a gunner just off the view's
+// edge comes close enough that its art reaches the window, which takes its
+// letter (R5: a creature on screen whenever any part of it is). Its negative
+// control drops the catch-up cap and must fail.
 
 import { describe, expect, it } from 'vitest';
-import { FLAGS, GLYPH, overlayIndex, ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
+import { cellIndex, FLAGS, GLYPH, overlayIndex, ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
 import { createSession, type Session } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
@@ -142,11 +145,15 @@ function tally(lead: number, frames: number, ticksOf: (f: number) => { ticks: nu
     if (!shown) continue;
     s.render(); // the frame's typeset
     const m = marks(s);
+    const cv = s.frame('cells');
+    // Every letter is behind but at an edge column, where a near gunner's art pulls its letter into the window.
+    const reversed = s.frame('annotated').reverse;
+    for (const [c] of reversed) expect([0, cols - 1], `frame ${f}: a reversed letter in column ${c}`).toContain(c);
     for (const w of s.state().warnings) {
       const row = edgeMarkRow(rows, w.slot);
-      if (m.some(([c, r]) => r === row && (c === 0 || c === cols - 1))) marked.set(w.id, (marked.get(w.id) ?? 0) + 1);
+      const letter = reversed.some(([c, r]) => cv.entity[cellIndex(cv.meta.stride, c, r)] === w.attacker);
+      if (letter || m.some(([c, r]) => r === row && (c === 0 || c === cols - 1))) marked.set(w.id, (marked.get(w.id) ?? 0) + 1);
     }
-    expect(s.frame('annotated').reverse).toEqual([]); // every letter is behind: only marks show the warnings
   }
   return { marked, fired };
 }

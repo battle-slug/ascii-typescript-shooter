@@ -410,7 +410,8 @@ describe('creature art in the frame: the letter (R4, R5)', () => {
     expect(ls.length).toBe(1);
     expect(Number(ls[0]!.split(',')[0])).toBeGreaterThanOrEqual(0);
     expect(ls).toEqual([nearest(w, [...got.keys(), `-1,${placement(w, spare, art, -1).top}`].map((k) => k.split(',').map(Number) as [number, number]), placement(w, spare, art, -1).top, -1)]);
-    // Centred two columns left of the grid (its letter column off it): its right side shows, with the letter in it.
+    // Centred two columns left of the grid (its letter column off it): its right side shows, the letter in the window,
+    // in the nearest cell of its art or of its projected box there (here the box's cell on the head's row).
     const off = { ...at(w, -3, distForRows(w, inside(2))), ent: 8 };
     const { top, left } = placement(w, off, art, -3);
     const whole = artCells(art, ArtPose.stand, top, left, w.cols, w.rows, 'm');
@@ -418,8 +419,10 @@ describe('creature art in the frame: the letter (R4, R5)', () => {
     const letter2 = [...got2].filter(([, c]) => c.role === Role.creatureLetter).map(([k]) => k);
     expect(letter2.length).toBe(1);
     expect(Number(letter2[0]!.split(',')[0])).toBeGreaterThanOrEqual(0);
-    expect(letter2).toEqual([nearest(w, [...whole.keys()].map((k) => k.split(',').map(Number) as [number, number]), top, -3)]);
-    expect([...got2.keys()].sort()).toEqual([...whole.keys()].sort());
+    const cands = [...[...whole.keys()].map((k) => k.split(',').map(Number) as [number, number]), ...boxCells(w, off)];
+    expect(letter2).toEqual([nearest(w, cands, top, -3)]);
+    expect(letter2[0], 'a cell of the projected box, where the art has none').toBe(`0,${top}`);
+    expect([...got2.keys()].sort()).toEqual([...new Set([...whole.keys(), letter2[0]!])].sort());
   });
 
   it(`FOOTPRINT_LETTER_ROWS is SLOT_ROWS[0], ${SLOT_ROWS[0]}: under it a creature is its letter alone at the projected centre, from it a 2-row figure`, () => {
@@ -591,7 +594,11 @@ function rng(seed: number): () => number {
   };
 }
 
-/** A 60 × 40 grid: tall enough that a creature from the letter alone to the 16-row slot (22 rows projected) stays whole on it. */
+/**
+ * A 60 × 40 grid: tall enough that a creature from the letter alone to the 16-row slot (22 rows projected) stays whole
+ * on it. Its room's ceiling is 8.75 cells high (digit z), so a figure drawn taller than its projection (its latch's lag
+ * while it recedes) never meets the ceiling above its head, whose clip would move with the creature.
+ */
 const PROP_COLS = 60;
 const PROP_ROWS = 40;
 
@@ -691,7 +698,7 @@ function footprintRun(sc: PropScene, seed: number, passTick: (tick: number) => n
 }
 
 describe('creature art in the frame: the footprint’s epoch property (seeded, 1,000 runs)', () => {
-  const w = world({ cols: PROP_COLS, rows: PROP_ROWS });
+  const w = world({ cols: PROP_COLS, rows: PROP_ROWS, ceil: digits('z', []) });
   render(w, []);
   const sc: PropScene = { w, ap: createActorPass(PROP_COLS, PROP_ROWS), v: createActorView() };
 

@@ -290,6 +290,25 @@ function stickFigures(cv: Pick<CellView, 'meta' | 'gpu' | 'entity'>, ids: readon
   return out;
 }
 
+/**
+ * The size latch's list from a Session's snapshot, entity → size (0 the letter alone, 1 the 2-row slot, …): the last
+ * part of its render section (session.ts's layout: "GSES", version, the sim's length and bytes, options, degrade,
+ * untypeset, the governor's length and bytes, then the render section's length: its grid, the sticky offsets, the two
+ * BANDS latches and the size list; typeset/actor-pass.ts encodeActorRender).
+ */
+function latchedSizes(s: Session): Map<number, number> {
+  const bytes = s.snapshot();
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const t = 12 + v.getUint32(8, true);
+  const g = t + 13 + v.getUint32(t + 9, true);
+  let o = g + 4 + 6;
+  o += 2 + 7 * v.getUint16(o, true);
+  for (let l = 0; l < 2; l++) o += 2 + 3 * v.getUint16(o, true);
+  const n = v.getUint16(o, true);
+  expect(o + 2 + 3 * n, 'the size list ends the render section').toBe(g + 4 + v.getUint32(g, true));
+  return new Map(Array.from({ length: n }, (_, k) => [v.getUint16(o + 2 + 3 * k, true), v.getUint8(o + 4 + 3 * k)]));
+}
+
 describe('warnings on every replay', () => {
   it.each(NAMES)('%s: at most WARN_MAX at once; only a warning attacker’s letter is reversed, and an on-screen one always is', (name) => {
     let warned = 0;
@@ -345,11 +364,13 @@ describe('crowd-alert', () => {
   const pen = lv.level.scenes.find((sc) => sc.name === 'crowd')!;
   const inPen = (a: { x: number; y: number }): boolean => a.x >= pen.x0 && a.x < pen.x1 + 1 && a.y >= pen.y0 && a.y < pen.y1 + 1;
 
-  it('the penned creatures stay unaware until one shot alerts them all on one tick; their letters turn uppercase on it; each keeps one letter cell behind the sill, 2-row figures among them', () => {
+  it('the penned creatures stay unaware until one shot alerts them all on one tick; their letters turn uppercase on it; each keeps one letter cell behind the sill, 2-row figures among them; the replay draws 2-row figures', () => {
     const replay = readReplay('crowd-alert');
     const shot = replay.marks.find((m) => m.note.startsWith('one shot'))!.tick + 1;
     let penIds: number[] = [];
     let lowerBefore: string[] = [];
+    let artLetters: number[] = [];
+    let twoRowPenned: number[] = [];
     const stick = new Set<number>();
     run('crowd-alert', (s) => {
       const st = s.state();
@@ -360,13 +381,18 @@ describe('crowd-alert', () => {
       }
       expect(penned.map((a) => a.id), `tick ${s.tick}: the sill keeps them in`).toEqual(penIds);
       const letters = letterCells(s.frame('cells')).filter((l) => penIds.includes(l.ent));
-      for (const e of stickFigures(s.frame('cells'), penIds)) stick.add(e);
+      // The penned creatures are far enough to be letters at every layout; the lit-room pair comes close.
+      for (const e of stickFigures(s.frame('cells'), st.actors.map((a) => a.id))) stick.add(e);
       if (s.tick < shot) {
         expect(penned.every((a) => a.state === 'unaware'), `tick ${s.tick}`).toBe(true);
         if (s.tick === shot - 1) {
           lowerBefore = letters.map((l) => l.glyph);
           expect(lowerBefore.length).toBeGreaterThanOrEqual(3);
           expect(lowerBefore.every((g) => g === g.toLowerCase())).toBe(true);
+          // Behind the sill a figure's art is hidden, and its letter goes to the visible cell of its projected box.
+          const sizes = latchedSizes(s);
+          artLetters = letters.map((l) => l.ent).filter((e) => (sizes.get(e) ?? 0) >= 1);
+          twoRowPenned = penIds.filter((e) => sizes.get(e) === 1);
         }
       } else {
         expect(penned.every((a) => a.state !== 'unaware'), `tick ${s.tick}`).toBe(true);
@@ -376,7 +402,9 @@ describe('crowd-alert', () => {
       }
       expect(st.player.alive, `tick ${s.tick}`).toBe(true);
     });
-    expect(stick.size, 'penned creatures drawn as the 2-row figure').toBeGreaterThan(0);
+    expect(artLetters.length, 'penned letters of figures drawn as art, their art behind the sill').toBeGreaterThanOrEqual(3);
+    expect(twoRowPenned.length, 'penned creatures latched at the 2-row slot').toBeGreaterThan(0);
+    expect(stick.size, 'creatures drawn as the 2-row figure').toBeGreaterThan(0);
   }, REPLAY_TIMEOUT_MS);
 });
 

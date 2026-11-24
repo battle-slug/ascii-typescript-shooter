@@ -319,9 +319,9 @@ describe('the size latch: the epochs', () => {
     // The gunner's 3-row figure has 10 cells and its 5-row figure 19 (tests/art/creatures.test.ts).
     const cells = (buf: CellBuffer): number => buf.entity.filter((e) => e === 9).length;
     expect([cells(a), cells(b)], 'the held 3-row figure against the fresh 5-row one').toEqual([10, 19]);
-    // On the epoch the held creature takes its stateless size, and is drawn as the fresh one is.
-    frame(held, sc, [{ ent: 9, rows: 5.3 }], 20, a);
-    frame(createTypesetter(sc.c), sc, [{ ent: 9, rows: 5.3 }], 20, b);
+    // On the epoch, past its band (5 × 1.08 rows), the held creature takes its stateless size, and is drawn as the fresh one is.
+    frame(held, sc, [{ ent: 9, rows: 5.6 }], 20, a);
+    frame(createTypesetter(sc.c), sc, [{ ent: 9, rows: 5.6 }], 20, b);
     expect(sizes(held.actors).get(9), 'tick 20').toBe(3);
     expect(Buffer.from(a.gpu).equals(Buffer.from(b.gpu))).toBe(true);
     expect([...a.entity]).toEqual([...b.entity]);

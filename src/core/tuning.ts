@@ -214,8 +214,13 @@ export const ALERT_STEP = 1.6;
 // ---------------------------------------------------------------------------
 // Actor channel (typeset/actor-pass.ts)
 
-/** A creature under this many cell rows tall is drawn as its identity letter alone (origin R4: "under about 3 rows"). */
-export const FOOTPRINT_LETTER_ROWS = 3;
+/**
+ * A creature under this many cell rows tall is drawn as its identity letter alone, and from it as a stick figure (R4,
+ * revised before Stage 2, on 2026-11-24, at the user's request: "under about 2 rows", was 3). It is the smallest art
+ * slot, typeset/creature-art.ts SLOT_ROWS[0], which tests/typeset/creature-placement.test.ts pins it to: the actor pass
+ * draws a creature at the size its latch holds, the letter alone below that slot.
+ */
+export const FOOTPRINT_LETTER_ROWS = 2;
 /**
  * BANDS.approach: a projectile's head is `@` (the approach cue) once its lateral
  * screen motion falls under APPROACH_ENTER cells per second while its distance

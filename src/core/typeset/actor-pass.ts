@@ -22,12 +22,29 @@
 //      no taller than its projected rows and the grid's rows. With one, the
 //      same size, which only a size epoch (a tick t with t mod SIZE_EPOCH_TICKS
 //      < SIZE_EPOCH_WINDOW) may move, and only past the SIZE_BAND hysteresis
-//      band (nextSize). Nothing reads it yet: the footprint below is the
-//      placeholder's;
-//    - the footprint: under FOOTPRINT_LETTER_ROWS rows tall, the identity
-//      letter alone, in the footprint cell nearest the projected centre; taller,
-//      the Stage 1 placeholder: the letter at the head (the footprint cell
-//      nearest the top centre) and a body of shared symbols in the same colour;
+//      band (nextSize). The creature is drawn at that size;
+//    - the footprint (R5): at size 0 (under SLOT_ROWS[0] rows, tuning.ts
+//      FOOTPRINT_LETTER_ROWS) the identity letter alone, in the projected
+//      footprint's cell nearest the projected centre; from slot 2 up, the art
+//      of its slot (typeset/creature-art.ts CREATURE_ART):
+//      - its letter column on the centre ray's column, its bottom row on the
+//        projected feet row; with the feet below the grid, on the grid's
+//        bottom row but never above the true head (its top row is then
+//        max(round(yTop / 4), rows − h));
+//      - each art cell drawn when any of its 8 samples (2 rays × 4 sample
+//        rows) lies beyond the creature, so nothing shows through a wall;
+//      - in the pose its state picks: stand unaware, attack while attacking,
+//        and while alerted walkA or walkB by the parity of floor(x / STRIDE)
+//        + floor(y / STRIDE), so the legs alternate as it moves. Every pose
+//        of a slot has the same cells, so a pose never moves a cell, and a
+//        size change reshapes the figure only on an epoch (R14);
+//      - its letter in its own art cell when that cell is visible in the
+//        logical window (columns 0..N−1), else in the nearest visible cell of
+//        the art or of the projected footprint, window cells before the spare
+//        columns: a creature any part of whose box shows is drawn, at least as
+//        its letter;
+//      - its body in the ink band's glyphs (R3), in the letter's non-warning
+//        fg; its holes take the outlines (drawOutlines);
 //    - the alert state: lowercase unaware, uppercase alerted or attacking, at
 //      the visibility rule's shade (alerted = unaware + ALERT_SHADE_OFFSET);
 //    - a hitscan warning (ActorView.warn, task 1.5): the letter cell alone
@@ -102,7 +119,6 @@ import { sampleBeyond } from '../render/depth.ts';
 import {
   APPROACH_ENTER_CELLS_PER_S,
   APPROACH_EXIT_CELLS_PER_S,
-  FOOTPRINT_LETTER_ROWS,
   L_DARK,
   MAX_PROJECTILES,
   PICKUP_DRAW_HEIGHT,
@@ -114,7 +130,7 @@ import {
 } from '../tuning.ts';
 import { claim, createClaimBuffer, resetClaims, type ClaimBuffer } from './claim.ts';
 import { SPECIES_LETTERS } from './classes.ts';
-import { SIZE_BAND, SIZE_EPOCH_TICKS, SIZE_EPOCH_WINDOW, SLOT_COUNT, SLOT_ROWS, slotFor } from './creature-art.ts';
+import { CREATURE_ART, LETTER_MARK, Pose as ArtPose, SIZE_BAND, SIZE_EPOCH_TICKS, SIZE_EPOCH_WINDOW, SLOT_COUNT, SLOT_ROWS, slotFor, STRIDE } from './creature-art.ts';
 import { Family, SHADES } from './palette.gen.ts';
 import { creatureVisibility, pickupVisible, VIS_HIDDEN, visShade, visUpper } from './visibility.ts';
 
@@ -142,11 +158,6 @@ const DEPTH_MAX = DEPTH_FAR - 1;
 
 const glyphOf = (ch: string): number => ch.charCodeAt(0) - 0x20;
 const SPACE = glyphOf(' ');
-/** The Stage 1 placeholder body: `(` `)` at its left and right edges, `|` one cell wide, `#` inside. */
-const BODY_INSIDE = glyphOf('#');
-const BODY_LEFT = glyphOf('(');
-const BODY_RIGHT = glyphOf(')');
-const BODY_THIN = glyphOf('|');
 const HEAD_CROSS = glyphOf('*');
 const HEAD_APPROACH = glyphOf('@');
 const TRAIL_H = glyphOf('-');
@@ -172,6 +183,8 @@ const CELL_H = 12;
 
 /** No entry in the size latch's last list. */
 const NO_SIZE = 0xff;
+/** The art letter's fallback ranks a spare column (−1 or N) after every cell of the logical window: more than any squared distance there. */
+const SPARE_KEY = 1e12;
 
 const SPECIES_FAMILY: { readonly [K in keyof typeof Species]: number } = Object.freeze({ hitscan: Family.threatA, projectile: Family.threatB });
 const SPECIES_LOWER = new Uint8Array(SPECIES_COUNT);
@@ -189,9 +202,11 @@ export interface ActorPass {
   readonly rows: number;
   readonly stride: number;
   readonly claims: ClaimBuffer;
-  /** This actor's footprint: a mark per cell and the marked cells. */
+  /** This actor's projected footprint (its box's cells with a visible sample): a mark per cell and the marked cells. */
   readonly fpMark: Uint8Array;
   readonly fpList: Int32Array;
+  /** This actor's visible art cells, drawn as its footprint from slot 2 up. */
+  readonly artList: Int32Array;
   /** Double scratch (F_* slots). */
   readonly f: Float64Array;
   // This frame's letters (one per drawn creature), and the spread order.
@@ -224,8 +239,8 @@ export interface ActorPass {
   /**
    * The size latch: the art's size, by creature entity (0 the letter alone, 1..SLOT_COUNT a slot index + 1,
    * typeset/creature-art.ts), last frame's and this frame's. claimActors writes it for every creature that passes the
-   * visibility rule and projects (nextSize); render state in the snapshot that a layout change forgets. The placeholder
-   * body does not read it yet (the art arrives with plan task 2.2).
+   * visibility rule and projects (nextSize), and draws the creature at it; render state in the snapshot that a layout
+   * change forgets.
    */
   readonly size: Latch;
   /** Projected trail points of one projectile: column and row (fractional cells) and distance. */
@@ -303,6 +318,7 @@ export function createActorPass(N: number, rows: number, maxActors: number = MAX
     claims: createClaimBuffer(cells),
     fpMark: new Uint8Array(cells),
     fpList: new Int32Array(cells),
+    artList: new Int32Array(cells),
     f: new Float64Array(F_SLOTS),
     nLetters: 0,
     lEnt: new Uint16Array(n),
@@ -500,7 +516,7 @@ export const F_OCOL = 8;
 const F_CCOL = 9;
 const F_CSR = 10;
 const F_CD = 11;
-/** claimActors' footprint distance (the sampleBeyond clip). */
+/** claimActors' footprint distance (the sampleBeyond clip, per sample and per art cell). */
 const F_FD = 12;
 /** claimActors' projected height, in sample rows (nextSize's input). */
 const F_SH = 13;
@@ -571,6 +587,12 @@ function wallNearer(c: Caster, col: number, row: number, f: Float64Array): boole
   return false;
 }
 
+/** Whether any of cell (col, row)'s 8 samples (its 2 rays × 4 sample rows) lies beyond f[F_FD]: an art cell's depth clip. */
+function cellBeyond(c: Caster, col: number, row: number, f: Float64Array): boolean {
+  for (let ray = 2 * (col + 1); ray <= 2 * (col + 1) + 1; ray++) for (let sr = 4 * row; sr < 4 * row + 4; sr++) if (sampleBeyond(c, ray, sr, f, F_FD)) return true;
+  return false;
+}
+
 const isCreature = (role: number): boolean => role === Role.creatureLetter || role === Role.creatureBody;
 
 /**
@@ -622,6 +644,7 @@ export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, 
   const col0 = ry.col0;
   const fpMark = ap.fpMark;
   const fpList = ap.fpList;
+  const artList = ap.artList;
   for (let k = 0; k < actors.count; k++) {
     const ent = actors.entity[k] ?? 0;
     const sp = actors.species[k] ?? SPECIES_COUNT;
@@ -679,11 +702,12 @@ export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, 
     }
 
     // The size latch: an entry for every creature that passes the visibility rule and projects, whether or not
-    // any cell of it is visible (see nextSize). The placeholder below does not read it.
+    // any cell of it is visible (see nextSize). The creature is drawn at that size.
     f[F_SH] = yBot - yTop;
-    latchPut(size, ent, nextSize(ap, latchGet(size, ent, NO_SIZE), tick));
+    const sz = nextSize(ap, latchGet(size, ent, NO_SIZE), tick);
+    latchPut(size, ent, sz);
 
-    // The footprint: every cell with a visible sample.
+    // The projected footprint: every cell with a visible sample (the letter alone's cells; the art letter's fallback).
     let nf = 0;
     f[F_FD] = d;
     for (let q = 0; q < nr; q++) {
@@ -700,19 +724,58 @@ export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, 
         }
       }
     }
-    if (nf === 0) continue;
 
-    // The letter cell: the footprint cell nearest the centre (small) or the top centre (large),
-    // in cell-shaped distance (cells are twice as tall as wide); ties to the lower cell index.
-    const tall = (yBot - yTop) / 4 >= FOOTPRINT_LETTER_ROWS;
-    const tRow = Math.min(ap.rows - 1, Math.max(0, Math.floor((tall ? Math.max(0, yTop) : (yTop + yBot) / 2) / 4)));
+    // The art at the latched size (size 0: none, the letter alone): placed on the centre ray's column and the
+    // projected feet row (or the grid's bottom row, never above the true head), in the pose the state picks; its
+    // visible cells, each by its own 8 samples.
+    const art = sz === 0 ? undefined : CREATURE_ART[sp]?.[sz - 1];
+    let na = 0;
+    let top = 0;
+    let left = 0;
+    let off = 0;
+    // The letter's place: the art's letter cell, or the projected centre's row (alone).
+    let lr = Math.min(ap.rows - 1, Math.max(0, Math.floor((yTop + yBot) / 2 / 4)));
+    if (art !== undefined) {
+      const h = art.h;
+      const w = art.w;
+      const foot = (Math.ceil(yBot - 0.5) - 1) >> 2;
+      top = foot < ap.rows ? foot - h + 1 : Math.max(Math.round(yTop / 4), ap.rows - h);
+      left = jc - art.letterC;
+      lr = top + art.letterR;
+      const alert = actors.alert[k] ?? AlertState.unaware;
+      const artPose =
+        alert === AlertState.attacking
+          ? ArtPose.attack
+          : alert === AlertState.alerted
+            ? ((Math.floor((actors.x[k] ?? 0) / STRIDE) + Math.floor((actors.y[k] ?? 0) / STRIDE)) & 1) === 0
+              ? ArtPose.walkA
+              : ArtPose.walkB
+            : ArtPose.stand;
+      off = artPose * h * w;
+      const r1 = Math.min(h, ap.rows - top);
+      const c1 = Math.min(w, N + 1 - left);
+      for (let r = top < 0 ? -top : 0; r < r1; r++) {
+        for (let q = left < -1 ? -1 - left : 0; q < c1; q++) {
+          if ((art.glyph[off + r * w + q] ?? 0) === 0) continue; // not the creature's (a space in the art)
+          if (!cellBeyond(c, left + q, top + r, f)) continue;
+          artList[na++] = cellIndex(stride, left + q, top + r);
+        }
+      }
+    }
+    if (nf === 0 && na === 0) continue;
+
+    // The letter cell, in cell-shaped distance (cells are twice as tall as wide) from its place, ties to the lower
+    // cell index: alone, the projected footprint's cell nearest the projected centre; in art, its own cell when
+    // visible in the logical window, else the nearest visible cell of the art or of the projected footprint, the
+    // window's cells before the spare columns.
     let best = -1;
     let bestD = Infinity;
-    for (let f = 0; f < nf; f++) {
-      const ci = fpList[f] ?? 0;
-      const dc = (ci % stride) - 1 - jc;
-      const dr = 2 * (((ci / stride) | 0) - tRow);
-      const e = dc * dc + dr * dr;
+    for (let q = 0; q < na + nf; q++) {
+      const ci = (q < na ? artList[q] : fpList[q - na]) ?? 0;
+      const col = (ci % stride) - 1;
+      const dc = col - jc;
+      const dr = 2 * (((ci / stride) | 0) - lr);
+      const e = (art !== undefined && (col < 0 || col >= N) ? SPARE_KEY : 0) + dc * dc + dr * dr;
       if (e < bestD || (e === bestD && ci < best)) {
         bestD = e;
         best = ci;
@@ -732,18 +795,16 @@ export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, 
     const bearing = (((col0 + (best % stride) - 1) % M) + M) % M;
     ap.lKey[li] = bearing * ap.rows + ((best / stride) | 0);
 
-    // The placeholder body, then clear the marks.
-    for (let f = 0; f < nf; f++) {
-      const ci = fpList[f] ?? 0;
-      if (tall && ci !== best) {
-        const col = (ci % stride) - 1;
-        const left = col > -1 && fpMark[ci - 1] === 1;
-        const right = col < N && fpMark[ci + 1] === 1;
-        const bg = left && right ? BODY_INSIDE : right ? BODY_LEFT : left ? BODY_RIGHT : BODY_THIN;
-        claim(cb, ci, BODY_PRIO, dq, bg, fg, Role.creatureBody, ent, 0);
+    // The body: every visible art cell but the letter's (its own cell stays empty when the letter went elsewhere).
+    if (art !== undefined) {
+      for (let q = 0; q < na; q++) {
+        const ci = artList[q] ?? 0;
+        if (ci === best) continue;
+        const gl = art.glyph[off + (((ci / stride) | 0) - top) * art.w + ((ci % stride) - 1 - left)] ?? 0;
+        if (gl !== LETTER_MARK) claim(cb, ci, BODY_PRIO, dq, gl, fg, Role.creatureBody, ent, 0);
       }
     }
-    for (let f = 0; f < nf; f++) fpMark[fpList[f] ?? 0] = 0;
+    for (let q = 0; q < nf; q++) fpMark[fpList[q] ?? 0] = 0;
   }
   latchSwap(size);
 }
@@ -1188,7 +1249,7 @@ export function blankUnshown(ap: ActorPass, buf: CellBuffer, pv: ProbeView): voi
  * outside their reveal at `tick`, the frame's tick, which the size latch's
  * epochs read too. `hurt` is the frame's hit cues (the Session's HurtView),
  * which no claim draws yet: the hit tint, the pain pose and the dying hold
- * arrive with the art (R9; plan task 2.2).
+ * (R9).
  */
 export function actorPass(
   ap: ActorPass,
