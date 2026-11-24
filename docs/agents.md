@@ -190,9 +190,12 @@ unknown intents before it).
 
 ## The --json tools
 
-Every tool prints one JSON object with `--json` (`{"ok":false,"reason":...}` on
-a usage or input error) and has distinct exit codes. 2 always means usage or
-unreadable input.
+Every tool but one prints one JSON object with `--json`
+(`{"ok":false,"reason":...}` on a usage or input error) and has distinct exit
+codes. 2 always means usage or unreadable input. The exception is
+`tools/e2e-mutants.ts`, whose `--json` output is JSON lines: one object for
+the baseline, one per mutant and a summary (its usage errors are still one
+`{"ok":false,...}` object).
 
 | tool | npm script | exit codes |
 |---|---|---|
@@ -208,6 +211,7 @@ unreadable input.
 | `tools/flash-check.ts [--replay f]... [--layout id] [--mode color\|mono\|reduced] [--cells all\|surfaces] [--headroom] [--no-governor]` | `flash` (no `--replay`: the gate, below) | 0 PASS; 1 FAIL, or a negative control that passed; 3 WARN; 2 |
 | `tools/letter-screen.ts [--letters set \| --chosen]` | `letter-screen`, `letter-screen:gate` (`--chosen`: the shipped identity letters, `typeset/classes.ts`) | 0 report (and the chosen set passes the provisional gates); 1 the chosen set fails a gate; 2 usage or a non-candidate letter |
 | `tools/gate.ts <stage> [--only id,id] [--negative-control]` | `gate:stage1` (below) | 0 every scriptable check passes (the gate itself still waits on `pending_human`); 1 a check failed; 2 usage (no or unknown stage, unknown check or flag); 3 a stage not built yet |
+| `tools/e2e-mutants.ts [--only id,id] [--engine chromium\|webkit]` | `e2e:mutants` (below, End-to-end tests; `--json` gives JSON lines) | 0 the baseline passed and every mutant was killed; 1 a mutant survived or the baseline failed; 2 usage, a failed build, or a test that did not run as named |
 
 `gate:stage2` and `gate:stage3` still print "not yet implemented" (exit 3).
 
@@ -377,8 +381,9 @@ controls). To change one of these replays, change its bot and re-record.
       px, 36 px) 5. A folded Galaxy Fold (280x653 at dpr 3) has rows of 8 CSS
       px at scale 2: its three compact lines of 9 px cost 4.
     - With ten entries no one-line strip of 9 px fits a 1.5-dpr landscape
-      phone: one line of 9 px text is 711 to 730 CSS px wide, and at 640 px
-      even 8 px text takes two lines. So there is no such rule.
+      phone: one 9 px line is 711 to 730 CSS px wide, so it does not fit a
+      640 px view, and 8 px is under the 9 px floor. So there is no such
+      rule.
   - Dev and preview builds add the dev keys after the player's: F6 to F10
     (`OPTION_DEFS`), Shift+L and, with `?record=1`, N (`src/web/dev-keys.ts`,
     which main.ts's handler reads too), and with `?bakeoff=1` R and T
@@ -845,11 +850,17 @@ a restore draw them the same, and no option changes them.
   gain 1 and at `headroomGain`, as if the brightest lit surface were white.
 - **`cells: 'surfaces'`** counts only changes of a cell that shows a surface
   on both frames (scene lighting). A diagnostic: no gate uses it.
-- **The overlay passes are flash-safe as drawn.** The weapon (at most 0.0417),
-  the aim mark (0.0694) and the shot marks (0.0833) are below `FLASH_DELTA` in
-  every palette row, and so is every cell they cover or reveal, so no cell
-  they touch can make a gain-1 transition on any display
-  (`tests/typeset/weapon.test.ts`, `aim.test.ts` and `shots.test.ts` pin it).
+- **The overlay passes are flash-safe as drawn.** Measured as
+  `tests/typeset/weapon.test.ts` measures them (glyph coverage times the
+  row's luminance of the cell's colour), the weapon's brightest cell, the
+  rifle's `[` (metal, shade 3), is 0.0414 in colour and in the threat-preset
+  rows, 0.0410 in mono, and at most 0.0424 in any row (under `?cvd=p`); the
+  aim mark is 0.0694 and the shot marks at most 0.0833 (`"`) in every row. So
+  all are below `FLASH_DELTA`, and so is every cell they cover or reveal: the
+  brightest surface cell is 0.0552 in colour, 0.0560 in mono, and at most
+  0.0571 in any row (under `?cvd=d`). No cell they touch can make a gain-1
+  transition on any display (`tests/typeset/weapon.test.ts`, `aim.test.ts`
+  and `shots.test.ts` pin it below `FLASH_DELTA`).
   The weapon's footprint is fixed through a kick, so the headroom check never
   counts one. `tests/replay/flash-check.test.ts` runs the stress replay with its
   traces at 3840×2160, 7680×4320 and 15360×8640 at DPR 1 (N_thr 9, 3 and 1):
