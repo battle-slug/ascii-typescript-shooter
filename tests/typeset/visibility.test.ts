@@ -8,7 +8,8 @@ import { creatureVisibility, pickupVisible, VIS_HIDDEN, visShade, visUpper } fro
 import { ALERT_STEP, D_CLOSE, FLOOR_LEVEL, L_DARK, MAX_RANGE, MAX_RANGE_CUT } from '../../src/core/tuning.ts';
 import { COLOR_META } from '../palette/palette.meta.gen.ts';
 
-const THREAT = [Family.threatA, Family.threatB, Family.threatC];
+/** The species families (the creatures' own colours; hurt is the hit cue's, with no alert step). */
+const SPECIES = [Family.threatA, Family.threatB];
 const Y = (family: number, shade: number): number => COLOR_META[family * SHADES + shade]!.Y;
 const LIGHTS = [0, L_DARK - 1, L_DARK, 64, 128, 200, 255];
 const DISTS = [0, 1, D_CLOSE, D_CLOSE + 1, MAX_RANGE_CUT, MAX_RANGE, MAX_RANGE * 2, Infinity];
@@ -66,7 +67,7 @@ describe('creatureVisibility', () => {
         if (u === VIS_HIDDEN) continue;
         const a = creatureVisibility(true, d, light);
         expect(visShade(a)).toBe(visShade(u) + ALERT_SHADE_OFFSET);
-        for (const f of THREAT) expect(Y(f, visShade(a)) / Y(f, visShade(u))).toBeGreaterThanOrEqual(ALERT_STEP);
+        for (const f of SPECIES) expect(Y(f, visShade(a)) / Y(f, visShade(u))).toBeGreaterThanOrEqual(ALERT_STEP);
         checked++;
       }
     }

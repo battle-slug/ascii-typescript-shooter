@@ -262,18 +262,21 @@ describe('ROLE_RULES families and visibility floor', () => {
     expect([...used].sort()).toEqual([...PALETTE_FAMILIES].sort());
   });
 
-  it('threat families are creature-only and key colours are never creature colours (R4, R7)', () => {
-    const threat = PALETTE_FAMILIES.filter((f) => f.startsWith('threat'));
+  it('the creature roles draw the species families and hurt (a hit creature’s tint and a hit warning’s ink), no other role draws them, and key colours are never creature colours (R4, R7, R9)', () => {
+    const species = PALETTE_FAMILIES.filter((f) => f.startsWith('threat'));
+    const creatureFamilies = [...species, 'hurt'];
     const keys = PALETTE_FAMILIES.filter((f) => f.startsWith('key'));
-    expect(threat).toHaveLength(3);
+    expect(species).toEqual(['threatA', 'threatB']);
     expect(keys).toHaveLength(3);
     for (const [name, rule] of ROWS) {
       const creature = name === 'creatureLetter' || name === 'creatureBody';
       for (const f of rule.families) {
-        if (threat.includes(f)) expect(creature, `${name} uses ${f}`).toBe(true);
+        if (creatureFamilies.includes(f)) expect(creature, `${name} uses ${f}`).toBe(true);
         if (keys.includes(f)) expect(creature, `${name} uses ${f}`).toBe(false);
       }
     }
+    expect(ROLE_RULES.creatureLetter.families).toEqual(creatureFamilies);
+    expect(ROLE_RULES.creatureBody.families).toEqual(creatureFamilies);
     expect(ROLE_RULES.keyDoor.families).toEqual(keys);
     expect(ROLE_RULES.splatter.families).toEqual(ROLE_RULES.debris.families);
   });
