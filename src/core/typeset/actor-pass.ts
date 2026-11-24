@@ -50,7 +50,25 @@
 //    - a hitscan warning (ActorView.warn, task 1.5): the letter cell alone
 //      claims at warnPriority with Flag.reverse, in threat shade-0 ink on the
 //      SIGNAL_WHITE ground the sink fills a reverse cell with, which makes it
-//      the brightest cell on screen (the palette tests hold that).
+//      the brightest cell on screen (the palette tests hold that);
+//    - the hit cues (R9; the frame's HurtView, render/contracts.ts, which the
+//      Session fills from its hit record): a creature whose age there is not
+//      HURT_NONE, hit by the player's shot in the last HURT_TICKS ticks, is
+//      drawn alerted (uppercase, never hidden), in its pain pose unless it is
+//      attacking (a hit never cancels a wind-up), and every cell it claims, its
+//      letter included, in the hit tint (HURT_TINT) whatever its light, so no
+//      light step or fog moves a hit creature's cell (R14); a hit warning
+//      keeps its reverse video and warnPriority, its ink a hit warning's
+//      (HURT_WARN), which stays the brightest cell and is a darker grey in
+//      mono. Then the HurtView's dying rows, each a creature killed and still
+//      held (it has left the ActorView): drawn where it fell, alerted, in its
+//      pain pose and the tint, at its latched size (it reads and writes the
+//      size latch as a live creature does, so the kill reshapes nothing off a
+//      size epoch, and its vanishing, on an epoch, is the latch's too), every
+//      cell at body priority, its letter included, and its letter never in
+//      the crowd spread: a live letter, a warning or a projectile always wins
+//      a cell from it, a live body wins where it is nearer, and a dead
+//      creature never pushes a live letter aside (R5's threats first).
 //    Then claimProjectiles and claimPickups (task 1.5):
 //    - a projectile head is one cell, `*`, or `@` as the approach cue while its
 //      lateral screen motion stays under APPROACH_ENTER cells/s and it closes
@@ -100,6 +118,7 @@ import {
   AlertState,
   BEYOND,
   createProbeView,
+  HURT_NONE,
   MAX_ACTORS,
   PickupKind,
   ProbeFlag,
@@ -131,7 +150,7 @@ import {
 import { claim, createClaimBuffer, resetClaims, type ClaimBuffer } from './claim.ts';
 import { SPECIES_LETTERS } from './classes.ts';
 import { CREATURE_ART, LETTER_MARK, Pose as ArtPose, SIZE_BAND, SIZE_EPOCH_TICKS, SIZE_EPOCH_WINDOW, SLOT_COUNT, SLOT_ROWS, slotFor, STRIDE } from './creature-art.ts';
-import { Family, SHADES } from './palette.gen.ts';
+import { Family, HURT_TINT, HURT_WARN, SHADES } from './palette.gen.ts';
 import { creatureVisibilityAt, pickupVisible, VIS_HIDDEN, visShade, visUpper } from './visibility.ts';
 
 /** Crowd spread candidates as [dCol, dRow], in scan order: N, S, E, W, then the diagonals. */
@@ -520,7 +539,18 @@ const F_CD = 11;
 const F_FD = 12;
 /** claimActors' projected height, in sample rows (nextSize's input). */
 const F_SH = 13;
-const F_SLOTS = 14;
+/** claimCreature's input: the creature's x, y, feet height, radius and height, in cells. */
+const F_AX = 14;
+const F_AY = 15;
+const F_AZ = 16;
+const F_AR = 17;
+const F_AH = 18;
+const F_SLOTS = 19;
+
+/** A creature's hit cue (claimCreature): none; hit (the tint, and the pain pose unless attacking); a dying row. */
+const CUE_NONE = 0;
+const CUE_HIT = 1;
+const CUE_DYING = 2;
 
 /** 0 for angles in [0, π), 1 for [π, 2π). */
 const half = (x: number, y: number): number => (y > 0 || (y === 0 && x > 0) ? 0 : 1);
@@ -629,13 +659,50 @@ function nextSize(ap: ActorPass, was: number, tick: number): number {
 
 /**
  * Resets the claims and claims every visible actor's footprint (cast frame in c, from pose at ry), and writes the
- * size latch at the frame's `tick`.
+ * size latch at the frame's `tick`. With `hurt` (the frame's hit cues, the Session's HurtView; null: none), each hit
+ * creature in the tint and its pain pose, then each dying row (see the header).
  */
-export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, ry: RenderYaw, actors: ActorView, tick = 0): void {
-  const cb = ap.claims;
-  resetClaims(cb);
+export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, ry: RenderYaw, actors: ActorView, tick = 0, hurt: HurtView | null = null): void {
+  resetClaims(ap.claims);
   ap.nLetters = 0;
   if (actors.count > ap.lEnt.length) growLetters(ap, actors.count);
+  const f = ap.f;
+  for (let k = 0; k < actors.count; k++) {
+    const ent = actors.entity[k] ?? 0;
+    const sp = actors.species[k] ?? SPECIES_COUNT;
+    if (ent === 0 || sp >= SPECIES_COUNT) continue;
+    f[F_AX] = actors.x[k] ?? 0;
+    f[F_AY] = actors.y[k] ?? 0;
+    f[F_AZ] = actors.z[k] ?? 0;
+    f[F_AR] = actors.radius[k] ?? 0;
+    f[F_AH] = actors.height[k] ?? 0;
+    const cue = hurt !== null && (hurt.age[ent] ?? HURT_NONE) !== HURT_NONE ? CUE_HIT : CUE_NONE;
+    claimCreature(ap, c, g, pose, ry, tick, ent, sp, actors.alert[k] ?? AlertState.unaware, actors.warn[k] === 1, cue);
+  }
+  // The dying rows after the live ones: each where it fell, alerted, at body priority (claimCreature).
+  if (hurt !== null) {
+    for (let k = 0; k < hurt.count; k++) {
+      const ent = hurt.entity[k] ?? 0;
+      const sp = hurt.species[k] ?? SPECIES_COUNT;
+      if (ent === 0 || sp >= SPECIES_COUNT) continue;
+      f[F_AX] = hurt.x[k] ?? 0;
+      f[F_AY] = hurt.y[k] ?? 0;
+      f[F_AZ] = hurt.z[k] ?? 0;
+      f[F_AR] = hurt.radius[k] ?? 0;
+      f[F_AH] = hurt.height[k] ?? 0;
+      claimCreature(ap, c, g, pose, ry, tick, ent, sp, AlertState.alerted, false, CUE_DYING);
+    }
+  }
+  latchSwap(ap.size);
+}
+
+/**
+ * Claims one creature, at f[F_AX..F_AH] (its x, y, feet height, radius and height, in cells), with its entity,
+ * species, alert state, warning and hit cue (CUE_*), and writes its size latch (claimActors; see the header). Only
+ * integers cross the call; a live creature's letter joins the frame's letters (the crowd spread), a dying row's never.
+ */
+function claimCreature(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, ry: RenderYaw, tick: number, ent: number, sp: number, alert: number, warn: boolean, cue: number): void {
+  const cb = ap.claims;
   const size = ap.size;
   const p = c.proj;
   const { M, N, SR, Fs, horizon, dir } = p;
@@ -645,146 +712,149 @@ export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, 
   const fpMark = ap.fpMark;
   const fpList = ap.fpList;
   const artList = ap.artList;
-  for (let k = 0; k < actors.count; k++) {
-    const ent = actors.entity[k] ?? 0;
-    const sp = actors.species[k] ?? SPECIES_COUNT;
-    if (ent === 0 || sp >= SPECIES_COUNT) continue;
-    const dx = (actors.x[k] ?? 0) - pose.x;
-    const dy = (actors.y[k] ?? 0) - pose.y;
-    const d = Math.sqrt(dx * dx + dy * dy);
-    const r = actors.radius[k] ?? 0;
-    if (!(d > r)) continue; // at the eye (or NaN)
+  const f = ap.f;
+  const ax = f[F_AX] ?? 0;
+  const ay = f[F_AY] ?? 0;
+  const dx = ax - pose.x;
+  const dy = ay - pose.y;
+  const d = Math.sqrt(dx * dx + dy * dy);
+  const r = f[F_AR] ?? 0;
+  if (!(d > r)) return; // at the eye (or NaN)
 
-    // The visibility rule, from the static light of the actor's cell. The distance goes in f[F_FD], where the depth
-    // clips below read it too: a double passed to the call would be boxed.
-    const cx = Math.floor(actors.x[k] ?? 0);
-    const cy = Math.floor(actors.y[k] ?? 0);
-    const light = cx >= 0 && cy >= 0 && cx < g.w && cy < g.h ? (g.staticLight[cy * g.w + cx] ?? 0) : 0;
-    const f = ap.f;
-    f[F_FD] = d;
-    const vis = creatureVisibilityAt((actors.alert[k] ?? AlertState.unaware) !== AlertState.unaware, f, F_FD, light);
-    if (vis === VIS_HIDDEN) continue;
-    const glyph = visUpper(vis) ? (SPECIES_UPPER[sp] ?? 0) : (SPECIES_LOWER[sp] ?? 0);
-    const warn = actors.warn[k] === 1;
-    // A warning: the letter cell alone, reversed, in threat shade-0 ink, at warnPriority.
-    const letterFg = warn ? (SPECIES_FG0[sp] ?? 0) : (SPECIES_FG0[sp] ?? 0) + visShade(vis);
-    const letterPrio = warn ? WARN_PRIO : LETTER_PRIO;
-    const letterFlags = warn ? Flag.reverse : 0;
-    const fg = (SPECIES_FG0[sp] ?? 0) + visShade(vis);
+  // The visibility rule, from the static light of the actor's cell; a hit or dying creature counts as alerted (a hit
+  // alerts it). The distance goes in f[F_FD], where the depth clips below read it too: a double passed to the call
+  // would be boxed.
+  const cx = Math.floor(ax);
+  const cy = Math.floor(ay);
+  const light = cx >= 0 && cy >= 0 && cx < g.w && cy < g.h ? (g.staticLight[cy * g.w + cx] ?? 0) : 0;
+  f[F_FD] = d;
+  const vis = creatureVisibilityAt(alert !== AlertState.unaware || cue !== CUE_NONE, f, F_FD, light);
+  if (vis === VIS_HIDDEN) return;
+  const glyph = visUpper(vis) ? (SPECIES_UPPER[sp] ?? 0) : (SPECIES_LOWER[sp] ?? 0);
+  // The body's (and a plain letter's) fg: the visibility rule's shade, or while hit or dying the tint at any light.
+  const fg = cue === CUE_NONE ? (SPECIES_FG0[sp] ?? 0) + visShade(vis) : HURT_TINT;
+  // A warning: the letter cell alone, reversed, at warnPriority, in threat shade-0 ink, or a hit warning's ink while hit.
+  const letterFg = warn ? (cue === CUE_NONE ? (SPECIES_FG0[sp] ?? 0) : HURT_WARN) : fg;
+  // A dying row's letter at body priority: any live letter, warning or projectile wins its cell.
+  const letterPrio = cue === CUE_DYING ? BODY_PRIO : warn ? WARN_PRIO : LETTER_PRIO;
+  const letterFlags = warn ? Flag.reverse : 0;
 
-    // Columns: the rays whose centres fall between the left and right edges.
-    const ux = dx / d;
-    const uy = dy / d;
-    f[F_VX] = dx + uy * r;
-    f[F_VY] = dy - ux * r;
-    let g0 = raysBefore(dir, n2, f, 0) % n2;
-    f[F_VX] = dx - uy * r;
-    f[F_VY] = dy + ux * r;
-    let nr = (raysBefore(dir, n2, f, 1) - g0 + n2) % n2;
-    f[F_VX] = dx;
-    f[F_VY] = dy;
-    const gc = nearestRay(dir, n2, f);
-    if (nr === 0) {
-      g0 = gc;
-      nr = 1;
-    }
-    const relC = ((gc >> 1) - col0 + M) % M;
-    const jc = relC > M >> 1 ? relC - M : relC;
+  // Columns: the rays whose centres fall between the left and right edges.
+  const ux = dx / d;
+  const uy = dy / d;
+  f[F_VX] = dx + uy * r;
+  f[F_VY] = dy - ux * r;
+  let g0 = raysBefore(dir, n2, f, 0) % n2;
+  f[F_VX] = dx - uy * r;
+  f[F_VY] = dy + ux * r;
+  let nr = (raysBefore(dir, n2, f, 1) - g0 + n2) % n2;
+  f[F_VX] = dx;
+  f[F_VY] = dy;
+  const gc = nearestRay(dir, n2, f);
+  if (nr === 0) {
+    g0 = gc;
+    nr = 1;
+  }
+  const relC = ((gc >> 1) - col0 + M) % M;
+  const jc = relC > M >> 1 ? relC - M : relC;
 
-    // Rows: the sample rows whose centres fall in [yTop, yBot).
-    const z = actors.z[k] ?? 0;
-    const yTop = horizon - (Fs * (z + (actors.height[k] ?? 0) - pose.eyeZ)) / d;
-    const yBot = horizon - (Fs * (z - pose.eyeZ)) / d;
-    let srA = Math.max(0, Math.ceil(yTop - 0.5));
-    let srB = Math.min(SR - 1, Math.ceil(yBot - 0.5) - 1);
-    if (srA > srB) {
-      const yc = (yTop + yBot) / 2;
-      if (!(yc >= 0 && yc < SR)) continue;
-      srA = srB = Math.floor(yc);
-    }
+  // Rows: the sample rows whose centres fall in [yTop, yBot).
+  const z = f[F_AZ] ?? 0;
+  const yTop = horizon - (Fs * (z + (f[F_AH] ?? 0) - pose.eyeZ)) / d;
+  const yBot = horizon - (Fs * (z - pose.eyeZ)) / d;
+  let srA = Math.max(0, Math.ceil(yTop - 0.5));
+  let srB = Math.min(SR - 1, Math.ceil(yBot - 0.5) - 1);
+  if (srA > srB) {
+    const yc = (yTop + yBot) / 2;
+    if (!(yc >= 0 && yc < SR)) return;
+    srA = srB = Math.floor(yc);
+  }
 
-    // The size latch: an entry for every creature that passes the visibility rule and projects, whether or not
-    // any cell of it is visible (see nextSize). The creature is drawn at that size.
-    f[F_SH] = yBot - yTop;
-    const sz = nextSize(ap, latchGet(size, ent, NO_SIZE), tick);
-    latchPut(size, ent, sz);
+  // The size latch: an entry for every creature that passes the visibility rule and projects, whether or not
+  // any cell of it is visible (see nextSize). The creature is drawn at that size.
+  f[F_SH] = yBot - yTop;
+  const sz = nextSize(ap, latchGet(size, ent, NO_SIZE), tick);
+  latchPut(size, ent, sz);
 
-    // The projected footprint: every cell with a visible sample beyond f[F_FD] (the letter alone's cells; the art
-    // letter's fallback).
-    let nf = 0;
-    for (let q = 0; q < nr; q++) {
-      const gq = (g0 + q) % n2;
-      const j = screenCol(gq >> 1, col0, M, N);
-      if (j === OFF_SCREEN) continue;
-      const ray = 2 * (j + 1) + (gq & 1);
-      for (let sr = srA; sr <= srB; sr++) {
-        if (!sampleBeyond(c, ray, sr, f, F_FD)) continue;
-        const ci = cellIndex(stride, j, sr >> 2);
-        if (fpMark[ci] === 0) {
-          fpMark[ci] = 1;
-          fpList[nf++] = ci;
-        }
+  // The projected footprint: every cell with a visible sample beyond f[F_FD] (the letter alone's cells; the art
+  // letter's fallback).
+  let nf = 0;
+  for (let q = 0; q < nr; q++) {
+    const gq = (g0 + q) % n2;
+    const j = screenCol(gq >> 1, col0, M, N);
+    if (j === OFF_SCREEN) continue;
+    const ray = 2 * (j + 1) + (gq & 1);
+    for (let sr = srA; sr <= srB; sr++) {
+      if (!sampleBeyond(c, ray, sr, f, F_FD)) continue;
+      const ci = cellIndex(stride, j, sr >> 2);
+      if (fpMark[ci] === 0) {
+        fpMark[ci] = 1;
+        fpList[nf++] = ci;
       }
     }
+  }
 
-    // The art at the latched size (size 0: none, the letter alone): placed on the centre ray's column and the
-    // projected feet row (or the grid's bottom row, never above the true head), in the pose the state picks; its
-    // visible cells, each by its own 8 samples.
-    const art = sz === 0 ? undefined : CREATURE_ART[sp]?.[sz - 1];
-    let na = 0;
-    let top = 0;
-    let left = 0;
-    let off = 0;
-    // The letter's place: the art's letter cell, or the projected centre's row (alone).
-    let lr = Math.min(ap.rows - 1, Math.max(0, Math.floor((yTop + yBot) / 2 / 4)));
-    if (art !== undefined) {
-      const h = art.h;
-      const w = art.w;
-      const foot = (Math.ceil(yBot - 0.5) - 1) >> 2;
-      top = foot < ap.rows ? foot - h + 1 : Math.max(Math.round(yTop / 4), ap.rows - h);
-      left = jc - art.letterC;
-      lr = top + art.letterR;
-      const alert = actors.alert[k] ?? AlertState.unaware;
-      const artPose =
-        alert === AlertState.attacking
-          ? ArtPose.attack
+  // The art at the latched size (size 0: none, the letter alone): placed on the centre ray's column and the
+  // projected feet row (or the grid's bottom row, never above the true head), in the pose the state and the hit cue
+  // pick; its visible cells, each by its own 8 samples.
+  const art = sz === 0 ? undefined : CREATURE_ART[sp]?.[sz - 1];
+  let na = 0;
+  let top = 0;
+  let left = 0;
+  let off = 0;
+  // The letter's place: the art's letter cell, or the projected centre's row (alone).
+  let lr = Math.min(ap.rows - 1, Math.max(0, Math.floor((yTop + yBot) / 2 / 4)));
+  if (art !== undefined) {
+    const h = art.h;
+    const w = art.w;
+    const foot = (Math.ceil(yBot - 0.5) - 1) >> 2;
+    top = foot < ap.rows ? foot - h + 1 : Math.max(Math.round(yTop / 4), ap.rows - h);
+    left = jc - art.letterC;
+    lr = top + art.letterR;
+    // Pain while dying, or while hit unless attacking (a hit never cancels a wind-up: its attack pose is the cue).
+    const artPose =
+      alert === AlertState.attacking && cue !== CUE_DYING
+        ? ArtPose.attack
+        : cue !== CUE_NONE
+          ? ArtPose.pain
           : alert === AlertState.alerted
-            ? ((Math.floor((actors.x[k] ?? 0) / STRIDE) + Math.floor((actors.y[k] ?? 0) / STRIDE)) & 1) === 0
+            ? ((Math.floor(ax / STRIDE) + Math.floor(ay / STRIDE)) & 1) === 0
               ? ArtPose.walkA
               : ArtPose.walkB
             : ArtPose.stand;
-      off = artPose * h * w;
-      const r1 = Math.min(h, ap.rows - top);
-      const c1 = Math.min(w, N + 1 - left);
-      for (let r = top < 0 ? -top : 0; r < r1; r++) {
-        for (let q = left < -1 ? -1 - left : 0; q < c1; q++) {
-          if ((art.glyph[off + r * w + q] ?? 0) === 0) continue; // not the creature's (a space in the art)
-          if (!cellBeyond(c, left + q, top + r, f)) continue;
-          artList[na++] = cellIndex(stride, left + q, top + r);
-        }
+    off = artPose * h * w;
+    const r1 = Math.min(h, ap.rows - top);
+    const c1 = Math.min(w, N + 1 - left);
+    for (let r = top < 0 ? -top : 0; r < r1; r++) {
+      for (let q = left < -1 ? -1 - left : 0; q < c1; q++) {
+        if ((art.glyph[off + r * w + q] ?? 0) === 0) continue; // not the creature's (a space in the art)
+        if (!cellBeyond(c, left + q, top + r, f)) continue;
+        artList[na++] = cellIndex(stride, left + q, top + r);
       }
     }
-    if (nf === 0 && na === 0) continue;
+  }
+  if (nf === 0 && na === 0) return;
 
-    // The letter cell, in cell-shaped distance (cells are twice as tall as wide) from its place, ties to the lower
-    // cell index: alone, the projected footprint's cell nearest the projected centre; in art, its own cell when
-    // visible in the logical window, else the nearest visible cell of the art or of the projected footprint, the
-    // window's cells before the spare columns.
-    let best = -1;
-    let bestD = Infinity;
-    for (let q = 0; q < na + nf; q++) {
-      const ci = (q < na ? artList[q] : fpList[q - na]) ?? 0;
-      const col = (ci % stride) - 1;
-      const dc = col - jc;
-      const dr = 2 * (((ci / stride) | 0) - lr);
-      const e = (art !== undefined && (col < 0 || col >= N) ? SPARE_KEY : 0) + dc * dc + dr * dr;
-      if (e < bestD || (e === bestD && ci < best)) {
-        bestD = e;
-        best = ci;
-      }
+  // The letter cell, in cell-shaped distance (cells are twice as tall as wide) from its place, ties to the lower
+  // cell index: alone, the projected footprint's cell nearest the projected centre; in art, its own cell when
+  // visible in the logical window, else the nearest visible cell of the art or of the projected footprint, the
+  // window's cells before the spare columns.
+  let best = -1;
+  let bestD = Infinity;
+  for (let q = 0; q < na + nf; q++) {
+    const ci = (q < na ? artList[q] : fpList[q - na]) ?? 0;
+    const col = (ci % stride) - 1;
+    const dc = col - jc;
+    const dr = 2 * (((ci / stride) | 0) - lr);
+    const e = (art !== undefined && (col < 0 || col >= N) ? SPARE_KEY : 0) + dc * dc + dr * dr;
+    if (e < bestD || (e === bestD && ci < best)) {
+      bestD = e;
+      best = ci;
     }
-    const dq = Math.min(DEPTH_MAX, Math.round(d * DEPTH_UNITS));
-    claim(cb, best, letterPrio, dq, glyph, letterFg, Role.creatureLetter, ent, letterFlags);
+  }
+  const dq = Math.min(DEPTH_MAX, Math.round(d * DEPTH_UNITS));
+  claim(cb, best, letterPrio, dq, glyph, letterFg, Role.creatureLetter, ent, letterFlags);
+  if (cue !== CUE_DYING) {
     const li = ap.nLetters++;
     ap.lEnt[li] = ent;
     ap.lCell[li] = best;
@@ -796,19 +866,18 @@ export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, 
     ap.lFlags[li] = letterFlags;
     const bearing = (((col0 + (best % stride) - 1) % M) + M) % M;
     ap.lKey[li] = bearing * ap.rows + ((best / stride) | 0);
-
-    // The body: every visible art cell but the letter's (its own cell stays empty when the letter went elsewhere).
-    if (art !== undefined) {
-      for (let q = 0; q < na; q++) {
-        const ci = artList[q] ?? 0;
-        if (ci === best) continue;
-        const gl = art.glyph[off + (((ci / stride) | 0) - top) * art.w + ((ci % stride) - 1 - left)] ?? 0;
-        if (gl !== LETTER_MARK) claim(cb, ci, BODY_PRIO, dq, gl, fg, Role.creatureBody, ent, 0);
-      }
-    }
-    for (let q = 0; q < nf; q++) fpMark[fpList[q] ?? 0] = 0;
   }
-  latchSwap(size);
+
+  // The body: every visible art cell but the letter's (its own cell stays empty when the letter went elsewhere).
+  if (art !== undefined) {
+    for (let q = 0; q < na; q++) {
+      const ci = artList[q] ?? 0;
+      if (ci === best) continue;
+      const gl = art.glyph[off + (((ci / stride) | 0) - top) * art.w + ((ci % stride) - 1 - left)] ?? 0;
+      if (gl !== LETTER_MARK) claim(cb, ci, BODY_PRIO, dq, gl, fg, Role.creatureBody, ent, 0);
+    }
+  }
+  for (let q = 0; q < nf; q++) fpMark[fpList[q] ?? 0] = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1249,9 +1318,8 @@ export function blankUnshown(ap: ActorPass, buf: CellBuffer, pv: ProbeView): voi
  * The whole actor pass: claims (creatures, projectiles, pickups, probes),
  * crowd spread, outlines and the composite into buf; with probes, the blank
  * outside their reveal at `tick`, the frame's tick, which the size latch's
- * epochs read too. `hurt` is the frame's hit cues (the Session's HurtView),
- * which no claim draws yet: the hit tint, the pain pose and the dying hold
- * (R9).
+ * epochs read too. `hurt` is the frame's hit cues (the Session's HurtView):
+ * the hit tint, the pain pose and the dying hold (R9; null: none).
  */
 export function actorPass(
   ap: ActorPass,
@@ -1267,7 +1335,7 @@ export function actorPass(
   tick = 0,
   hurt: HurtView | null = null,
 ): void {
-  claimActors(ap, c, g, pose, ry, actors, tick);
+  claimActors(ap, c, g, pose, ry, actors, tick, hurt);
   claimProjectiles(ap, c, pose, ry, projectiles);
   claimPickups(ap, c, g, pose, ry, pickups);
   if (probes.count > 0) claimProbes(ap, c, pose, ry, probes);

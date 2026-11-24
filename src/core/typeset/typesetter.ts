@@ -117,7 +117,8 @@ const surfaceFamily = (walls: number, floors: number, ceils: number): number =>
  * `tick` is the frame's sim tick (FrameMeta.tick), which the actor pass's size
  * latch reads for its epochs (typeset/creature-art.ts SIZE_EPOCH_TICKS).
  * `hurt` is the frame's hit cues (render/contracts.ts HurtView, the Session's),
- * passed on to the actor pass, which draws none of them yet (null: none).
+ * which the actor pass draws: the hit tint, the pain pose and the dying hold
+ * (R9; null: none).
  */
 export function typesetFrame(
   ts: Typesetter,
