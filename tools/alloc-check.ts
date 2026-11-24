@@ -26,13 +26,14 @@
 // preset, whose view outgrows 64 rows.
 //
 // Each case: WARMUP_FRAMES typesets, gc() twice, then a PerformanceObserver on
-// gc entries over MEASURED_FRAMES typesets. A case fails on any minor GC, or on
-// heapUsed growth above HEAP_GROWTH_LIMIT across the measured frames (garbage
-// counts: there is no gc() before the second read). The check is about the
-// optimized steady state: the warm-up runs every replay through several times
-// (a first pass hits code paths the JIT has not seen, and each deoptimizes
-// once), and V8_FLAGS lower V8's tier-up thresholds so the once-a-frame
-// functions reach the optimizing compiler inside it.
+// gc entries over MEASURED_FRAMES typesets (measureAlloc, which
+// tools/alloc-typeset.ts measures the creature art's case with). A case fails
+// on any minor GC, or on heapUsed growth above HEAP_GROWTH_LIMIT across the
+// measured frames (garbage counts: there is no gc() before the second read).
+// The check is about the optimized steady state: the warm-up runs every replay
+// through several times (a first pass hits code paths the JIT has not seen,
+// and each deoptimizes once), and V8_FLAGS lower V8's tier-up thresholds so
+// the once-a-frame functions reach the optimizing compiler inside it.
 //
 // Exit codes: 0 every case passes, 1 a case fails, 2 usage (including a missing --expose-gc).
 
@@ -90,6 +91,43 @@ export const CASES: readonly AllocCase[] = [
 const periodOf = (tier: PacingTier): number => (tier === 120 ? 1000 / 120 : 1000 / 60);
 
 const STEP_NONE: StepOptions = Object.freeze({ render: 'none' });
+
+/** One measurement: the GCs seen over the measured frames, and heapUsed's growth across them. */
+export interface AllocMeasure {
+  readonly minorGc: number;
+  readonly otherGc: number;
+  readonly heapGrowth: number;
+  /** Both criteria: no minor GC, and heap growth within HEAP_GROWTH_LIMIT. */
+  readonly pass: boolean;
+}
+
+/**
+ * The check's measurement: `warm()` (the warm-up), gc() twice, then `measured()` under a PerformanceObserver on gc
+ * entries, with heapUsed read before and after it (no gc() between the reads: garbage counts). It passes on zero minor
+ * GCs and heap growth within HEAP_GROWTH_LIMIT, both: a little garbage need not trigger a scavenge.
+ */
+export async function measureAlloc(warm: () => void, measured: () => void, gc: () => void): Promise<AllocMeasure> {
+  warm();
+  gc();
+  gc();
+  let minor = 0;
+  let major = 0;
+  const obs = new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) {
+      const kind = (e as unknown as { detail?: { kind?: number } }).detail?.kind;
+      if (kind === constants.NODE_PERFORMANCE_GC_MINOR) minor++;
+      else major++;
+    }
+  });
+  obs.observe({ entryTypes: ['gc'] });
+  const heap0 = process.memoryUsage().heapUsed;
+  measured();
+  const heap1 = process.memoryUsage().heapUsed;
+  await new Promise((r) => setTimeout(r, 50)); // gc entries are delivered asynchronously
+  obs.disconnect();
+  const growth = heap1 - heap0;
+  return { minorGc: minor, otherGc: major, heapGrowth: growth, pass: minor === 0 && growth <= HEAP_GROWTH_LIMIT };
+}
 
 interface CaseResult {
   readonly replay: string;
@@ -152,32 +190,17 @@ async function runCase(file: string, tier: 60 | 120 | 30, layouts: readonly stri
     for (let k = 0; k < n; ) if (raf()) k++;
   };
 
-  const step = Math.max(1, Math.floor(warmup / (layouts.length + 1)));
-  for (const l of layouts) {
-    run(step);
-    session.setLayout(l);
-  }
-  run(warmup - step * layouts.length);
-  gc();
-  gc();
-  let minor = 0;
-  let major = 0;
-  const obs = new PerformanceObserver((list) => {
-    for (const e of list.getEntries()) {
-      const kind = (e as unknown as { detail?: { kind?: number } }).detail?.kind;
-      if (kind === constants.NODE_PERFORMANCE_GC_MINOR) minor++;
-      else major++;
+  const warm = (): void => {
+    const step = Math.max(1, Math.floor(warmup / (layouts.length + 1)));
+    for (const l of layouts) {
+      run(step);
+      session.setLayout(l);
     }
-  });
-  obs.observe({ entryTypes: ['gc'] });
-  const heap0 = process.memoryUsage().heapUsed;
-  run(frames);
-  const heap1 = process.memoryUsage().heapUsed;
-  await new Promise((r) => setTimeout(r, 50)); // gc entries are delivered asynchronously
-  obs.disconnect();
+    run(warmup - step * layouts.length);
+  };
+  const m = await measureAlloc(warm, () => run(frames), gc);
   if (Number.isNaN(sink[0])) throw new Error('unreachable');
-  const growth = heap1 - heap0;
-  return { replay: replayName(file), layout: session.layoutName, tier, layoutChange: layouts, minorGc: minor, otherGc: major, heapGrowth: growth, pass: minor === 0 && growth <= HEAP_GROWTH_LIMIT };
+  return { replay: replayName(file), layout: session.layoutName, tier, layoutChange: layouts, ...m };
 }
 
 function tierValue(v: string | undefined): 60 | 120 | 30 | undefined {

@@ -1,7 +1,8 @@
-// tools/bench.ts (advisory) and tools/alloc-check.ts (blocking; its own
-// process): their CLI contracts. Timing is never asserted (Node tests never
-// gate on it); the allocation check runs in a child process, never inside the
-// Vitest worker, and its gate has a negative control.
+// tools/bench.ts (advisory), tools/alloc-check.ts (blocking; its own
+// process) and tools/alloc-typeset.ts (the creature art's case, on
+// alloc-check's measurement): their CLI contracts. Timing is never asserted
+// (Node tests never gate on it); the allocation checks run in a child process,
+// never inside the Vitest worker, and each has a negative control.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -20,6 +21,7 @@ import { CASES, HEAP_GROWTH_LIMIT, LAYOUT_CHANGE, MEASURED_FRAMES, TIERS, WARMUP
 
 const BENCH = fileURLToPath(new URL('../../tools/bench.ts', import.meta.url));
 const ALLOC = fileURLToPath(new URL('../../tools/alloc-check.ts', import.meta.url));
+const ALLOC_TYPESET = fileURLToPath(new URL('../../tools/alloc-typeset.ts', import.meta.url));
 const REPLAYS = fileURLToPath(new URL('../replays/', import.meta.url));
 
 function exec(argv: string[]): { code: number; out: string } {
@@ -150,5 +152,48 @@ describe('tools/alloc-check.ts', () => {
 
   it('rejects a bad tier (exit 2)', () => {
     expect(exec(['--expose-gc', ALLOC, '--tier', '75', '--json']).code).toBe(2);
+  });
+});
+
+// The creature art's case (R4; plan: "Performance"): the committed replays' measured windows hold no creature at every
+// size, so tools/alloc-typeset.ts drives the typesetter directly with alloc-check's own measurement (measureAlloc: its
+// warm-up, its gc observer and both criteria).
+describe('tools/alloc-typeset.ts', () => {
+  it('refuses to run without --expose-gc (exit 2, JSON error)', () => {
+    const r = exec([ALLOC_TYPESET, '--json']);
+    expect(r.code).toBe(2);
+    expect(JSON.parse(r.out)).toMatchObject({ ok: false, reason: expect.stringContaining('--expose-gc') });
+  });
+
+  const CASE = ['--expose-gc', ALLOC_TYPESET, '--json'];
+
+  it('passes on a creature walking from 12 cells to 0.7 and back at pixel4a-portrait, drawn at every size and in both walk frames through the size epochs: zero minor GC, heap growth within the limit', () => {
+    const r = exec(CASE);
+    const v = JSON.parse(r.out);
+    expect(v).toMatchObject({ ok: true, layout: 'pixel4a-portrait', warmup: WARMUP_FRAMES, typesets: 20_000, limit: HEAP_GROWTH_LIMIT, minorGc: 0, pass: true });
+    expect(v.heapGrowth).toBeLessThanOrEqual(HEAP_GROWTH_LIMIT);
+    // The measured typesets drew the letter alone and every slot (sizes 0..6), both walk frames, and sizes changed on epochs.
+    expect(v.sizes).toHaveLength(7);
+    for (const [size, n] of (v.sizes as number[]).entries()) expect(n, `size ${size}`).toBeGreaterThan(0);
+    expect(v.walk[0]).toBeGreaterThan(0);
+    expect(v.walk[1]).toBeGreaterThan(0);
+    expect(v.sizeChanges).toBeGreaterThanOrEqual(100);
+    expect(r.code).toBe(0);
+  }, 120_000);
+
+  it('negative control: the same case with 256 B of garbage per typeset fails (exit 1), on either criterion', () => {
+    const r = exec([...CASE, '--inject-bytes', '256']);
+    const v = JSON.parse(r.out);
+    expect(v.pass).toBe(false);
+    expect(v.heapGrowth > HEAP_GROWTH_LIMIT || v.minorGc > 0).toBe(true);
+    expect(r.code).toBe(1);
+  }, 120_000);
+
+  it('measures with alloc-check’s measurement, not a copy of it', () => {
+    const src = readFileSync(ALLOC_TYPESET, 'utf8');
+    expect(src).toContain("from './alloc-check.ts'");
+    expect(src).toContain('measureAlloc(');
+    expect(src).not.toContain('PerformanceObserver');
+    expect(readFileSync(ALLOC, 'utf8')).toContain('export async function measureAlloc(');
   });
 });
