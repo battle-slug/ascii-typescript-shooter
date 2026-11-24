@@ -213,6 +213,7 @@ src/core/                         # NO DOM; tsconfig lib ES2023, types: []
   render/frag-mirror.ts           # TS mirror of the fragment shader, built on pixel-map.ts
   render/gpu-layout.ts            # CELL_W, CELL_H, SPARE, flag bits, PAL_W, palette rows → GLSL #defines
   render/flash-governor.ts        # deterministic render-side governor; advances once per typeset
+  render/shot-record.ts           # the player's last 16 shots, render state beside the governor, in the snapshot (new before Stage 2)
   render/state.ts                 # RenderState: createRenderState(layout); ownership and reset table
   cells/roles.ts                  # ROLE_RULES: role id, R5a priority, allowed glyphs, families, visibility floor
   cells/buffer.ts                 # CellBuffer v1 (interleaved RGBA texels + entity + depth) and OverlayBuffer
@@ -231,11 +232,13 @@ src/core/                         # NO DOM; tsconfig lib ES2023, types: []
   typeset/claim.ts                # the one claim() primitive (strict priority, nearer-depth tiebreak, then lower entity id)
   typeset/actor-pass.ts           # footprints, visibility, crowd spread, outlines, warnings, projectiles, pickups
   typeset/effects.ts              # splatter, debris, glitch, damage ring (Stage 2)
-  typeset/weapon.ts               # weapon art → OverlayBuffer (Stage 2)
+  typeset/weapon.ts               # weapon art → OverlayBuffer (Stage 1, revised before Stage 2: it was Stage 2)
+  typeset/shots.ts                # the shot trace and impact marks → OverlayBuffer (new before Stage 2)
+  typeset/aim.ts                  # the aim mark → OverlayBuffer (new before Stage 2)
   typeset/typesetter.ts           # fused dense pass + sparse passes → CellBuffer
   font/glyphs.gen.ts              # generated packed 6×12 rows for 0x20–0x7E (about 440 B gzipped)
   font/credits.ts                 # full Spleen BSD-2 notice, embedded in the bundle
-  art/                            # weapon and placeholder creature art, as text constants (Stage 2)
+  art/                            # weapon art (art/weapons/, Stage 1, revised before Stage 2) and placeholder creature art (Stage 2), as text constants
 src/web/                          # DOM (lib ES2023 + DOM, types: [])
   env.d.ts                        # declares __DEV_TOOLS__: boolean (the only build-time global)
   main.ts                         # boot, rAF owner, pause mask, no-WebGL2 screen; calls sim/loop.ts pace() for tick pacing; opens the start dialog, so no tick runs before Start (revised before Stage 2)
@@ -247,6 +250,7 @@ src/web/                          # DOM (lib ES2023 + DOM, types: [])
   ui/copy.ts                      # copy shortcut, native copy event, fallback textarea, feedback
   ui/dialog.ts                    # start and pause dialog; its rules and text in core/input/dialog.ts (new before Stage 2)
   ui/legend.ts                    # key legend strip; its table, from the bindings, in core/input/legend.ts (new before Stage 2)
+  ui/immortal.ts                  # the IMMORTAL label and its role=status line; its text in core/input/immortal.ts (new before Stage 2)
   perf/recorder.ts                # ?perf=1 allocation-free frame recorder; JSON copy/download (dev/preview only)
   agent-hook.ts                   # window.__glyph (dev/preview only; compiled out of production)
   harness.ts                      # lockstep test harness for browser tests (never in the shipped loop)
@@ -256,12 +260,14 @@ levels/typesetter-test.txt        # hand-written test level (R22 stand-in, R24 c
 tools/                            # Node 22.21.1 with type stripping; every tool has --json and distinct exit codes:
                                   # font-import.ts, gen-trig.ts, gen-tone-ramp.ts, gen-palette.ts, generated.ts (gen, gen:check),
                                   # seed-edge-lut.ts (one-shot), letter-screen.ts, csp.ts, size.ts, flash-check.ts,
-                                  # bench.ts, alloc-check.ts, perf-report.ts, play.ts, frame-diff.ts
+                                  # bench.ts, alloc-check.ts, perf-report.ts, play.ts, frame-diff.ts,
+                                  # e2e-mutants.ts (new before Stage 2; it builds and serves through lib/preview-server.ts)
 tests/                            # unit, golden, property, flash fixtures, lint; Vitest 5 projects
   replays/*.replay.txt            # plain-text TickIntent replays; goldens reference them by name
   golden/                         # *.frame.txt and hashes/<replay>.json
   determinism/*.shared.test.ts    # run in the Node and browser projects
   gl/*.browser.test.ts            # browser-only (WebGL2 backend, shader vs mirror, layout adapter)
+  e2e/*.e2e.test.ts               # the built preview page under its CSP, real keys, Chromium and WebKit (new before Stage 2)
 docs/architecture/ docs/testing/ docs/playtests/ docs/accessibility/ docs/agents.md
 ```
 
@@ -336,7 +342,7 @@ The first two nodes were revised before Stage 2: they were "Input events" and "P
 | `gpu` | `Uint8Array`, 4 bytes per cell, stride `cols + 2` | Interleaved texel `[glyph, fg, role, flags]`, laid out exactly like the RGBA8UI scene texture, so the upload is one `texSubImage2D`. |
 | `entity` | `Uint16Array` | Owning entity id (0 = none). Never uploaded. |
 | `depth` | `Uint16Array` | `cellDepthQ`: nearest depth in 1/256-cell units. Never uploaded. |
-| `OverlayBuffer.gpu` | `Uint8Array`, 4 bytes per cell, stride `cols` | Same texel layout. A texel whose role is `empty` (0) is transparent. Holds weapon art, debug edge marks and #4's HUD band. |
+| `OverlayBuffer.gpu` | `Uint8Array`, 4 bytes per cell, stride `cols` | Same texel layout. A texel whose role is `empty` (0) is transparent. Holds weapon art, the shot trace and impact marks and the aim mark (revised before Stage 2), debug edge marks and #4's HUD band. |
 
 - **Texel fields.**
   - `glyph` is 0–94, meaning ASCII `0x20 + n`.
@@ -345,7 +351,7 @@ The first two nodes were revised before Stage 2: they were "Input events" and "P
   - `flags` hold `reverse 0b0001`, `actor 0b0010` (R5a priority 1–7, used by the layer composite), `overlay 0b0100` and `debug 0b1000`.
 - **Role ids are frozen numeric literals** (`as const`). They appear in goldens, in the texture and in #2's and #4's formats:
 
-  `empty 0, architecture 1, door 2, switch 3, lift 4, keyDoor 5, creatureLetter 6, creatureBody 7, projectileHead 8, projectileTrail 9, pickup 10, marker 11, outline 12, debris 13, splatter 14, weapon 15`.
+  `empty 0, architecture 1, door 2, switch 3, lift 4, keyDoor 5, creatureLetter 6, creatureBody 7, projectileHead 8, projectileTrail 9, pickup 10, marker 11, outline 12, debris 13, splatter 14, weapon 15, aim 16, shotTrace 17, shotImpact 18` (the last three appended before Stage 2; `ROLE_COUNT` 19).
 
   A test asserts the ids are `0..ROLE_COUNT−1` with no gaps, all below 32 (the semantic golden plane needs that). It also asserts that flags are binary literals.
 - **Logical window and spare columns.** Logical column `c ∈ [0, cols)` is stored at index `c + 1`, and the spare columns (−1 and `cols`) are stored at 0 and `cols + 1`. Copy, goldens and the flash checker read only the logical window.
@@ -494,7 +500,7 @@ Floor and ceiling depth and `(u, v)` are recomputed on demand from `planeZ`, `K[
 | 6 | Color | 1 | `fg = family(material) · 4 + shade(light)`. Monochrome is a palette-row swap in the shader. |
 | 7 | Claims | 1 | Every actor, effect and debug writer calls `claim()` (see Actor channel). Crowd spread is the only ordered sub-pass. |
 | 8 | Composite | 1 | One loop writes the claimed texel where a claim exists, and the surface result otherwise. It sets `Flag.actor` for priorities 1–7. |
-| — | Overlay | 2 | Weapon art (R5a priority 8) and debug edge marks go to the `OverlayBuffer`, not into the scene (see GPU layers). |
+| — | Overlay | 1 | In order: weapon art, the shot trace and impact marks, the aim mark (R5a priority 8, each over the last), then the debug edge marks, all to the `OverlayBuffer`, not into the scene (see GPU layers). Revised before Stage 2: the weapon art was Stage 2's, and the trace and the mark are new. |
 
 **EDGE_LUT is hand-edited data** (revised in deepening):
 - **Bits.** Mask bit `i = row·2 + col`, with row 0 at the top. Masks 0 and 255 are a sentinel that sends the cell to the tone path.
@@ -537,7 +543,9 @@ All of this is encoded once in `ROLE_RULES` (`cells/roles.ts`); `typeset/classes
 | Shared: edges and strokes | `| / \ _ - ( ) [ ]`, with helpers `' ` , . "` | Projectile trails reuse the strokes, in projectile color. |
 | Shared: textures | `[ ] _ | # + : - .` | Brick `[__|__]`, panel `|::|`, grate `#+#+`. |
 | Shared: splatter and debris | `, ; ' " ` .` | Told apart by color family and draw priority. |
-| Shared: weapon art | any shared glyph | Never a reserved glyph, so muzzle frames avoid `*`. |
+| Shared: weapon art | any shared glyph | Never a reserved glyph, so muzzle frames avoid `*`. The shipped art uses `, \| [ ] : _ # / \ . - ( ) ' ;` and space (revised before Stage 2). |
+| Shared: aim mark | `-` (an odd row count) or `_` (an even one) | Either side of the aim cells, never on them; marker family (revised before Stage 2). |
+| Shared: shot traces and impact marks | `'` `.` (traces), `:` `"` (impact marks) | Marker family, never a projectile's trail strokes (revised before Stage 2). |
 
 The R3 lint runs in memory on the `CellBuffer` of **every** replayed tick, and from the semantic plane of every golden file. It fails if any cell's glyph is outside `ALLOW[role]`.
 
@@ -640,8 +648,9 @@ export const dEglyph = (p: Lab, q: Lab) => Math.hypot(p.L - q.L, (p.a - q.a) / 1
 - **GPU layers** (new in deepening):
   - `uScene`: RGBA8UI, `(cols + 2) × rows`. It is panned by `panPx` and, from Stage 3, shaken by `shakePx` (head-bob included).
     - **Offset clamp (letterbox rule; fixed in verification).** `|shakePx.y| ≤ cellH` and `|panPx + shakePx.x| < cellW`, in device pixels. Scene pixels the offset exposes beyond the texture (edge rows, or columns past the spares) are drawn black. `pixel-map.test.ts` covers each case.
-  - `uOverlay`: RGBA8UI, `cols × rows`, unpanned. It is offset only by `swayPx` inside the weapon rectangle. It holds weapon art, debug edge marks and #4's HUD band.
+  - `uOverlay`: RGBA8UI, `cols × rows`, unpanned. It is offset only by `swayPx` inside the weapon rectangle. It holds weapon art, the shot trace and impact marks, the aim mark (revised before Stage 2), debug edge marks and #4's HUD band.
   - **Composite (R5a).** The overlay wins unless the scene cell has R5a priority 1–7: warnings, projectile heads and trails, creature letters and bodies, the marker and pickups all show through weapon art. The overlay beats outlines, debris, splatter and surfaces. Copy-as-text and goldens apply the same per-cell composite, ignoring pan, shake and sway.
+    - **One exception** (origin R5; revised before Stage 2): an aim-mark texel also beats a creature body, so the mark stays on screen behind a crowd. Every other actor, and every actor over the weapon art and the shot marks, still wins. The rule is one table, `cells/buffer.ts OVERLAY_OVER_ACTOR`, that `overlayWins` is built from; the shader's `OVER_ACTOR` macro is generated from it (`render/gpu-layout.ts`). The shader, its mirror, copy, the golden planes, the plane hashes, annotated frames and the flash checker all composite by it, and a test holds each to it over every scene role, scene flag set and overlay role.
 - **Textures:**
   - Cell textures: `texStorage2D` once per layout, then one `texSubImage2D(RGBA_INTEGER, UNSIGNED_BYTE)` per layer when a new tick frame exists.
   - Atlas: R8 with `UNPACK_ALIGNMENT=1`.
@@ -699,7 +708,7 @@ The pure math lives in `src/core/layout/solve.ts` and is unit-tested in Node. `s
 7. **Columns.** Any change to the column count rebuilds M, the direction table and the column-keyed `RenderState` (hysteresis ring, crowd offsets).
 8. **Presets.** `?layout=<preset>` (dev and preview only) and `Session.setLayout()` bypass measurement with a `LAYOUT_PRESETS` entry, letterboxing on larger screens. Goldens and the agent hook use presets.
 
-**Expected grids** (6×12 cell; from research, before HUD, deck, key legend and browser chrome). This table is the first, failing `test.each` for `solveLayout`, in `tests/layout/solve.test.ts`. The production legend strip costs the measured grid at most 3 rows on every preset. A dev or preview build's strip also lists the dev keys, so it costs at most 5, and 4 or 5 on each portrait phone preset outside the font trials; every device procedure runs those builds, and all but the perf runs see that strip (a `?perf=1` run's is production's). The presets and the goldens are unchanged (revised before Stage 2; Phase 1 status, Changes requested before Stage 2).
+**Expected grids** (6×12 cell; from research, before HUD, deck, key legend and browser chrome). This table is the first, failing `test.each` for `solveLayout`, in `tests/layout/solve.test.ts`. The production legend strip costs the measured grid at most 3 rows on every preset. A dev or preview build's strip also lists the dev keys, so it costs at most 5, and on each portrait phone preset 1 or 2 more than production's outside the font trials; every device procedure runs those builds, and all but the perf runs see that strip (a `?perf=1` run's is production's). The presets and the goldens are unchanged (revised before Stage 2; Phase 1 status, Changes requested before Stage 2, and the compact strip of the immortal-mode change after it).
 
 | Device | Portrait | Landscape |
 |---|---|---|
@@ -857,6 +866,9 @@ export function claim(i: number, prio: number, dq: number,
    | A 10 Hz edge split by small counter-steps (revised in review) | FAIL |
    | A 4 Hz strobe across flash-area changes or rotations every 30 ticks (revised in review) | FAIL |
    | An actor block moving across the view; the same block flashing in place at 5 Hz (revised in review) | PASS; FAIL |
+   | The stress replay, with its shot traces, at 3840×2160, 7680×4320 and 15360×8640 at DPR 1 (N_thr 9, 3 and 1), gain 1 (revised before Stage 2) | PASS |
+   | The same frames with every shot-trace and impact texel a reverse-video `#` (negative control; revised before Stage 2) | FAIL |
+9. **The overlay passes are flash-safe as drawn** (revised before Stage 2). Every cell the weapon art (at most 0.0417), the aim mark (0.0694) and the shot marks (0.0833) draw stays below `FLASH_DELTA` in every palette row, and every cell they cover or reveal is a surface (at most 0.0560), the weapon, one of their own or empty, never an edge mark. So none of them can make a gain-1 transition on any display, with no area or actor-identity argument (`tests/typeset/weapon.test.ts`, `aim.test.ts`, `shots.test.ts`). At the headroom gain the weapon's footprint is fixed through a kick, so a kick is never counted; but the trace has no headroom at N_thr 3 or below, so a change that brightens surfaces re-checks the traces (Phase 1 status).
 
 **Governor** (`src/core/render/flash-governor.ts`; render-side, deterministic):
 - **Interface.** Its inputs are the sim's `LightEvent`s, the layout's cells per window and the render options. Its output is a per-event amplitude scale and the firing-glow envelope. Its state lives in `RenderState`, and it advances once per typeset, consuming the ticks elapsed. It never writes sim state, and the checker runs the same code.
@@ -890,7 +902,7 @@ export function claim(i: number, prio: number, dq: number,
 
 - **Shortcut:** `Shift+C` (provisional; browsers don't use it). The native `copy` event (Ctrl/Cmd+C with no selection) supplies the same text. Key repeat (`e.repeat`) is ignored.
 - **Synchronous write:** call `navigator.clipboard.writeText` synchronously in the `keydown`, `click` or `pointerup` handler, with no `await` before it, from a string that is already built. Handle the result as `writeText(text).then(ok, openFallback)`. On touch, `pointerdown` does not grant activation.
-- **Content:** the **last presented buffer**, with the `cols`, `rows` and `col0` it was drawn with. It is the scene and overlay composite: `cols` characters per row, `rows` lines of the 3D view band, whole logical columns (pan ignored), no letterbox, no HUD band, no key legend (page text outside the frame; revised before Stage 2), weapon art included. Copy never re-renders and never advances state. In lockstep mode it equals that tick's golden frame.
+- **Content:** the **last presented buffer**, with the `cols`, `rows` and `col0` it was drawn with. It is the scene and overlay composite: `cols` characters per row, `rows` lines of the 3D view band, whole logical columns (pan ignored), no letterbox, no HUD band, no key legend and no `IMMORTAL` label (page text outside the frame; revised before Stage 2), weapon art, the aim mark and the shot trace and impact marks included (the last two revised before Stage 2). Copy never re-renders and never advances state. In lockstep mode it equals that tick's golden frame.
 - **Output invariant:** the text matches `/^[\x20-\x7E\n]*$/`. The serializer maps through a 95-entry table and joins rows with `\n`. The `¦` sentinel is added only by the golden writer.
 - **Native copy handler:** it acts only when the selection is collapsed and the target is not the fallback textarea or a form field. Otherwise it returns without `preventDefault()`, so a user's selection is never replaced.
 - **Fallback and feedback:** if the write is rejected, a readonly overlay `<textarea>` opens over the 3D view, filled through `.value`. Opening it sets `PAUSE_MODAL`, and closing it clears the bit, so the game resumes at once unless another bit holds it (revised before Stage 2: there is no pointer lock to exit). While it is open, the start and pause dialog leaves every key to it, so its Escape closes the fallback only; a blur or a hide still opens the dialog, in `paused` under it, so the game stays paused when it closes, a late success included (revised before Stage 2). A visible success or failure message appears within 200 ms.
@@ -943,7 +955,7 @@ export function claim(i: number, prio: number, dq: number,
   }
   export function createSession(cfg: { level: string; seed: number; layout: LayoutPresetId; options?: Partial<RenderOptions> }): Session;
   ```
-- **`TickIntent`** (`sim/input.ts`): `{ move: −1|0|1, strafe: −1|0|1, turnBam: Int32, fire, use, weapon: 0|1|2 }`. The keyboard reduces to it (`input/devices.ts`, through `core/input/controls.ts`), and the sim never reads devices (revised before Stage 2: there is no mouse or touch input, and `turnBam` stays any Int32, which replays and agents use).
+- **`TickIntent`** (`sim/input.ts`): `{ move: −1|0|1, strafe: −1|0|1, turnBam: Int32, fire, use, weapon: 0|1|2, toggleImmortal?: 0|1 }`. The keyboard reduces to it (`input/devices.ts`, through `core/input/controls.ts`), and the sim never reads devices (revised before Stage 2: there is no mouse or touch input, and `turnBam` stays any Int32, which replays and agents use). `toggleImmortal` (revised before Stage 2) is optional, absent meaning 0, and toggles immortal mode on its rising edge, as `use` acts; Shift+I latches it.
 - **Replay format** (`tests/replays/*.replay.txt`, parsed by `replay/format.ts`):
   ```text
   #replay format=v1 intent=v1 level=typesetter-test seed=42 layout=pixel4a-portrait options=mono:0,reducedFlash:0,reducedMotion:0 build=<hash>
@@ -953,6 +965,7 @@ export function claim(i: number, prio: number, dq: number,
   ```
   - **Grammar** (fixed in verification): 6 integer fields, an optional `xN` with N ≤ 216,000, `#` comment and mark lines, at most 128 characters per line.
   - **Versions.** `format=` is the file-format version and `intent=` the `TickIntent` schema version; a mismatch in either rejects the file. `build=` is informational only, so committed replays stay valid across commits.
+  - **`intent=v2`** (revised before Stage 2) adds an optional seventh field before the `xN`, ` 1` on a tick that toggles immortal mode. Only a stream that toggles is written `v2`; every other stream is still written `v1`, byte for byte, so every committed replay is unchanged and an older build rejects a toggling file at its header.
 
   Every golden header names its replay and tick.
 - **`RenderOptions` and `LayoutPreset`** (`src/core/options.ts`, `src/core/layout/presets.ts`). Each option is defined once, with its URL key, debug key and default:
@@ -966,7 +979,8 @@ export function claim(i: number, prio: number, dq: number,
 - **`window.__glyph`** (`src/web/agent-hook.ts`, dev and preview builds only, compiled out of production):
   - `session`;
   - `start()`, the start and pause dialog's button: Start, or Resume after a pause (revised before Stage 2). Until then `clock.paused` is true and `advance()` returns 0;
-  - `clock` (`pause`, `resume`, `advance(ticks)`);
+  - `clock` (`pause`, `resume`, `advance(ticks)`; `advance(ticks, 'keys')` takes each tick's intent from the keyboard through the frame loop's own keyboard tick, revised before Stage 2);
+  - `read()`, the page's state as fresh JSON (the tick, the pause mask and its reasons, the dialog, the queued keys and `session.state()`), which never steps or renders (revised before Stage 2);
   - `frameText()`;
   - `copy()`, which exercises the real copy path;
   - `loseContext()` and `restoreContext()`;
@@ -1037,7 +1051,7 @@ export function claim(i: number, prio: number, dq: number,
 
   **Closure rule (task 0.11).** Multiply the measured ns/sample and ns/cell by the worst-case counts above. The 22 ms limit is compared against the floor total **including the reserve**. If that total exceeds 22 ms with dynamic lights per cell, Stage 1 does not start until the caster changes. Stages 2 and 3 may each add at most +120 ns/cell on the floor.
 - **Node gates:**
-  - **Allocation check** (blocking). `npm run alloc-check` (`node --expose-gc tools/alloc-check.ts`) runs as its own process in CI, never inside Vitest. It drives the frame path the way `main.ts` does, through `pace()` from pre-made rAF timestamps: per tick a Session step, per typeset `render()`, the options, the cell and overlay texels and the degrade latch, per present the pan. The matrix: the `stress-arena` and `crowd-alert` replays (looped) at each pacing tier, 60 (one tick per typeset), 120 (a typeset every second vsync) and 30 (2 ticks per typeset), plus `stress-arena` at 60 with a layout change during the warm-up (portrait, then `pixel4a-landscape`, then `iphone11-portrait`, the tallest preset at 74 rows). Each case warms up **4,500 typesets** (five passes of the stress replay: 300 ends inside the first pass, whose new code paths each deoptimize once), calls `gc()` twice, subscribes a `PerformanceObserver` to `gc` entries and runs **3,000 typesets**. It fails on **any minor GC** or on **`heapUsed` growth above 64 KB** (65,536 B; garbage counts). The check is about the optimized steady state: it lowers V8's tier-up thresholds (`--invocation-count-for-turbofan=300`, `--minimum-invocations-after-ic-update=50`), since the once-a-frame functions reach the optimizing tier only after 10,000–20,000 frames at the defaults and box every double until then. Measured at landing: 0 minor GCs everywhere, 4–27 KB of growth per case. A unit test runs one case and its negative control (`--inject-bytes`, which must fail).
+  - **Allocation check** (blocking). `npm run alloc-check` (`node --expose-gc tools/alloc-check.ts`) runs as its own process in CI, never inside Vitest. It drives the frame path the way `main.ts` does, through `pace()` from pre-made rAF timestamps: per tick a Session step, per typeset `render()`, the options, the cell and overlay texels and the degrade latch, per present the pan. The matrix: the `stress-arena` and `crowd-alert` replays (looped) at each pacing tier, 60 (one tick per typeset), 120 (a typeset every second vsync) and 30 (2 ticks per typeset), `weapon-range` at 60 (revised before Stage 2: a stream on the creature-free `levels/alloc-range.txt`, outside `tests/replays`, and the one case whose measured window holds shots, the swaps and every phase of their traces; both replays' shots fall in the warm-up), plus `stress-arena` at 60 with a layout change during the warm-up (portrait, then `pixel4a-landscape`, then `iphone11-portrait`, the tallest preset at 74 rows). Each case warms up **4,500 typesets** (five passes of the stress replay: 300 ends inside the first pass, whose new code paths each deoptimize once), calls `gc()` twice, subscribes a `PerformanceObserver` to `gc` entries and runs **3,000 typesets**. It fails on **any minor GC** or on **`heapUsed` growth above 64 KB** (65,536 B; garbage counts). The check is about the optimized steady state: it lowers V8's tier-up thresholds (`--invocation-count-for-turbofan=300`, `--minimum-invocations-after-ic-update=50`), since the once-a-frame functions reach the optimizing tier only after 10,000–20,000 frames at the defaults and box every double until then. Measured at landing: 0 minor GCs everywhere, 4–27 KB of growth per case. A unit test runs one case and its negative control (`--inject-bytes`, which must fail).
   - **Microbenchmarks** (`tools/bench.ts`). Per-unit and noise-resistant: `castNsPerSample` and `typesetNsPerCell` on the stress replay, both orientations, the minimum of 7 runs. They run locally (`npm run bench -- --strict`) or nightly, compared with `bench-baseline.json` and scaled by the device ratio measured in 0.11. They are **not a hard CI gate**; CI only posts the numbers.
   - Browser jobs never assert timing (SwiftShader is a CPU rasterizer).
 - **Hot-loop rules:**
@@ -1378,7 +1392,7 @@ A three-area review with adversarial verification found two real bugs, both fixe
 
 #### Phase 1: Stage 1 "Readable at speed". Estimate 12–16 days, plus 1–2 days for the gate (revised in deepening).
 
-Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, crowds), R5, R5a, R6, R8 (including dynamic lights and the placeholder muzzle light), R10, R11, R12, R14 (default flash limits), R15–R17, R18 (desktop shortcut), R19, R20, R21.
+Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, crowds), R5, R5a, R6, R8 (including dynamic lights and the placeholder muzzle light), R10, R11, R12, R14 (default flash limits), R15–R17, R18 (desktop shortcut), R19, R20, R21. Revised before Stage 2, at the user's request: also R9's weapon art in four sizes with its recoil, the aim mark and the shot traces (Phase 1 status, "Immortal mode, the weapon view, the aim mark and shot trace, and e2e control tests").
 
 **Tasks** (1.11 runs first)
 - [x] **1.11 Browser test projects** (do first in Phase 1).
@@ -1419,7 +1433,7 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
 - [x] **1.5b Integration Scenario 2, automated** (new in verification): context loss during a hitscan warning, driven by the 1.11 browser harness in lockstep, in Chromium and WebKit.
 - [x] **1.6 Stand-in content and AI (R24):**
   - 2 species: one hitscan, one projectile thrower. Unaware until line of sight or a gunshot within noise range. AI paths through the shared flow field.
-  - 2 placeholder weapons with no art: one rapid-fire hitscan, one projectile.
+  - 2 placeholder weapons with no art: one rapid-fire hitscan, one projectile. (Revised before Stage 2: they now have their art, `src/core/art/weapons/`; Phase 1 status.)
   - 3 pickups; doors, switch and lift; 3 keys.
   - A debug health readout (dev and preview only).
 - [x] **1.7 Turning:**
@@ -1446,7 +1460,7 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
   - `npm run gate:stage1`.
   - Device performance runs: the 10-minute protocol, 3 runs per device, the floor in the 30 Hz tier (entered via `?tier=30` on the preview build).
   - The reproducible readability playtest in color and mono, plus the CVD pass.
-  - **The Look check for letters and shading** against `reference-stills/`, approved by the developer plus one tester.
+  - **The Look check for letters and shading** against `reference-stills/`, approved by the developer plus one tester. Revised before Stage 2: it also covers the weapon art and the aim mark, which Stage 1 now draws (stills 05 and 08).
   - The flash check, the size gate, and the turning, hitscan-warning and copy checks.
   - The iOS Safari spot check of the replay hashes.
 
@@ -1525,8 +1539,8 @@ Two changes came after the review:
   - There is no margin at `desktop-2560` headroom. The governed stress replay reaches exactly 6 large transitions a second, and FAIL is above 6.
   - Camera motion: at the headroom gain, 20 of the 102 colour runs of the six non-stress replays go over 6 a second (measured 2026-11-23), from walking, turning and riding the lift over lit surfaces. turn-sweep reaches 11 on `desktop-1920` and `desktop-2560`, walk-route 8, and lift-ride 7 on every landscape phone layout and 7 or 8 on the desktops. At gain 1 every run is 0. By design the gate judges only the stress replay at that gain, because the shipped palette's brightest surface is about 0.05. The textures and brighter lights of Stages 2 and 3 will need a rule for this.
   - Feel: with large falls spaced, the muzzle glow and near lamps step down at most every 20 ticks; small falls still pass at once. Check fades in the playtest.
-- **Render options.** `weapon` arrives with the Stage 2 art. `reducedFlash` and `reducedMotion` do nothing yet (tasks 2.6 and 3.3). Nobody has clicked through `?record=1` in a real dev server yet.
-- **Edge mark.** An actor in the scene cell under it shows through, because actors win over the overlay. The Stage 2 weapon pass must not clear the mark rows.
+- **Render options.** `weapon` (show, lower, hide) is still task 2.5's; the art arrived before Stage 2 and is drawn under every option (below). `reducedFlash` and `reducedMotion` do nothing yet (tasks 2.6 and 3.3). Nobody has clicked through `?record=1` in a real dev server yet.
+- **Edge mark.** An actor in the scene cell under it shows through, because actors win over the overlay. The weapon pass, which arrived before Stage 2, clears only its own texels and never the mark rows; the shot pass keeps columns 0 and `cols − 1` free (`tests/typeset/edge-mark.test.ts` typesets with the weapon and the aim mark).
 - **Context loss.** `main.ts`'s path for a context lost at boot, and its restore watchdog, have no browser tests. The harness and the renderer do.
 - **Copy.** The resolve and reject copy browser tests still assert 200 ms wall-clock windows. Move them to the injected clock if they flake.
 - **Test time.** The Node suite takes about 3 minutes, and `gate:stage1` about 7 minutes locally, mostly the R3 lint, vanish and flash runs. The flash-stress matrix and the every-tick snapshot restores could share runs, and the CI gate job runs the flash gate a second time.
@@ -1551,10 +1565,10 @@ A follow-up came while it was being built: "The keys should be listed on the ini
   - `?perf=1` creates the recorder and its bar at Start, after applying any row grow held while the dialog was up. Its header's `dpr`, `devW`, `devH` and timer granularity are those at Start. Every pause mid-run logs a `pause` event, which makes the run INVALID (`stats.ts PERF_EVENT_KINDS`; `tools/perf-report.ts` exits 4): the dialog's (Esc, a blur, a hidden page), the copy fallback's and a lost context's.
   - `?record=1` takes its header's options at Start; tick 0 is still the first recorded tick. `?bakeoff=1`'s R and T keys and its trial bar wait for Start.
   - The bottom dev bars (`?record=1`, `?bakeoff=1`) moved into `#view`, above the dialog and clear of the strip. The replay and perf bars blur their buttons after a click, as the trial bar already did, since keys aimed at a button no longer reach the game. Shift+L and N are named constants (`src/web/dev-keys.ts`), which the handler and the legend both read.
-- **The key legend** (`ui/legend.ts`, its table `core/input/legend.ts`). `#legend` is a static strip below `#view`, for the whole session: `W/Up forward`, `S/Down back`, `A/D strafe`, `Left/Right turn`, `Space fire`, `E use`, `1/2 weapon`, `Shift+C copy`, `Esc pause`. The table is generated from the bindings (`KEY_BUTTONS`, `KEY_WEAPONS`, `COPY_KEY_CODE`, `PAUSE_KEY_CODE`). Dev and preview builds add F6 to F10, Shift+L, N with `?record=1` and R and T with `?bakeoff=1`; `?bakeoff=1` leaves out the game keys, which drive nothing there. The dialog, the copy fallback, `#hint` and the bottom dev bars sit in `#view`, so nothing covers the strip, and copy as text never includes it. `html` has `-webkit-text-size-adjust: 100%`, so iOS does not enlarge it on rotation.
+- **The key legend** (`ui/legend.ts`, its table `core/input/legend.ts`). `#legend` is a static strip below `#view`, for the whole session: `W/Up forward`, `S/Down back`, `A/D strafe`, `Left/Right turn`, `Space fire`, `E use`, `1/2 weapon`, `Shift+C copy`, `Esc pause` (the next change added `Shift+I immortal` after `1/2 weapon`, below). The table is generated from the bindings (`KEY_BUTTONS`, `KEY_WEAPONS`, `COPY_KEY_CODE`, `PAUSE_KEY_CODE`). Dev and preview builds add F6 to F10, Shift+L, N with `?record=1` and R and T with `?bakeoff=1`; `?bakeoff=1` leaves out the game keys, which drive nothing there. The dialog, the copy fallback, `#hint` and the bottom dev bars sit in `#view`, so nothing covers the strip, and copy as text never includes it. `html` has `-webkit-text-size-adjust: 100%`, so iOS does not enlarge it on rotation.
 - **What the legend costs.** The 3D view is the shell less the strip, so the measured grid loses rows (`tests/gl/legend.browser.test.ts`).
-  - **Production's strip** costs at most 3 on every layout preset, whatever the browser's chrome leaves. Its text is 12 px, 10 px under 480 CSS px wide (a portrait phone) and 9 px under 360 px. The exception, open for the user's sign-off: at scale 1 on a 2x phone under 600 CSS px wide (the 568x320 iPhone SE of 2016), its two lines cost 6 rows.
-  - **A dev or preview build's strip** also lists the dev keys: F6 to F10 and Shift+L always, N with `?record=1`, R and T with `?bakeoff=1`. So it takes 3 or 4 lines on a portrait phone and costs at most 5 rows on every preset, whatever the chrome leaves. At each preset's own size, in a plain run or with `?record=1`, that is 4 or 5 on every portrait phone, 2 or 3 more than production's: the iPhone 11 in portrait gets a 69×69 grid, against production's 69×72. With `?bakeoff=1`, which leaves out the game keys, it is 1 or 2 more. It is 5 on `iphonese2-landscape` (production's: 3), and with `?record=1` 5 on the floor landscape presets too. On a landscape phone it is 0 to 2 more than production's in every run. A `?perf=1` run's strip leaves the dev keys out, so it is production's, and so is the grid the R20 perf runs measure (`core/input/legend.ts legendGroupsWith`; `tests/gl/main-perf.browser.test.ts`).
+  - **Production's strip** costs at most 3 on every layout preset, whatever the browser's chrome leaves. Its text is 12 px, 10 px under 480 CSS px wide (a portrait phone) and 9 px under 360 px. The exception, open for the user's sign-off: at scale 1 on a 2x phone under 600 CSS px wide (the 568x320 iPhone SE of 2016), its two lines cost 6 rows. (The next change, below, made it 10 px in compact lines under 560 CSS px, for ten entries, and bounds it in CSS px off the presets.)
+  - **A dev or preview build's strip** also lists the dev keys: F6 to F10 and Shift+L always, N with `?record=1`, R and T with `?bakeoff=1`. So it takes 3 or 4 lines on a portrait phone and costs at most 5 rows on every preset, whatever the chrome leaves. At each preset's own size, in a plain run or with `?record=1`, that is 4 or 5 on every portrait phone, 2 or 3 more than production's: the iPhone 11 in portrait gets a 69×69 grid, against production's 69×72. With `?bakeoff=1`, which leaves out the game keys, it is 1 or 2 more. It is 5 on `iphonese2-landscape` (production's: 3), and with `?record=1` 5 on the floor landscape presets too. On a landscape phone it is 0 to 2 more than production's in every run. (Since the next change's compact strip, below: 1 or 2 more than production's on every portrait phone, the same as production's with `?bakeoff=1`, and 5 on the floor landscape presets in a plain run too.) A `?perf=1` run's strip leaves the dev keys out, so it is production's, and so is the grid the R20 perf runs measure (`core/input/legend.ts legendGroupsWith`; `tests/gl/main-perf.browser.test.ts`).
   - The presets and the goldens are unchanged.
 - **The tuning re-bless.** `MOUSE_BAM_PER_COUNT`, `MOUSE_MAX_COUNTS`, the `TOUCH_*` constants and `EDGE_GUARD_PX` left `TUNING`, so the `tuning=` hash on line 4 of the 4 session goldens went from `9db6f6ca` to `56dbc130`, in a commit of its own. No frame body, replay or hash file changed. The turn accumulator (`mouseBam`, `mouseRemainder`, `addMouse`) went too. `intent=v1` and `format=v1` are unchanged, and `turnBam` is still any Int32.
 - **A boot test.** `tests/gl/main.browser.test.ts` boots `main.ts` itself, for the legend, the dialog's keys, the copy fallback and the dev bars. `tests/gl/main-perf.browser.test.ts` boots it with `?perf=1`, for production's strip and grid and for every pause that voids the run, a context lost and restored mid-run among them. A context lost at boot and the restore watchdog still have no browser test (Follow-ups above).
@@ -1588,9 +1602,84 @@ Checks at `b67ee5a`, all passing: typecheck; 1,270 Node tests; 426 browser tests
 - **AZERTY labels.** The legend names physical keys by their US-layout names (`KeyboardEvent.code`), as the bindings do, so on AZERTY the keys it calls W and A are marked Z and Q. Naming the player's own keys needs `navigator.keyboard.getLayoutMap`, which only Chromium has.
 - **On the phones.** Nobody has played with a paired keyboard on the reference phones yet. Task 0.11 and the device matrix's week-one log now check that every key on the legend works there.
 - **The 568x320 exception** above waits for the user's sign-off.
-- **The smaller grid in the device procedures,** also for the user's sign-off. The playtests (with `?record=1`), the font trials and the week-one log run preview builds, whose strip lists the dev keys (What the legend costs, above). At the preset sizes, on a portrait phone (the binding iPhone 11 and SE 2020 included), the playtests and the log see a grid 2 or 3 rows shorter than production's: the strip takes 4 or 5 rows, where the design accepted 1 to 3. The font trials' strip leaves out the game keys, so their grid is 1 or 2 rows shorter. In landscape the gap is 0 to 2 rows: 2 on the iPhone SE 2020, none on the floor phones without `?record=1`.
+- **The smaller grid in the device procedures,** also for the user's sign-off. The playtests (with `?record=1`), the font trials and the week-one log run preview builds, whose strip lists the dev keys (What the legend costs, above). At the preset sizes, on a portrait phone (the binding iPhone 11 and SE 2020 included), the playtests and the log see a grid 1 or 2 rows shorter than production's: the strip takes 3 to 5 rows, where the design accepted 1 to 3. The font trials' strip leaves out the game keys, so their grid is production's. In landscape the gap is 0 to 2 rows: 2 on the iPhone SE 2020 and the floor phones. (Revised by the next change's compact strip: this was 2 or 3 rows shorter, the strip 4 or 5 rows, the font trials' grid 1 or 2 rows shorter, and none on the floor phones without `?record=1`.)
 - **The R20 perf runs measure production's grid** (revised before Stage 2: they drew that smaller grid, 3 to 6% fewer cells and samples than production on a portrait phone, which made their work numbers slightly optimistic). A `?perf=1` run's strip leaves the dev group out, as its debug readout already was (`url-params.ts debugHudWanted`), so it is production's strip and the run draws production's grid (`core/input/legend.ts legendGroupsWith`; `tests/gl/main-perf.browser.test.ts`).
 - **The missing keyup after Cmd on macOS** (Phase 0) matters more now that the keyboard is the only input: a key released while Cmd is held stays down until a blur, a pause or its next keyup.
+
+##### Immortal mode, the weapon view, the aim mark and shot trace, and e2e control tests (2026-11-23)
+
+**The requests.** Before the next stage, the user asked, in two messages (verbatim):
+
+> Add immortal mode key combination and add it in the legend and the dialog. Check that controls work as intended, for this build tests. make sure the chosen weapon is visible on the screen like in real Doom game.
+
+> The player's aim mark should always be on the screen as well as the player's weapon. The trace of player's shot should also be shown every time the player shoots.
+
+The design settled the open points, each open to the user's veto: Shift+I is the key; the weapon and the aim mark stay on screen alive or dead, paused or behind the dialog; the aim mark beats creature bodies (origin R5's one exception); a launcher shot that finds no free shell slot is not fired; the shared fire cooldown stays (Follow-ups below).
+
+**What changed.** Each change is also marked "(revised before Stage 2)" where it applies. The origin's R3, R5, R5a, R9, R18 and R22 carry the same changes; R9's weapon budget is now about a third of the rows.
+- **Immortal mode** (`sim/actors.ts`, `sim/state.ts`). Sim state, off at every session start, toggled by `TickIntent.toggleImmortal` (optional, absent 0) on its rising edge, as `use` acts: a batch that repeats one intent toggles once, and a dead player's toggle does nothing. While it is on, no hit lowers health or armor and the player cannot die, but every shot still lands (a projectile is consumed, a gunner's hit is in `state().hits`). It is sim header byte 54 and actor header byte 17, both 0 in a stream that never toggles, so every committed hash and `SIM_STATE_VERSION` 3 stay. `state().player` gains `immortal` and `fireCooldown`, and `Session.immortal` reads the mode without allocating.
+  - **Shift+I** (`controls.ts IMMORTAL_KEY`) latches one toggle for the next tick; two presses before a tick cancel. Plain I latches nothing but is a game key. A repeat, Ctrl+Shift+I (the browser's DevTools) and any press behind the dialog or the copy fallback toggle nothing, and a resume drops a latched toggle.
+  - **Replays.** `intent=v2` adds an optional seventh field, ` 1` on a toggling tick. Only a stream that toggles is written `v2`; every other is still `v1`, byte for byte, so every committed replay is unchanged and an older build rejects a toggling file at its header. `?record=1` and `tools/play.ts --record` write it.
+  - **The indicator** (`ui/immortal.ts`): `IMMORTAL` in a black box at the top right of the 3D view (`#glyph-immortal`), and on each change a visually hidden `role=status` line (`#glyph-immortal-status`): `Immortal mode on` or `Immortal mode off`. main.ts shows `Session.immortal` on every frame it uploads and writes the DOM only on a change, so the label follows the sim, never the keydown. It is page DOM, never cells, so copy, the goldens and the hashes never see it. At the top right it never meets the dev HUD from 320 CSS px wide.
+  - **The legend and the dialog.** `Shift+I immortal` follows `1/2 weapon`, generated from the binding; the strip and both dialog states show it through the shared renderer. A discovery test presses every letter, digit, arrow and function key, with and without Shift, so a binding added without its entry fails. `?bakeoff=1` leaves it out with the other game keys.
+- **The strip with ten entries.** Under 560 CSS px wide its text is 10 px in compact lines: line-height 1.1, no row gap, 1 px vertical padding and key boxes with side borders only (`index.html` sets `--legend-gap`, `--legend-pad` and `--legend-key-border`, which the inline styles read; the dialog's list keeps its full boxes). So production's strip still costs at most 3 rows on every layout preset: three lines, 35 CSS px, on a portrait phone, 31.67 px on a 320 px phone, and no key box's top or bottom edge crosses into the next line.
+  - **Off the presets the bound is in CSS px:** at most 36 CSS px on any view 320 CSS px wide or more (two lines of 12 px, or three compact lines of 10 px), at most 4 lines and 48 px narrower, and text never under 9 px. A sweep of every width from 280 to 1100 CSS px pins it.
+  - **What that costs where grid rows are under 12 CSS px** (for the user's sign-off, with the 568x320 exception above, still 6 rows): 4 rows at 320x569 at dpr 1.5, 5 at 360x640 and 640x360 at dpr 1.5 (rows of 8 CSS px at scale 1), and 4 on a folded Galaxy Fold (280x653 at dpr 3, scale 2). With ten entries no one-line strip of 9 px fits a 1.5-dpr landscape phone, so it has none.
+  - **The compaction reaches 559 px**, not 479 as first designed: with ten entries a view 480 to 503 CSS px wide took three lines of 12 px, 53 px.
+  - A dev or preview build's strip now costs 1 or 2 rows more than production's on a portrait phone (the same as production's with `?bakeoff=1`), 0 to 2 more on a landscape phone: the follow-up "The smaller grid in the device procedures" above has the numbers.
+- **The weapon view** (`typeset/weapon.ts`; art in `src/core/art/weapons/`). The selected weapon at the bottom centre of the 3D view, its barrel on the aim column, in original art traced from no game's sprites: the rifle a slim rail with a sight, a barrel band, a receiver and two bracing arms; the launcher a wide tube with a muzzle ring and a black bore.
+  - **Sizes:** large 12 rows, medium 8, small 6 and tiny 4, the first within a third of the rows and 2/5 of the columns; tiny on 9 to 11 rows; none under 9 rows or under `#hint`. The six portrait presets get large, the landscape phones and desktops medium, `a51-landscape` small.
+  - **Kick and wait:** after its own shot it kicks inside a fixed footprint (the rifle 1 row for 2 frames, the launcher 2, 2, 1, 1), never for a dead player. The fire cooldown is shared, so after a launcher shot a selected rifle is drawn lowered while the cooldown is above its period, rises a row a tick to rest, then fires in its own rhythm. A swap shows on the first frame after the selecting tick.
+  - It is drawn alive or dead, paused or behind the dialog; only the dev bakeoff, whose reticle stands in, draws none. Every scene actor shows through it. It reads only encoded sim state (the weapon, the cooldown, the muzzle count), so nothing new is sim or snapshot state, and no option changes it.
+- **The aim mark** (`typeset/aim.ts`, role `aim` 16): `-` on a grid with an odd row count, `_` on an even one, one cell either side of the aim cells on row `(rows − 1) >> 1`, never on them and never in an edge-mark column, in the marker family's white. It is drawn on every frame but the bakeoff's.
+  - **The composite's one exception** (origin R5): an aim-mark texel also beats a creature body, so the mark stays on screen behind a crowd. A letter, a warning, a projectile head or trail, the lock-on marker and a pickup still show through it, and every actor still shows through the weapon art and the shot marks. One table, `cells/buffer.ts OVERLAY_OVER_ACTOR`, defines it for every composite (the shader through its generated `OVER_ACTOR` macro, its mirror, copy, the golden planes, the plane hashes, annotated frames and the flash checker), and a test holds each to it over every scene role, scene flag set and overlay role, the real shader in Chromium and WebKit included.
+  - **Measured** (the three firing replays at the 17 presets and four DPR-1 monitors): both arms are hidden on no frame of crowd-alert or weapon-switch (4–6% and 2–11% under R5 alone), and on stress-arena on none at 14 of the 21 layouts, 0.11% at `iphone11-landscape`, and 17–20% at 6, under its 20 spawners' projectile heads and trails (7–31% under R5 alone). The real checker gives the exception no change at all: on 132 runs at gain 1 and the headroom gain, every verdict, maximum and transition count is R5's.
+- **The shot trace and impact marks** (`typeset/shots.ts`, roles `shotTrace` 17 and `shotImpact` 18; `ROLE_COUNT` 19). Every player shot shows on screen:
+  - each rifle shot's trace at ages 0–3 (`TRACE_TICKS` 4, so each shot of a 10-a-second burst shows its own, in 2 typesets at 30 Hz): a line of `'` from the muzzle, the drawn art's top in column `cols >> 1`, lowered with it, to where the shot went. That is the target at the mid-height where autoaim aimed, or the first cell that blocks the aim at eye height; with neither within 40 cells it is a far trace whose last third fades to `.`, leaving no mark;
+  - a streak of `'` to each of the player's shells in flight;
+  - `:` over `"` for 8 ticks (`IMPACT_TICKS`) at a hit's, a wall's or a shell's stop, a kill's included; a hit's mark moves beside the body over it.
+
+  End points are world points projected each frame, so a trace moves with the world after a turn or a step. A shot cell covers the weapon only at a rifle trace's muzzle cell. Every scene actor, creature bodies included, shows through the traces, and the aim mark is drawn over them. All three marks are at most 0.0833 in every palette row, below `FLASH_DELTA`.
+  - **The shot record** (`render/shot-record.ts`): the player's last 16 shots, render state the Session keeps beside the governor. It reads a per-tick shot report the sim derives and never encodes (`simHash` and every hash file unchanged), after every sim tick on every `step()` path. `SNAPSHOT_VERSION` is 5: the record, 993 bytes, is the snapshot's last section, and a version 4 snapshot is refused.
+  - `ProjectileView.fromPlayer` marks the player's shells, so only they get a streak.
+  - **A launcher shot that finds no free shell slot is not fired** (`sim/actors.ts playerFire`). With all 64 projectile slots in use it used to spend its ammo and spawn nothing, a shot with no trace. Now it spends no ammo, starts no cooldown and makes no muzzle light, kick or shot report, and a held Fire tries again on the next tick. No committed replay fills the pool, so every hash is unchanged.
+- **Goldens,** re-blessed twice, each in a commit of its own. For the weapon and the mark, the glyph, fg and semantic columns of all 4,065 rows of the 7 hash files and the planes of the 4 session goldens. For the trace, only the 116, 693 and 119 rows of crowd-alert, stress-arena and weapon-switch whose overlay holds a shot cell, and the two stress-arena session goldens' reduced-flash and reduced-motion frames. Every tick, sim, entity and depth hash, every header and every replay is unchanged.
+- **A new replay, `weapon-switch`** (230 ticks, written by hand): 5 rifle shots at the lit-room gunner, 2 launcher shots, the rifle lowered after them, rising and firing once, the launcher again, then a turn to the spitter closing in. It joins the hash goldens, the R3 lint, the vanish and warn checks, copy and the gain-1 flash runs. `stress-arena` never selects a weapon, so the headroom check never sees a swap or a rise.
+- **Flash safety.** The weapon (at most 0.0417), the mark and the shot marks are below `FLASH_DELTA` as drawn in every palette row, so none can make a gain-1 transition on any display. The weapon's footprint is fixed through a kick, so the headroom check never counts one. `tests/replay/flash-check.test.ts` runs the stress replay at 3840×2160, 7680×4320 and 15360×8640 at DPR 1 (N_thr 9, 3 and 1): PASS at gain 1, and FAIL with every shot cell a reverse-video `#`. `npm run flash` keeps every gate verdict. Its one change is off the gate: crowd-alert at `iphone11-landscape-safe` goes from PASS 3/s to WARN 4/s at the headroom gain, in colour, mono and reduced. Measured off the gate too, weapon-switch at `desktop-1366` goes from 1/s to 2/s at the headroom gain, from its swap, still PASS.
+- **alloc-check** gains `weapon-range@60`, the one case whose measured window holds shots. It is a stream outside `tests/replays` on the creature-free `levels/alloc-range.txt`: a far, a wall and a launcher shot every 480 ticks, the swaps, the lowered rifle and every phase of their traces and impact marks. It allocates +27,904 B with no minor GC; 64 B injected per typeset fails it.
+- **The dev hooks** (`agent-hook.ts`, dev and preview only): `__glyph.read()`, the page's state as fresh JSON that never steps or renders; and `__glyph.clock.advance(n, 'keys')`, which takes each tick's intent from the keyboard through the frame loop's own keyboard tick (`main.ts keyboardTick`), so real keys reach the sim in lockstep.
+- **Every control is tested** (the request's "Check that controls work as intended, for this build tests"):
+  - `tests/input/keys-to-sim.test.ts`: every binding and chord from key codes through `createControls` and `takeIntent` to a Session, against a twin stepped with the expected intents, each with its negative control.
+  - **End-to-end tests** (`npm run test:e2e`, `tests/e2e/`, `docs/testing/e2e.md`): the built preview page under its CSP, served with `public/_headers`' headers, driven by real key presses in Chromium and WebKit and checked against a Node twin. They cover the start, the pause, moving, firing and using, the chords, the weapon (its pixels on screen too), immortal mode, death and copy. The aim mark is checked at every step, and the shot after every keyboard tick that fires. Every binding also runs with KeyQ and under a key-eater for its keys, and must then fail.
+  - **24 source mutants** (`npm run e2e:mutants`): each is one exact string replaced in one module, built into a preview of its own, and killed by the e2e test named for it.
+  - **CI.** The chromium job runs `test:e2e:chromium`, then `e2e:mutants -- --json` (its timeout 35 minutes); the webkit job runs `test:e2e:webkit`. `tests/build/ci-workflow.test.ts` requires the three steps. It was checked locally only: nothing was pushed.
+  - **No control was found broken,** so no `fix(...)` commit was needed. One mutant first survived: a hit's trace ending at the eye's height, since at 8 cells the eye's height and the mid-height of gunner 1 project into one row. The fire-use test gained a hit at 6 cells, which kills it.
+
+**The commits,** after `7c512e6`, in order:
+- first the previous change's last review findings: `97dfa82` the page lint catches a bracketed `cursor: none` and `outerHTML +=`; `1a82d58` a full hitch log never drops an event that voids the run; `590887f` a `?perf=1` run shows production's key legend; `b2ce2a7` the copy fallback or a lost context mid-run voids a `?perf=1` run too; `bb13864` a blur or a hide while the copy fallback is open still pauses; `2c85a53` the dist test's path, P measured after Start, and P4's pause rule;
+- immortal mode: `63be842` the sim, on the toggle's rising edge; `8351c75` `intent=v2`; `f49f7b0` Shift+I while playing; `d1f3066` the `IMMORTAL` label and its announcement; `e93158c` Shift+I in the legend and the dialog, the portrait strip within 3 rows;
+- the weapon and the aim mark: `df12722` the art in four sizes; `2293c7f` the weapon pass and the aim mark; `26f1b56` the aim mark wins over creature bodies in every composite; `0c11083` the Session draws them; `ca8db69` the re-bless; `91d7c03` the weapon-switch replay;
+- the shot trace: `0a1f911` the sim's shot report, and the launcher not fired without a free slot; `3146432` the shot record and `ProjectileView.fromPlayer`; `8586aec` every shot recorded, snapshot version 5; `02b2ec6` the trace and impact marks; `978a512` the re-bless; `6557c2c` the DPR-1 flash fixtures; `27667d9` the alloc case; `62bef03` the far shot down the test level's corridor, as drawn;
+- the control tests: `3b81b6b` `read()` and `advance(n, 'keys')`; `153efb2` every binding from key codes to the sim; `7f6ebb2` the e2e runner; `4cca1ca` the e2e tests; `000ff17` the mutants; `2d99cac` CI; `a04dad7` the key-eaters for 1 and Tab; `ab5080c` page errors counted from before the boot;
+- then the documentation that records it, and the reference stills with the shipped rifle.
+
+**Checks at `ab5080c`** (the documentation commits after it change no code), all passing: typecheck; 1,757 Node tests; 594 browser tests in Chromium and WebKit together; 212 e2e tests in both engines; all 24 mutants killed; `npm run flash` WARN (exit 3, which passes: 408 runs, 27 WARN, all stress-arena, no FAIL, and all 17 negative controls FAIL); alloc-check 8 of 8; the build, the dist check and the size gate. The typeset library is 17.0 KB gzipped (limit 20 KB) and the page is 56.1 KB (limit 60 KB).
+
+**Follow-ups:**
+- **The shared fire cooldown** stays, as decided, for the user to confirm. One cooldown serves both weapons, so after a launcher shot the rifle first fires 40 ticks (`LAUNCHER_PERIOD_TICKS`) later: a switch never skips the recovery of the shot just fired. The rifle is drawn lowered meanwhile, rising to rest, so the wait shows on screen. Clamping the cooldown to the new weapon's period was rejected, since switching to the rifle and back after each launcher shot would then fire the launcher every 6 ticks. A cooldown per weapon is a possible follow-up.
+- **The pre-existing allocations** found while measuring, out of scope here; each needs its own fix and alloc case:
+  - the caster allocates facing along x from `typesetter-test`'s start, up to 1.2 KB a cast (58 minor GCs in 3,000 casts at 0°, none at 90° or 248°);
+  - `chase`, `separate` and `claimActors` allocate around a player who never dies;
+  - a restore leaves the frame path deoptimized (with a restore at each loop, 28 minor GCs and +3.2 MB);
+  - the cold shot paths `aimTarget` and `noise` allocate.
+
+  So no alloc case can hold a live creature yet, and a hit's trace and the move of its impact beside the body stay unmeasured; the creature-free `weapon-range` case is this change's measure. Its stream also grows about 8 B a tick over longer windows, as it does on `8586aec`, before the shot pass.
+- **The trace has no flash headroom at N_thr 3 or below.** At gain 1 it can never flash. At the headroom gain, off the gate, on DPR-1 monitors whose N_thr is 3 or 1, it worsens runs that already WARN or FAIL there. On the design's prototype, stress-arena at 7680×4320 (N_thr 3) went from FAIL 7 to 12 a second; at N_thr 1, stress-arena from FAIL 10 to 16, crowd-alert from FAIL 8 to 16, and weapon-switch from WARN 4 to as much as FAIL 11. A palette, light or texture change that brightens surfaces (task 2.1's edges, 3.1's textures) must re-check the traces there (the flash solution's gap 6).
+- **No weapon on a grid under 9 rows.** The solver bounds rows only from below, so a short desktop window gets few: 1280×215 solves to 106×8, with no room for the art below the aim mark, so it shows none.
+- **On a 9-11-row grid the tiny art takes 36–44% of the rows**, past R9's third; R9 allows 4 rows there. A 1280×287 or 1920×431 stage solves to 106×11, and 11520×2160 to 101×9.
+- **A near body can cover a whole rifle trace.** Bodies win over the traces (R5), so on 37 of the 2,352 stress-arena shot-runs, on landscape phones and two ultrawide monitors, a near creature covers the trace and its muzzle cell, and only the impact beside it shows (measured on the prototype). Every shot still shows a trace or impact cell on each of its frames.
+- **Firefox by hand.** Browser and e2e CI run Chromium and WebKit only, so Shift+I and its label, the weapon, the aim mark and the trace are checked in Firefox by hand (`docs/testing/device-matrix.md`).
+- **The strip off the presets** costs 4 or 5 rows on a 1.5-dpr phone and 4 on a folded Fold (above), for the user's sign-off.
 
 #### Phase 2: Stage 2 "Structure and feedback". Estimate 8–10 days, plus the gate.
 
@@ -1618,17 +1707,19 @@ Origin R22 Stage 2 scope: R1 edges; R4 (size slots, glitch effect, placeholder c
   - Splatter decals are sim state (surface id, u, v, age), applied in the surface path. They are capped at a few cells per hit and per surface, and fade over time.
   - Debris is a punctuation burst lasting under 1 s, in the splatter family, claiming at priority 10, deterministic.
   - Neither ever overwrites an actor.
-- [ ] **2.5 Weapon art** (`typeset/weapon.ts` → `OverlayBuffer`, `src/core/art/weapons/*.ts`):
-  - 2 weapons, each in a portrait size and a landscape/desktop size, with idle, recoil and muzzle frames.
-  - At most `floor(0.2·rows)` rows and `0.4·cols` columns, never over the center.
-  - Actors with priority 1–7 show through the art (composite rule). When the lock-on target or a warning falls inside the art rectangle, the art also lowers (a golden fixture covers this).
-  - A lower or hide render option.
+- [ ] **2.5 Weapon art** (`typeset/weapon.ts` → `OverlayBuffer`, `src/core/art/weapons/*.ts`). *Partly done before Stage 2, at the user's request (Phase 1 status, "Immortal mode, the weapon view, the aim mark and shot trace, and e2e control tests"): the 2 weapons' art in four sizes, idle and recoil (a kick inside a fixed footprint), the lowered rifle that shows the shared cooldown, the swap, and the budget, now at most `floor(rows / 3)` rows (4 on 9 to 11 rows) and `floor(2·cols / 5)` columns, never over the center. Actors with priority 1–7 show through it (composite rule).* What stays here:
+  - ~~2 weapons, each in a portrait size and a landscape/desktop size, with idle, recoil and muzzle frames.~~ The muzzle frames, with no `*` (R3).
+  - ~~At most `floor(0.2·rows)` rows and `0.4·cols` columns, never over the center.~~ Done, within a third of the rows (origin R9, revised before Stage 2).
+  - When the lock-on target or a warning falls inside the art rectangle, the art lowers (a golden fixture covers this).
+  - A lower or hide render option (`weapon`). With a URL key that turns it on in every build, as `mono`'s does, `options.ts optionPairs` would write `weapon:0` into every recorded header, so the bots' replays would no longer match the committed ones; a dev-only key at its default would not.
+  - Sway (task 3.3) and lighting the art.
+  - #4's lock-on marker (`> <`) is a separate thing from the aim mark (`typeset/aim.ts`), which is drawn on every frame and never moves.
 - [ ] **2.6 Damage ring and reduced-flash:**
   - The render-side border ring: orange, under the area threshold, meeting the protan floor, with hit merging.
   - Reduced-flash swaps in a static directional indicator and dims the muzzle light.
 - [ ] **2.7 Stage 2 gate:**
   - `npm run gate:stage2`.
-  - The weapon-art budget check in both orientations.
+  - The weapon-art budget check in both orientations (the art's size rule is already unit-tested at every preset and on short grids, `tests/typeset/weapon.test.ts`; revised before Stage 2).
   - The Look check for edges.
   - The full R22 exit gate: R20 re-run, because EDGE_LUT adds per-cell work (≤ +120 ns/cell on the floor).
   - The CVD playtest pass, aiming to include at least one tester with a CVD.
@@ -1775,7 +1866,7 @@ Document all of them in `docs/architecture/typesetter.md` and `docs/agents.md`.
   - Lowercase means unaware and uppercase means alerted, plus the `ALERT_STEP` luminance ratio.
   - Outlines are blank, never over an actor, and never between creatures that touch.
   - Crowd spread follows the stated rules (N, S, E, W first), and in the pack replay every letter stays visible on every frame.
-- [ ] R5 / R5a: a property test checks that every visible actor holds at least 1 cell and that nothing shows through architecture. The draw order matches R5a through `ROLE_RULES` and `claim()`, and the permutation property holds. Priorities 1–7 show through the overlay layer.
+- [ ] R5 / R5a: a property test checks that every visible actor holds at least 1 cell and that nothing shows through architecture. The draw order matches R5a through `ROLE_RULES` and `claim()`, and the permutation property holds. Priorities 1–7 show through the overlay layer, but for R5's one exception: the aim mark beats a creature body (revised before Stage 2; every composite agrees with `overlayWins` on every role and flag combination).
 - [ ] R6: warnings follow the lifecycle above (in-tick order, `WARN_MAX`, FIFO, cooldown). There are zero unwarned hits in replays, the planted-shot negative control is caught, and every warning is presented for ≥ 4 frames. The projectile head, trail and approach cue appear as specified.
 - [ ] R8: the visibility tests pass with symbolic constants. An unaware creature at `D_CLOSE + 1` in `L_DARK` is absent, and an alerted one is present at ≥ `FLOOR_LEVEL`, also beyond the range cut. Dynamic lights never change actor or warning cells.
 - [ ] R10 / R11:
@@ -1788,7 +1879,8 @@ Document all of them in `docs/architecture/typesetter.md` and `docs/agents.md`.
   - The `s = 1` fallback and the hint below 40 columns work.
   - Safe areas, asymmetric row hysteresis, the no-WebGL2 screen and context loss all behave as specified.
   - The shader equals the mirror byte for byte in Chromium and WebKit.
-- [ ] R18 (desktop): the shortcut and the native copy event both work and ignore key repeat. The text is the last presented buffer (equal to the golden frame in lockstep), is ASCII-only, and never replaces a user's selection. Feedback appears within 200 ms, and the fallback works.
+- [ ] R18 (desktop): the shortcut and the native copy event both work and ignore key repeat. The text is the last presented buffer (equal to the golden frame in lockstep), is ASCII-only, and never replaces a user's selection. It includes the weapon art, the aim mark and the shot traces (revised before Stage 2). Feedback appears within 200 ms, and the fallback works.
+- [ ] R9 (Stage 1 part, revised before Stage 2): the weapon art fits its budget at every preset and on short grids; it kicks only after its own shot and never for a dead player; the lowered rifle rises as the shared cooldown drains; the weapon and the aim mark are on every frame, alive or dead, paused or behind the dialog; every shot's first frame holds its trace, and each impact sits at its end point as projected in that frame.
 - [ ] R19: one embedded bitmap font, vendored with its hash, and the full license embedded in the bundle. No font requests.
 - [ ] R20 / R21: the gates described under Non-Functional Requirements.
 
@@ -1796,7 +1888,7 @@ Document all of them in `docs/architecture/typesetter.md` and `docs/agents.md`.
 - [ ] R1 edges: the EDGE_LUT properties and named-mask tests hold, every override has its test, and the Look check passes for edges.
 - [ ] R4 (rest): art sizes with hysteresis; unaware and alerted art plus attack and pain frames; the glitch effect never alters the identity letter or its case.
 - [ ] R7: reserved patterns persist at distance or collapse to their reserved glyph, door animation leaves no residue, and key doors are distinguishable in monochrome and under CVD simulation.
-- [ ] R9: splatter and debris caps and lifetimes hold, and neither overwrites an actor. Weapon art stays within budget in both orientations, sits in the overlay layer, and gives way to the lock-on target and to warnings. The hide and lower option works.
+- [ ] R9: splatter and debris caps and lifetimes hold, and neither overwrites an actor. Weapon art stays within budget in both orientations (a third of the rows, revised before Stage 2), sits in the overlay layer, and gives way to the lock-on target and to warnings. The hide and lower option works.
 - [ ] R14 (reduced-flash): the setting swaps in the static indicator and dims the muzzle light. The damage ring meets the protan floor, and the checker passes.
 
 **Stage 3**
@@ -1949,6 +2041,7 @@ These are carried from the origin's Success Criteria, with how each is measured.
   These are the interfaces for #2, #3, #4 and #7.
 - `docs/agents.md`: the Session API, the replay format, the `tools/play.ts` REPL, `window.__glyph` with `?agent=1&lockstep=1&layout=<preset>` (and `__glyph.start()` first, revised before Stage 2), the tool JSON schemas and exit codes, and which gate items need a human.
 - `docs/testing/device-matrix.md` and `docs/testing/device-protocol.md`: the 10-minute thermal protocol, pacing tiers, validity rules, timer granularity, `R_device`, and what is collected.
+- `docs/testing/e2e.md` (new before Stage 2): how to run the end-to-end tests on the built page and the e2e mutants.
 - `docs/playtests/typesetter-protocol.md` and `docs/playtests/reference-stills/`: the test level scenes, scripts, reproducible conditions and recording sheet.
 - `docs/accessibility/flash-safety.md`: thresholds, checker design, governor rules, setting names.
 - `public/LICENSES.txt` and `font/credits.ts`: the Spleen BSD-2 notice.

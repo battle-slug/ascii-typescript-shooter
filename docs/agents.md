@@ -93,7 +93,7 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
 | `move` | −1, 0, 1 | back, stop, forward (`PLAYER_WALK_PER_TICK` cells a tick) |
 | `strafe` | −1, 0, 1 | left, stop, right |
 | `turnBam` | Int32 | turn this tick in BAM, 2^32 per full turn; positive turns right (screen-right). The keyboard turns `KEY_TURN_BAM_PER_TICK` = 23,860,929 a tick (120°/s); a quarter turn is 1,073,741,824 |
-| `fire` | 0, 1 | fire the selected weapon while held (weapon 1 every `RIFLE_PERIOD_TICKS`, weapon 2 every `LAUNCHER_PERIOD_TICKS`), if there is ammo |
+| `fire` | 0, 1 | fire the selected weapon while held (weapon 1 every `RIFLE_PERIOD_TICKS`, 6, for 1 ammo; weapon 2 every `LAUNCHER_PERIOD_TICKS`, 40, for 5), if there is ammo. One cooldown serves both weapons, so a switch never skips the recovery of the shot just fired: after a launcher shot the rifle first fires 40 ticks later (the weapon view draws it lowered meanwhile). A launcher shot that finds all `MAX_PROJECTILES` (64) projectile slots in use is not fired: no ammo is spent, no cooldown starts, and there is no muzzle light, kick or shot report; a held fire tries again on the next tick |
 | `use` | 0, 1 | use, edge-triggered: a tick with 1 after a tick with 0 uses the first door, lift or switch within `USE_REACH` ahead |
 | `weapon` | 0, 1, 2 | weapon select (0 = no change): 1 the rapid-fire hitscan, 2 the projectile launcher |
 | `toggleImmortal` | 0, 1, or absent (0) | immortal mode's toggle, edge-triggered like `use`: a tick with 1 after a tick with 0 turns the mode on or off, first in its tick, so a hit later in the same tick already sees it. While on, no hit lowers health or armor and the player cannot die, but every shot still lands (a projectile is consumed, a gunner's hit is in `state().hits`). Turning it off leaves health and armor as they are. Off at every session start; a dead player's toggle does nothing. A batch that repeats one intent (`step` with a list, `advance(n)`, a replay's `xN`) toggles once: two toggles need a tick with 0 between them |
@@ -743,16 +743,19 @@ option changes them.
   the selected weapon at the bottom centre of the 3D view, its barrel on the aim
   column, at the first of large (12 rows), medium (8), small (6) and tiny (4)
   within a third of the rows and 2/5 of the columns; tiny on 9-11 rows; none
-  under 9 rows or under `#hint`. After its own shot it kicks inside its fixed
-  footprint (the rifle 1 row for 2 frames, the launcher 2, 2, 1, 1), never for a
-  dead player. The fire cooldown is shared, so after a launcher shot a selected
-  rifle is drawn lowered while the cooldown is above its period and rises a row
-  a tick to rest, then fires in its own rhythm. Every scene actor shows through
-  it. Role `weapon`; `frame('text')` and the goldens include it.
+  under 9 rows or under `#hint`. The six portrait presets get large, the
+  landscape phones and desktops medium, `a51-landscape` small. After its own
+  shot it kicks inside its fixed footprint (the rifle 1 row for 2 frames, the
+  launcher 2, 2, 1, 1), never for a dead player. The fire cooldown is shared, so
+  after a launcher shot a selected rifle is drawn lowered while the cooldown is
+  above its period and rises a row a tick to rest, then fires in its own
+  rhythm. A swap shows on the first frame after the selecting tick. Every scene
+  actor shows through it. Role `weapon` (15); `frame('text')` and the goldens
+  include it.
 - **The aim mark** (`src/core/typeset/aim.ts`): `-` on a grid with an odd row
   count, `_` on an even one, on row `(rows − 1) >> 1`, one cell either side of
   the aim cells (columns `((cols − 1) >> 1) − 1` and `(cols >> 1) + 1`), never on
-  them; role `aim`, marker white. It is the composite's one exception
+  them; role `aim` (16), marker white. It is the composite's one exception
   (`cells/buffer.ts OVERLAY_OVER_ACTOR`): it beats a creature body, while a
   letter, a warning, a projectile, the lock-on marker and a pickup show through
   it, as everywhere the layers are composited (copy, goldens, plane hashes, the
@@ -769,10 +772,15 @@ option changes them.
   world after a turn or a step, and one turned off the view runs from the
   muzzle to the edge on its side. A shot cell covers the weapon only at a rifle
   trace's muzzle cell and never columns 0 and `cols − 1`; a hit's impact moves
-  beside the body over it. Roles `shotTrace` and `shotImpact` (17, 18), marker
-  white (at most 0.0833, below the flash threshold in every palette row). Every
-  scene actor, creature bodies included, shows through them, and the aim mark
-  is drawn over them.
+  beside the body over it. Every scene actor, creature bodies included, shows
+  through them, and the aim mark is drawn over them. Roles `shotTrace` and
+  `shotImpact` (17, 18), marker white: at most 0.0833, below the flash
+  threshold in every palette row, so at gain 1 they can never flash, on any
+  display. They have no headroom, though, at N_thr 3 or below, which only DPR-1
+  displays with huge cells reach (7680×4320 has 3; 15360×8640 and 11520×2160
+  have 1): at the headroom gain they raise runs there that already WARN or
+  FAIL. A change that brightens surfaces re-checks them there (below, Flash
+  safety).
 
 ## Flash safety (task 1.8)
 
@@ -804,6 +812,18 @@ option changes them.
   gain 1 and at `headroomGain`, as if the brightest lit surface were white.
 - **`cells: 'surfaces'`** counts only changes of a cell that shows a surface
   on both frames (scene lighting). A diagnostic: no gate uses it.
+- **The overlay passes are flash-safe as drawn.** The weapon (at most 0.0417),
+  the aim mark (0.0694) and the shot marks (0.0833) are below `FLASH_DELTA` in
+  every palette row, and so is every cell they cover or reveal, so no cell
+  they touch can make a gain-1 transition on any display
+  (`tests/typeset/weapon.test.ts`, `aim.test.ts` and `shots.test.ts` pin it).
+  The weapon's footprint is fixed through a kick, so the headroom check never
+  counts one. `tests/replay/flash-check.test.ts` runs the stress replay with its
+  traces at 3840×2160, 7680×4320 and 15360×8640 at DPR 1 (N_thr 9, 3 and 1):
+  it PASSes at gain 1, and FAILs with every shot cell a reverse-video `#`.
+  At the headroom gain the traces have no margin at N_thr 3 or below, so a
+  palette, light or texture change that brightens surfaces re-checks them
+  there.
 - **The gate** (`npm run flash`): every committed replay on every preset in
   colour, mono and reduced-flash, every cell (scene and overlay) against the
   layout's own threshold, at gain 1, and the stress replay at the headroom gain

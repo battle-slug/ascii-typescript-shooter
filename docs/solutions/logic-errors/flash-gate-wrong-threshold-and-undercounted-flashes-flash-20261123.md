@@ -319,7 +319,7 @@ These are the flash follow-ups in the plan's Phase 1 status, with a way to close
 2. **A transition on the first frame after a grid change goes unseen.**
    - *To close:* seed the new grid's runs from the old frame, resampled, instead of restarting them.
    - *Fixture:* a 4 Hz strobe whose grid rotates on its rises, at t % 30 = 0. It should FAIL; today it reaches 6, a WARN. The existing fixture rotates between transitions on purpose.
-   - *Hit first by:* task 2.5, whose weapon art changes size with orientation.
+   - *Hit first by:* task 2.5, whose weapon art changes size with orientation. The art arrived before Stage 2 (2026-11-23), but every weapon cell is below `FLASH_DELTA` (at most 0.0417), so a size change on a grid change cannot make a transition; its muzzle frames, still in 2.5, can.
 3. **There is no margin at `desktop-2560`'s headroom.** By construction, 3 onsets and 3 falls a second make exactly 6.
    - *To close:* derive the onset and fall gaps from a named budget below the line, such as 5. Assert that the stress replay's headroom maxPerSecond stays within it; today `tests/replay/flash-stress.ts` asserts only "not FAIL".
    - *Trade-off:* 2 falls a second means 30 ticks between fade steps, which makes fades feel worse (gap 5).
@@ -331,6 +331,11 @@ These are the flash follow-ups in the plan's Phase 1 status, with a way to close
    - *Hit first by:* task 2.1, since edge glyphs move with the camera. It is hardest at 3.1.
 5. **Spaced falls may feel stepped.** Large falls, such as the muzzle glow's and a near lamp's, now come at most every 20 ticks (`FALL_GAP_TICKS`); small ones still pass at once.
    - *To close:* add a fade item to `docs/playtests/typesetter-protocol.md` for the 2.7 gate: a burst's glow tail and a lamp dimming, in colour and in reduced-flash.
+6. **The shot trace has no headroom at N_thr 3 or below** (added 2026-11-23, when the weapon view, the aim mark and the shot trace arrived before Stage 2).
+   - *Why it is safe today:* every cell the overlay passes draw is below `FLASH_DELTA` in every palette row the checker judges (the weapon at most 0.0417, the aim mark 0.0694, the shot marks 0.0833), and so is every non-actor cell they cover or reveal (a surface, at most 0.0560; the weapon; their own; empty). So none of them can make a gain-1 transition on any display at any N_thr, with no area or identity argument. `tests/typeset/shots.test.ts`, `aim.test.ts` and `weapon.test.ts` pin the bound; `tests/replay/flash-check.test.ts` runs the stress replay with its traces at 3840×2160, 7680×4320 and 15360×8640 at DPR 1 (N_thr 9, 3 and 1): PASS at gain 1, and FAIL with every shot cell a reverse-video `#`.
+   - *The gap:* the headroom gain multiplies surface cells only, never the overlay. So where lit surfaces count as if they could reach white, a trace drawn over one and gone 4 ticks later swaps an amplified surface for a dim mark and back, a large change in each of its cells. On a phone or a desktop preset that takes hundreds or dozens of cells in a window; on a DPR-1 monitor whose N_thr is 3 or 1, a few cells are enough. There the traces worsen runs that already fail or warn: on the design's prototype, stress-arena at 7680×4320 went from FAIL 7 to 12 a second; at N_thr 1, stress-arena from FAIL 10 to 16, crowd-alert from FAIL 8 to 16, and weapon-switch from WARN 4 to as much as FAIL 11. The gate judges the headroom gain on the presets only, whose N_thr is 19 or more: there the stress replay's verdicts and maxima are unchanged.
+   - *To close:* before any change that brightens surfaces (task 2.1's edges, 3.1's textures, a palette or light change), run the traces at the headroom gain on the DPR-1 monitors down to N_thr 1, and keep the gain-1 bound pinned.
+   - *Hit first by:* task 2.1, then 3.1.
 
 ### Checklist
 
@@ -338,6 +343,7 @@ These are the flash follow-ups in the plan's Phase 1 status, with a way to close
   - Re-derive `maxSurfaceLuminance` and `headroomGain`.
   - Rerun the `FLASH_LIGHT_DELTA` test in colour and mono.
   - If a surface can reach `FLASH_DELTA` at gain 1, build gap 4's rule first.
+  - Re-check the shot traces at the headroom gain on DPR-1 monitors down to N_thr 1 (gap 6), and keep every overlay pass's cells under `FLASH_DELTA`.
 - **Changing the lights, their reach or the light pass's rounding:**
   - Every dynamic light must go through the governor.
   - Extend the predicted-area property test, with `perCell` both ways.

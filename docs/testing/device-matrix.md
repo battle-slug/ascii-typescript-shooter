@@ -17,7 +17,7 @@ The exact floor device is chosen in task 0.11. Whichever is chosen, record its m
 
 ## Expected grids
 
-From `solveLayout` on the `LAYOUT_PRESETS` sizes (device px, before HUD, deck, key legend and browser chrome). `tests/layout/solve.test.ts` holds the same table. On a device, the solver's `(s, cols, rows)` for the **logged** size must equal the formula (Phase 0 exit criterion). The logged size is the stage's, smaller than these because of browser chrome and the key legend strip below the stage. Production's strip costs the grid at most 3 rows on every preset. The week-one log below runs a preview build, because the stage's `data-layout` readout, which gives the logged device px and the shown grid, is dev and preview only. A preview build's strip also lists the dev keys. In the log's run it costs at most 5 rows on every preset, and at each portrait phone preset's size 4 or 5, 2 or 3 more than production's (`tests/gl/legend.browser.test.ts`). So the logged grid is smaller than production's would be on the same screen. The solver check is unaffected, since it compares the solver with the page on the same logged size.
+From `solveLayout` on the `LAYOUT_PRESETS` sizes (device px, before HUD, deck, key legend and browser chrome). `tests/layout/solve.test.ts` holds the same table. On a device, the solver's `(s, cols, rows)` for the **logged** size must equal the formula (Phase 0 exit criterion). The logged size is the stage's, smaller than these because of browser chrome and the key legend strip below the stage. Production's strip costs the grid at most 3 rows on every preset. The week-one log below runs a preview build, because the stage's `data-layout` readout, which gives the logged device px and the shown grid, is dev and preview only. A preview build's strip also lists the dev keys. In the log's run it costs at most 5 rows on every preset, and at each portrait phone preset's size 1 or 2 more than production's (`tests/gl/legend.browser.test.ts`). So the logged grid is smaller than production's would be on the same screen. The solver check is unaffected, since it compares the solver with the page on the same logged size.
 
 | Preset | Device px | s | cols × rows |
 |---|---|---|---|
@@ -91,5 +91,17 @@ Browser CI runs Chromium and WebKit only, where `tests/gl/dialog.browser.test.ts
 - [ ] Switching to another window pauses the game, and it stays paused when you come back.
 - [ ] With the copy fallback open (on a page with no Clipboard API: docs/testing/copy-as-text.md), switching to another window and back leaves the text box on top, its text still selected; Escape closes it, and the game stays paused under the `Paused` dialog.
 - [ ] With the dialog up, Shift+C copies the frame behind it (the copy message appears at the top).
+
+## Firefox by hand: immortal mode, the weapon, the aim mark and the trace
+
+Browser and e2e CI run Chromium and WebKit only (`tests/e2e/`, `docs/testing/e2e.md`). In Firefox these are checked by hand, before each stage gate and after any change to `src/core/input/controls.ts`, `src/web/ui/immortal.ts` or the overlay passes (`src/core/typeset/weapon.ts`, `aim.ts`, `shots.ts`). Use a dev or preview build on the desktop, as above.
+
+- [ ] Shift+I while playing shows `IMMORTAL` at the top right of the 3D view, clear of the debug readout; Shift+I again hides it. Plain I does nothing, and Ctrl+Shift+I opens the browser's DevTools, not the mode. Behind the pause dialog Shift+I does nothing.
+- [ ] With immortal mode on, the lit-room gunner's shots land and `HP` stays put; with it off, the next hit lowers it.
+- [ ] The rifle is at the bottom centre from the first frame, behind the start dialog too. 2 shows the launcher on the next frame, and 1 the rifle again.
+- [ ] Each Space press kicks the weapon once; after a launcher shot, 1 shows the rifle lowered, rising to rest, and held Space fires it only once it is at rest.
+- [ ] The aim mark's two cells sit either side of the view's centre on every frame, playing, paused, behind the dialog and after the player dies, and a creature walking behind them never hides them.
+- [ ] Every Space press that fires shows a trace from the weapon's top towards where the shot went, then a small impact mark at a wall or beside the creature hit; a launcher shot shows a streak to its shell all through its flight.
+- [ ] Shift+C copies a frame holding the weapon and the aim mark.
 
 Note the Firefox version and the OS in the stage gate notes.

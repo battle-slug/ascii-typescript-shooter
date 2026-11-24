@@ -95,7 +95,7 @@ Pending: the 40-trial protocol in `docs/testing/device-protocol.md` needs the re
 
 ## Glyph classes (task 1.1)
 
-`ROLE_RULES` (`src/core/cells/roles.ts`) is the one table: per role, the R5a `priority` (and `warnPriority` 1 on `creatureLetter`, the warning exception), the allowed `glyphs`, the reserved glyphs it `owns`, its palette `families` (named placeholders until the palette, task 1.2) and its visibility `floor`. `src/core/typeset/classes.ts` derives `RESERVED_GLYPHS`, `SHARED_GLYPHS` and the R3 `ALLOW` bitmap (16 roles × 95 glyphs) from it.
+`ROLE_RULES` (`src/core/cells/roles.ts`) is the one table: per role, the R5a `priority` (and `warnPriority` 1 on `creatureLetter`, the warning exception), the allowed `glyphs`, the reserved glyphs it `owns`, its palette `families` (named placeholders until the palette, task 1.2) and its visibility `floor`. `src/core/typeset/classes.ts` derives `RESERVED_GLYPHS`, `SHARED_GLYPHS` and the R3 `ALLOW` bitmap (`ROLE_COUNT` roles × 95 glyphs: 19 × 95 since the aim mark and the shot marks) from it.
 
 | Role | Owns (reserved) | Allowed glyphs | Families | Floor |
 |---|---|---|---|---|
@@ -109,11 +109,15 @@ Pending: the 40-trial protocol in `docs/testing/device-protocol.md` needs the re
 | `creatureBody` | – | every shared ink glyph | threat A–C | creature |
 | `projectileTrail` | – | `- / \| \` | projectile | self-lit |
 | `debris`, `splatter` | – | ``, ; ' " ` .`` | splatter | none |
+| `aim` (16) | – | `- _` | marker | none |
+| `shotTrace` (17) | – | `' .` | marker | none |
+| `shotImpact` (18) | – | `: "` | marker | none |
 | `outline`, `empty` | – | space | – | none |
 
 - **Exclusivity.** No role draws a glyph another role owns, with one sanctioned share from the glyph budget: a key pickup shows its locked door's glyph (`{!}`), so `pickup` may draw `! ? &`. Tests: `tests/cells/roles.test.ts`. Digits are in no row (they belong to the HUD), and excluded letters are owned but never drawn.
 - **The floor kinds.** `creature`: alerted creatures never drop below `FLOOR_LEVEL` in line of sight, unaware ones in `L_DARK` beyond `D_CLOSE` are hidden. `selfLit`: always full brightness. `pickup`: a dim floor within `D_CLOSE`. `none`: follows light and fog. Exactly the actor roles have a floor.
 - **The R3 lint** (`tests/lint/r3.test.ts`, `findR3Violation` and `findR3ViolationInPlanes`) checks every texel of the scene buffer (spare columns too) and the overlay at every tick of every committed replay, and the glyph and semantic planes of every `tests/golden/**/*.frame.txt`. Its negative control, written first, is `*` in a `role=architecture` cell, which fails.
+- **The overlay roles** `weapon`, `aim`, `shotTrace` and `shotImpact` sit at R5a priority 8 and are never claimed, so they are never actors and own no glyph. The weapon's art uses `, | [ ] : _ # / \ . - ( ) ' ;` in the metal (rifle) and tech (launcher) families. The aim mark and the shot marks are in the marker family's white, never in a projectile's, so a trace never reads as an incoming trail.
 
 ### Identity letters (provisional)
 
@@ -125,3 +129,18 @@ The two Stage 1 stand-in species (task 1.6) use **`m` (hitscan)** and **`p` (pro
 - This is provisional: the gates are recalibrated after the font acceptance trials (task 0.3), and the identity work (#2) may replace the letters within the allowed set.
 
 **CI gate.** `npm run letter-screen:gate` (`node tools/letter-screen.ts --chosen`) gates `IDENTITY_LETTERS` on the shipped font and exits 1 if any gate fails. `tests/tools/letter-screen.test.ts` asserts the same in `npm test`, so a font patch or a letter change that breaks the set fails CI.
+
+## The overlay (revised before Stage 2)
+
+The `OverlayBuffer` (`src/core/cells/buffer.ts`) is the second texel layer, over the scene: `cols × rows`, never panned, with no entity or depth plane, and a texel of role `empty` is transparent. When the Session hands `typesetFrame` (`src/core/typeset/typesetter.ts`) its `OverlayFrame`, the overlay passes run after the actor pass, in this order, each over the last:
+
+1. **The weapon** (`typeset/weapon.ts`). The selected weapon's art, compiled once at module load from `src/core/art/weapons/` into glyph and fg planes and each column's first ink row, at the bottom centre. Its size is the first of large (12 rows), medium (8), small (6) and tiny (4) within a third of the rows and 2/5 of the columns; tiny on 9 to 11 rows; none under 9 rows or under `#hint`. Every cell from a column's first ink row down to the bottom row is weapon, a space there an opaque blank, so a kick moves the art down inside a fixed footprint and a lowered weapon shows a subset of it. Each frame clears only last frame's weapon texels.
+2. **The shots** (`typeset/shots.ts`). The traces, streaks and impact marks of the frame's `ShotView` and of the player's shells (`ProjectileView.fromPlayer`). Each end point is projected afresh through the actor pass's `projectPoint`, to overlay column `F_OCOL − frac/256`, since the overlay is unpanned while the scene pans; the doubles pass through the pass's `Float64Array`. Each frame first clears last frame's shot cells. A hit's impact reads the scene's actor flags to step beside the body over it.
+3. **The aim mark** (`typeset/aim.ts`). Two static cells either side of the aim cells, drawn over the shots.
+4. **The debug edge marks** (`typeset/edge-mark.ts`), in columns 0 and `cols − 1`, which the other passes keep free.
+
+The passes read the `OverlayFrame`, which the Session fills from sim state that is already encoded (the selected weapon, the shared fire cooldown, the muzzle count), the `ShotView` and the scene's actor flags, and no render option or degrade step. So the overlay is the same under every option, and a re-render, a layout change or a restore draws the same frame. The bakeoff passes no weapon and no mark: its own `> <` reticle stands in.
+
+**The composite** (`cells/buffer.ts overlayWins`). An overlay texel wins over the scene unless it is empty, or the scene cell holds an actor (`Flag.actor`, R5a priorities 1–7). One table, `OVERLAY_OVER_ACTOR`, holds the exceptions, and it has one: the aim mark beats a creature body (origin R5). The shader (its `OVER_ACTOR` macro, generated by `render/gpu-layout.ts`), its mirror (`render/frag-mirror.ts`), copy as text, the golden planes, the plane hashes, annotated frames and the flash checker all composite by this one rule, and a test holds each to it on every combination of scene role, scene flags and overlay role.
+
+**The shot record** (`src/core/render/shot-record.ts`) is render state the Session keeps beside the flash governor, for its life. It is a ring of the player's last 16 shots: kind, the shell's slot, the tick, a burst's tick, the yaw, and the origin and end point in world cells. It fills after every sim tick, on every `step()` path, from the sim's per-tick shot report (`sim/actors.ts`, derived and never encoded, so `simHash` is untouched), and `fillShotView` turns it into each typeset's `ShotView` (`render/contracts.ts`). Like the governor's state it is in the snapshot, as the last section of version 5 (993 bytes), and since it holds world points a layout change keeps it.

@@ -9,7 +9,7 @@ The verdict rules below are implemented once, in `src/core/perf/stats.ts`. The p
 ### Build and URL
 
 - A **preview build** (`npm run build:preview`), from the Pages preview or `npm run preview` on `localhost`. A `vite dev` run is INVALID.
-  - **Its grid is production's.** A preview build's key legend strip also lists the dev keys (F6 to F10 and Shift+L), which would take 2 or 3 more grid rows than production's on a portrait phone at the preset sizes, 3 to 6% of the cells. A `?perf=1` run leaves them out: its strip lists the player's keys only, as production's does, so the run measures production's grid and its work numbers carry no such bias (`tests/gl/main-perf.browser.test.ts`). The header's `devW` and `devH` are the stage it drew in, and `solveLayout` gives its grid.
+  - **Its grid is production's.** A preview build's key legend strip also lists the dev keys (F6 to F10 and Shift+L), which would take 1 or 2 more grid rows than production's on a portrait phone at the preset sizes, 1 to 4% of the cells. A `?perf=1` run leaves them out: its strip lists the player's keys only, as production's does, so the run measures production's grid and its work numbers carry no such bias (`tests/gl/main-perf.browser.test.ts`). The header's `devW` and `devH` are the stage it drew in, and `solveLayout` gives its grid.
 - Mid-tier devices: `?perf=1`. Requested tier 60; there is no tier parameter.
 - Floor device: `?perf=1&tier=30`. The floor gate always runs the 30 Hz pacing tier, entered by this parameter, never by the degradation latch. A floor-profile run without `?tier=30` is INVALID.
 - Open the page as the top-level document (not in an iframe or an in-app browser view). A framed run is INVALID.

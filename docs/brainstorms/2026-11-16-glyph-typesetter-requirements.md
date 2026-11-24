@@ -42,7 +42,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 - **R2. Pure printable ASCII.** The 3D view uses only the 95 printable ASCII characters, space through `~`. No box-drawing, block, braille or other Unicode glyphs.
 - **R3. Characters are reserved by meaning.**
   - **Reserved glyphs.** The roles a player must *identify* own exclusive glyphs that nothing else uses: creature identity letters, projectile heads, pickups, the lock-on marker, doors, switches and lifts, and locked doors. Each can therefore be recognized by shape alone, without color (R11).
-  - **Shared glyphs.** Everything else (architecture, creature art bodies, weapon art, projectile trails, splatter and debris) shares the remaining punctuation and symbols. These are told apart by position, color and draw priority (R5a), and never use a reserved glyph.
+  - **Shared glyphs.** Everything else (architecture, creature art bodies, weapon art, the aim mark, shot traces and impact marks, projectile trails, splatter and debris) shares the remaining punctuation and symbols. These are told apart by position, color and draw priority (R5a), and never use a reserved glyph.
   - **Digits** are not used in the 3D view; they belong to the HUD.
   - **Assignments are provisional.** Planning may reassign glyphs, but the reserved ones must stay exclusive and recognizable in monochrome.
 
@@ -57,6 +57,8 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
   | Architecture (edges, textures, shading, floors, ceilings) | Shared punctuation and symbols; never reserved glyphs (`* @ { } < > $`, door patterns) or letters | Muted |
   | Splatter and debris | Shared punctuation such as `, ; ' " !`; never reserved glyphs. Debris turns the dead creature's glyphs into punctuation | Splatter-red family (both) |
   | First-person weapon art | Shared symbols only; never reserved glyphs, so muzzle-flash frames avoid `*` | Muted or weapon-specific |
+  | Aim mark (revised before Stage 2) | Shared `-` `_` either side of the aim cells, never on them | Marker family |
+  | Shot traces and impact marks (revised before Stage 2) | Shared `'` `.` (traces) and `:` `"` (impact marks) | Marker family, never a projectile's |
 
 - **R4. Creatures.**
   - **Identity letter.** Each species has one. Identity letters must have clearly different lowercase and uppercase shapes in the chosen font, and must not resemble a reserved non-letter glyph. At minimum, `c o s u v w x z l I` are excluded; planning removes any other ambiguous letters once the font is chosen.
@@ -76,6 +78,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
   - Any creature, projectile or pickup that is *not hidden by nearer architecture* claims the cells it covers, so nothing shows through walls. The only exceptions are an unaware creature or a distant pickup that R8's darkness rule hides.
   - A creature's footprint is its letter cell when small, or its art cells when large.
   - Anything smaller than a cell still claims at least one cell, so a distant enemy never blinks out between columns or dissolves into a wall texture.
+  - **One exception: the aim mark beats creature art bodies** (*revised before Stage 2, on 2026-11-23*; the user asked for the aim mark to be always on the screen). The mark's two cells sit either side of the aim cells, never on them. A creature body passing behind them would otherwise hide both on many frames, so the mark wins over the body there. Every other actor cell still wins over the mark: a creature's identity letter, a warning, a projectile head or trail, the lock-on marker and a pickup. The aim cells stay free, so a creature at the aim point stays readable. The weapon art and the shot traces get no exception: every actor, creature bodies included, wins over them.
 - **R5a. Draw priority.** When several things want the same cell, the earlier one in this list wins:
   1. Hitscan warning cells
   2. Projectile heads
@@ -84,12 +87,12 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
   5. The lock-on marker
   6. Creature art bodies
   7. Pickups
-  8. First-person weapon art
+  8. First-person weapon art, the aim mark and shot traces (the overlay: the mark over the shots; a shot covers the weapon art only at a rifle trace's muzzle cell) (revised before Stage 2)
   9. Creature outlines
   10. Debris
   11. Splatter and surfaces
 
-  Projectiles, letters and pickups therefore always show through the weapon art.
+  Projectiles, letters and pickups therefore always show through the weapon art, the aim mark and the shot traces. One exception to the order, R5's: the aim mark (8) also wins over creature art bodies (6). Bodies still show through the weapon art and the shot traces (revised before Stage 2).
 - **R6. Readable combat events.**
   - **Hitscan warnings.** An instant-hit attacker warns about 250 ms before firing. Only its identity letter cell inverts (reverse video), never its whole close-up art, and that cell is the brightest on screen in both color and monochrome. Simultaneous warnings are capped in number and area to respect R14. No hitscan attack ever lands without its warning: an attacker that would exceed the cap waits to fire until a warning slot frees. Warnings from off-screen attackers belong to #4's bearing ring.
   - **Projectiles** show their reserved head glyph and a direction trail (R3), always at full brightness, so they can be seen and dodged.
@@ -108,11 +111,16 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
   - **Debris.** Kills burst the creature into punctuation debris that lasts well under a second.
   - Debris and splatter never use a reserved class (R3), even in monochrome, and never overwrite actor cells (R5a).
   - **Weapon art.** The first-person weapon is hand-authored ASCII art at the bottom of the view, with recoil and muzzle-flash frames.
-    - It takes at most about 20% of the 3D view's rows and about 40% of its columns in every orientation.
-    - It is authored in a portrait size and a landscape/desktop size, never stretched.
+    - It takes at most about a third of the 3D view's rows (4 rows on a grid of 9 to 11 rows) and about 40% of its columns in every orientation. *Revised before Stage 2, on 2026-11-23:* this was about 20% of the rows, and the user asked for the chosen weapon to be visible on the screen "like in real Doom game". On a grid of 9 to 11 rows the 4-row art takes 36–44% of the rows; a grid under 9 rows has no room for it below the aim mark, so it shows none.
+    - It is authored in fixed sizes, never stretched: four, 12, 8, 6 and 4 rows tall, the largest that fits the grid (revised before Stage 2: this was one portrait and one landscape/desktop size).
+    - It is on screen for the whole session, while playing, paused or behind the start and pause dialog, alive or dead (revised before Stage 2).
     - It never covers the center of the view or the lock-on target.
     - A setting lets players lower or hide it.
+
+    The art, its four sizes and its recoil arrived before Stage 2, at the user's request. The muzzle-flash frames, the lowering for the lock-on target and the setting are still Stage 2's.
   - Its muzzle flash lights the scene (R8) within the flash limits (R14).
+  - **The aim mark** (*revised before Stage 2, on 2026-11-23, at the user's request*). Two cells either side of the view's center, never on it, mark where every shot goes. It is always on screen: while playing, paused or behind the dialog, alive or dead. It wins over creature art bodies (R5's one exception).
+  - **Shot traces** (*revised before Stage 2, on 2026-11-23, at the user's request*). Every player shot shows a trace from the weapon's muzzle to where the shot went: the creature hit, the first wall, or a fade at the view range. A launcher shell shows a streak from the muzzle on every frame of its flight. Each hit, wall shot and shell burst leaves a small impact mark for a moment, even after a kill. Traces are anchored in the world, stay below the flash threshold as drawn, and are the same under every render option.
 
 ### Color
 
@@ -153,7 +161,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 - **R16. Both orientations and resizes.** The look holds in portrait and landscape and through resizes, including iOS toolbars appearing and disappearing, without blurring or breaking the rules above. The phone-mode work (#4) owns the per-orientation layout and field of view.
 - **R17. GPU canvas display.** The live view is drawn on a canvas from the character grid, with crisp, pixel-exact glyphs at the device's pixel ratio.
 - **R18. Copy as text.**
-  - **Contents.** The current 3D view, including the weapon art but not the HUD, the touch deck or the key legend (R22; revised before Stage 2), as plain ASCII.
+  - **Contents.** The current 3D view, including the weapon art, the aim mark and the shot traces and impact marks (R9), but not the HUD, the touch deck, the key legend or the `IMMORTAL` label (R22; all revised before Stage 2), as plain ASCII.
   - **Format.**
     - Rows of equal width, separated by newlines, built from the whole logical columns (the sub-cell pan is ignored).
     - Copied frames never rely on trailing spaces.
@@ -181,8 +189,8 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 
   | Stage | Requirements | Stage-specific check |
   |---|---|---|
-  | **1. Readable at speed** | R2, R3, R4 (identity letters, alert states, outline, crowds), R5, R5a, R6, R8 (lighting, the visibility rule, and dynamic lights: flickering lamps plus muzzle lighting from a placeholder weapon with no weapon art), R10, R11, R12, R14 (default flash limits), R15–R17, R18 (desktop shortcut), R19, R20, R21 | Turning, hitscan-warning and copy-as-text checks (Success Criteria) |
-  | **2. Structure and feedback** | R1 edges; R4 (size slots, glitch effect, with placeholder close-up art); R7; R9; R14 (reduced-flash setting) | Weapon art stays within its R9 row and column budget in both orientations and never covers the center or the lock-on target; Look check for edges |
+  | **1. Readable at speed** | R2, R3, R4 (identity letters, alert states, outline, crowds), R5, R5a, R6, R8 (lighting, the visibility rule, and dynamic lights: flickering lamps plus muzzle lighting from the player's weapon), R9 (the weapon art in its four sizes with its recoil, the aim mark and the shot traces; revised before Stage 2, at the user's request: Stage 1 first had a placeholder weapon with no art), R10, R11, R12, R14 (default flash limits), R15–R17, R18 (desktop shortcut), R19, R20, R21 | Turning, hitscan-warning and copy-as-text checks (Success Criteria) |
+  | **2. Structure and feedback** | R1 edges; R4 (size slots, glitch effect, with placeholder close-up art); R7; R9 (the rest: splatter, debris, the weapon's muzzle-flash frames, its lowering for the lock-on target, the lower or hide setting); R14 (reduced-flash setting) | Weapon art stays within its R9 row and column budget in both orientations and never covers the center or the lock-on target; Look check for edges |
   | **3. Texture and calm** | R1 surface, floor and ceiling textures; R13 (including head-bob, sway and shake); R14 (reduced-motion setting) | Circle-strafe check; Look check for textures |
 
   - **Exit gate:** a stage is done only when all of these hold.
@@ -200,8 +208,11 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
     - **Keyboard only, on every device,** until #4's controls land. There is no mouse, touch or gamepad input, and the cursor is never captured or hidden. A phone needs a paired hardware keyboard to play.
     - **A key legend:** every action's keys, on screen for the whole session in a strip below the 3D view, never inside it.
     - **A start and pause dialog.** The page opens on it with a Start button, and nothing runs until Start, so the player can prepare. While playing, Esc (or leaving the page) pauses and reopens it with a Resume button. It lists the keys too.
+    - **Immortal mode,** toggled by Shift+I while playing: no hit lowers health or armor. It is off at every start, listed in the key legend and the dialog, and while it is on an `IMMORTAL` label shows at the top right of the 3D view (page text outside the frame, announced to screen readers).
 
     *Revised before Stage 2, on 2026-11-23, at the user's request:* keyboard-only control that never hides the mouse, a legend of every action's keys for the whole session, and a start dialog with a Start button. Asked, the user chose the keyboard on every device, phones included, and Esc to pause; a follow-up put the keys on the dialog too. The keyboard replaces the debug touch scheme on phones (left-half drag to move and strafe, right-half drag to turn, tap to fire) and the paired gamepad. All three are Stage 1 stand-ins that #4's controls, HUD, menus and pause screen replace. Until then the legend and the dialog are page text in the browser's monospace font, outside the 3D view, so R19's bitmap font does not cover them.
+
+    *Revised again before Stage 2, on 2026-11-23, at the user's request:* immortal mode on Shift+I, in the legend and the dialog; the chosen weapon visible on the screen; the aim mark always on the screen as well as the weapon; and a trace every time the player shoots (R9). The weapon art, the aim mark and the traces are cells of the 3D view, so copy as text includes them (R18); the `IMMORTAL` label is page text, like the legend.
 - **R23. Tuned by playing.**
   - Look and shimmer are judged on real devices.
   - The core's golden text frames (#3) are re-baselined when a stage lands, and guard against regressions from then on.
@@ -228,13 +239,13 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 - **Turning:** checked as a property over scripted replays.
   - The test scene has no dynamic lights, animation or actors.
   - A scripted turn of exactly k columns must give a 3D-view grid equal to the previous grid shifted by k columns, except for the k entering columns.
-  - Glyphs and colors are both compared, with the weapon overlay masked out.
+  - Glyphs and colors are both compared, with the overlay (the weapon art, the aim mark and the shot traces) masked out.
   - On device, testers see no stepping while turning at the key rate, 120°/s. *Revised before Stage 2, on 2026-11-23:* this was "during slow turns", but R22's keyboard turns at that one rate, so there is no slow turn to check. A slow-turn key is a possible follow-up.
 - **Moving and strafing:** a scripted circle-strafe around a target is reviewed on golden frames and on real phones. Provisional bound: no static wall cell changes glyph more than once per whole-column step (calibrated in Stage 3). No tester reports crawling walls.
 - **Performance:** R20's metrics hold.
 - **Flash safety:** with default settings, recorded replays of the stress scene under rapid fire stay within the WCAG 2.3.1 limits.
 - **Copy as text:** copied frames stay aligned in a desktop chat code block (Discord or Slack), VS Code, and macOS TextEdit with a monospace font. Wrapping in narrow mobile code blocks is accepted.
-- **Look:** the developer keeps a set of reference still frames. At each stage, the developer and one other tester confirm the frames read as the reference look for the elements that stage has delivered: letters and shading in Stage 1, then edges in Stage 2, then textures up close in Stage 3.
+- **Look:** the developer keeps a set of reference still frames. At each stage, the developer and one other tester confirm the frames read as the reference look for the elements that stage has delivered: letters and shading in Stage 1, with the weapon art and the aim mark (revised before Stage 2), then edges in Stage 2, then textures up close in Stage 3.
 
 ## Scope Boundaries
 
@@ -266,16 +277,18 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 - **Approach A (staged, tuned by playing)**, chosen over a Glyph Lab tuning bench.
 - **Alerted enemies are always visible.** Only unaware enemies may hide in total darkness beyond close range, and projectiles always glow. This keeps ambush tension without unfair deaths.
 - **Keyboard only, with a key legend and a start dialog, until #4** (2026-11-23, before Stage 2; R22). The mouse is never hidden, every device plays with the keyboard (a phone needs a paired keyboard), the keys for every action stay on screen all session and on the start dialog, and the page waits on a Start button. Esc pauses.
+- **Immortal mode, and the weapon, the aim mark and the shot trace on screen** (2026-11-23, before Stage 2; R9, R22). Shift+I toggles immortal mode, listed in the legend and the dialog. The chosen weapon is visible "like in real Doom game", so its art takes up to about a third of the rows. The aim mark is always on the screen as well as the weapon, and every shot shows its trace.
 
 **Defaults set after the review (veto any):**
 - **Exclusive glyph classes** (R3): projectiles get unique head glyphs, with stroke trails shared with edges, instead of reserving stroke glyphs and taking them away from wall edges. Pickups use `{ }`, or `$` when they shrink to a single cell. The lock-on marker uses `> <`. Locked doors carry a per-key glyph pattern.
-- **Draw priority** (R5a): threats always win, and projectiles, letters and pickups show through the weapon art.
+- **Draw priority** (R5a): threats always win, and projectiles, letters and pickups show through the weapon art, the aim mark and the shot traces.
+- **The aim mark beats creature bodies** (R5's one exception, before Stage 2): so it stays on screen behind a crowd. Letters, warnings, projectiles, the lock-on marker and pickups still win over it, and every actor still wins over the weapon art and the traces.
 - **No unwarned hitscan hits** (R6): an attacker past the warning cap waits to fire.
 - **Crowd letters spread** (R4): letters that would share a cell move to free neighbors, at most one cell away.
 - **Flash limits on by default** (R14): photosensitivity safety outranks harsher muzzle flashes.
 - **Crispness over column count** (R15): black margins are allowed.
-- **Copy-as-text contents** (R18): 3D view plus weapon art; no HUD, no touch deck and no key legend (the legend: revised before Stage 2); triggered from the pause screen, plus a desktop shortcut.
-- **Weapon art** (R9): at most about 20% of the rows, never over the center, and it can be lowered or hidden.
+- **Copy-as-text contents** (R18): 3D view plus weapon art, the aim mark and the shot traces; no HUD, no touch deck and no key legend (the legend, the mark and the traces: revised before Stage 2); triggered from the pause screen, plus a desktop shortcut.
+- **Weapon art** (R9): at most about a third of the rows (revised before Stage 2, at the user's request: it was about 20%), never over the center, and it can be lowered or hidden.
 - **Glitch effect** (R4): the renderer applies it to every creature.
 - **Identity-letter constraints** (R4): handed to #2 now, so letter choices can't silently break the alert state or the meaning reservation.
 

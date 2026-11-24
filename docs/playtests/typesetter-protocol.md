@@ -11,7 +11,7 @@ The playtest run at each stage gate. It measures the origin's Success Criteria t
   3. **Desktop:** the keyboard, 1366×768 or larger.
   4. **Monochrome:** the portrait block again with `?mono=1`.
   5. **CVD simulation** (at least one tester per gate): `?cvd=d`, then `?cvd=t`, portrait.
-- **Build:** the preview build of the gate commit. Write the commit hash on the sheet. Its key legend strip also lists the dev keys, and N with `?record=1`, so its 3D view is a little smaller than production's: at the preset sizes, 2 or 3 grid rows shorter on a portrait phone, the binding device included (the plan's Phase 1 status, "Changes requested before Stage 2").
+- **Build:** the preview build of the gate commit. Write the commit hash on the sheet. Its key legend strip also lists the dev keys, and N with `?record=1`, so its 3D view is a little smaller than production's: at the preset sizes, 1 or 2 grid rows shorter on a portrait phone, the binding device included (the plan's Phase 1 status, "Changes requested before Stage 2" and the follow-up "The smaller grid in the device procedures").
 
 ## Reproducible conditions
 
@@ -21,7 +21,8 @@ The playtest run at each stage gate. It measures the origin's Success Criteria t
 - **Binding device:** the iPhone 11 or SE 2020 in portrait.
 - **Recording:** the screen and the tester's voice, for the whole session (the phone's screen recorder plus a microphone, or a video call recording). The game records the session with `?record=1`, so every failed trial can cite `replay + tick`. A failure that reproduces from its replay becomes a regression replay in `tests/replays/`.
 - **Controls:** the keyboard only, on every device (origin R22's stand-in until #4's controls land). A phone needs a paired hardware keyboard (Bluetooth or USB), with the phone in a stand at the measured distance so both hands are free.
-  - The page opens on the start dialog: press Enter or Space, or tap Start. The keys are listed on that dialog and, for the whole session, in the strip below the 3D view: W/Up forward, S/Down back, A/D strafe, Left/Right turn, Space fire, E use, 1/2 weapon, Shift+C copy, Esc pause.
+  - The page opens on the start dialog: press Enter or Space, or tap Start. The keys are listed on that dialog and, for the whole session, in the strip below the 3D view: W/Up forward, S/Down back, A/D strafe, Left/Right turn, Space fire, E use, 1/2 weapon, Shift+I immortal, Shift+C copy, Esc pause.
+  - **Immortal mode** (Shift+I) is off at every start, and while it is on `IMMORTAL` shows at the top right of the 3D view. It is how a tester turns player damage off, as the hitscan trials need (below).
   - Esc pauses, and Esc, Enter, Space or Resume resumes. Leaving the page pauses too.
   - The keys are physical positions, named for a US layout: on AZERTY, the keys the legend calls W and A are marked Z and Q.
 - **Keyboard ghosting:** some laptop keyboards drop a key from a three-key chord, such as Up+Left+Space (move, turn and fire) or A+Right+Space (circle-strafe and fire). Before the first block, hold each chord in the lit room and check that the view moves, turns and fires at once (the preview build's debug readout, top left, shows the ammo `AM` dropping). If a key drops, use another keyboard, and note which one on the sheet.
@@ -36,7 +37,7 @@ These exist:
 
 Two things are still missing:
 - the preview deploy, which is written up in [../testing/preview-deploy.md](../testing/preview-deploy.md) but not set up yet;
-- for the hitscan trials, a preview-only trial trigger that starts the far gunner's warning at a set delay, with player damage off. It is needed before the first gate.
+- for the hitscan trials, a preview-only trial trigger that starts the far gunner's warning at a set delay. It is needed before the first gate. Player damage can already be turned off: immortal mode, Shift+I, in every build.
 
 ## Scenes
 
@@ -88,10 +89,23 @@ Scored separately: the tester names all 7 creatures (species and alert state), f
 
 ### Hitscan warning: 10 trials (portrait phone)
 
-- **Setup:** the far hitscan gunner in the corridor, at (76.5, 14.5), facing west. That is the farthest point in the test level from which a hitscan enemy can attack. The tester stands at the farthest distance from which it can still hit them: the corridor's west end at (3.5, 14.5), 73 cells away, or closer if the Stage 1 hitscan range is shorter. The tester faces east and strafes side to side across the corridor for the whole trial. Player damage is off.
+- **Setup:** the far hitscan gunner in the corridor, at (76.5, 14.5), facing west. That is the farthest point in the test level from which a hitscan enemy can attack. The tester stands at the farthest distance from which it can still hit them: the corridor's west end at (3.5, 14.5), 73 cells away, or closer if the Stage 1 hitscan range is shorter. The tester faces east and strafes side to side across the corridor for the whole trial. Player damage is off: press Shift+I before the first trial, and check that `IMMORTAL` shows.
 - **Trial:** the developer starts a trial and says "go". The warning (15 ticks, 250 ms, a single reverse-video letter cell) begins after a fixed delay. Use this delay list, in order, for every tester: 4.2, 6.8, 3.5, 7.4, 5.1, 3.9, 6.2, 7.9, 4.6, 5.7 s. The tester says "now" as soon as they notice a warning.
 - **Scoring:** *noticed* = "now" within 1.0 s of the warning's first frame. A "now" with no warning in the previous 1.0 s is a false alarm, recorded but not counted as a notice.
 - **Pass:** at least 9 of 10 noticed, for each tester.
+
+### The weapon, the aim mark and the shot trace (all blocks)
+
+Added before Stage 2, when the weapon art, the aim mark, the shot trace and immortal mode arrived (the plan's Phase 1 status). In each block, during R1 and R3, the developer asks and notes the answers:
+- **The weapon reads at its size.** Press 1, then 2, then 1: the tester names the weapon each time (rifle or launcher). The blocks give the large art (portrait) and the medium (landscape and desktop). On the desktop, also lower the window's height until the art steps down to the small size (a grid of 18 to 23 rows), then the tiny one (9 to 17 rows): the tester names both weapons again.
+- **The kick reads.** Tap Space once with each weapon: the weapon jumps once for each shot. After a launcher shot, 1 shows the rifle lowered and rising; the tester says whether that reads as "not ready yet".
+- **The aim mark reads** against a lit wall (in `lit`), against dark floor and fog (in `dark`, and down the corridor), and in the monochrome block. The tester points out the two cells either side of the view's centre without searching.
+- **Each shot shows its own trace.** Hold Space for 2 s down the corridor (10 shots a second): the tester says whether each shot reads as its own line, or as one flicker.
+- **Impacts read** on a wall and beside a creature, near (in `lit`) and far (down the corridor).
+- **A near hit's muzzle cell reads.** Shoot a creature within about 3 cells: the tester says whether the `'` at the weapon's tip shows on each shot.
+- **The `IMMORTAL` label** (once per tester, desktop block): Shift+I shows it at the top right, and Shift+I again hides it. With a screen reader running (VoiceOver or NVDA), each toggle is announced: "Immortal mode on", "Immortal mode off".
+
+Pass: every tester names the weapon right at every size, and says yes to the rest. A no gets a note with the replay and tick.
 
 ### Turning and strafing (all blocks)
 
@@ -139,6 +153,8 @@ Keyboard (model, paired or built in): ______  Chord check (Up+Left+Space, A+Righ
 | 10 | 5.7 | | | |
 
 Total noticed: ___ / 10 (pass ≥ 9).
+
+**The weapon, the aim mark and the trace** (per block): weapon named at each size: large ☐ medium ☐ small ☐ tiny ☐  kick ☐  rifle lowered reads ☐  aim mark: lit wall ☐ dark floor ☐ mono ☐  a trace per shot ☐  impacts near ☐ far ☐ beside a creature ☐  muzzle cell ☐  `IMMORTAL` shown ☐ announced ☐  notes: ______
 
 **Comfort** (per block): discomfort? ______  crawling or shimmering walls? ______
 
