@@ -569,6 +569,24 @@ describe('createLockstepClock', () => {
     b.step(script, { render: 'every' });
     expect(a.frame('golden')).toBe(b.frame('golden'));
   });
+
+  it("tells next() each call's first tick, as a frame's first tick takes the keyboard's latches (main.ts advance(n, 'keys')); advance(0) and a paused call ask for none", () => {
+    const s = open();
+    const seen: boolean[] = [];
+    const clock = createLockstepClock(s, (first) => {
+      seen.push(first);
+      return IDLE_INTENT;
+    });
+    clock.advance(3);
+    clock.advance(0);
+    clock.advance(1);
+    clock.pause();
+    clock.advance(4);
+    clock.resume();
+    clock.advance(2);
+    expect(seen).toEqual([true, false, false, true, true, false]);
+    expect(s.tick).toBe(6);
+  });
 });
 
 // The allocation-free frame path (plan: Phase 0 follow-up "Allocations";

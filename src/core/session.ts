@@ -6,7 +6,9 @@
 // - Lockstep: step() runs one sim tick per TickIntent and typesets once, at the
 //   last tick (render 'last'), at every tick ('every'), or not at all ('none').
 //   createLockstepClock is the manual clock: advance(n) runs n ticks with one
-//   typeset per tick, and is a no-op while paused.
+//   typeset per tick, telling its intent source which tick is the call's
+//   first (a frame's first tick takes the keyboard's latches), and is a no-op
+//   while paused.
 // - The frame is the last typeset tick's, read as copy text, annotated JSON, the
 //   cell view, or a golden frame whose header names the replay, seed, layout,
 //   degrade step and content hashes.
@@ -708,10 +710,13 @@ export interface LockstepClock {
 }
 
 /**
- * A manual clock over a session: each tick takes `next()` as its intent, runs
- * one sim tick, typesets, then calls `onFrame` (the browser uploads and draws there).
+ * A manual clock over a session: each tick takes `next(first)` as its intent,
+ * runs one sim tick, typesets, then calls `onFrame` (the browser uploads and
+ * draws there). `first` is true only for each advance() call's first tick, as
+ * for a frame's first tick, which takes the keyboard's latched edges
+ * (sim/input.ts takeIntent; main.ts advance(n, 'keys')).
  */
-export function createLockstepClock(session: Session, next: () => TickIntent, onFrame?: () => void): LockstepClock {
+export function createLockstepClock(session: Session, next: (first: boolean) => TickIntent, onFrame?: () => void): LockstepClock {
   let paused = false;
   return {
     get paused() {
@@ -727,7 +732,7 @@ export function createLockstepClock(session: Session, next: () => TickIntent, on
       if (!Number.isInteger(ticks) || ticks < 0) throw new SessionError('advance(ticks) needs a non-negative integer');
       if (paused) return 0;
       for (let i = 0; i < ticks; i++) {
-        session.step(next(), { render: 'every' });
+        session.step(next(i === 0), { render: 'every' });
         onFrame?.();
       }
       return ticks;

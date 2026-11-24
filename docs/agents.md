@@ -31,7 +31,9 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
 - **Lockstep.** Nothing happens between calls: a Session has no clock. `step()`
   runs one sim tick per intent and typesets once (at the last tick by default).
   `createLockstepClock(session, next, onFrame)` is the manual clock: `advance(n)`
-  runs n ticks with one typeset each, and does nothing while paused.
+  runs n ticks with one typeset each, and does nothing while paused. Each tick
+  takes `next(first)`, `first` true only for the call's first tick, as a
+  frame's first tick takes the keyboard's latched presses.
 - **Errors.** A bad level, layout, option, intent or snapshot throws
   `SessionError` and changes nothing.
 - **Layouts** are the presets in `src/core/layout/presets.ts` (one per device row
@@ -381,8 +383,9 @@ Dev (`npm run dev`) and preview (`npm run build:preview`) builds only; the
 production build compiles it out (`tests/build/dist.test.ts` checks).
 
 - `?agent=1` installs `window.__glyph`: `session`, `start()`, `clock` (`pause`,
-  `resume`, `advance(ticks, intent?)`, `paused`), `frameText()`, `copy()`
-  (ui/copy.ts), `loseContext()`, `restoreContext()`, `layout()`, `perf()`.
+  `resume`, `advance(ticks, intent?)`, `paused`), `read()`, `frameText()`,
+  `copy()` (ui/copy.ts), `loseContext()`, `restoreContext()`, `layout()`,
+  `perf()`.
 - **`__glyph.start()` first.** The page opens on the start dialog, and while
   it is up `clock.paused` is true and `advance()` returns 0. `start()` is the
   dialog's button, the same path as a click: Start, or Resume after a pause
@@ -394,6 +397,30 @@ production build compiles it out (`tests/build/dist.test.ts` checks).
   (0 in the browser), layout and intents. `advance` returns 0 while the page
   is paused (the dialog up, the page hidden, or the WebGL context lost). In
   lockstep a blur or a hidden page does not open the dialog.
+- `__glyph.clock.advance(n, 'keys')` takes each tick's intent from the
+  keyboard instead, through the frame loop's own keyboard tick
+  (`src/web/main.ts keyboardTick`), so real key presses reach the sim in
+  lockstep. The call's first tick takes the presses latched since the last
+  first tick (a key pressed and released in between counts once), the weapon
+  and the immortal toggle; later ticks take the held keys only. So
+  `advance(1, 'keys')` is one 60 Hz frame and `advance(2, 'keys')` one 30 Hz
+  frame. `advance(n)` and `advance(n, intent)` never take the keyboard: what
+  it queued waits for the next `'keys'` call, unless a resume drops it first
+  (every resume drops queued input). Like the other form it returns 0 while
+  paused, and `?record=1` records its ticks.
+- `__glyph.read()` is the page's state, a fresh JSON-safe object on each call
+  that never steps or renders, and changing it changes nothing on the page:
+  `{ tick, mask, pause: { user, modal, hidden, ctxLost }, dialog, controls:
+  { keys, held, pressed, weapon, immortal }, state }`. `mask` is the pause
+  mask (`src/core/sim/pause.ts Pause`, 0 while playing) and `pause` its
+  reasons, one flag each: the dialog, the copy fallback, a hidden page, a
+  lost WebGL context. `dialog` is `'start'` or `'paused'` while the dialog is
+  up, else null. `controls` is the keyboard's input queued for the next tick
+  (`src/core/input/controls.ts`): the game keys held, in press order, the
+  `Button` bits they hold (`src/core/sim/input.ts`), the buttons pressed since
+  the last first tick, the latched weapon and the latched immortal toggle.
+  `state` is `session.state()` (null before the first layout). Both are
+  checked on the real page in `tests/gl/agent-hook.browser.test.ts`.
 - `?perf=1` records every frame (delta, work, sim, cast, typeset, upload, submit,
   ticks, dropped ticks, tier) into preallocated rings, with copy and save buttons
   for the JSON. `tools/perf-report.ts` gives the same verdict as the page. Perf

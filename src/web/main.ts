@@ -64,8 +64,11 @@
 //   the trial order.
 // - Dev and preview builds only (behind __DEV_TOOLS__, compiled out of
 //   production): `?agent=1` installs window.__glyph (agent-hook.ts; its
-//   start() is the dialog's button), with `&lockstep=1` the rAF chain runs no
-//   ticks and the agent's clock advances the game; `?perf=1` records frames
+//   start() is the dialog's button, its read() the pause mask, the dialog's
+//   state, the queued keys and the sim's state), with `&lockstep=1` the rAF
+//   chain runs no ticks and the agent's clock advances the game, each tick on
+//   the agent's intent or, with advance(n, 'keys'), on the keyboard's through
+//   frame()'s own keyboardTick; `?perf=1` records frames
 //   from Start (perf/recorder.ts: a held row grow is applied first, and every
 //   pause reason set mid-run, the dialog, the copy fallback, a lost context or
 //   a hidden page, logs a `pause` valued by its bit, which voids the run; its
@@ -97,7 +100,7 @@ import { createBakeoff, type Bakeoff } from '../core/trial/bakeoff.ts';
 import { DEFAULT_TRIAL_SEED } from '../core/trial/trials.ts';
 import { debugHudWanted } from '../core/url-params.ts';
 import { PACE_MEASURE_MS, WARN_MAX } from '../core/tuning.ts';
-import { installAgentHook } from './agent-hook.ts';
+import { installAgentHook, readPage } from './agent-hook.ts';
 import { mountDebugHud } from './debug-hud.ts';
 import { CONTEXT_LOSS_KEY, MARK_KEY, pressesKey } from './dev-keys.ts';
 import { mountCredits } from './credits.ts';
@@ -357,6 +360,20 @@ function boot(): void {
     setPause(pm, sched, bit, on);
   }
 
+  /** A tick's intent as the sim takes it: the bakeoff scene's view is the harness's (it turns; the keys and an agent do not), and ?record=1 records it. */
+  function simIntent(x: TickIntent): TickIntent {
+    const y = __DEV_TOOLS__ && bakeoff !== null ? bakeoff.intent() : x;
+    if (__DEV_TOOLS__) rec?.record(y);
+    return y;
+  }
+  /**
+   * A tick's intent from the keyboard, the one path for frame() and the agent's advance(n, 'keys'): the first tick
+   * of a frame (or of a call) takes the latched presses, the weapon and the immortal toggle; later ticks the held keys.
+   */
+  function keyboardTick(first: boolean): TickIntent {
+    return simIntent(takeIntent(controls.pending, first));
+  }
+
   function frame(t: number): void {
     if (!frameStarted(pm)) return;
     if (hysteresis.pendingRows >= 0) settle(t);
@@ -387,11 +404,7 @@ function boot(): void {
     // A frame's first tick takes the latched edges and weapon; 0 ticks consume nothing.
     let simMs = 0;
     for (let i = 0; i < r.ticks; i++) {
-      const taken = takeIntent(controls.pending, i === 0);
-      // The bakeoff scene's view is the harness's: it turns, the controls do not.
-      const x = __DEV_TOOLS__ && bakeoff !== null ? bakeoff.intent() : taken;
-      if (__DEV_TOOLS__) rec?.record(x);
-      s.step(x, STEP_NO_RENDER);
+      s.step(keyboardTick(i === 0), STEP_NO_RENDER);
       simMs += s.phaseMs[PhaseIndex.sim] ?? 0;
       if (recorder !== null) recorder.warnFired(warnIds, s.firedWarnIds(warnIds));
     }
@@ -536,7 +549,8 @@ function boot(): void {
       }
     });
     if (url.agent) {
-      let next: TickIntent = IDLE_INTENT;
+      /** The running advance() call's intent, or 'keys': the keyboard's. */
+      let next: TickIntent | 'keys' = IDLE_INTENT;
       const onFrame = (): void => {
         uploadCurrent();
         presentCurrent();
@@ -545,20 +559,13 @@ function boot(): void {
       let clock: ReturnType<typeof createLockstepClock> | null = null;
       let paused = false;
       const clockOf = (): ReturnType<typeof createLockstepClock> | null => {
-        if (clock === null && session !== null)
-          clock = createLockstepClock(
-            session,
-            () => {
-              const x = bakeoff !== null ? bakeoff.intent() : next;
-              rec?.record(x);
-              return x;
-            },
-            onFrame,
-          );
+        // Each tick takes the agent's intent, or frame()'s own keyboard tick, the call's first taking the latched presses.
+        if (clock === null && session !== null) clock = createLockstepClock(session, (first) => (next === 'keys' ? keyboardTick(first) : simIntent(next)), onFrame);
         return clock;
       };
       installAgentHook({
         session: () => session,
+        read: () => readPage(pm.mask, dialog?.state ?? null, controls, session),
         clock: {
           get paused() {
             return paused || pm.mask !== 0;

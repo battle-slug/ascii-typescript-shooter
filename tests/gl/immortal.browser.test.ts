@@ -18,8 +18,9 @@
 // - main.ts mounts it in #view at boot and shows the sim state on every
 //   uploaded frame, never the keydown: with ?agent=1&lockstep=1 a toggle
 //   through the agent's clock shows it on that tick's frame and the next one
-//   hides it, with one write each; a held toggle, a Shift+I that lockstep
-//   never takes, and a dead player's toggle show nothing.
+//   hides it, with one write each; a held toggle, a Shift+I that the agent's
+//   intents never take (only advance(n, 'keys') would), and a dead player's
+//   toggle show nothing.
 
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { immortalMessage, IMMORTAL_LABEL } from '../../src/core/input/immortal.ts';
@@ -261,7 +262,7 @@ describe('main.ts shows the sim state, never the keydown (?agent=1&lockstep=1)',
     }
   });
 
-  it("a Shift+I keydown shows nothing by itself: in lockstep the sim never takes the keyboard's latch", () => {
+  it("a Shift+I keydown shows nothing by itself: the agent's intents (advance(n), advance(n, intent)) never take the keyboard's latch", () => {
     const g = hook();
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyI', key: 'I', shiftKey: true, bubbles: true, cancelable: true }));
     expect(g.clock.advance(5)).toBe(5);
