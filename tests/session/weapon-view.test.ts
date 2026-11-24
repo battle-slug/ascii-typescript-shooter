@@ -9,13 +9,17 @@
 //   cooldown is above its period, and rises a row a tick to rest;
 // - a dead player keeps the weapon (at rest, or as lowered as it was) and the
 //   mark; only the dev bakeoff hides both.
+// The shot pass (typeset/shots.ts) draws between the two: a rifle trace covers
+// the art's muzzle cell, in column cols >> 1, at ages 0-3, so the weapon's pose
+// is read in the barrel's other column and its shot cells are left out of the
+// comparisons with the weapon pass's own frame.
 
 import { describe, expect, it } from 'vitest';
 import { cellIndex, createOverlayBuffer, FLAGS, GLYPH, overlayIndex, ROLE, TEXEL_BYTES, type OverlayView } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
 import { expandReplay, type Replay } from '../../src/core/replay/format.ts';
 import { sessionForReplay } from '../../src/core/replay/run.ts';
-import { createProbeView } from '../../src/core/render/contracts.ts';
+import { createProbeView, createShotView } from '../../src/core/render/contracts.ts';
 import { createSession, type Session } from '../../src/core/session.ts';
 import type { TickIntent } from '../../src/core/sim/input.ts';
 import { aimMarkCells, drawAim } from '../../src/core/typeset/aim.ts';
@@ -31,18 +35,22 @@ const SWITCH_INTENTS: readonly TickIntent[] = expandReplay(SWITCH);
 const TS_LEVEL = level('typesetter-test');
 const switchSession = (): Session => sessionForReplay(SWITCH, TS_LEVEL, { name: 'weapon-switch' });
 
-/** The overlay the weapon and aim passes draw for `f` on a cols × rows grid (no edge marks). */
-function passes(cols: number, rows: number, f: OverlayFrame): Uint8Array {
+const NO_SHOTS = createShotView(0);
+const SHOT_ROLES: ReadonlySet<number> = new Set([Role.shotTrace, Role.shotImpact]);
+
+/** The overlay the weapon and aim passes draw for `f` on a cols × rows grid (no edge marks, no shots). */
+function passes(cols: number, rows: number, f: Omit<OverlayFrame, 'shots'>): Uint8Array {
   const ov = createOverlayBuffer(cols, rows);
-  drawWeapon(createWeaponPass(), ov, f);
-  drawAim(ov, f);
+  const v: OverlayFrame = { ...f, shots: NO_SHOTS };
+  drawWeapon(createWeaponPass(), ov, v);
+  drawAim(ov, v);
   return ov.gpu;
 }
 
-/** The session's overlay without its edge marks (Role.marker texels). */
+/** The session's overlay without its edge marks (Role.marker texels) and its shot cells: its weapon and aim mark. */
 function withoutEdgeMarks(ov: OverlayView): Uint8Array {
   const out = Uint8Array.from(ov.gpu);
-  for (let i = 0; i < out.length; i += TEXEL_BYTES) if (out[i + ROLE] === Role.marker) out.fill(0, i, i + TEXEL_BYTES);
+  for (let i = 0; i < out.length; i += TEXEL_BYTES) if (out[i + ROLE] === Role.marker || SHOT_ROLES.has(out[i + ROLE]!)) out.fill(0, i, i + TEXEL_BYTES);
   return out;
 }
 
@@ -55,17 +63,19 @@ interface Pose {
 }
 
 /**
- * The drawn weapon's pose, read off the overlay in its centre column (the muzzle's): the selected weapon, the rows
- * the art moved down inside its footprint (blank cells on top), and the rows the footprint itself moved down. Checked
- * against the weapon pass's own frame for that pose, so the whole art agrees.
+ * The drawn weapon's pose, read off the overlay in the barrel's other column, (cols >> 1) − 1 (every piece has ink at
+ * the top of both barrel columns; a rifle trace covers the muzzle cell in cols >> 1 at ages 0-3): the selected weapon,
+ * the rows the art moved down inside its footprint (blank cells on top), and the rows the footprint itself moved
+ * down. Checked against the weapon pass's own frame for that pose, outside the shot cells, so the whole art agrees.
  */
 function poseOf(s: Session): Pose {
   const { cols, rows } = s.layout;
   const ov = s.overlay;
   const weapon = s.state().player.weapon;
   const p = WEAPON_PIECES[weapon]![weaponSize(cols, rows)]!;
+  expect(p.top[(p.w >> 1) - 1]).toBe(0);
   const r0 = rows - p.h;
-  const cc = cols >> 1;
+  const cc = (cols >> 1) - 1;
   const role = (r: number): number => ov.gpu[overlayIndex(cols, cc, r) * TEXEL_BYTES + ROLE]!;
   const glyph = (r: number): number => ov.gpu[overlayIndex(cols, cc, r) * TEXEL_BYTES + GLYPH]!;
   let top = r0;
@@ -76,6 +86,8 @@ function poseOf(s: Session): Pose {
   // The same frame as the pass draws for it: a kick of k is sinceShot 0 (both weapons) or 2 (the launcher's 1).
   const sinceShot = pose.kick === 0 ? -1 : weapon === 2 && pose.kick === 1 ? 2 : 0;
   const want = passes(cols, rows, { weapon: weapon as 1 | 2, sinceShot, wait: pose.drop, aim: 1 });
+  // A shot cell covers the art only at the muzzle cell: the rest of the art is compared.
+  for (let i = 0; i < want.length; i += TEXEL_BYTES) if (SHOT_ROLES.has(ov.gpu[i + ROLE]!)) want.fill(0, i, i + TEXEL_BYTES);
   expect(Buffer.from(withoutEdgeMarks(ov)).equals(Buffer.from(want)), `tick ${s.tick}: the passes' frame for ${JSON.stringify(pose)}`).toBe(true);
   return pose;
 }

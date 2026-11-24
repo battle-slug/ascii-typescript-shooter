@@ -14,6 +14,7 @@ import { parseLevel } from '../../src/core/level/format.ts';
 import { BAM_QUARTER } from '../../src/core/math/angle.ts';
 import { DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, optionBits, withOptions } from '../../src/core/options.ts';
 import { castFrame, createCaster } from '../../src/core/render/caster.ts';
+import { createShotView } from '../../src/core/render/contracts.ts';
 import { createProjection, renderYawFor } from '../../src/core/render/projection.ts';
 import { createLockstepClock, createSession, SessionError, type Session } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
@@ -61,7 +62,7 @@ describe('createSession', () => {
     const buf = createCellBuffer({ cols: L.cols, rows: L.rows, M: proj.M });
     const ov = createOverlayBuffer(L.cols, L.rows);
     // The Session's overlay passes at tick 0: the selected rifle at rest and the aim mark.
-    const view: OverlayFrame = { weapon: 1, sinceShot: -1, wait: 0, aim: 1 };
+    const view: OverlayFrame = { weapon: 1, sinceShot: -1, wait: 0, aim: 1, shots: createShotView(0) };
     typesetFrame(createTypesetter(c), c, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, 0, s.frame('cells').meta.layoutId, buf, 0, 0, sim.actors, sim.projectiles, sim.pickups, undefined, ov, view);
     expect(s.frame('cells').gpu).toEqual(buf.gpu);
     expect(s.overlay.gpu).toEqual(ov.gpu);

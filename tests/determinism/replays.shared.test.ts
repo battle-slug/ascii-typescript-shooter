@@ -11,13 +11,19 @@
 // and swapped) with the weapon view.
 
 import { describe, expect, it } from 'vitest';
-import { cellIndex, FLAGS, GLYPH, overlayIndex, ROLE, TEXEL_BYTES, type CellView } from '../../src/core/cells/buffer.ts';
+import { cellIndex, FLAGS, GLYPH, overlayIndex, overlayWins, ROLE, TEXEL_BYTES, type CellView } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
+import { fovFor } from '../../src/core/layout/solve.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { isClosed } from '../../src/core/render/contracts.ts';
-import { runReplay } from '../../src/core/replay/run.ts';
+import { createProjection } from '../../src/core/render/projection.ts';
+import { createShotRecord, IMPACT_TICKS, recordShots, RecordKind, SHOT_RING, TRACE_TICKS } from '../../src/core/render/shot-record.ts';
+import { expandReplay } from '../../src/core/replay/format.ts';
+import { runReplay, sessionForReplay } from '../../src/core/replay/run.ts';
 import type { Session } from '../../src/core/session.ts';
-import { CREATURE_RADIUS, GUNNER_DAMAGE, GUNNER_SPEED, LAUNCHER_AMMO, LIFT_SPEED, PLAYER_RADIUS, RIFLE_AMMO, RIFLE_PERIOD_TICKS, SPITTER_SPEED, WARN_MAX, WARN_TICKS } from '../../src/core/tuning.ts';
+import { projectileId } from '../../src/core/sim/actors.ts';
+import { createSim, simHash, stepSim } from '../../src/core/sim/state.ts';
+import { CREATURE_RADIUS, EYE_HEIGHT, GUNNER_DAMAGE, GUNNER_SPEED, LAUNCHER_AMMO, LIFT_SPEED, MAX_RANGE, PLAYER_RADIUS, RIFLE_AMMO, RIFLE_PERIOD_TICKS, SPITTER_SPEED, WARN_MAX, WARN_TICKS } from '../../src/core/tuning.ts';
 import { aimMarkCells } from '../../src/core/typeset/aim.ts';
 import { WEAPON_PIECES, weaponSize } from '../../src/core/typeset/weapon.ts';
 import { level, REPLAY_NAMES as NAMES, REPLAY_TIMEOUT_MS, replay as readReplay } from './shared.ts';
@@ -355,7 +361,10 @@ describe('crowd-alert', () => {
 });
 
 describe('weapon-switch', () => {
-  /** Per frame: the selected weapon, the ammo, the player's shells in flight, the overlay, and the drawn muzzle's row. */
+  /**
+   * Per frame: the selected weapon, the ammo, the player's shells in flight, the overlay, the drawn muzzle's row, the
+   * aim mark, and the muzzle cell's texel (cols >> 1 on the art's top row).
+   */
   interface Frame {
     readonly weapon: number;
     readonly ammo: number;
@@ -364,18 +373,24 @@ describe('weapon-switch', () => {
     readonly overlay: Uint8Array;
     readonly muzzle: number;
     readonly mark: boolean;
+    readonly muzzleCell: { readonly role: number; readonly glyph: number };
   }
   const frames = new Map<number, Frame>();
   const record = (s: Session): void => {
     const st = s.state();
     const { cols, rows } = s.layout;
     const ov = s.overlay.gpu;
-    // The art's first inked row in the centre column (the muzzle): a kick moves it down, so does the lowering.
+    // The art's first inked row (the muzzle's): a kick moves it down, so does the lowering. It is read in the barrel's
+    // other column, (cols >> 1) − 1, with ink at the top too: a rifle trace covers the muzzle cell in cols >> 1 on the
+    // rifle's shot frames (typeset/shots.ts), so that cell is skipped.
     let muzzle = -1;
+    let top = rows;
     for (let r = 0; r < rows && muzzle < 0; r++) {
-      const o = overlayIndex(cols, cols >> 1, r) * TEXEL_BYTES;
+      const o = overlayIndex(cols, (cols >> 1) - 1, r) * TEXEL_BYTES;
+      if (ov[o + ROLE] === Role.weapon && top === rows) top = r;
       if (ov[o + ROLE] === Role.weapon && ov[o + GLYPH] !== 0) muzzle = r;
     }
+    const mc = overlayIndex(cols, cols >> 1, top) * TEXEL_BYTES;
     const mark = aimMarkCells(cols, rows).every(([c, r]) => ov[overlayIndex(cols, c, r) * TEXEL_BYTES + ROLE] === Role.aim);
     frames.set(s.tick, {
       weapon: st.player.weapon,
@@ -385,6 +400,7 @@ describe('weapon-switch', () => {
       overlay: Uint8Array.from(ov),
       muzzle,
       mark,
+      muzzleCell: { role: ov[mc + ROLE] ?? 0, glyph: ov[mc + GLYPH] ?? 0 },
     });
   };
   const at = (t: number): Frame => {
@@ -420,11 +436,23 @@ describe('weapon-switch', () => {
     for (const t of [59, 99]) expect(at(t).shells, `tick ${t}`).toBe(at(t - 1).shells + 1);
   });
 
-  it('the frame changes on each swap tick, and holds still on the launcher at rest', () => {
-    // No Buffer here: this file runs in the browsers too.
-    const same = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
+  it('the frame changes on each swap tick, and the weapon and the mark hold still on the launcher at rest', () => {
+    // No Buffer here: this file runs in the browsers too. A cell either frame gives to a shot (the rifle's trace over
+    // the muzzle cell on 139-142, its impact to 146) is skipped.
+    const shotCell = (role: number | undefined): boolean => role === Role.shotTrace || role === Role.shotImpact;
+    const same = (a: Uint8Array, b: Uint8Array): boolean =>
+      a.length === b.length && a.every((v, i) => v === b[i] || shotCell(a[i - (i % TEXEL_BYTES) + ROLE]) || shotCell(b[i - (i % TEXEL_BYTES) + ROLE]));
     for (const t of [58, 119, 140]) expect(same(at(t).overlay, at(t - 1).overlay), `tick ${t}`).toBe(false);
     for (let t = 141; t <= 230; t++) expect(same(at(t).overlay, at(140).overlay), `tick ${t}`).toBe(true);
+    // The whole overlay holds still once the rifle's trace and impact are gone.
+    for (let t = 148; t <= 230; t++) expect(at(t).overlay.every((v, i) => v === at(147).overlay[i]), `tick ${t}`).toBe(true);
+  });
+
+  it('each rifle shot’s trace covers the art’s muzzle cell with `\'` at ages 0-3 (28-31 … 52-55, 139-142, the launcher’s top from 140), then the art again', () => {
+    const traced: number[] = [];
+    for (let t = 0; t <= 230; t++) if (at(t).muzzleCell.role === Role.shotTrace && at(t).muzzleCell.glyph === "'".charCodeAt(0) - 0x20) traced.push(t);
+    expect(traced).toEqual([28, 34, 40, 46, 52, 139].flatMap((t) => [t, t + 1, t + 2, t + 3]));
+    for (let t = 0; t <= 230; t++) if (!traced.includes(t)) expect(at(t).muzzleCell.role, `tick ${t}`).toBe(Role.weapon);
   });
 
   it('the aim mark on every frame', () => {
@@ -444,4 +472,236 @@ describe('weapon-switch', () => {
     // The rifle's own shots kick it 1 row for 2 frames.
     expect(span(27, 30)).toEqual([0, 1, 1, 0]);
   });
+});
+
+// ---------------------------------------------------------------------------
+// The shot trace and impact marks on screen (typeset/shots.ts; the user's "the
+// trace of player's shot should also be shown every time the player shoots"):
+// every shot of the three firing replays, at the 60 Hz tier (a typeset a
+// tick, through Session tick()) and at 30 Hz (2 ticks a typeset, through the
+// batch path) at both phases. A cell counts as shown only where it wins the
+// layer composite (overlayWins): every scene actor shows through it. A bare
+// sim and a shot record stepped beside the Session give each shot's tick, kind
+// and end point, and each frame's pose and the player's shells; end points are
+// projected here with Math.atan2 (about the view's centre), not with the
+// actor pass's projection.
+
+const FIRING = ['crowd-alert', 'stress-arena', 'weapon-switch'] as const;
+const CADENCES = [
+  { label: '60 Hz', every: 1, phase: 0 },
+  { label: '30 Hz, the typesets on even ticks', every: 2, phase: 0 },
+  { label: '30 Hz, the typesets on odd ticks', every: 2, phase: 1 },
+] as const;
+const TRACE_GLYPH = "'".charCodeAt(0) - 0x20;
+const IMPACT_TOP_GLYPH = ':'.charCodeAt(0) - 0x20;
+const IMPACT_GLYPH = '"'.charCodeAt(0) - 0x20;
+const isShotRole = (role: number): boolean => role === Role.shotTrace || role === Role.shotImpact;
+
+/** Every cell a segment touches, sampled finely (a superset of the pass's half-cell samples). */
+function segmentCells(x0: number, y0: number, x1: number, y1: number): [number, number][] {
+  const n = Math.ceil(64 * Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))) + 1;
+  const out: [number, number][] = [];
+  let last = '';
+  for (let s = 0; s <= n; s++) {
+    const c = Math.floor(x0 + ((x1 - x0) * s) / n);
+    const r = Math.floor(y0 + ((y1 - y0) * s) / n);
+    const k = `${c},${r}`;
+    if (k !== last) out.push([c, r]);
+    last = k;
+  }
+  return out;
+}
+
+/** The cells an exact edge may fall either side of: floor(v), and its neighbour when v is within 1e-5 of it. */
+const floors = (v: number): number[] => [...new Set([Math.floor(v - 1e-5), Math.floor(v + 1e-5)])];
+
+interface OnScreen {
+  rifle: number;
+  launcher: number;
+  /** Per rifle shot (its tick): typesets at ages 0..TRACE_TICKS − 1, and of those, the ones whose muzzle cell held its trace. */
+  readonly ageTypesets: Map<number, number>;
+  readonly traced: Map<number, number>;
+  /** Impact cells checked at their end point's projection (or beside a body), streak frames checked, heads met. */
+  impactCells: number;
+  streakFrames: number;
+  heads: number;
+  readonly failures: string[];
+}
+
+function onScreen(name: string, every: number, phase: number): OnScreen {
+  const rp = readReplay(name);
+  const text = level(rp.header.level);
+  const s = sessionForReplay(rp, text, { name });
+  const lv = parseLevel(text);
+  if (!lv.ok) throw new Error(lv.reason);
+  const sim = createSim(lv.level, rp.header.seed);
+  const rec = createShotRecord();
+  const { cols, rows } = s.layout;
+  const proj = createProjection(cols, rows, fovFor(s.layout));
+  const M = proj.M;
+  const intents = expandReplay(rp);
+  const out: OnScreen = { rifle: 0, launcher: 0, ageTypesets: new Map(), traced: new Map(), impactCells: 0, streakFrames: 0, heads: 0, failures: [] };
+  const fail = (m: string): void => {
+    if (out.failures.length < 20) out.failures.push(m);
+  };
+  let i = 0;
+  while (i < intents.length) {
+    const n = every === 1 ? 1 : i === 0 && phase === 1 ? 1 : 2;
+    const batch = intents.slice(i, i + n);
+    for (const x of batch) {
+      stepSim(sim, x);
+      const head = rec.head;
+      recordShots(rec, sim);
+      if (rec.head !== head) {
+        if (rec.kind[head] === RecordKind.launch) out.launcher++;
+        else out.rifle++;
+      }
+    }
+    if (every === 1) s.step(batch[0]!, { render: 'every' });
+    else s.step(batch, { render: 'last' });
+    i += batch.length;
+    const T = s.tick;
+    const cv = s.frame('cells');
+    const ov = s.overlay.gpu;
+    const { stride, col0, frac } = cv.meta;
+    const b = sim.player.body;
+    const pose = { x: b.x, y: b.y, eyeZ: (b.z + EYE_HEIGHT) / 16 };
+    if (cols < 40) throw new Error('these checks need the weapon art');
+    // The muzzle row: the art's footprint top, read in the barrel's other column (the trace covers the muzzle cell).
+    let m = rows;
+    for (let r = 0; r < rows && m === rows; r++) if (ov[overlayIndex(cols, (cols >> 1) - 1, r) * TEXEL_BYTES + ROLE] === Role.weapon) m = r;
+    const ovAt = (c: number, r: number): { role: number; glyph: number } => {
+      const o = overlayIndex(cols, c, r) * TEXEL_BYTES;
+      return { role: ov[o + ROLE]!, glyph: ov[o + GLYPH]! };
+    };
+    const actorAt = (c: number, r: number): boolean => c >= 0 && c < cols && r >= 0 && r < rows && (cv.gpu[cellIndex(stride, c, r) * TEXEL_BYTES + FLAGS]! & Flag.actor) !== 0;
+    /** A shot cell the composite shows at (c, r). */
+    const shown = (c: number, r: number): boolean => {
+      if (c < 0 || c >= cols || r < 0 || r >= rows) return false;
+      const t = ovAt(c, r);
+      const o = cellIndex(stride, c, r) * TEXEL_BYTES;
+      return isShotRole(t.role) && overlayWins(cv.gpu[o + FLAGS]!, cv.gpu[o + ROLE]!, t.role);
+    };
+    /** A world point's overlay position this frame (its bearing about the view's centre, in (−M/2, M/2]) and distance. */
+    const screen = (x: number, y: number, z: number): [number, number, number] => {
+      const a = Math.atan2(y - pose.y, x - pose.x);
+      const col = (((a / proj.dtheta - col0) % M) + M) % M;
+      let off = (((col - frac / 256 - cols / 2) % M) + M) % M;
+      if (off > M / 2) off -= M;
+      const d = Math.hypot(x - pose.x, y - pose.y);
+      return [cols / 2 + off, (proj.horizon - (proj.Fs * (z - pose.eyeZ)) / d) / 4, d];
+    };
+    /**
+     * An impact's cells this frame, `:` then `"`, for each way an exact edge may fall; a hit's moved beside the actors
+     * over it, to the nearest columns where neither cell holds one (left first, within 1..cols − 2). Null beyond MAX_RANGE.
+     */
+    const impactAt = (x: number, y: number, z: number, hit: boolean): [number, number][][] | null => {
+      const [x1, y1, d] = screen(x, y, z);
+      if (!(d <= MAX_RANGE) || !(d > PLAYER_RADIUS)) return null;
+      const ways: [number, number][][] = [];
+      for (const er of floors(y1)) {
+        for (let ec of floors(x1)) {
+          if (hit && (actorAt(ec, er - 1) || actorAt(ec, er))) {
+            let found = ec;
+            for (let dc = 1; dc < cols && found === ec; dc++) {
+              for (const cc of [ec - dc, ec + dc]) if (found === ec && cc >= 1 && cc <= cols - 2 && !actorAt(cc, er - 1) && !actorAt(cc, er)) found = cc;
+            }
+            ec = found;
+          }
+          ways.push([[ec, er - 1], [ec, er]]);
+        }
+      }
+      return ways;
+    };
+    for (let k = 0; k < SHOT_RING; k++) {
+      const kind = rec.kind[k]!;
+      if (kind === RecordKind.empty) continue;
+      const tick = rec.tick[k]!;
+      const ex = rec.at[6 * k + 3]!;
+      const ey = rec.at[6 * k + 4]!;
+      const ez = rec.at[6 * k + 5]!;
+      const age = T - tick;
+      const what = `${name} at ${T}: the shot of ${tick}`;
+      if (kind === RecordKind.hit || kind === RecordKind.wall || kind === RecordKind.far) {
+        if (age >= 0 && age < TRACE_TICKS) {
+          out.ageTypesets.set(tick, (out.ageTypesets.get(tick) ?? 0) + 1);
+          const mt = ovAt(cols >> 1, m);
+          if (mt.role === Role.shotTrace && mt.glyph === TRACE_GLYPH) out.traced.set(tick, (out.traced.get(tick) ?? 0) + 1);
+          else fail(`${what}, age ${age}: its muzzle cell (${cols >> 1}, ${m}) holds role ${mt.role}`);
+          // Shown: a cell on its segment, or (a hit or a wall) one of its impact cells, wins the composite.
+          const [x1, y1] = screen(ex, ey, ez);
+          let any = segmentCells(cols / 2, m, x1, y1).some(([c, r]) => shown(c, r));
+          if (!any && kind !== RecordKind.far) any = (impactAt(ex, ey, ez, kind === RecordKind.hit) ?? []).some((w) => w.some(([c, r]) => shown(c, r)));
+          if (!any) fail(`${what}, age ${age}: no cell of its trace or impact shows`);
+        } else if (age >= TRACE_TICKS && age < RIFLE_PERIOD_TICKS && ovAt(cols >> 1, m).role !== Role.weapon) {
+          fail(`${what}, age ${age}: the muzzle cell is not the art's after the trace`);
+        }
+      }
+      // Its impact, on every frame of its life: at its end point's projection this frame, or for a hit beside the body over it.
+      const from = kind === RecordKind.burst ? rec.end[k]! : tick;
+      if ((kind === RecordKind.hit || kind === RecordKind.wall || kind === RecordKind.burst) && T - from >= 0 && T - from < IMPACT_TICKS) {
+        const ways = impactAt(ex, ey, ez, kind === RecordKind.hit);
+        if (ways === null) continue;
+        let checked = 0;
+        const ok = ways.some((w) => {
+          checked = 0;
+          return w.every(([c, r], j) => {
+            if (r < 0 || r >= rows || c < 1 || c > cols - 2) return true;
+            const t = ovAt(c, r);
+            // The art and the aim mark keep their cells (the mark is drawn after the shots).
+            if (t.role === Role.weapon || t.role === Role.aim) return true;
+            checked++;
+            return t.role === Role.shotImpact && (t.glyph === (j === 0 ? IMPACT_TOP_GLYPH : IMPACT_GLYPH) || t.glyph === IMPACT_TOP_GLYPH || t.glyph === IMPACT_GLYPH);
+          });
+        });
+        if (ok) out.impactCells += checked;
+        else fail(`${what} (kind ${kind}), impact age ${T - from}: not at its end point's cells ${JSON.stringify(ways)}`);
+      }
+    }
+    // The player's shells: a streak cell shows, and the streak reaches the head's cell.
+    const a = sim.act;
+    for (let k = 0; k < a.pAlive.length; k++) {
+      if (a.pAlive[k] !== 1 || a.pFromPlayer[k] !== 1) continue;
+      const [x1, y1, d] = screen(a.pX[k]!, a.pY[k]!, a.pZ[k]! / 16);
+      if (!(d <= MAX_RANGE) || !(d > PLAYER_RADIUS)) continue;
+      out.streakFrames++;
+      if (!segmentCells(cols / 2, m, x1, y1).some(([c, r]) => shown(c, r) && ovAt(c, r).role === Role.shotTrace)) fail(`${name} at ${T}: shell ${k} shows no streak cell`);
+      const ent = projectileId(a, k);
+      for (let r = 0; r < rows; r++) {
+        for (let c = -1; c <= cols; c++) {
+          const i2 = cellIndex(stride, c, r);
+          if (cv.entity[i2] !== ent || cv.gpu[i2 * TEXEL_BYTES + ROLE] !== Role.projectileHead) continue;
+          // The streak ends in the head's overlay cell: the scene's column, or the one left of it under a pan.
+          const ends = [c - 1, c].filter((cc) => cc >= 1 && cc <= cols - 2);
+          if (ends.length === 0) continue;
+          out.heads++;
+          if (!ends.some((cc) => [Role.shotTrace, Role.shotImpact, Role.aim].includes(ovAt(cc, r).role as never))) fail(`${name} at ${T}: shell ${k}'s streak does not reach its head at (${c}, ${r})`);
+        }
+      }
+    }
+    // The aim mark on every frame: the shots never take its cells.
+    for (const [c, r] of aimMarkCells(cols, rows)) if (ovAt(c, r).role !== Role.aim) fail(`${name} at ${T}: the aim mark's cell (${c}, ${r}) holds role ${ovAt(c, r).role}`);
+    if (T % 97 === 0 && s.simHash() !== simHash(sim)) throw new Error(`${name}: the bare sim left the Session at ${T}`);
+  }
+  return out;
+}
+
+describe.each(FIRING)('%s: every shot’s trace and impact on screen', (name) => {
+  it.each(CADENCES)('$label: each rifle trace at its muzzle cell in each typeset of ages 0-3 (2 at 30 Hz), a cell of each shot shown, each impact at its end point, each streak shown and reaching its head, the aim mark kept', ({ every, phase }) => {
+    const r = onScreen(name, every, phase);
+    expect(r.failures).toEqual([]);
+    expect(r.rifle).toBeGreaterThan(0);
+    if (name === 'weapon-switch') expect(r.launcher).toBe(2);
+    // A trace is in exactly TRACE_TICKS typesets a tick apart, and in exactly 2 at the 2-tick cadence.
+    expect(r.ageTypesets.size).toBe(r.rifle);
+    for (const [tick, n] of r.ageTypesets) {
+      expect(n, `the shot of ${tick}`).toBe(every === 1 ? TRACE_TICKS : TRACE_TICKS / 2);
+      expect(r.traced.get(tick), `the shot of ${tick}`).toBe(n);
+    }
+    expect(r.impactCells).toBeGreaterThan(r.rifle);
+    if (name === 'weapon-switch') {
+      expect(r.streakFrames).toBeGreaterThan(every === 1 ? 40 : 20);
+      expect(r.heads).toBeGreaterThan(0);
+    }
+  }, REPLAY_TIMEOUT_MS);
 });

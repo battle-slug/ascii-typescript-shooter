@@ -47,7 +47,7 @@ import { buildAtlas, glslDefines, PaletteRow } from '../../src/core/render/gpu-l
 import { overlayWins as pixelMapOverlayWins } from '../../src/core/render/pixel-map.ts';
 import { cellLuminance, createFlashCheck, observeFlashFrame } from '../../src/core/replay/flash-check.ts';
 import { paletteTexture } from '../../src/core/typeset/palette.ts';
-import { ACTORS, expectMarkOverBody, expectShown, glyphOf, MARK_CELL, overlayTexel, restingView, WEAPON_CELL } from './composite-cases.ts';
+import { ACTORS, expectBodyOverTrace, expectMarkOverBody, expectShown, glyphOf, IMPACT_CELL, IMPACT_TOP_CELL, MARK_CELL, overlayTexel, restingView, shotView, TRACE_CELL, WEAPON_CELL } from './composite-cases.ts';
 
 /** The rule, restated: an overlay texel wins unless its role is empty or the scene cell is an actor; the aim mark beats a body too. */
 const SPEC = (sceneFlags: number, sceneRole: number, overlayRole: number): boolean =>
@@ -275,6 +275,41 @@ describe('on the weapon art', () => {
   it('a surface on a weapon cell: the weapon shows', () => {
     const { buf, ov } = restingView();
     expectShown(buf, ov, WEAPON_CELL.c, WEAPON_CELL.r, 'overlay', 'floor under the weapon');
+  });
+});
+
+describe('on the shot trace and impact marks (typeset/shots.ts): R5 holds, every actor shows through them', () => {
+  it('a creature body on a trace cell: the body shows, not the trace', () => {
+    expectBodyOverTrace();
+  });
+
+  it.each(ACTORS)('%s on a trace cell, on the muzzle cell over the weapon, and on either impact cell: it shows', (name, role, ch, flags) => {
+    for (const [cell, want] of [[TRACE_CELL, Role.shotTrace], [{ c: 20, r: 8 }, Role.shotTrace], [IMPACT_CELL, Role.shotImpact], [IMPACT_TOP_CELL, Role.shotImpact]] as const) {
+      const { buf, ov } = shotView();
+      expect(overlayTexel(ov, cell.c, cell.r).role).toBe(want);
+      writeCell(buf, cell.c, cell.r, glyphOf(ch), 29, role, flags);
+      buf.entity[cellIndex(buf.meta.stride, cell.c, cell.r)] = 7;
+      expectShown(buf, ov, cell.c, cell.r, 'scene', `${name} under a shot cell at ${cell.c},${cell.r}`);
+    }
+  });
+
+  it('a surface, an outline, debris and splatter on a trace or an impact cell: the shot shows', () => {
+    for (const cell of [TRACE_CELL, IMPACT_CELL, IMPACT_TOP_CELL]) {
+      for (const [role, ch] of [[Role.architecture, '#'], [Role.outline, ' '], [Role.debris, ';'], [Role.splatter, ','], [Role.door, '=']] as const) {
+        const { buf, ov } = shotView();
+        writeCell(buf, cell.c, cell.r, glyphOf(ch), 29, role, 0);
+        expectShown(buf, ov, cell.c, cell.r, 'overlay', `${ROLE_NAMES[role]} under a shot cell at ${cell.c},${cell.r}`);
+      }
+    }
+  });
+
+  it('the rule has no exception for the shot roles: every actor role beats both', () => {
+    for (let sr = 0; sr < ROLE_COUNT; sr++) {
+      if (!isActorRole(sr)) continue;
+      for (const or of [Role.shotTrace, Role.shotImpact]) expect(overlayWins(Flag.actor, sr, or), `${ROLE_NAMES[sr]} under ${ROLE_NAMES[or]}`).toBe(false);
+    }
+    expect(overlayWins(0, Role.architecture, Role.shotTrace)).toBe(true);
+    expect(overlayWins(0, Role.architecture, Role.shotImpact)).toBe(true);
   });
 });
 

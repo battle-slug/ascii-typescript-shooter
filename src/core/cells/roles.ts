@@ -21,12 +21,14 @@ export const Role = Object.freeze({
   splatter: 14,
   weapon: 15,
   aim: 16,
+  shotTrace: 17,
+  shotImpact: 18,
 } as const);
 
 export type RoleName = keyof typeof Role;
 export type RoleId = (typeof Role)[RoleName];
 
-export const ROLE_COUNT = 17;
+export const ROLE_COUNT = 19;
 
 /** Texel flag bits (byte 3 of a texel). */
 export const Flag = Object.freeze({
@@ -93,7 +95,7 @@ export type PaletteFamily = (typeof PALETTE_FAMILIES)[number];
 /**
  * A role's visibility floor (origin R8; plan: "Lighting and visibility"):
  * - none: follows scene light and fog (surfaces, weapon art, outlines, debris, splatter), or
- *   is drawn in a fixed tone (the aim mark);
+ *   is drawn in a fixed tone (the aim mark, the shot trace and its impact mark);
  * - creature: alerted or attacking creatures never drop below FLOOR_LEVEL in line
  *   of sight; unaware ones in L_DARK beyond D_CLOSE are hidden;
  * - selfLit: always full brightness, never relit (projectiles, the lock-on marker);
@@ -153,10 +155,13 @@ const KEY_GLYPHS = '!?&';
 
 // R5a (origin): 1 warnings, 2 projectile heads, 3 letters, 4 trails, 5 marker,
 // 6 bodies, 7 pickups, 8 weapon art, 9 outlines, 10 debris, 11 splatter and surfaces.
-// Priority 8 is the overlay tier: the weapon art and the aim mark
-// are overlay texels, never claimed, so never actors. The aim mark draws the
-// shared `-` or `_` either side of the aim cells (typeset/aim.ts), in the
-// marker family's white, and owns nothing.
+// Priority 8 is the overlay tier: the weapon art, the aim mark and the shot
+// marks are overlay texels, never claimed, so never actors. The aim mark draws
+// the shared `-` or `_` either side of the aim cells (typeset/aim.ts); a shot's
+// trace the shared `'` (`.` where a far trace fades) and its impact mark `:`
+// over `"` (typeset/shots.ts), never a projectile trail's `-` strokes, which
+// R6 keeps for threats. All three are in the marker family's white and own
+// nothing.
 export const ROLE_RULES = Object.freeze({
   empty: rule(Role.empty, PRIORITY_NONE, { glyphs: ' ' }),
   architecture: rule(Role.architecture, 11, { glyphs: SHARED_GLYPHS, families: [...SCENERY, 'floor', 'ceiling'] }),
@@ -183,6 +188,8 @@ export const ROLE_RULES = Object.freeze({
   splatter: rule(Role.splatter, 11, { glyphs: GLYPH_POOLS.splatter, families: ['splatter'] }),
   weapon: rule(Role.weapon, 8, { glyphs: SHARED_GLYPHS, families: SCENERY }),
   aim: rule(Role.aim, 8, { glyphs: '-_', families: ['marker'] }),
+  shotTrace: rule(Role.shotTrace, 8, { glyphs: "'.", families: ['marker'] }),
+  shotImpact: rule(Role.shotImpact, 8, { glyphs: ':"', families: ['marker'] }),
 } as const) satisfies { readonly [K in RoleName]: RoleRule };
 
 /** Role id → role name (index by role id). */

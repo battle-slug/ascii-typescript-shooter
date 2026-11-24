@@ -30,7 +30,7 @@ describe('role ids', () => {
     expect(Role).toEqual({
       empty: 0, architecture: 1, door: 2, switch: 3, lift: 4, keyDoor: 5, creatureLetter: 6, creatureBody: 7,
       projectileHead: 8, projectileTrail: 9, pickup: 10, marker: 11, outline: 12, debris: 13, splatter: 14, weapon: 15,
-      aim: 16,
+      aim: 16, shotTrace: 17, shotImpact: 18,
     });
   });
 
@@ -82,7 +82,7 @@ describe('ROLE_RULES', () => {
       ['Creature art bodies', ['creatureBody']],
       ['Pickups', ['pickup']],
       // The overlay tier: never claimed, so never an actor.
-      ['First-person weapon art and the aim mark', ['weapon', 'aim']],
+      ['First-person weapon art, the aim mark and shot traces', ['weapon', 'aim', 'shotTrace', 'shotImpact']],
       ['Creature outlines', ['outline']],
       ['Debris', ['debris']],
       ['Splatter and surfaces', ['architecture', 'door', 'switch', 'lift', 'keyDoor', 'splatter']],
@@ -132,7 +132,7 @@ const sorted = (s: string): string => [...new Set(s)].sort().join('');
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 /** Origin R3: the roles a player must identify own exclusive glyphs; every other role shares the rest. */
 const RESERVED_ROLES: readonly RoleName[] = ['creatureLetter', 'projectileHead', 'pickup', 'marker', 'door', 'switch', 'lift', 'keyDoor'];
-const SHARED_ROLES: readonly RoleName[] = ['empty', 'architecture', 'creatureBody', 'weapon', 'aim', 'projectileTrail', 'splatter', 'debris', 'outline'];
+const SHARED_ROLES: readonly RoleName[] = ['empty', 'architecture', 'creatureBody', 'weapon', 'aim', 'shotTrace', 'shotImpact', 'projectileTrail', 'splatter', 'debris', 'outline'];
 /** All reserved glyphs: the union of every row's `owns`. */
 const RESERVED = sorted(ROWS.map(([, r]) => r.owns).join(''));
 
@@ -206,6 +206,22 @@ describe('ROLE_RULES glyph allocation (origin R3)', () => {
     expect(sorted(ROLE_RULES.architecture.glyphs)).toBe(shared);
     expect(sorted(ROLE_RULES.weapon.glyphs)).toBe(shared); // any shared glyph, so muzzle frames avoid '*'
     expect(ROLE_RULES.weapon.glyphs.includes('*')).toBe(false);
+  });
+
+  it('the aim mark and the shot marks: shared glyphs in the marker family, owning nothing; a trace never draws a projectile trail’s `-`', () => {
+    const sharedPool = GLYPH_POOLS.tone + GLYPH_POOLS.strokes + GLYPH_POOLS.helpers + GLYPH_POOLS.textures + GLYPH_POOLS.splatter;
+    expect(sorted(ROLE_RULES.aim.glyphs)).toBe(sorted('-_'));
+    expect(sorted(ROLE_RULES.shotTrace.glyphs)).toBe(sorted("'."));
+    expect(sorted(ROLE_RULES.shotImpact.glyphs)).toBe(sorted(':"'));
+    for (const name of ['aim', 'shotTrace', 'shotImpact'] as const) {
+      const r = ROLE_RULES[name];
+      expect(r.owns, name).toBe('');
+      expect(r.families, name).toEqual(['marker']);
+      expect(r.priority, name).toBe(ROLE_RULES.weapon.priority); // the overlay tier: never claimed, never an actor
+      expect(isActorRole(r.id), name).toBe(false);
+      for (const g of r.glyphs) expect(sharedPool.includes(g) && !RESERVED.includes(g), `${name} '${g}'`).toBe(true);
+    }
+    for (const g of ROLE_RULES.projectileTrail.glyphs) expect(ROLE_RULES.shotTrace.glyphs.includes(g), `'${g}'`).toBe(false);
   });
 
   it('identity letters: both cases of every candidate, none of the excluded c o s u v w x z l I', () => {

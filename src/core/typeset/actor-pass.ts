@@ -456,16 +456,17 @@ function growLetters(ap: ActorPass, n: number): void {
 const F_VX = 0;
 const F_VY = 1;
 const F_D = 2;
-// projectPoint's input (a world point) and output.
-const F_PX = 3;
-const F_PY = 4;
-const F_PZ = 5;
+// projectPoint's input (a world point) and output; exported for the shot pass
+// (typeset/shots.ts), which projects its end points through the same slots.
+export const F_PX = 3;
+export const F_PY = 4;
+export const F_PZ = 5;
 /** Distance from the eye, in cells. */
-const F_OD = 6;
+export const F_OD = 6;
 /** Fractional sample row. */
-const F_OSR = 7;
-/** Fractional screen column (cell units: column j spans [j, j + 1)). */
-const F_OCOL = 8;
+export const F_OSR = 7;
+/** Fractional screen column of the scene (cell units: column j spans [j, j + 1)); the unpanned overlay's is F_OCOL − frac/256. */
+export const F_OCOL = 8;
 /** claimPoint's input: fractional column, fractional sample row, distance. */
 const F_CCOL = 9;
 const F_CSR = 10;
@@ -692,11 +693,11 @@ function atanRatio(y: number, x: number): number {
 }
 
 /**
- * Projects the world point (f[F_PX], f[F_PY], f[F_PZ]) from pose: writes its
+ * Projects the world point (f[F_PX], f[F_PY], f[F_PZ]) of ap.f from pose: writes its
  * distance (F_OD), fractional sample row (F_OSR) and fractional screen column
  * (F_OCOL). Returns false when it is inside the player's radius or behind the eye.
  */
-function projectPoint(ap: ActorPass, c: Caster, pose: Pose, col0: number): boolean {
+export function projectPoint(ap: ActorPass, c: Caster, pose: Pose, col0: number): boolean {
   const f = ap.f;
   const p = c.proj;
   const dx = (f[F_PX] ?? 0) - pose.x;

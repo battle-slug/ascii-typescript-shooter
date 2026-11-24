@@ -76,6 +76,12 @@ describe('R3 lint: negative controls', () => {
     expect(isAllowed(Role.architecture, 95)).toBe(false);
     expect(isAllowed(Role.aim, glyph('-'))).toBe(true); // the aim mark
     expect(isAllowed(Role.aim, glyph('*'))).toBe(false);
+    // The shot trace and its impact mark (typeset/shots.ts): `'` and `.`, `:` and `"`; never a trail's stroke or a head.
+    for (const ch of "'.") expect(isAllowed(Role.shotTrace, glyph(ch)), ch).toBe(true);
+    for (const ch of ':"') expect(isAllowed(Role.shotImpact, glyph(ch)), ch).toBe(true);
+    for (const ch of '-|/\\*@') expect(isAllowed(Role.shotTrace, glyph(ch)) || isAllowed(Role.shotImpact, glyph(ch)), ch).toBe(false);
+    expect(isAllowed(Role.shotTrace, glyph(':'))).toBe(false);
+    expect(isAllowed(Role.shotImpact, glyph("'"))).toBe(false);
     expect(isAllowed(ROLE_COUNT, glyph(' '))).toBe(false);
   });
 });

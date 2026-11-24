@@ -13,7 +13,7 @@ import { cellIndex, createCellBuffer, createOverlayBuffer, FG, FLAGS, GLYPH, ove
 import { Flag, Role, ROLE_RULES } from '../../src/core/cells/roles.ts';
 import { simYaw } from '../../src/core/math/angle.ts';
 import { castFrame, createCaster, type Caster } from '../../src/core/render/caster.ts';
-import { AlertState, createActorView, Species, type ActorView, type Pose, type WorldGrid } from '../../src/core/render/contracts.ts';
+import { AlertState, createActorView, createShotView, Species, type ActorView, type Pose, type WorldGrid } from '../../src/core/render/contracts.ts';
 import { bamForCol256, createProjection, renderYawFor, type Projection } from '../../src/core/render/projection.ts';
 import { EYE_HEIGHT, MAX_RANGE, WARN_MAX } from '../../src/core/tuning.ts';
 import { findR3Violation } from '../../src/core/typeset/classes.ts';
@@ -83,7 +83,7 @@ function actorView(cs: readonly Creature[]): ActorView {
  * The overlay passes the Session runs every typeset: the at-rest rifle and the aim mark share the
  * overlay with the edge marks, which neither pass may touch.
  */
-const VIEW: OverlayFrame = { weapon: 1, sinceShot: -1, wait: 0, aim: 1 };
+const VIEW: OverlayFrame = { weapon: 1, sinceShot: -1, wait: 0, aim: 1, shots: createShotView(0) };
 
 /** Typesets one frame at yaw `bam` (default: facing east) into the world's buffers. */
 function render(w: World, creatures: readonly Creature[], bam = 0): void {

@@ -15,7 +15,9 @@
 // The shot record: every step path records every shot (one intent at a time,
 // and a list at every render mode and cadence), as a bare sim beside the
 // session does; a restore carries it on, into another grid too (it holds world
-// points), and a bad one is refused before anything changes.
+// points), and a bad one is refused before anything changes. The overlay draws
+// its traces and impact marks (typeset/shots.ts), so each firing replay's
+// second control empties the record: frames with a shot in them change.
 
 import { describe, expect, it } from 'vitest';
 import { parseLevel } from '../../src/core/level/format.ts';
@@ -119,14 +121,16 @@ const ringEmptied = (snap: Uint8Array): Uint8Array => join({ ...split(snap), rin
 
 /**
  * Every tick: snapshot, restore into a twin session, and compare the frame
- * (`differed`: ticks where it did not match); and restore the snapshot with its render
- * state emptied (`matters`: ticks where that changed the frame).
+ * (`differed`: ticks where it did not match); restore the snapshot with its actor render
+ * state emptied (`matters`: ticks where that changed the frame), and with its shot record
+ * emptied (`ringMatters`).
  */
-function everyTick(c: Case): { differed: number[]; matters: number[]; withActors: number } {
+function everyTick(c: Case): { differed: number[]; matters: number[]; ringMatters: number[]; withActors: number } {
   const { s, intents } = open(c);
   const twin = open(c).s;
   const differed: number[] = [];
   const matters: number[] = [];
+  const ringMatters: number[] = [];
   withActors = 0;
   for (let t = 0; t < intents.length; t++) {
     run(s, intents, t, t + 1);
@@ -136,9 +140,14 @@ function everyTick(c: Case): { differed: number[]; matters: number[]; withActors
     if (twin.frame('golden') !== f) differed.push(t + 1);
     twin.restore(emptied(snap));
     if (twin.frame('golden') !== f) matters.push(t + 1);
+    twin.restore(ringEmptied(snap));
+    if (twin.frame('golden') !== f) ringMatters.push(t + 1);
   }
-  return { differed, matters, withActors };
+  return { differed, matters, ringMatters, withActors };
 }
+
+/** Frames a firing replay has with a shot in the overlay that its record draws (lower bounds for the record control). */
+const RING_FRAMES: Readonly<Record<string, number>> = { 'crowd-alert': 100, 'stress-arena': 600, 'weapon-switch': 40 };
 
 /**
  * At each point t: snapshot, run to t + K, restore, run to t + K again, and
@@ -178,6 +187,10 @@ describe.each(CASES)('$name: restore re-renders the uninterrupted frames', (c) =
 
   it('negative control: with its render state emptied, a snapshot restores a different frame at some tick', () => {
     expect(every().matters.length).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('negative control: with its shot record emptied, a snapshot restores a different frame at each tick a trace or an impact is drawn', () => {
+    expect(every().ringMatters.length).toBeGreaterThanOrEqual(RING_FRAMES[c.name]!);
   }, 120_000);
 
   it(`snapshot at t, run to t + ${K}, restore, run again: every frame is the same (t every ${STRIDE} ticks and where the render state matters)`, () => {
@@ -286,9 +299,17 @@ describe('weapon-switch: restore re-renders the uninterrupted frames, the launch
     expect(every().differed, 'ticks whose restored frame differed').toEqual([]);
   }, 120_000);
 
-  it(`snapshot at t, run to t + ${K}, restore, run again: every frame is the same (t every ${STRIDE} ticks, and at each shot and stop)`, () => {
+  it('negative control: with its shot record emptied, a snapshot restores a different frame at each tick a rifle trace or an impact is drawn', () => {
+    const ring = every().ringMatters;
+    expect(ring.length).toBeGreaterThanOrEqual(RING_FRAMES['weapon-switch']!);
+    // The rifle's traces and impacts (28-59, 139-146) and the launcher's bursts' impacts; a streak follows the shell, not the record.
+    for (const t of [28, 31, 52, 59, 139, 146]) expect(ring, `tick ${t}`).toContain(t);
+    expect(ring.every((t) => t >= 28 && t <= 146)).toBe(true);
+  }, 120_000);
+
+  it(`snapshot at t, run to t + ${K}, restore, run again: every frame is the same (t every ${STRIDE} ticks, at each shot and stop, and where the record matters)`, () => {
     const marks = [28, 34, 40, 46, 52, 59, 95, 99, 135, 139];
-    const points = [...marks, ...Array.from({ length: Math.ceil(intents(SWITCH).length / STRIDE) }, (_, i) => i * STRIDE)];
+    const points = [...marks, ...every().ringMatters.flatMap((t) => [t - 1, t]), ...Array.from({ length: Math.ceil(intents(SWITCH).length / STRIDE) }, (_, i) => i * STRIDE)];
     expect(rerun(SWITCH, points), 'first diverging tick after each restore').toEqual([]);
   }, 120_000);
 });

@@ -63,7 +63,7 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   40 cells out (far; a hit beyond 40 is far too); a launcher shot is a launch
   until its shell stops, then a burst at the stop point. `fillShotView` turns
   it into a typeset's `ShotView` (`render/contracts.ts`): traces at ages 0-3,
-  impacts at 0-7.
+  impacts at 0-7, which the overlay draws (below, the shot trace).
 - **Options** (`src/core/options.ts`, `OPTION_DEFS`) are `mono`, `reducedFlash`,
   `reducedMotion` (booleans), `threatPreset` (`'default'`, `'deutan'`,
   `'protan'`, `'tritan'`: palette row 2) and `cvd` (`null`, `'p'`, `'d'`, `'t'`:
@@ -618,13 +618,15 @@ Dev and preview builds show a debug health readout over the stage
 - **Pickups**: `{+}` once wide enough (`PICKUP_FORM_ENTER_COLS`), else `$`, with
   hysteresis; key pickups show their door glyph, `{!}` `{?}` `{&}`, in key colour.
 
-## The weapon and the aim mark
+## The weapon, the aim mark and the shot trace
 
-Both are overlay texels the Session draws on every typeset, in every build,
-alive or dead, paused or behind the dialog; a Session with a probe view (the
-dev bakeoff) draws neither. They read only sim state that is already encoded,
-so a re-render, `setLayout` and a restore draw them the same, with nothing new
-in the snapshot, and no option changes them.
+All three are overlay texels the Session draws on every typeset, in every
+build; the overlay passes run in that order (each over the last), then the
+debug edge marks. The weapon and the mark are there alive or dead, paused or
+behind the dialog; a Session with a probe view (the dev bakeoff) draws neither.
+They read only sim state that is already encoded and the shot record (in the
+snapshot), so a re-render, `setLayout` and a restore draw them the same, and no
+option changes them.
 
 - **The weapon** (`src/core/typeset/weapon.ts`; art in `src/core/art/weapons/`):
   the selected weapon at the bottom centre of the 3D view, its barrel on the aim
@@ -644,6 +646,22 @@ in the snapshot, and no option changes them.
   letter, a warning, a projectile, the lock-on marker and a pickup show through
   it, as everywhere the layers are composited (copy, goldens, plane hashes, the
   shader and its mirror, the flash checker).
+- **The shot trace and impact marks** (`src/core/typeset/shots.ts`), from the
+  shot record's `ShotView` and the player's shells: each rifle shot's trace at
+  ages 0-3 (4 ticks, so each shot of a 10/s burst shows its own; 2 typesets at
+  30 Hz), a line of `'` from the muzzle (the drawn art's top in column
+  `cols >> 1`, lowered with it) to where the shot went, its last third `.` for
+  a far shot (no hit or wall within 40 cells), which leaves no mark; a streak
+  of `'` to each of the player's shells in flight; and an impact, `:` over `"`,
+  at a hit's, a wall's or a shell's stop for 8 ticks (a kill's too). End points
+  are projected each frame from the frame's pose, so a trace moves with the
+  world after a turn or a step, and one turned off the view runs from the
+  muzzle to the edge on its side. A shot cell covers the weapon only at a rifle
+  trace's muzzle cell and never columns 0 and `cols − 1`; a hit's impact moves
+  beside the body over it. Roles `shotTrace` and `shotImpact` (17, 18), marker
+  white (at most 0.0833, below the flash threshold in every palette row). Every
+  scene actor, creature bodies included, shows through them, and the aim mark
+  is drawn over them.
 
 ## Flash safety (task 1.8)
 
@@ -703,8 +721,8 @@ in the snapshot, and no option changes them.
   scene and overlay composite of the 3D view band, `viewRows` lines of `cols`
   characters joined by `\n`, through the 95-entry `GLYPH_CHARS` table, so it
   matches `/^[\x20-\x7E\n]*$/`. Whole logical columns (the pan is ignored),
-  no spare columns, no HUD band; the overlay (the weapon, the aim mark and the
-  debug edge marks) is included. Reading
+  no spare columns, no HUD band; the overlay (the weapon, the aim mark, the shot
+  trace and impact marks, and the debug edge marks) is included. Reading
   it changes nothing. `copyTextOfGolden(golden)` is the same text from a golden
   frame (its view-band glyph rows without `¦`); in lockstep the two are equal
   (`tests/session/copy.test.ts`).

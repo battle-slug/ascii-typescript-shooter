@@ -8,6 +8,7 @@ import { Flag, Role, ROLE_RULES } from '../../src/core/cells/roles.ts';
 import { FONT_CELL_H, FONT_CELL_W, FONT_ROWS } from '../../src/core/font/glyphs.gen.ts';
 import { LAYOUT_PRESET_IDS, presetLayout } from '../../src/core/layout/presets.ts';
 import { DEFAULT_RENDER_OPTIONS, optionBits, withOptions } from '../../src/core/options.ts';
+import { createShotView } from '../../src/core/render/contracts.ts';
 import { lumaForOptionBits } from '../../src/core/replay/flash-check.ts';
 import { FLASH_DELTA } from '../../src/core/tuning.ts';
 import { AIM_FG, AIM_FLAGS, AIM_GLYPH_EVEN, AIM_GLYPH_ODD, aimMarkCells, drawAim } from '../../src/core/typeset/aim.ts';
@@ -16,7 +17,7 @@ import { CVD_KINDS, Family, SHADES, THREAT_PRESETS } from '../../src/core/typese
 import type { OverlayFrame } from '../../src/core/typeset/typesetter.ts';
 
 const glyphOf = (ch: string): number => ch.charCodeAt(0) - 0x20;
-const ON: OverlayFrame = { weapon: 1, sinceShot: -1, wait: 0, aim: 1 };
+const ON: OverlayFrame = { weapon: 1, sinceShot: -1, wait: 0, aim: 1, shots: createShotView(0) };
 const OFF: OverlayFrame = { ...ON, aim: 0 };
 
 interface Mark {

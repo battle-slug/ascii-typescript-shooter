@@ -13,12 +13,13 @@ import { FONT_CELL_H, FONT_CELL_W, FONT_ROWS } from '../../src/core/font/glyphs.
 import { LAYOUT_PRESET_IDS, LAYOUT_PRESETS, presetLayout } from '../../src/core/layout/presets.ts';
 import { solveLayout } from '../../src/core/layout/solve.ts';
 import { DEFAULT_RENDER_OPTIONS, optionBits, withOptions } from '../../src/core/options.ts';
+import { createShotView } from '../../src/core/render/contracts.ts';
 import { cellLuminance, lumaForOptionBits, maxSurfaceLuminance } from '../../src/core/replay/flash-check.ts';
 import { FLASH_DELTA, LAUNCHER_PERIOD_TICKS, LAYOUT_HINT_COLS, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { EDGE_MARK_FG, EDGE_MARK_FLAGS, EDGE_MARK_LEFT, EDGE_MARK_RIGHT } from '../../src/core/typeset/edge-mark.ts';
 import { CVD_KINDS, Family, SHADES, THREAT_PRESETS } from '../../src/core/typeset/palette.gen.ts';
 import type { OverlayFrame } from '../../src/core/typeset/typesetter.ts';
-import { createWeaponPass, drawWeapon, WEAPON_FLAGS, WEAPON_KICK, WEAPON_PIECES, WEAPON_SIZES, weaponSize, type WeaponPass } from '../../src/core/typeset/weapon.ts';
+import { createWeaponPass, drawWeapon, muzzleRow, WEAPON_FLAGS, WEAPON_KICK, WEAPON_PIECES, WEAPON_SIZES, weaponSize, type WeaponPass } from '../../src/core/typeset/weapon.ts';
 
 const SIZE_NAMES = ['large', 'medium', 'small', 'tiny'] as const;
 const LARGE = 0;
@@ -29,7 +30,8 @@ const NONE = -1;
 const glyphOf = (ch: string): number => ch.charCodeAt(0) - 0x20;
 const ART = [null, RIFLE_ART, LAUNCHER_ART] as const;
 
-const frame = (weapon: 0 | 1 | 2, o: Partial<OverlayFrame> = {}): OverlayFrame => ({ weapon, sinceShot: -1, wait: 0, aim: 0, ...o });
+const NO_SHOTS = createShotView(0);
+const frame = (weapon: 0 | 1 | 2, o: Partial<OverlayFrame> = {}): OverlayFrame => ({ weapon, sinceShot: -1, wait: 0, aim: 0, shots: NO_SHOTS, ...o });
 
 interface Texel {
   readonly glyph: number;
@@ -351,6 +353,38 @@ describe('the lower and raise: a subset of the footprint, at least the top 2 row
         expect(r0 + p.top[p.w >> 1]! + d).toBeLessThanOrEqual(rows - 2);
       }
     }
+  });
+});
+
+describe('muzzleRow: where a shot leaves the drawn art (the shot pass’s muzzle)', () => {
+  /** The first row of column cols >> 1 that holds a weapon texel, or rows. */
+  const footprintTop = (ov: OverlayBuffer): number => {
+    for (let r = 0; r < ov.rows; r++) if (texel(ov, ov.cols >> 1, r).role === Role.weapon) return r;
+    return ov.rows;
+  };
+
+  it('the art’s top in the centre column, rows − h + min(h − 2, wait): at rest, kicked (its blank top cell) and lowered', () => {
+    for (const [cols, rows] of [[60, 65], [69, 74], [106, 30], [111, 31], [100, 22], [41, 10], [40, 9]] as const) {
+      for (const weapon of [1, 2] as const) {
+        const p = WEAPON_PIECES[weapon]![weaponSize(cols, rows)]!;
+        for (const wait of [0, 1, 5, p.h - 3, p.h - 2, p.h - 1, 39]) {
+          for (const sinceShot of wait === 0 ? [-1, 0, 1, 2, 3] : [-1]) {
+            const f = frame(weapon, { wait, sinceShot });
+            const m = muzzleRow(cols, rows, f);
+            expect(m, `${cols}×${rows} weapon ${weapon} wait ${wait} since ${sinceShot}`).toBe(rows - p.h + Math.min(p.h - 2, wait));
+            expect(footprintTop(drawn(cols, rows, f)), `${cols}×${rows} weapon ${weapon} wait ${wait} since ${sinceShot}`).toBe(m);
+          }
+        }
+      }
+    }
+  });
+
+  it('the bottom edge, rows, with no art: no frame, weapon 0, under #hint, under 9 rows', () => {
+    expect(muzzleRow(60, 65, null)).toBe(65);
+    expect(muzzleRow(60, 65, frame(0))).toBe(65);
+    expect(muzzleRow(LAYOUT_HINT_COLS - 1, 30, frame(1))).toBe(30);
+    expect(muzzleRow(106, 8, frame(2, { wait: 5 }))).toBe(8);
+    expect(footprintTop(drawn(106, 8, frame(2)))).toBe(8);
   });
 });
 

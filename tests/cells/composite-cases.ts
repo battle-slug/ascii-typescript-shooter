@@ -7,15 +7,17 @@
 
 import { expect } from 'vitest';
 import { annotateFrame } from '../../src/core/cells/annotate.ts';
-import { cellIndex, createCellBuffer, createOverlayBuffer, FG, Flag, FLAGS, GLYPH, overlayIndex, ROLE, TEXEL_BYTES, writeCell, type CellBuffer, type OverlayBuffer, type ReadonlyU8 } from '../../src/core/cells/buffer.ts';
+import { cellIndex, createCellBuffer, createOverlayBuffer, FG, Flag, FLAGS, GLYPH, overlayIndex, ROLE, TEXEL_BYTES, writeCell, writeOverlayCell, type CellBuffer, type OverlayBuffer, type ReadonlyU8 } from '../../src/core/cells/buffer.ts';
 import { Role } from '../../src/core/cells/roles.ts';
 import { parseFrame, serializeFrame, toClipboardText } from '../../src/core/cells/text.ts';
 import { createMirrorScratch, renderMirror } from '../../src/core/render/frag-mirror.ts';
 import { buildAtlas, PaletteRow } from '../../src/core/render/gpu-layout.ts';
+import { createShotView } from '../../src/core/render/contracts.ts';
 import { cellLuminance, createFlashCheck, observeFlashFrame } from '../../src/core/replay/flash-check.ts';
 import { paletteTexture } from '../../src/core/typeset/palette.ts';
 import { drawAim } from '../../src/core/typeset/aim.ts';
 import type { OverlayFrame } from '../../src/core/typeset/typesetter.ts';
+import { SHOT_FG, SHOT_FLAGS, SHOT_IMPACT_GLYPH, SHOT_IMPACT_TOP_GLYPH, SHOT_TRACE_GLYPH } from '../../src/core/typeset/shots.ts';
 import { createWeaponPass, drawWeapon } from '../../src/core/typeset/weapon.ts';
 
 const ATLAS = buildAtlas();
@@ -28,6 +30,10 @@ export const ROWS = 12;
 export const MARK_CELL = { c: 18, r: 5 } as const;
 /** A weapon cell: the tiny rifle's `#` in its bottom row. */
 export const WEAPON_CELL = { c: 19, r: 11 } as const;
+/** A shot's cells (typeset/shots.ts), straight up from the muzzle (20, 8): a trace cell, and its wall impact's `"` and `:`. */
+export const TRACE_CELL = { c: 20, r: 7 } as const;
+export const IMPACT_CELL = { c: 20, r: 6 } as const;
+export const IMPACT_TOP_CELL = { c: 20, r: 5 } as const;
 
 export interface Texel {
   readonly glyph: number;
@@ -45,10 +51,35 @@ export function restingView(): { buf: CellBuffer; ov: OverlayBuffer } {
   const buf = createCellBuffer({ cols: COLS, rows: ROWS });
   for (let r = 0; r < ROWS; r++) for (let c = -1; c <= COLS; c++) writeCell(buf, c, r, glyphOf('.'), 17, Role.architecture, 0);
   const ov = createOverlayBuffer(COLS, ROWS);
-  const view: OverlayFrame = { weapon: 1, sinceShot: -1, wait: 0, aim: 1 };
+  const view: OverlayFrame = { weapon: 1, sinceShot: -1, wait: 0, aim: 1, shots: createShotView(0) };
   drawWeapon(createWeaponPass(), ov, view);
   drawAim(ov, view);
   return { buf, ov };
+}
+
+/** The resting view with a shot in it: the trace over the muzzle and up to the horizon row, and its impact (`:` over `"`). */
+export function shotView(): { buf: CellBuffer; ov: OverlayBuffer } {
+  const { buf, ov } = restingView();
+  for (const r of [8, 7]) writeOverlayCell(ov, TRACE_CELL.c, r, SHOT_TRACE_GLYPH, SHOT_FG, Role.shotTrace, SHOT_FLAGS);
+  writeOverlayCell(ov, IMPACT_CELL.c, IMPACT_CELL.r, SHOT_IMPACT_GLYPH, SHOT_FG, Role.shotImpact, SHOT_FLAGS);
+  writeOverlayCell(ov, IMPACT_TOP_CELL.c, IMPACT_TOP_CELL.r, SHOT_IMPACT_TOP_GLYPH, SHOT_FG, Role.shotImpact, SHOT_FLAGS);
+  return { buf, ov };
+}
+
+/** A shot view with a creature body (entity 7) on the trace cell. */
+export function bodyOnTrace(): { buf: CellBuffer; ov: OverlayBuffer } {
+  const { buf, ov } = shotView();
+  const { c, r } = TRACE_CELL;
+  expect(overlayTexel(ov, c, r).role).toBe(Role.shotTrace);
+  writeCell(buf, c, r, glyphOf('#'), 29, Role.creatureBody, Flag.actor);
+  buf.entity[cellIndex(buf.meta.stride, c, r)] = 7;
+  return { buf, ov };
+}
+
+/** The trace's body test: a creature body on a trace cell, and the body shows through the trace in every composite (R5). */
+export function expectBodyOverTrace(): void {
+  const { buf, ov } = bodyOnTrace();
+  expectShown(buf, ov, TRACE_CELL.c, TRACE_CELL.r, 'scene', 'a creature body under a shot trace');
 }
 
 /** The pixels one texel shows (the mirror, colour row, scale 1): a 1 × 1 scene holding it, no overlay. */

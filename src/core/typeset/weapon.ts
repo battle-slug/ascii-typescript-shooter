@@ -119,6 +119,20 @@ export function weaponSize(cols: number, rows: number): number {
   return rows - tiny.h > rows >> 1 && tiny.w <= wMax ? TINY : -1;
 }
 
+/** Rows a piece of height h is lowered by for `wait` ticks of the shared cooldown above its period: min(h − 2, wait), at least 0. */
+const dropOf = (h: number, wait: number): number => (wait < h - 2 ? (wait > 0 ? wait : 0) : h - 2);
+
+/**
+ * The muzzle's row, where a shot leaves the drawn art (typeset/shots.ts): its top in the centre column cols >> 1,
+ * rows − h + min(h − 2, f.wait) (every piece has ink at the top of its centre column; a kick blanks that cell but
+ * keeps it the art's). The bottom edge, rows, when no art is drawn: no frame, weapon 0 or no size.
+ */
+export function muzzleRow(cols: number, rows: number, f: Readonly<OverlayFrame> | null): number {
+  if (f === null || f.weapon === 0) return rows;
+  const p = WEAPON_PIECES[f.weapon]?.[weaponSize(cols, rows)];
+  return p === undefined ? rows : rows - p.h + dropOf(p.h, f.wait);
+}
+
 export interface WeaponPass {
   /** Last frame's drawn rectangle: top row, left column, height, width (height 0: nothing drawn). */
   readonly drawn: Int32Array;
@@ -155,7 +169,7 @@ export function drawWeapon(wp: WeaponPass, ov: OverlayBuffer, f: Readonly<Overla
   if (p === undefined) return;
   const { h, w } = p;
   const kick = WEAPON_KICK[f.weapon]?.[f.sinceShot] ?? 0;
-  const drop = f.wait < h - 2 ? (f.wait > 0 ? f.wait : 0) : h - 2;
+  const drop = dropOf(h, f.wait);
   const r0 = ov.rows - h;
   const c0 = (cols - w) >> 1;
   for (let c = 0; c < w; c++) {

@@ -33,7 +33,10 @@
 //   OverlayFrame from sim state that is already encoded (the weapon, the shared
 //   fire cooldown, the muzzle count, health), so a re-render, a layout change
 //   or a restore draws the same weapon with nothing new in the snapshot. A
-//   session with a probe view (the dev bakeoff) draws neither.
+//   session with a probe view (the dev bakeoff) draws neither. The frame's
+//   ShotView comes from the shot record (fillShotView, at the frame's tick),
+//   so the shot traces and impact marks (typeset/shots.ts) are drawn on every
+//   typeset too, from the snapshot's record after a restore.
 // - Every input from outside (level text, layout, options, intents, snapshot
 //   bytes) is validated; a bad one throws SessionError and changes nothing.
 
@@ -50,10 +53,10 @@ import { BAM_TURN, createRenderYawSlot, INT32_MAX, INT32_MIN } from './math/angl
 import { fnv1a32, hex32 } from './math/hash.ts';
 import { checkOptionPatch, DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, isDegradeStep, leverActive, optionBits, optionsFromBits, withOptions, type RenderOptions } from './options.ts';
 import { castFrame, createCaster, type Caster } from './render/caster.ts';
-import { Species, type ProbeView } from './render/contracts.ts';
+import { createShotView, Species, type ProbeView } from './render/contracts.ts';
 import { createFlashGovernor, decodeGovernor, encodeGovernor, governLights, type FlashGovernor } from './render/flash-governor.ts';
 import { createProjection, renderYawOf } from './render/projection.ts';
-import { createShotRecord, decodeShotRecord, encodeShotRecord, recordShots } from './render/shot-record.ts';
+import { createShotRecord, decodeShotRecord, encodeShotRecord, fillShotView, recordShots, SHOT_VIEW_ROWS } from './render/shot-record.ts';
 import { PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
 import type { TickIntent } from './sim/input.ts';
 import { poseInto } from './sim/player.ts';
@@ -438,8 +441,8 @@ export function createSession(cfg: SessionConfig): Session {
   const governView = { proj: caster.proj, pose, col0: 0, nThr: governorNThr(layout, presetDpr(layoutName)) };
   /** The `options` getter's object, rebuilt only when the options or the degrade step change. */
   let optionsView: SessionOptions | null = null;
-  /** The overlay passes' input, refilled before every typeset (overlayFrameInto). */
-  const view: OverlayFrame = { weapon: 1, sinceShot: -1, wait: 0, aim: 1 };
+  /** The overlay passes' input, refilled before every typeset (overlayFrameInto, and the shot record's view). */
+  const view: OverlayFrame = { weapon: 1, sinceShot: -1, wait: 0, aim: 1, shots: createShotView(SHOT_VIEW_ROWS) };
 
   function render(): void {
     const c0 = now === undefined ? 0 : now();
@@ -458,6 +461,7 @@ export function createSession(cfg: SessionConfig): Session {
     }
     untypeset = 0;
     overlayFrameInto(view, sim, probe !== undefined);
+    fillShotView(shots, sim.tick, view.shots);
     typesetFrame(typesetter, caster, sim.world.grid, pose, ry, events, count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors, sim.projectiles, sim.pickups, probe, overlay, view);
     const c2 = now === undefined ? 0 : now();
     phaseMs[PhaseIndex.cast] = (phaseMs[PhaseIndex.cast] ?? 0) + (c1 - c0);

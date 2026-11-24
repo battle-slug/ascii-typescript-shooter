@@ -2,22 +2,26 @@
 // - URL, debug-key and Session parity: one option set gives one frame, however it was set;
 // - toggling options every TOGGLE_EVERY ticks over the stress replay never changes simHash;
 // - any option set leaves the gpu, entity and depth arrays (and the overlay) as
-//   they are; meta differs only in its option bits;
+//   they are; meta differs only in its option bits: on the walk replay, and on
+//   the firing replays at every frame whose overlay holds a shot cell (the shot
+//   trace and impact marks, and the launcher's streak, read no option);
 // - toggling options mid-replay passes the flash checker (its core module), and
 //   the same toggled run without the governor still FAILs (negative control);
 // - each option takes effect on the frame typeset right after it is set.
 
 import { describe, expect, it } from 'vitest';
-import type { CellView } from '../../src/core/cells/buffer.ts';
+import { ROLE, TEXEL_BYTES, type CellView, type OverlayView } from '../../src/core/cells/buffer.ts';
+import { Role } from '../../src/core/cells/roles.ts';
 import { DEFAULT_RENDER_OPTIONS, OPTION_DEFS, optionBits, toggleForDebugKey, urlValue, withOptions, type OptionDef, type RenderOptions } from '../../src/core/options.ts';
 import { runFlashCheck } from '../../src/core/replay/flash-check.ts';
-import { firstDivergence, runReplay } from '../../src/core/replay/run.ts';
+import { expandReplay } from '../../src/core/replay/format.ts';
+import { firstDivergence, runReplay, sessionForReplay } from '../../src/core/replay/run.ts';
 import { createSession, SessionError, type Session } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { parseUrlParams } from '../../src/core/url-params.ts';
 import { level, REPLAY_TIMEOUT_MS, replay } from '../determinism/shared.ts';
 import { STRESS, STRESS_LEVEL, STRESS_TIMEOUT_MS } from '../replay/flash-stress.ts';
-import { gateLayouts, gateOptionSets, gateTimeout } from '../gate-matrix.ts';
+import { GATE, gateLayouts, gateOptionSets, gateTimeout } from '../gate-matrix.ts';
 
 const LEVEL = level('typesetter-test');
 const WALK = replay('walk-route');
@@ -27,6 +31,21 @@ const TOGGLE_EVERY = 30;
 
 const open = (options: Partial<RenderOptions> = {}): Session => createSession({ level: LEVEL, seed: 42, layout: PORTRAIT, name: 'test', options });
 const walkIntents = (): TickIntent[] => WALK.runs.flatMap((r) => Array.from({ length: r.count }, () => r.intent));
+
+/** The firing replays: stress-arena's rifle traces and impacts, weapon-switch's launcher streaks and bursts too. */
+const FIRING = ['stress-arena', 'weapon-switch'] as const;
+/** A session on a firing replay, at its header's layout unless `layout` is given. */
+const firing = (name: string, layout?: string): Session => {
+  const rp = replay(name);
+  return sessionForReplay(rp, level(rp.header.level), layout === undefined ? { name } : { name, layout });
+};
+/** Whether the overlay holds a shot cell (typeset/shots.ts: a trace, a streak or an impact). */
+function holdsShot(ov: OverlayView): boolean {
+  for (let i = 0; i < ov.gpu.length; i += TEXEL_BYTES) if (ov.gpu[i + ROLE] === Role.shotTrace || ov.gpu[i + ROLE] === Role.shotImpact) return true;
+  return false;
+}
+/** Frames with a shot cell each firing replay has (lower bounds, so the comparisons below are not vacuous). */
+const MIN_SHOT_FRAMES: Readonly<Record<(typeof FIRING)[number], number>> = { 'stress-arena': 600, 'weapon-switch': 100 };
 
 /** Each option at each of its non-default values, then every option at its last value. */
 const OPTION_SETS: readonly Partial<RenderOptions>[] = [
@@ -160,6 +179,41 @@ describe('render-only', () => {
     }
   }, REPLAY_TIMEOUT_MS);
 
+  it.each(FIRING)('%s, at every frame whose overlay holds a shot cell: every option set’s session, stepped in lockstep, has the same arrays and overlay; meta differs only in its option bits', (name) => {
+    const base = firing(name);
+    const others = OPTION_SETS.map((o) => {
+      const s = firing(name);
+      s.setOptions(o);
+      return [o, s] as const;
+    });
+    let frames = 0;
+    let shots = 0;
+    let prev = Buffer.from(base.overlay.gpu);
+    let ammo = base.state().player.ammo;
+    for (const x of expandReplay(replay(name))) {
+      base.step(x, { render: 'every' });
+      for (const [, s] of others) s.step(x, { render: 'every' });
+      const now = Buffer.from(base.overlay.gpu);
+      // The control: a shot's first frame differs from the frame before (its trace or streak is in the overlay).
+      const spent = ammo - base.state().player.ammo;
+      ammo = base.state().player.ammo;
+      if (spent > 0) {
+        shots++;
+        expect(now.equals(prev), `${name}: the shot at tick ${base.tick} changes the overlay`).toBe(false);
+      }
+      prev = now;
+      if (!holdsShot(base.overlay)) continue;
+      frames++;
+      const a = base.frame('cells');
+      for (const [o, s] of others) {
+        same(a, s.frame('cells'), o, base.tick);
+        expect(Buffer.from(s.overlay.gpu).equals(now), `${label(o)} overlay at ${base.tick}`).toBe(true);
+      }
+    }
+    expect(frames).toBeGreaterThanOrEqual(MIN_SHOT_FRAMES[name]);
+    expect(shots).toBeGreaterThanOrEqual(name === 'stress-arena' ? 100 : 8);
+  }, 4 * REPLAY_TIMEOUT_MS);
+
   // The stage gate's matrix (tests/gate-matrix.ts): in a gate run every preset
   // and every option combination, set on one session at each sampled tick.
   // Since no option changes these arrays, the gate's per-frame checks at the
@@ -189,6 +243,33 @@ describe('render-only', () => {
       }
       expect(compared).toBeGreaterThanOrEqual(sets.length * 6);
     }, gateTimeout(REPLAY_TIMEOUT_MS));
+
+    // The firing replays at every frame whose overlay holds a shot cell; in a gate run (every option combination at
+    // every preset) at every SHOT_STRIDE-th such frame, which still takes in each kind of shot frame.
+    const SHOT_STRIDE = GATE ? 32 : 1;
+    it.each(FIRING)(`%s: ${sets.length} option sets, each set at ${GATE ? `every ${SHOT_STRIDE}th` : 'every'} frame whose overlay holds a shot cell, on one session: the same arrays and overlay as the default options`, (name) => {
+      const s = firing(name, layout);
+      let frames = 0;
+      let compared = 0;
+      for (const x of expandReplay(replay(name))) {
+        s.step(x, { render: 'every' });
+        if (!holdsShot(s.overlay) || frames++ % SHOT_STRIDE !== 0) continue;
+        const f = s.frame('cells');
+        const a: CellView = { gpu: f.gpu.slice(), entity: f.entity.slice(), depth: f.depth.slice(), meta: { ...f.meta } };
+        const overlay = Buffer.from(s.overlay.gpu.slice());
+        const sim = s.simHash();
+        for (const o of sets) {
+          s.setOptions({ ...DEFAULT_RENDER_OPTIONS, ...o });
+          same(a, s.frame('cells'), o, s.tick);
+          expect(Buffer.from(s.overlay.gpu).equals(overlay), `${label(o)} overlay at ${s.tick}`).toBe(true);
+          compared++;
+        }
+        s.setOptions(DEFAULT_RENDER_OPTIONS);
+        expect(s.simHash()).toBe(sim);
+      }
+      expect(frames).toBeGreaterThanOrEqual(MIN_SHOT_FRAMES[name]);
+      expect(compared).toBe(Math.ceil(frames / SHOT_STRIDE) * sets.length);
+    }, gateTimeout(4 * REPLAY_TIMEOUT_MS));
   });
 
   it('negative control: the same comparison sees a frame one tick apart as different', () => {
