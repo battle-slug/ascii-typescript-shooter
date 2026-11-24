@@ -638,6 +638,10 @@ runs them). They are Node tests that drive the built page through the
   when one survives or the baseline fails, 2 for a build error or a test that
   did not run as named. `tests/tools/e2e-mutants.test.ts` checks the strings
   without building. About a minute in Chromium.
+- **CI**: the chromium job runs `test:e2e:chromium` right after its browser
+  tests, then `e2e:mutants -- --json`; the webkit job runs `test:e2e:webkit`
+  after its own (`tests/build/ci-workflow.test.ts` requires the three steps).
+  Firefox is in neither.
 
 ## Allocation check
 
