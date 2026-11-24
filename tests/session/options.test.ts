@@ -4,13 +4,15 @@
 // - any option set leaves the gpu, entity and depth arrays (and the overlay) as
 //   they are; meta differs only in its option bits: on the walk replay, and on
 //   the firing replays at every frame whose overlay holds a shot cell (the shot
-//   trace and impact marks, and the launcher's streak, read no option);
+//   trace and impact marks, and the launcher's streak, read no option) and at
+//   every frame that draws a hit cue (R9: a creature in the tint, a hit
+//   warning's ink and a kill's dying hold read no option either);
 // - toggling options mid-replay passes the flash checker (its core module), and
 //   the same toggled run without the governor still FAILs (negative control);
 // - each option takes effect on the frame typeset right after it is set.
 
 import { describe, expect, it } from 'vitest';
-import { ROLE, TEXEL_BYTES, type CellView, type OverlayView } from '../../src/core/cells/buffer.ts';
+import { FG, ROLE, TEXEL_BYTES, type CellView, type OverlayView } from '../../src/core/cells/buffer.ts';
 import { Role } from '../../src/core/cells/roles.ts';
 import { DEFAULT_RENDER_OPTIONS, OPTION_DEFS, optionBits, toggleForDebugKey, urlValue, withOptions, type OptionDef, type RenderOptions } from '../../src/core/options.ts';
 import { runFlashCheck } from '../../src/core/replay/flash-check.ts';
@@ -18,6 +20,7 @@ import { expandReplay } from '../../src/core/replay/format.ts';
 import { firstDivergence, runReplay, sessionForReplay } from '../../src/core/replay/run.ts';
 import { createSession, SessionError, type Session } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
+import { HURT_TINT, HURT_WARN } from '../../src/core/typeset/palette.gen.ts';
 import { parseUrlParams } from '../../src/core/url-params.ts';
 import { level, REPLAY_TIMEOUT_MS, replay } from '../determinism/shared.ts';
 import { STRESS, STRESS_LEVEL, STRESS_TIMEOUT_MS } from '../replay/flash-stress.ts';
@@ -46,6 +49,16 @@ function holdsShot(ov: OverlayView): boolean {
 }
 /** Frames with a shot cell each firing replay has (lower bounds, so the comparisons below are not vacuous). */
 const MIN_SHOT_FRAMES: Readonly<Record<(typeof FIRING)[number], number>> = { 'stress-arena': 600, 'weapon-switch': 100 };
+/** Whether a frame draws a hit cue: a creature cell (letter or body), the spare columns included, in the tint or a hit warning's ink. */
+function drawsCue(cv: CellView): boolean {
+  for (let o = 0; o < cv.gpu.length; o += TEXEL_BYTES) {
+    const role = cv.gpu[o + ROLE];
+    if ((role === Role.creatureLetter || role === Role.creatureBody) && (cv.gpu[o + FG] === HURT_TINT || cv.gpu[o + FG] === HURT_WARN)) return true;
+  }
+  return false;
+}
+/** Frames with a hit cue each firing replay has (lower bounds). */
+const MIN_CUE_FRAMES: Readonly<Record<(typeof FIRING)[number], number>> = { 'stress-arena': 300, 'weapon-switch': 30 };
 
 /** Each option at each of its non-default values, then every option at its last value. */
 const OPTION_SETS: readonly Partial<RenderOptions>[] = [
@@ -212,6 +225,29 @@ describe('render-only', () => {
     }
     expect(frames).toBeGreaterThanOrEqual(MIN_SHOT_FRAMES[name]);
     expect(shots).toBeGreaterThanOrEqual(name === 'stress-arena' ? 100 : 8);
+  }, 4 * REPLAY_TIMEOUT_MS);
+
+  it.each(FIRING)('%s, at every frame that draws a hit cue (a creature in the tint, a hit warning’s ink, a dying row): every option set’s session, stepped in lockstep, has the same arrays and overlay; meta differs only in its option bits', (name) => {
+    const base = firing(name);
+    const others = OPTION_SETS.map((o) => {
+      const s = firing(name);
+      s.setOptions(o);
+      return [o, s] as const;
+    });
+    let frames = 0;
+    for (const x of expandReplay(replay(name))) {
+      base.step(x, { render: 'every' });
+      for (const [, s] of others) s.step(x, { render: 'every' });
+      const a = base.frame('cells');
+      if (!drawsCue(a)) continue;
+      frames++;
+      const now = Buffer.from(base.overlay.gpu);
+      for (const [o, s] of others) {
+        same(a, s.frame('cells'), o, base.tick);
+        expect(Buffer.from(s.overlay.gpu).equals(now), `${label(o)} overlay at ${base.tick}`).toBe(true);
+      }
+    }
+    expect(frames).toBeGreaterThanOrEqual(MIN_CUE_FRAMES[name]);
   }, 4 * REPLAY_TIMEOUT_MS);
 
   // The stage gate's matrix (tests/gate-matrix.ts): in a gate run every preset

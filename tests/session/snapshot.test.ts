@@ -17,8 +17,9 @@
 // none of its frames, so its own describe runs without that control.
 //
 // The size list (R4; plan task 2.2): every creature that passes the visibility
-// rule and projects has its latched size in it (typeset/actor-pass.ts
-// claimActors; tests/typeset/size-latch.test.ts), which no frame reads yet. So
+// rule and projects, a dying row too (R9), has its latched size in it
+// (typeset/actor-pass.ts claimActors; tests/typeset/size-latch.test.ts), and
+// the next typeset draws it at that size. So
 // a twin restored at every tick is checked on the state it runs on to, and the
 // control empties the size list alone: the twin then latches other sizes on its
 // next tick at some tick (a size its band or the epoch held). Its bytes
@@ -37,11 +38,17 @@
 //
 // The hit record: the same, for every hit (the creatures', the player's), and
 // a record of another length or creature count is refused before anything
-// changes. The frame border reads it (Session.hurtBorder), so each replay's
-// third control empties it: the border is lost on every tick it showed. (No
-// typeset draws a creature's hit yet, so emptying it changes no frame.)
+// changes. The frame border reads it (Session.hurtBorder), and the actor pass
+// draws the hit cues from it (R9: a hit creature's tint, a hit warning's ink,
+// a kill's dying hold), so each replay's third control empties it: the border
+// is lost on every tick it showed and the cues on every tick the frame drew
+// one (a creature cell in the tint or a hit warning's ink, the spare columns
+// included, where a cue outside the window still moves an outline in it), and
+// the frame changes on no other tick.
 
 import { describe, expect, it } from 'vitest';
+import { FG, ROLE, TEXEL_BYTES, type CellView } from '../../src/core/cells/buffer.ts';
+import { Role } from '../../src/core/cells/roles.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { BORDER_TICKS, createHitRecord, encodeHitRecord, hitBeforeTick, hitRecordBytes, recordHits } from '../../src/core/render/hit-record.ts';
 import { createShotRecord, encodeShotRecord, recordShots, RecordKind, SHOT_ENTRY_BYTES, SHOT_RECORD_BYTES, SHOT_RING } from '../../src/core/render/shot-record.ts';
@@ -51,6 +58,7 @@ import { SessionError, SNAPSHOT_VERSION, type Session } from '../../src/core/ses
 import type { TickIntent } from '../../src/core/sim/input.ts';
 import { createSim, stepSim } from '../../src/core/sim/state.ts';
 import { SLOT_COUNT } from '../../src/core/typeset/creature-art.ts';
+import { HURT_TINT, HURT_WARN } from '../../src/core/typeset/palette.gen.ts';
 import { readLevel, readReplay, replayPath } from '../../tools/lib/files.ts';
 
 /** Ticks run after each snapshot, then again after its restore. */
@@ -187,6 +195,15 @@ const sizesEmptied = (snap: Uint8Array): Uint8Array => {
   return join({ ...p, render: withSizes(p.render, []) });
 };
 
+/** Whether a frame draws a hit cue: a creature cell (letter or body), the spare columns included, in the tint or a hit warning's ink. */
+function drawsCue(cv: CellView): boolean {
+  for (let o = 0; o < cv.gpu.length; o += TEXEL_BYTES) {
+    const role = cv.gpu[o + ROLE];
+    if ((role === Role.creatureLetter || role === Role.creatureBody) && (cv.gpu[o + FG] === HURT_TINT || cv.gpu[o + FG] === HURT_WARN)) return true;
+  }
+  return false;
+}
+
 interface EveryTick {
   /** Ticks whose twin, restored there, showed another frame or hurtBorder. */
   readonly differed: number[];
@@ -202,6 +219,8 @@ interface EveryTick {
   readonly sizesMatter: number[];
   /** The source's ticks with hurtBorder on. */
   readonly border: number[];
+  /** The source's ticks whose frame draws a hit cue: a creature cell in the tint or a hit warning's ink (spare columns included). */
+  readonly cues: number[];
   /** Ticks with a size in the source's size list. */
   readonly sized: number;
   /** Ticks whose frame draws a creature (a letter or body cell in the logical window). */
@@ -228,6 +247,7 @@ function everyTick(c: Case): EveryTick {
   const hitsMatter: number[] = [];
   const sizesMatter: number[] = [];
   const border: number[] = [];
+  const cues: number[] = [];
   const unlatched: number[] = [];
   let sized = 0;
   let drawn = 0;
@@ -249,6 +269,7 @@ function everyTick(c: Case): EveryTick {
       if (!same(split(cold.snapshot()).render, render)) sizesMatter.push(t + 1);
     }
     if (s.hurtBorder) border.push(t + 1);
+    if (drawsCue(s.frame('cells'))) cues.push(t + 1);
     twin.restore(emptied(snap));
     if (twin.frame('golden') !== f) matters.push(t + 1);
     twin.restore(ringEmptied(snap));
@@ -259,13 +280,15 @@ function everyTick(c: Case): EveryTick {
     if (twin.frame('golden') !== f || twin.hurtBorder !== s.hurtBorder) differed.push(t + 1);
     cold.restore(sizesEmptied(snap));
   }
-  return { differed, ranOn, matters, ringMatters, hitsMatter, sizesMatter, border, sized, drawn, unlatched, withActors };
+  return { differed, ranOn, matters, ringMatters, hitsMatter, sizesMatter, border, cues, sized, drawn, unlatched, withActors };
 }
 
 /** Frames a firing replay has with a shot in the overlay that its record draws (lower bounds for the record control). */
 const RING_FRAMES: Readonly<Record<string, number>> = { 'crowd-alert': 100, 'stress-arena': 600, 'weapon-switch': 40 };
 /** Ticks a replay shows the frame border, at least: BORDER_TICKS for each separate onset (5, 12 and 3 of them). */
 const BORDER_FRAMES: Readonly<Record<string, number>> = { 'crowd-alert': 5 * BORDER_TICKS, 'stress-arena': 12 * BORDER_TICKS, 'weapon-switch': 3 * BORDER_TICKS };
+/** Ticks a replay's frame shows a hit cue, at least (lower bounds, so the hit-record control is not vacuous). */
+const CUE_FRAMES: Readonly<Record<string, number>> = { 'crowd-alert': 100, 'stress-arena': 300, 'weapon-switch': 30 };
 
 /**
  * At each point t: snapshot, run to t + K, restore, run to t + K again, and
@@ -322,9 +345,10 @@ describe.each(CASES)('$name: restore re-renders the uninterrupted frames', (c) =
     expect(every().ringMatters.length).toBeGreaterThanOrEqual(RING_FRAMES[c.name]!);
   }, 120_000);
 
-  it('negative control: with its hit record emptied, a snapshot restores without the frame border on every tick it showed, and on no other', () => {
+  it('negative control: with its hit record emptied, a snapshot restores without the frame border on every tick it showed and without the hit cues on every tick its frame drew one, and on no other', () => {
     expect(every().border.length).toBeGreaterThanOrEqual(BORDER_FRAMES[c.name]!);
-    expect(every().hitsMatter).toEqual(every().border);
+    expect(every().cues.length).toBeGreaterThanOrEqual(CUE_FRAMES[c.name]!);
+    expect(every().hitsMatter).toEqual([...new Set([...every().border, ...every().cues])].sort((a, b) => a - b));
   }, 120_000);
 
   it(`snapshot at t, run to t + ${K}, restore, run again: every frame is the same (t every ${STRIDE} ticks and where the render state matters)`, () => {
@@ -561,10 +585,11 @@ describe('weapon-switch: restore re-renders the uninterrupted frames, the launch
     expect(ring.every((t) => t >= 28 && t <= 146)).toBe(true);
   }, 120_000);
 
-  it('negative control: with its hit record emptied, a snapshot restores without the frame border on every tick it showed (from the hits of 16, 74 and 163), and on no other', () => {
+  it('negative control: with its hit record emptied, a snapshot restores without the frame border on every tick it showed (from the hits of 16, 74 and 163) and without the hit cues on every tick its frame drew one (the gunner’s hits of 28, 34 and 40, its kill on 46 held until 60), and on no other', () => {
     const border = every().border;
     expect(border).toEqual([16, 74, 163].flatMap((h) => Array.from({ length: BORDER_TICKS }, (_, k) => h + k)));
-    expect(every().hitsMatter).toEqual(border);
+    expect(every().cues).toEqual(Array.from({ length: 60 - 28 }, (_, k) => 28 + k));
+    expect(every().hitsMatter).toEqual([...new Set([...border, ...every().cues])].sort((a, b) => a - b));
   }, 120_000);
 
   it(`snapshot at t, run to t + ${K}, restore, run again: every frame is the same (t every ${STRIDE} ticks, at each shot and stop, and where the record matters)`, () => {

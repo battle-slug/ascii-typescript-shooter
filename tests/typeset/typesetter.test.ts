@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { createCellBuffer, FG, GLYPH, ROLE, TEXEL_BYTES, cellIndex } from '../../src/core/cells/buffer.ts';
+import { createCellBuffer, FG, GLYPH, ROLE, TEXEL_BYTES, cellIndex, type CellBuffer } from '../../src/core/cells/buffer.ts';
 import { Role } from '../../src/core/cells/roles.ts';
 import { serializeFrame, toClipboardText } from '../../src/core/cells/text.ts';
 import { presetLayout } from '../../src/core/layout/presets.ts';
@@ -20,7 +20,7 @@ import { LightKind, type LightEvent } from '../../src/core/sim/lights.ts';
 import { poseInto } from '../../src/core/sim/player.ts';
 import { createSim } from '../../src/core/sim/state.ts';
 import { findR3Violation } from '../../src/core/typeset/classes.ts';
-import { Family, SHADES } from '../../src/core/typeset/palette.gen.ts';
+import { Family, HURT_TINT, SHADES } from '../../src/core/typeset/palette.gen.ts';
 import { LADDER_GLYPH, LADDER_SHADE, LADDER_STEPS, toneStep } from '../../src/core/typeset/tone.ts';
 import { createTypesetter, typesetFrame } from '../../src/core/typeset/typesetter.ts';
 import { DEGRADE_MAX } from '../../src/core/options.ts';
@@ -146,7 +146,7 @@ describe('the test level, player start', () => {
 });
 
 describe('the frame’s hit cues (render/contracts.ts HurtView)', () => {
-  it('typesetFrame takes them last and passes them to the actor pass, which draws none yet: a full view leaves every cell as none does', () => {
+  it('typesetFrame takes them last and passes them to the actor pass: null, or a view with no hit and no dying row, draws none; a view with every creature hit draws each in the tint, in the same cells', () => {
     const PATH = fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url));
     const parsed = parseLevel(readFileSync(PATH, 'utf8'));
     if (!parsed.ok) throw new Error(parsed.reason);
@@ -157,18 +157,31 @@ describe('the frame’s hit cues (render/contracts.ts HurtView)', () => {
     expect(sim.actors.count, 'creatures in view').toBeGreaterThan(0);
     const pose = poseInto(sim.player, { x: 0, y: 0, eyeZ: 0 });
     const ry = renderYawFor(proj, sim.player.yaw);
-    // Every creature hit this tick, and the first one dying where it stands.
-    const hurt = createHurtView(sim.act.n);
-    hurt.age.fill(0);
-    const b = sim.act.cBody[0]!;
-    [hurt.x[0], hurt.y[0], hurt.z[0], hurt.radius[0], hurt.height[0]] = [b.x, b.y, b.z / 16, b.radius, b.height / 16];
-    [hurt.species[0], hurt.entity[0], hurt.killAge[0], hurt.count] = [sim.act.cSpecies[0]!, 1, 0, 1];
-    const frame = (h: HurtView | null): Uint8Array => {
+    const frame = (h: HurtView | null): CellBuffer => {
       castFrame(c, sim.world.grid, pose, ry, MAX_RANGE);
       const buf = createCellBuffer({ cols: L.cols, rows: L.rows, M: proj.M });
       typesetFrame(createTypesetter(c), c, sim.world.grid, pose, ry, sim.lights.events, sim.lights.count, 0, 0, buf, 0, 0, sim.actors, undefined, undefined, undefined, null, null, h);
-      return Uint8Array.from([...buf.gpu, ...new Uint8Array(buf.entity.buffer), ...new Uint8Array(buf.depth.buffer)]);
+      return buf;
     };
-    expect(frame(hurt)).toEqual(frame(null));
+    const bytes = (b: CellBuffer): Uint8Array => Uint8Array.from([...b.gpu, ...new Uint8Array(b.entity.buffer), ...new Uint8Array(b.depth.buffer)]);
+    const none = frame(null);
+    expect(bytes(frame(createHurtView(sim.act.n))), 'an empty view').toEqual(bytes(none));
+    // Every creature hit this tick.
+    const hurt = createHurtView(sim.act.n);
+    hurt.age.fill(0);
+    const hit = frame(hurt);
+    const creatureCells = (b: CellBuffer): Map<number, number> => {
+      const out = new Map<number, number>();
+      for (let i = 0; i < b.entity.length; i++) {
+        const role = b.gpu[i * TEXEL_BYTES + ROLE];
+        if (role === Role.creatureLetter || role === Role.creatureBody) out.set(i, b.gpu[i * TEXEL_BYTES + FG]!);
+      }
+      return out;
+    };
+    const [before, after] = [creatureCells(none), creatureCells(hit)];
+    expect(before.size, 'creature cells drawn').toBeGreaterThan(0);
+    expect([...after.keys()], 'the same cells').toEqual([...before.keys()]);
+    for (const [i, fg] of after) expect(fg, `cell ${i}`).toBe(HURT_TINT);
+    expect([...before.values()].some((fg) => fg === HURT_TINT), 'unhit, none in the tint').toBe(false);
   });
 });

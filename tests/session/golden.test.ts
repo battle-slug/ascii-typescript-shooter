@@ -4,6 +4,8 @@
 // session.test.ts (the start frame is the typesetter on the start cast) and
 // below. Accept a reviewed change with `npm run golden:accept`.
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { cellIndex, FG, FLAGS, GLYPH, ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
 import { Role } from '../../src/core/cells/roles.ts';
@@ -23,6 +25,7 @@ import { presetLayout } from '../../src/core/layout/presets.ts';
 import { expandReplay } from '../../src/core/replay/format.ts';
 import { sessionForReplay } from '../../src/core/replay/run.ts';
 import { SPECIES_LETTERS } from '../../src/core/typeset/classes.ts';
+import { HURT_TINT } from '../../src/core/typeset/palette.gen.ts';
 import { TONE_STEPS } from '../../src/core/typeset/tone-ramp.gen.ts';
 import { readLevel, readReplay, replayPath } from '../../tools/lib/files.ts';
 import { expectFrameGolden } from '../golden.ts';
@@ -163,6 +166,25 @@ describe.each([
     expect(bits).not.toBe(0);
     expect(parseFrame(s.frame('golden')).meta.options).toBe(bits);
     expect(s.frame('text')).toBe(plain.frame('text'));
+  });
+
+  it('shows tick 55’s hit on id5, at age 5 (R9): every cell of it in the tint, in the frame and in its golden', () => {
+    const cv = s.frame('cells');
+    const { cols, rows, stride } = cv.meta;
+    const id5: number[] = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const i = cellIndex(stride, c, r);
+        const role = cv.gpu[i * TEXEL_BYTES + ROLE];
+        if (cv.entity[i] === 5 && (role === Role.creatureLetter || role === Role.creatureBody)) id5.push(r * cols + c);
+      }
+    }
+    expect(id5.length, 'id5 is on screen').toBeGreaterThan(0);
+    for (const k of id5) expect(cv.gpu[cellIndex(stride, k % cols, Math.floor(k / cols)) * TEXEL_BYTES + FG], `cell ${k}`).toBe(HURT_TINT);
+    const golden = parseFrame(readFileSync(fileURLToPath(new URL(`../golden/session/stress-arena.${name}.frame.txt`, import.meta.url)), 'utf8'));
+    const shown = id5.filter((k) => golden.semantic[k] === Role.creatureLetter || golden.semantic[k] === Role.creatureBody);
+    expect(shown.length, 'its cells the golden shows').toBeGreaterThan(0);
+    for (const k of shown) expect(golden.fg[k], `golden cell ${k}`).toBe(HURT_TINT);
   });
 
   it('matches its golden', async () => {
