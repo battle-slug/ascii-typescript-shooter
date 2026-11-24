@@ -18,8 +18,9 @@
 //   keypress and keyup and prevent their defaults (a focused button's own
 //   activation too): a binding broken at the DOM with no rebuild.
 // - After each test, every page it opened has logged no CSP violation and no
-//   uncaught error. allowCsp() takes the violations a test planted and checked
-//   (the boot control, a WebKit screenshot's: see inkAt).
+//   uncaught error, from before its boot on. allowCsp() and allowErrors() take
+//   the ones a test planted and checked (the boot controls, and a WebKit
+//   screenshot's violation: see inkAt).
 // - It reads only through read(), frameText(), layout() and the Session's
 //   getters (overlay, frame('cells'), simHash(), planeHashes()), never the
 //   Session's mutators; it steps only through the agent's clock.
@@ -311,6 +312,10 @@ export interface Game {
   csp(): Promise<CspEntry[]>;
   /** Vouches for the first n violations logged (a test that planted and checked them); the check after the test allows only those. */
   allowCsp(n: number): void;
+  /** The page's uncaught errors so far, from before its boot on. */
+  pageErrors(): readonly string[];
+  /** Vouches for the first n uncaught errors (a test that planted and checked them). */
+  allowErrors(n: number): void;
   /** Every text written to the clipboard. */
   writes(): Promise<string[]>;
   /** The twin, stepped through `ran`. */
@@ -336,14 +341,16 @@ class GamePage implements Game {
   readonly layout: Layout;
   readonly ran: TickIntent[] = [];
   private allowed = 0;
-  private readonly errors: string[] = [];
+  private allowedErrors = 0;
+  /** The page's uncaught errors, from before its boot on. */
+  private readonly errors: string[];
   private twinSession: Session | null = null;
   private twinAt = 0;
-  private constructor(context: BrowserContext, page: Page, layout: Layout) {
+  private constructor(context: BrowserContext, page: Page, layout: Layout, errors: string[]) {
     this.context = context;
     this.page = page;
     this.layout = layout;
-    page.on('pageerror', (e) => this.errors.push(e.message));
+    this.errors = errors;
   }
 
   static async open(browser: Browser, o: OpenOptions): Promise<GamePage> {
@@ -351,13 +358,15 @@ class GamePage implements Game {
     try {
       await context.addInitScript(initPage, { eat: [...(o.eat ?? [])], clipboard: o.clipboard ?? 'resolve' });
       const page = await context.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
       await page.goto(`${inject('e2eUrl')}?agent=1&lockstep=1`);
       await page.waitForFunction(() => window.__glyph?.session != null && document.querySelector('#stage[data-layout]') !== null, undefined, { timeout: 30_000 });
       const layout = await page.evaluate(() => window.__glyph?.layout() ?? null);
       if (layout === null) throw new Error('no layout after boot');
       expect(layout.rows * layout.cellH, 'the grid fits the canvas: rows').toBeLessThanOrEqual(layout.devH);
       expect(layout.cols * layout.cellW, 'the grid fits the canvas: columns').toBeLessThanOrEqual(layout.devW);
-      const g = new GamePage(context, page, layout);
+      const g = new GamePage(context, page, layout, errors);
       await g.expectDialog('start');
       return g;
     } catch (err) {
@@ -457,6 +466,14 @@ class GamePage implements Game {
     this.allowed += n;
   }
 
+  pageErrors(): readonly string[] {
+    return this.errors.slice();
+  }
+
+  allowErrors(n: number): void {
+    this.allowedErrors += n;
+  }
+
   async writes(): Promise<string[]> {
     return this.page.evaluate(() => window.__e2e?.writes.slice() ?? []);
   }
@@ -552,7 +569,7 @@ class GamePage implements Game {
   async expectClean(): Promise<void> {
     const log = await this.csp();
     expect(log.slice(this.allowed), 'no CSP violation').toEqual([]);
-    expect(this.errors, 'no uncaught error in the page').toEqual([]);
+    expect(this.errors.slice(this.allowedErrors), 'no uncaught error in the page').toEqual([]);
   }
 }
 

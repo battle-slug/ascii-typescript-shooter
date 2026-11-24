@@ -2,8 +2,9 @@
 // ?agent=1&lockstep=1, served with public/_headers' headers): no text screen,
 // window.__glyph there, the start dialog up at tick 0 with the clock stopped,
 // the grid inside the canvas, the aim mark, and no CSP violation. A planted
-// image the policy blocks is caught (the control: the recorder is live).
-// Reading the page never steps or renders it.
+// image the policy blocks is caught, and so is a planted uncaught error (the
+// controls: the recorders are live). Reading the page never steps or renders
+// it.
 //
 // The key legend strip's player items are the dialog's list, Shift+I immortal
 // among them, in 'start' and again in 'paused': the user's "in the legend and
@@ -66,6 +67,18 @@ describe('the built page boots', () => {
     await expect.poll(() => g.csp(), { timeout: 5000 }).toEqual([expect.objectContaining({ directive: 'img-src', blocked: 'http://127.0.0.1:9/blocked.png' })]);
     // Seen: the check after the test leaves it alone.
     g.allowCsp(1);
+  });
+
+  it('the control: an uncaught error in the page is caught by the error recorder', async () => {
+    const g = await browser.open();
+    await g.page.evaluate(() => {
+      setTimeout(() => {
+        throw new Error('planted by the e2e control');
+      }, 0);
+    });
+    await expect.poll(() => g.pageErrors(), { timeout: 5000 }).toEqual([expect.stringContaining('planted by the e2e control')]);
+    // Seen: the check after the test leaves it alone.
+    g.allowErrors(1);
   });
 
   it("the strip's player items are the dialog's list, Shift+I immortal among them, in 'start' and in 'paused'", async () => {
