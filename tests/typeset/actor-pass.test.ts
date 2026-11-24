@@ -446,7 +446,7 @@ describe('the actor pass: outlines and the composite (R4, R5a)', () => {
 // The allocation-free frame path (tools/alloc-check.ts): the pass's per-entity
 // arrays are sized once, for the views the Session draws, never grown in a frame.
 describe('the actor pass: sized for its views', () => {
-  it('createTypesetter sizes the letters and the approach and pickup-form latches for the given view capacities', () => {
+  it('createTypesetter sizes the letters, the approach and pickup-form latches and the size latch for the given view capacities', () => {
     const big = MAX_ACTORS + 37;
     const c = createCaster(createProjection(N, ROWS, FOV));
     const ts = createTypesetter(c, { actors: big, projectiles: MAX_PROJECTILES, pickups: big });
@@ -455,5 +455,7 @@ describe('the actor pass: sized for its views', () => {
     expect(ts.actors.pickupForm.ent.length).toBeGreaterThanOrEqual(big);
     expect(ts.actors.pickupForm.nextEnt.length).toBeGreaterThanOrEqual(big);
     expect(ts.actors.approach.ent.length).toBeGreaterThanOrEqual(MAX_PROJECTILES);
+    expect(ts.actors.size.ent.length).toBeGreaterThanOrEqual(big);
+    expect(ts.actors.size.nextEnt.length).toBeGreaterThanOrEqual(big);
   });
 });

@@ -2,9 +2,9 @@
 // encodeActorRender: the Session snapshot's render section): the crowd's
 // sticky offsets, the BANDS.approach and BANDS.pickupForm latches, then the
 // art's size list, u16 n then n × (u16 entity, u8 size): 0 the letter alone,
-// 1 to SLOT_COUNT a slot index + 1 (typeset/creature-art.ts). Nothing writes the
-// size list yet (the art is not drawn), so a session's is empty; its bytes, its
-// bound and its lifecycle are fixed now so the snapshot's version holds them:
+// 1 to SLOT_COUNT a slot index + 1 (typeset/creature-art.ts), the size latch
+// every typeset writes (tests/typeset/size-latch.test.ts). Its bytes, its bound
+// and its lifecycle:
 // - a size past SLOT_COUNT, an entity 0, a short or a padded list is refused,
 //   and the pass is unchanged;
 // - resetActorRender (a layout change, a restore into another grid) forgets it

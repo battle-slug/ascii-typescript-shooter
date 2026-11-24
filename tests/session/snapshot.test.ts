@@ -1,19 +1,32 @@
 // Snapshots (session.ts SNAPSHOT_VERSION, 6) carry the render state: the actor
 // pass's (typeset/actor-pass.ts: the crowd's sticky offsets, the
-// BANDS.approach and BANDS.pickupForm latches and, since version 6, the art's
-// size list, empty until the art is drawn), the shot record
-// (render/shot-record.ts: the player's last shots, since version 5) and, since
-// version 6, the hit record (render/hit-record.ts: each creature's and the
-// player's last hit), the last section.
+// BANDS.approach and BANDS.pickupForm latches and, since version 6, the
+// creature art's size list), the shot record (render/shot-record.ts: the
+// player's last shots, since version 5) and, since version 6, the hit record
+// (render/hit-record.ts: each creature's and the player's last hit), the last
+// section.
 // A restore with actors in view re-renders the frames of an uninterrupted run:
 // snapshot at tick t, run to t + K, restore, run to t + K again, and every
 // frame (golden: every plane, the overlay and the header) is the same, and at
 // every tick a twin session restoring the snapshot shows the same frame and
-// the same Session.hurtBorder. The negative control empties the snapshot's
-// actor render state (what a restore had before snapshot v3, short of last
-// frame's leftovers): some frame changes. weapon-switch, the replay that fires
-// the launcher, restores mid-flight too. Emptying its actor render state
-// changes none of its frames, so its own describe runs without that control.
+// the same Session.hurtBorder, and, run on a tick, is in the source's state,
+// byte for byte. The negative control empties the snapshot's actor render
+// state (what a restore had before snapshot v3, short of last frame's
+// leftovers): some frame changes. weapon-switch, the replay that fires the
+// launcher, restores mid-flight too. Emptying its actor render state changes
+// none of its frames, so its own describe runs without that control.
+//
+// The size list (R4; plan task 2.2): every creature that passes the visibility
+// rule and projects has its latched size in it (typeset/actor-pass.ts
+// claimActors; tests/typeset/size-latch.test.ts), which no frame reads yet. So
+// a twin restored at every tick is checked on the state it runs on to, and the
+// control empties the size list alone: the twin then latches other sizes on its
+// next tick at some tick (a size its band or the epoch held). Its bytes
+// round-trip and a size past SLOT_COUNT is refused; a re-render keeps it. A
+// layout change starts it afresh: the new grid's typeset latches every creature
+// at once. A restore into another grid leaves it empty, as a layout change does
+// before its own typeset, so at every tick a restore there and a re-render are
+// the layout change, byte for byte.
 //
 // The shot record: every step path records every shot (one intent at a time,
 // and a list at every render mode and cadence), as a bare sim beside the
@@ -104,6 +117,30 @@ function join(s: Sections): Uint8Array {
 /** Byte equality (Buffer.equals). */
 const same = (a: Uint8Array, b: Uint8Array): boolean => Buffer.from(a).equals(Buffer.from(b));
 
+/** The render section's size list, its last: [entity, size] pairs after the grid (6 bytes), the sticky offsets and both latches. */
+function sizesOf(render: Uint8Array): [number, number][] {
+  const v = new DataView(render.buffer, render.byteOffset, render.byteLength);
+  let o = 6;
+  o += 2 + 7 * v.getUint16(o, true);
+  for (let l = 0; l < 2; l++) o += 2 + 3 * v.getUint16(o, true);
+  const n = v.getUint16(o, true);
+  expect(render.length, 'the size list ends the render section').toBe(o + 2 + 3 * n);
+  return Array.from({ length: n }, (_, k) => [v.getUint16(o + 2 + 3 * k, true), v.getUint8(o + 4 + 3 * k)]);
+}
+
+/** The render section with the size list `list` in place of its own. */
+function withSizes(render: Uint8Array, list: readonly (readonly [number, number])[]): Uint8Array {
+  const own = sizesOf(render).length;
+  const tail = new Uint8Array(2 + 3 * list.length);
+  const v = new DataView(tail.buffer);
+  v.setUint16(0, list.length, true);
+  list.forEach(([e, size], k) => {
+    v.setUint16(2 + 3 * k, e, true);
+    v.setUint8(4 + 3 * k, size);
+  });
+  return new Uint8Array([...render.subarray(0, render.length - 2 - 3 * own), ...tail]);
+}
+
 function open(c: Case, layout?: string): { s: Session; intents: TickIntent[]; replay: Replay } {
   const replay = readReplay(replayPath(c.name));
   const s = sessionForReplay(replay, readLevel(c.level), layout === undefined ? { name: c.name } : { name: c.name, layout });
@@ -144,38 +181,85 @@ const hitsEmptied = (snap: Uint8Array): Uint8Array => {
   return join({ ...p, hits: encodeHitRecord(createHitRecord(new DataView(p.hits.buffer).getUint32(4, true))) });
 };
 
+/** The snapshot with its size list emptied; the rest kept. */
+const sizesEmptied = (snap: Uint8Array): Uint8Array => {
+  const p = split(snap);
+  return join({ ...p, render: withSizes(p.render, []) });
+};
+
+interface EveryTick {
+  /** Ticks whose twin, restored there, showed another frame or hurtBorder. */
+  readonly differed: number[];
+  /** Ticks whose twin, restored the tick before and run on to it, showed another frame or another snapshot. */
+  readonly ranOn: number[];
+  /** Ticks restored with the actor render state emptied whose frame changed. */
+  readonly matters: number[];
+  /** The same with the shot record emptied. */
+  readonly ringMatters: number[];
+  /** The same with the hit record emptied: its frame or hurtBorder changed. */
+  readonly hitsMatter: number[];
+  /** Ticks whose twin, restored the tick before with the size list emptied and run on to it, latched other sizes. */
+  readonly sizesMatter: number[];
+  /** The source's ticks with hurtBorder on. */
+  readonly border: number[];
+  /** Ticks with a size in the source's size list. */
+  readonly sized: number;
+  /** Ticks whose frame draws a creature (a letter or body cell in the logical window). */
+  readonly drawn: number;
+  /** Ticks whose frame draws a creature that has no size in the list. */
+  readonly unlatched: number[];
+  readonly withActors: number;
+}
+
 /**
- * Every tick: snapshot, restore into a twin session, and compare the frame and
- * hurtBorder (`differed`: ticks where either did not match); restore the snapshot with
- * its actor render state emptied (`matters`: ticks where that changed the frame), with
- * its shot record emptied (`ringMatters`), and with its hit record emptied (`hitsMatter`:
- * ticks where that changed the frame or hurtBorder); `border`: the source's ticks with
- * hurtBorder on.
+ * Every tick: snapshot, restore into a twin session, and compare the frame and hurtBorder; restore the snapshot with
+ * its actor render state, its shot record or its hit record emptied, and see what that changed. Then, from that
+ * restore, the twin runs the next tick with the source and must reach its state, byte for byte; a cold twin restored
+ * with the size list alone emptied runs it too.
  */
-function everyTick(c: Case): { differed: number[]; matters: number[]; ringMatters: number[]; hitsMatter: number[]; border: number[]; withActors: number } {
+function everyTick(c: Case): EveryTick {
   const { s, intents } = open(c);
   const twin = open(c).s;
+  const cold = open(c).s;
   const differed: number[] = [];
+  const ranOn: number[] = [];
   const matters: number[] = [];
   const ringMatters: number[] = [];
   const hitsMatter: number[] = [];
+  const sizesMatter: number[] = [];
   const border: number[] = [];
+  const unlatched: number[] = [];
+  let sized = 0;
+  let drawn = 0;
   withActors = 0;
   for (let t = 0; t < intents.length; t++) {
     run(s, intents, t, t + 1);
     const snap = s.snapshot();
     const f = s.frame('golden');
+    const render = split(snap).render;
+    const latched = new Set(sizesOf(render).map(([e]) => e));
+    if (latched.size > 0) sized++;
+    const creatures = s.frame('annotated').entities.filter((e) => e.role === 'creatureLetter' || e.role === 'creatureBody');
+    if (creatures.length > 0) drawn++;
+    if (creatures.some((e) => !latched.has(e.id))) unlatched.push(t + 1);
+    if (t > 0) {
+      // Restored at t (below, the last time round), both twins run the tick to t + 1.
+      for (const x of [twin, cold]) x.step(intents[t]!, { render: 'every' });
+      if (twin.frame('golden') !== f || !same(twin.snapshot(), snap)) ranOn.push(t + 1);
+      if (!same(split(cold.snapshot()).render, render)) sizesMatter.push(t + 1);
+    }
     if (s.hurtBorder) border.push(t + 1);
-    twin.restore(snap);
-    if (twin.frame('golden') !== f || twin.hurtBorder !== s.hurtBorder) differed.push(t + 1);
     twin.restore(emptied(snap));
     if (twin.frame('golden') !== f) matters.push(t + 1);
     twin.restore(ringEmptied(snap));
     if (twin.frame('golden') !== f) ringMatters.push(t + 1);
     twin.restore(hitsEmptied(snap));
     if (twin.frame('golden') !== f || twin.hurtBorder !== s.hurtBorder) hitsMatter.push(t + 1);
+    twin.restore(snap);
+    if (twin.frame('golden') !== f || twin.hurtBorder !== s.hurtBorder) differed.push(t + 1);
+    cold.restore(sizesEmptied(snap));
   }
-  return { differed, matters, ringMatters, hitsMatter, border, withActors };
+  return { differed, ranOn, matters, ringMatters, hitsMatter, sizesMatter, border, sized, drawn, unlatched, withActors };
 }
 
 /** Frames a firing replay has with a shot in the overlay that its record draws (lower bounds for the record control). */
@@ -217,6 +301,17 @@ describe.each(CASES)('$name: restore re-renders the uninterrupted frames', (c) =
   it('at every tick, the snapshot restored into a twin session gives the same frame and hurtBorder, with actors in view', () => {
     expect(every().withActors).toBeGreaterThan(intents(c).length / 2);
     expect(every().differed, 'ticks whose restored frame or hurtBorder differed').toEqual([]);
+  }, 120_000);
+
+  it('at every tick, the twin restored the tick before runs on to the source’s frame and state, byte for byte, its size list filled: every creature a frame draws has a latched size', () => {
+    expect(every().drawn, 'ticks that draw a creature').toBeGreaterThan(intents(c).length / 10);
+    expect(every().unlatched, 'ticks that draw a creature with no latched size').toEqual([]);
+    expect(every().sized, 'ticks with a latched size').toBeGreaterThanOrEqual(every().drawn);
+    expect(every().ranOn, 'ticks whose twin, restored a tick before, differed').toEqual([]);
+  }, 120_000);
+
+  it('negative control: with its size list emptied, a restored twin latches other sizes on its next tick, at some tick', () => {
+    expect(every().sizesMatter.length).toBeGreaterThan(0);
   }, 120_000);
 
   it('negative control: with its render state emptied, a snapshot restores a different frame at some tick', () => {
@@ -323,23 +418,21 @@ describe('the render section', () => {
     expect(later.frame('golden')).toBe(s.frame('golden'));
   });
 
-  it(`the size list, after the latches: sizes 0 to SLOT_COUNT (${SLOT_COUNT}) restore, ${SLOT_COUNT + 1} or entity 0 is a bad render state, and nothing changes`, { timeout: 30_000 }, () => {
+  it(`the size list, after the latches: the session’s own, one entry per creature it latched, round-trips; sizes 0 to SLOT_COUNT (${SLOT_COUNT}) restore, ${SLOT_COUNT + 1} or entity 0 is a bad render state, and nothing changes`, { timeout: 30_000 }, () => {
     const s = at(960);
     const snap = s.snapshot();
     const parts = split(snap);
-    // The size list ends the render section; the session's own is empty (nothing draws the art yet).
-    expect([...parts.render.subarray(parts.render.length - 2)]).toEqual([0, 0]);
-    /** The snapshot with the size list [(entity, size)] in place of the empty one. */
-    const sized = (list: readonly (readonly [number, number])[]): Uint8Array => {
-      const tail = new Uint8Array(2 + 3 * list.length);
-      const v = new DataView(tail.buffer);
-      v.setUint16(0, list.length, true);
-      list.forEach(([e, size], k) => {
-        v.setUint16(2 + 3 * k, e, true);
-        v.setUint8(4 + 3 * k, size);
-      });
-      return join({ ...parts, render: new Uint8Array([...parts.render.subarray(0, parts.render.length - 2), ...tail]) });
-    };
+    // The size list ends the render section: the session's own, written by its typesets.
+    const own = sizesOf(parts.render);
+    expect(own.length, 'latched sizes at 960').toBeGreaterThan(0);
+    expect(new Set(own.map(([e]) => e)).size, 'one entry per creature').toBe(own.length);
+    for (const [e, size] of own) {
+      expect(e).toBeGreaterThan(0);
+      expect(size).toBeLessThanOrEqual(SLOT_COUNT);
+    }
+    /** The snapshot with the size list [(entity, size)] in place of its own. */
+    const sized = (list: readonly (readonly [number, number])[]): Uint8Array => join({ ...parts, render: withSizes(parts.render, list) });
+    expect(same(sized(own), snap), 'its own list, written again').toBe(true);
     const good = sized([
       [1, 0],
       [2, SLOT_COUNT],
@@ -349,11 +442,13 @@ describe('the render section', () => {
     later.restore(good);
     expect(later.frame('golden'), 'no frame reads the size list yet').toBe(s.frame('golden'));
     expect(same(split(later.snapshot()).render, split(good).render), 'it round-trips').toBe(true);
+    later.restore(snap);
+    expect(same(later.snapshot(), snap), 'the session’s own round-trips').toBe(true);
     // Into another grid it starts afresh with the sticky offsets; the BANDS latches carry.
     const other = open(CROWD, 'pixel4a-landscape').s;
-    other.restore(good);
+    other.restore(snap);
     const moved = split(other.snapshot()).render;
-    expect([...moved.subarray(moved.length - 2)], 'the size list on another grid').toEqual([0, 0]);
+    expect(sizesOf(moved), 'the size list on another grid').toEqual([]);
     expect(same(moved.subarray(0, 6), split(good).render.subarray(0, 6)), 'that grid’s own prefix').toBe(false);
     const h = later.simHash();
     const f = later.frame('golden');
@@ -362,11 +457,45 @@ describe('the render section', () => {
       [`size ${SLOT_COUNT + 1}`, sized([[1, SLOT_COUNT + 1]])],
       ['size 0xff', sized([[2, 0xff]])],
       ['entity 0', sized([[0, 1]])],
+      [`its own list, the last size ${SLOT_COUNT + 1}`, sized(own.map(([e, size], k): [number, number] => [e, k === own.length - 1 ? SLOT_COUNT + 1 : size]))],
+      ['its own list, the first entity 0', sized(own.map(([e, size], k): [number, number] => [k === 0 ? 0 : e, size]))],
     ] as const) {
       expect(() => later.restore(b), what).toThrow(/bad render state/);
       expect(later.simHash(), what).toBe(h);
       expect(later.frame('golden'), what).toBe(f);
       expect(same(later.snapshot(), before), what).toBe(true);
+    }
+  });
+
+  it('a re-render keeps the size list: render(), setOptions and setLayout to the same grid leave it as it was, off the epoch (965) and on it (980)', { timeout: 30_000 }, () => {
+    for (const t of [965, 980]) {
+      const s = at(t);
+      const before = split(s.snapshot()).render;
+      expect(sizesOf(before).length, `latched sizes at ${t}`).toBeGreaterThan(0);
+      s.render();
+      s.setOptions({ mono: true });
+      s.setLayout(s.layoutName);
+      s.setOptions({ mono: false });
+      expect(same(split(s.snapshot()).render, before), `at ${t}`).toBe(true);
+    }
+  });
+
+  it('a layout change and a restore into that grid start the size list afresh (at 965, off the epoch): the layout change’s typeset latches the new grid’s sizes, not the old one’s; the restore leaves it empty, and a re-render brings it to the layout change’s state, byte for byte, tick by tick on', { timeout: 30_000 }, () => {
+    const s = at(965);
+    const snap = s.snapshot();
+    const old = sizesOf(split(snap).render);
+    s.setLayout('pixel4a-landscape');
+    const afresh = sizesOf(split(s.snapshot()).render);
+    expect(afresh.length).toBeGreaterThan(0);
+    expect(afresh, 'the layout change’s sizes against the old grid’s').not.toEqual(old);
+    const o = open(CROWD, 'pixel4a-landscape');
+    o.s.restore(snap);
+    expect(sizesOf(split(o.s.snapshot()).render), 'restored into another grid').toEqual([]);
+    o.s.render();
+    expect(same(o.s.snapshot(), s.snapshot()), 'restored, then a re-render').toBe(true);
+    for (let t = 965; t < 965 + K; t++) {
+      for (const x of [s, o.s]) x.step(o.intents[t]!, { render: 'every' });
+      expect(same(o.s.snapshot(), s.snapshot()), `tick ${t + 1}`).toBe(true);
     }
   });
 
@@ -413,6 +542,17 @@ describe('weapon-switch: restore re-renders the uninterrupted frames, the launch
     expect(every().differed, 'ticks whose restored frame or hurtBorder differed').toEqual([]);
   }, 120_000);
 
+  it('at every tick, the twin restored the tick before runs on to the source’s frame and state, byte for byte, its size list filled: every creature a frame draws has a latched size', () => {
+    expect(every().drawn, 'ticks that draw a creature').toBeGreaterThan(intents(SWITCH).length / 10);
+    expect(every().unlatched, 'ticks that draw a creature with no latched size').toEqual([]);
+    expect(every().sized, 'ticks with a latched size').toBeGreaterThanOrEqual(every().drawn);
+    expect(every().ranOn, 'ticks whose twin, restored a tick before, differed').toEqual([]);
+  }, 120_000);
+
+  it('negative control: with its size list emptied, a restored twin latches other sizes on its next tick, at some tick', () => {
+    expect(every().sizesMatter.length).toBeGreaterThan(0);
+  }, 120_000);
+
   it('negative control: with its shot record emptied, a snapshot restores a different frame at each tick a rifle trace or an impact is drawn', () => {
     const ring = every().ringMatters;
     expect(ring.length).toBeGreaterThanOrEqual(RING_FRAMES['weapon-switch']!);
@@ -431,6 +571,64 @@ describe('weapon-switch: restore re-renders the uninterrupted frames, the launch
     const marks = [28, 34, 40, 46, 52, 59, 95, 99, 135, 139];
     const points = [...marks, ...every().ringMatters.flatMap((t) => [t - 1, t]), ...Array.from({ length: Math.ceil(intents(SWITCH).length / STRIDE) }, (_, i) => i * STRIDE)];
     expect(rerun(SWITCH, points), 'first diverging tick after each restore').toEqual([]);
+  }, 120_000);
+});
+
+interface OtherGrid {
+  /** Ticks whose restore into the other grid drew another frame than the layout change. */
+  readonly frames: number[];
+  /** Ticks whose restore left a size in the list. */
+  readonly notEmpty: number[];
+  /** Ticks whose restore, then a re-render, was not in the layout change's state, byte for byte. */
+  readonly state: number[];
+  /** Ticks with a size in the layout change's list. */
+  readonly sized: number;
+}
+
+/**
+ * Every tick of a replay at pixel4a-portrait, its snapshot restored into pixel4a-landscape, against a layout change
+ * at that tick (the snapshot restored on its own grid, then moved to the other): the restore's own typeset draws the
+ * layout change's frame, and leaves the size list empty (the reset grid-keyed state, before any typeset on that grid);
+ * a re-render then latches what the layout change's typeset latched, and the session is in its state, byte for byte.
+ */
+function otherGrid(c: Case): OtherGrid {
+  const { s, intents } = open(c);
+  const moved = open(c).s;
+  const restored = open(c, 'pixel4a-landscape').s;
+  const golden = (x: Session): string => x.frame('golden').replace(/layoutId=\d+/, '');
+  const frames: number[] = [];
+  const notEmpty: number[] = [];
+  const state: number[] = [];
+  let sized = 0;
+  for (let t = 0; t < intents.length; t++) {
+    s.step(intents[t]!, { render: 'every' });
+    const snap = s.snapshot();
+    moved.setLayout('pixel4a-portrait');
+    moved.restore(snap);
+    moved.setLayout('pixel4a-landscape');
+    restored.restore(snap);
+    if (golden(restored) !== golden(moved)) frames.push(t + 1);
+    if (sizesOf(split(restored.snapshot()).render).length > 0) notEmpty.push(t + 1);
+    restored.render();
+    const want = moved.snapshot();
+    if (!same(restored.snapshot(), want)) state.push(t + 1);
+    if (sizesOf(split(want).render).length > 0) sized++;
+  }
+  return { frames, notEmpty, state, sized };
+}
+
+describe.each([CROWD, STRESS, SWITCH])('$name: restored into another grid at every tick, as a layout change there', (c) => {
+  let cached: OtherGrid | undefined;
+  const other = (): OtherGrid => (cached ??= otherGrid(c));
+
+  it('the restore draws the layout change’s frame, and leaves the size list empty', () => {
+    expect(other().frames, 'ticks whose frame differed').toEqual([]);
+    expect(other().notEmpty, 'ticks whose restore kept a size').toEqual([]);
+  }, 120_000);
+
+  it('a re-render then brings it to the layout change’s state, byte for byte, the size list filled', () => {
+    expect(other().sized, 'ticks with a latched size').toBeGreaterThan(intents(c).length / 3);
+    expect(other().state, 'ticks whose state differed').toEqual([]);
   }, 120_000);
 });
 
