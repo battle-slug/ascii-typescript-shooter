@@ -15,12 +15,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { cellIndex, createCellBuffer, createOverlayBuffer, writeCell, createFrameMeta, FLAGS, GLYPH, ROLE, TEXEL_BYTES, type CellBuffer, type OverlayView } from '../../src/core/cells/buffer.ts';
+import { cellIndex, createCellBuffer, createOverlayBuffer, writeCell, createFrameMeta, FLAGS, GLYPH, ROLE, setFrameMeta, TEXEL_BYTES, type CellBuffer, type OverlayView } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
 import { FONT_CELL_H, FONT_CELL_W, FONT_ROWS } from '../../src/core/font/glyphs.gen.ts';
 import { LAYOUT_PRESETS, presetDpr, presetLayout } from '../../src/core/layout/presets.ts';
 import { flashArea, presetFlashArea, STRICT_FLASH_AREA, windowCellsFor, type FlashArea } from '../../src/core/layout/flash-area.ts';
-import { solveLayout } from '../../src/core/layout/solve.ts';
+import { fovFor, solveLayout } from '../../src/core/layout/solve.ts';
 import {
   cellLuminance,
   createFlashCheck,
@@ -39,15 +39,20 @@ import {
 import { DEFAULT_RENDER_OPTIONS, optionBits, optionsFromPairs, withOptions, type RenderOptions } from '../../src/core/options.ts';
 import { expandReplay } from '../../src/core/replay/format.ts';
 import { createSession } from '../../src/core/session.ts';
-import { Species } from '../../src/core/render/contracts.ts';
+import { simYaw } from '../../src/core/math/angle.ts';
+import { castFrame, createCaster } from '../../src/core/render/caster.ts';
+import { AlertState, createActorView, Species } from '../../src/core/render/contracts.ts';
+import { createProjection, renderYawFor } from '../../src/core/render/projection.ts';
 import { PAL_W, PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { SPECIES_LETTERS } from '../../src/core/typeset/classes.ts';
-import { CREATURE_ART, LETTER_MARK, POSE_COUNT, Pose } from '../../src/core/typeset/creature-art.ts';
+import { CREATURE_ART, LETTER_MARK, POSE_COUNT, Pose, SLOT_ROWS, STRIDE, type CreatureArt } from '../../src/core/typeset/creature-art.ts';
 import { BORDER_FG, COLOR_RGB, CVD_KINDS, Family, HURT_FG0, HURT_TINT, HURT_WARN, SHADES, SIGNAL_WHITE, THREAT_FG0, THREAT_PRESETS } from '../../src/core/typeset/palette.gen.ts';
 import { cvdRow, paletteTexture } from '../../src/core/typeset/palette.ts';
-import { FLASH_AREA_CSS_PX2, FLASH_DELTA, FLASH_FAIL_TRANSITIONS, FLASH_WARN_TRANSITIONS, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, TICK_HZ, WARN_MAX, FLASH_CONCURRENT_TICKS } from '../../src/core/tuning.ts';
+import { createTypesetter, typesetFrame } from '../../src/core/typeset/typesetter.ts';
+import { CREATURE_HEIGHT, CREATURE_RADIUS, EYE_HEIGHT, FLASH_AREA_CSS_PX2, FLASH_DELTA, FLASH_FAIL_TRANSITIONS, FLASH_WARN_TRANSITIONS, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, MAX_RANGE, TICK_HZ, WARN_MAX, FLASH_CONCURRENT_TICKS } from '../../src/core/tuning.ts';
 import { level, replay } from '../determinism/shared.ts';
 import { drawnRows } from '../palette/views.ts';
+import { level as roomLevel } from '../render/scene.ts';
 
 const BLANK = 0;
 const HASH = '#'.charCodeAt(0) - 0x20;
@@ -616,6 +621,222 @@ describe('creature cells cannot flash in place, from data', () => {
     const none = inPlace(bare, row.options, 'none').report;
     expect(none.verdict, JSON.stringify(none)).toBe('FAIL');
   });
+});
+
+// Creature cells in place, end to end (R4, R14): the same promise as above, through the typesetter from real inputs
+// only. A lit room is cast at the 15360 × 8640 monitor's grid (102 × 28 cells at DPR 1, N_thr 1: one cell is a
+// flash area) and its creatures, rows of an ActorView, are typeset by typesetFrame at the frame's tick (so with their
+// size latch and its epochs) and judged by the real checker in the 8 palette rows, with the identity rule on (the
+// gate's) and off ('none'). Each species stands at every slot, its six figures side by side, each still:
+// - the walk: alerted, its x on a stride line, it wiggles ±0.005 cells along its view ray every tick, so walkA and
+//   walkB flip at the same centre ray and feet row, in the same cells (STRIDE, typeset/creature-art.ts);
+// - the states: unaware for 3 ticks, then alerted and attacking in turn every 3 ticks (a creature never goes back
+//   to unaware, sim/actors.ts): stand, then a walk frame and attack.
+// On every frame each figure shows its slot's art, cell for cell, in the pose its state picks. No cell makes a
+// transition, but the letter's alert step, once per creature (R4: the gunner's `m` to `M` is about 0.12): from the
+// first alerted frame on, PASS with 0 transitions. The control: a walkB planted with a footprint of its own (the
+// letter alone), which the identity rule passes as motion and identity 'none' FAILs in every row.
+describe('creature cells cannot flash in place, end to end', () => {
+  const MONITOR = solveLayout({ devW: 15360, devH: 8640 });
+  const AREA = flashArea(MONITOR, 1);
+  const { cols: MCOLS, rows: MROWS } = MONITOR;
+  const PROJ = createProjection(MCOLS, MROWS, fovFor(MONITOR));
+  const DRAWN = drawnRows();
+  const IDENTITIES = ['actor', 'none'] as const;
+  const TICKS = 240;
+  const EYE = { x: 2.5, y: 10.5 };
+  const POSE_EYE = { x: EYE.x, y: EYE.y, eyeZ: EYE_HEIGHT / 16 };
+  const BODY_H = CREATURE_HEIGHT / 16;
+  /** The walk's wiggle along the view ray, in cells. */
+  const WIGGLE = 0.005;
+  /** Per figure: its slot (index into SLOT_ROWS), its centre column, the rows it is projected near. */
+  const PLACES = [[5, 14, 17], [4, 38, 13.8], [3, 57, 9.6], [2, 71, 6.2], [1, 82, 3.8], [0, 92, 2.4]] as const;
+
+  const plan = ['#'.repeat(48)];
+  for (let y = 1; y < 20; y++) plan.push(`#${'.'.repeat(46)}#`);
+  plan.push('#'.repeat(48));
+  const LV = roomLevel({ plan, things: [`player ${EYE.x} ${EYE.y}`] });
+  LV.grid.staticLight.fill(255);
+  const CASTER = createCaster(PROJ);
+  const RY = renderYawFor(PROJ, simYaw(0));
+  castFrame(CASTER, LV.grid, POSE_EYE, RY, MAX_RANGE);
+  const rowsAt = (d: number): number => (PROJ.Fs * BODY_H) / (4 * d);
+  const feetRow = (d: number): number => (Math.ceil(PROJ.horizon + (PROJ.Fs * POSE_EYE.eyeZ) / d - 0.5) - 1) >> 2;
+  const slotOf = (rows: number): number => SLOT_ROWS.filter((h) => rows >= h).length - 1;
+  const parity = (x: number, y: number): number => (Math.floor(x / STRIDE) + Math.floor(y / STRIDE)) & 1;
+
+  /** Each figure's bearing and distance: x exactly on a stride line, y off one, slot and feet row the same at d ± WIGGLE. */
+  const FIGURES = PLACES.map(([slot, col, rows]) => {
+    const th = (2 * Math.PI * (RY.col0 + col + 0.5)) / PROJ.M;
+    const d0 = (PROJ.Fs * BODY_H) / (4 * rows);
+    const k0 = Math.round((EYE.x + d0 * Math.cos(th)) / STRIDE);
+    for (let i = 0; i < 40; i++) {
+      const k = k0 + ((i + 1) >> 1) * (i % 2 === 0 ? 1 : -1);
+      const d = (k * STRIDE - EYE.x) / Math.cos(th);
+      const y = EYE.y + d * Math.sin(th);
+      const ok = [d - WIGGLE, d, d + WIGGLE].every((dd) => slotOf(rowsAt(dd)) === slot && feetRow(dd) === feetRow(d)) && feetRow(d) < MROWS;
+      const yOff = Math.abs(y / STRIDE - Math.round(y / STRIDE)) * STRIDE > 2 * WIGGLE;
+      if (ok && yOff) return { slot, col, th, d };
+    }
+    throw new Error(`no stride line for slot ${slot}`);
+  });
+
+  interface Run {
+    /** The checkers, per palette row and identity, and the first frame each observes. */
+    readonly reports: Map<string, FlashReport>;
+    /** Per palette row: the cells (logical indices) that swung by FLASH_DELTA or more. */
+    readonly swung: Map<string, number[]>;
+    /** Per row: the logical cells that held a letter on some frame. */
+    readonly letterCells: Set<number>;
+    /** The first frame a figure did not show its art in the pose its state picks, or ''. */
+    readonly absent: string;
+  }
+
+  /** Typesets one species' figures for TICKS + 1 frames, `state(t)` their alert state and `wiggle(t)` their offset along the ray, observed from frame `from`. */
+  function run(species: number, state: (t: number) => number, wiggle: (t: number) => number, from = 0): Run {
+    const ts = createTypesetter(CASTER);
+    const buf = createCellBuffer({ cols: MCOLS, rows: MROWS, M: PROJ.M });
+    const v = createActorView();
+    const checks = new Map<string, FlashCheck>();
+    for (const row of DRAWN) for (const id of IDENTITIES) checks.set(`${row.name} ${id}`, createFlashCheck({ palette: 'frame', area: AREA, identity: id }));
+    const lo = new Map(DRAWN.map((r) => [r.name, new Float64Array(MCOLS * MROWS).fill(Infinity)]));
+    const hi = new Map(DRAWN.map((r) => [r.name, new Float64Array(MCOLS * MROWS).fill(-Infinity)]));
+    const letterCells = new Set<number>();
+    let absent = '';
+    for (let t = 0; t <= TICKS; t++) {
+      FIGURES.forEach((f, i) => {
+        const d = f.d + wiggle(t);
+        v.x[i] = EYE.x + d * Math.cos(f.th);
+        v.y[i] = EYE.y + d * Math.sin(f.th);
+        v.z[i] = 0;
+        v.radius[i] = CREATURE_RADIUS;
+        v.height[i] = BODY_H;
+        v.species[i] = species;
+        v.alert[i] = state(t);
+        v.entity[i] = i + 1;
+        v.warn[i] = 0;
+      });
+      v.count = FIGURES.length;
+      typesetFrame(ts, CASTER, LV.grid, POSE_EYE, RY, [], 0, t, 0, buf, 0, 0, v);
+      FIGURES.forEach((f, i) => {
+        const alert = state(t);
+        const pose = alert === AlertState.unaware ? Pose.stand : alert === AlertState.attacking ? Pose.attack : parity(v.x[i]!, v.y[i]!) === 0 ? Pose.walkA : Pose.walkB;
+        const bad = absent === '' ? artMismatch(buf, i + 1, CREATURE_ART[species]![f.slot]!, pose) : '';
+        if (bad !== '') absent = `tick ${t}, the ${SLOT_ROWS[f.slot]}-row figure: ${bad}`;
+      });
+      for (let i = 0; i < MCOLS * MROWS; i++) {
+        const ci = cellIndex(buf.meta.stride, i % MCOLS, Math.floor(i / MCOLS));
+        if (buf.gpu[ci * TEXEL_BYTES + ROLE] === Role.creatureLetter) letterCells.add(i);
+      }
+      if (t < from) continue;
+      for (const row of DRAWN) {
+        setFrameMeta(buf, MCOLS, MROWS, PROJ.M, RY.col0, RY.frac, t, 0, optionBits(withOptions(DEFAULT_RENDER_OPTIONS, row.options)));
+        for (const id of IDENTITIES) observeFlashFrame(checks.get(`${row.name} ${id}`)!, buf);
+        const L = checks.get(`${row.name} actor`)!.L;
+        const l = lo.get(row.name)!;
+        const h = hi.get(row.name)!;
+        for (let i = 0; i < MCOLS * MROWS; i++) {
+          if (L[i]! < l[i]!) l[i] = L[i]!;
+          if (L[i]! > h[i]!) h[i] = L[i]!;
+        }
+      }
+    }
+    const reports = new Map([...checks].map(([k, c]) => [k, flashReport(c)]));
+    const swung = new Map(DRAWN.map((r) => [r.name, Array.from({ length: MCOLS * MROWS }, (_, i) => i).filter((i) => hi.get(r.name)![i]! - lo.get(r.name)![i]! >= FLASH_DELTA)]));
+    return { reports, swung, letterCells, absent };
+  }
+
+  /** Whether entity `ent` shows `art` in `pose`, cell for cell around its letter: '' when it does, else what differs. */
+  function artMismatch(buf: CellBuffer, ent: number, art: CreatureArt, pose: number): string {
+    const got = new Map<string, number>();
+    let letter: [number, number] | null = null;
+    for (let row = 0; row < MROWS; row++) {
+      for (let col = -1; col <= MCOLS; col++) {
+        const i = cellIndex(buf.meta.stride, col, row);
+        const role = buf.gpu[i * TEXEL_BYTES + ROLE]!;
+        if (buf.entity[i] !== ent || (role !== Role.creatureLetter && role !== Role.creatureBody)) continue;
+        got.set(`${col},${row}`, buf.gpu[i * TEXEL_BYTES + GLYPH]!);
+        if (role === Role.creatureLetter) letter = [col, row];
+      }
+    }
+    if (letter === null) return 'no letter';
+    const want = new Map<string, number>();
+    for (let r = 0; r < art.h; r++) {
+      for (let c = 0; c < art.w; c++) {
+        const g = art.glyph[pose * art.h * art.w + r * art.w + c]!;
+        if (g !== 0) want.set(`${letter[0] + c - art.letterC},${letter[1] + r - art.letterR}`, g === LETTER_MARK ? got.get(`${letter[0]},${letter[1]}`)! : g);
+      }
+    }
+    if (got.size !== want.size) return `${got.size} cells, its art has ${want.size}`;
+    for (const [k, g] of want) if (got.get(k) !== g) return `cell ${k}`;
+    return '';
+  }
+
+  const alerted = (): number => AlertState.alerted;
+  const flip = (t: number): number => (t % 2 === 0 ? -WIGGLE : WIGGLE);
+  /** Unaware for 3 ticks, then alerted and attacking in turn every 3 ticks. */
+  const states = (t: number): number => (t < 3 ? AlertState.unaware : Math.floor(t / 3) % 2 === 1 ? AlertState.alerted : AlertState.attacking);
+
+  it('the fixture: 102 × 28 cells at N_thr 1; each figure on a stride line at its own slot, every slot, its walk frames flipping at the same feet row; the states cycle', () => {
+    expect([MCOLS, MROWS, AREA.nThr]).toEqual([102, 28, 1]);
+    expect(FIGURES.map((f) => f.slot).sort()).toEqual([0, 1, 2, 3, 4, 5]);
+    for (const f of FIGURES) {
+      const p = (d: number): number => parity(EYE.x + d * Math.cos(f.th), EYE.y + d * Math.sin(f.th));
+      expect(p(f.d - WIGGLE), `slot ${f.slot}`).not.toBe(p(f.d + WIGGLE));
+    }
+    const seq = Array.from({ length: 13 }, (_, t) => states(t));
+    expect(seq).toEqual([0, 0, 0, 1, 1, 1, 2, 2, 2, 1, 1, 1, 2]);
+  });
+
+  for (const species of [Species.hitscan, Species.projectile]) {
+    const name = species === Species.hitscan ? 'gunner' : 'spitter';
+    it(`${name}: the walk, walkA and walkB flipping every tick at every slot: every frame shows the art, and in every row with the rule on and off PASS with 0 transitions`, () => {
+      const r = run(species, alerted, flip);
+      expect(r.absent, 'every frame shows each figure’s art').toBe('');
+      for (const [k, rep] of r.reports) {
+        expect(rep.frames, k).toBe(TICKS + 1);
+        expect(rep.verdict, `${k}: ${JSON.stringify(rep)}`).toBe('PASS');
+        expect(rep.transitions, `${k}: ${JSON.stringify(rep)}`).toBe(0);
+      }
+      for (const [k, cells] of r.swung) expect(cells, k).toEqual([]);
+    }, 60_000);
+
+    it(`${name}: the states, unaware then alerted and attacking in turn every 3 ticks: every frame shows the art; no cell but a letter swings by FLASH_DELTA, and from the first alerted frame PASS with 0 transitions`, () => {
+      const all = run(species, states, () => 0);
+      expect(all.absent, 'every frame shows each figure’s art').toBe('');
+      for (const [k, rep] of all.reports) expect(rep.verdict, `${k}: ${JSON.stringify(rep)}`).toBe('PASS');
+      for (const [k, cells] of all.swung) for (const i of cells) expect(all.letterCells.has(i), `${k}: cell ${i % MCOLS},${Math.floor(i / MCOLS)} is not a letter`).toBe(true);
+      const after = run(species, states, () => 0, 3);
+      for (const [k, rep] of after.reports) {
+        expect(rep.verdict, `${k}: ${JSON.stringify(rep)}`).toBe('PASS');
+        expect(rep.transitions, `${k}: ${JSON.stringify(rep)}`).toBe(0);
+      }
+      for (const [k, cells] of after.swung) expect(cells, k).toEqual([]);
+    }, 60_000);
+  }
+
+  it("the control: a walkB planted with a footprint of its own (the letter alone) passes the walk as motion under the rule, and FAILs it with identity 'none' in every row", () => {
+    const saved = CREATURE_ART.map((slots) => slots.map((a) => a.glyph.slice()));
+    try {
+      for (const slots of CREATURE_ART) {
+        for (const a of slots) {
+          const n = a.h * a.w;
+          for (let i = 0; i < n; i++) if (a.glyph[Pose.walkB * n + i] !== LETTER_MARK) a.glyph[Pose.walkB * n + i] = 0;
+        }
+      }
+      for (const species of [Species.hitscan, Species.projectile]) {
+        const r = run(species, alerted, flip);
+        for (const row of DRAWN) {
+          const byRule = r.reports.get(`${row.name} actor`)!;
+          expect(byRule.verdict, `${row.name}: ${JSON.stringify(byRule)}`).toBe('PASS');
+          const none = r.reports.get(`${row.name} none`)!;
+          expect(none.verdict, `${row.name}: ${JSON.stringify(none)}`).toBe('FAIL');
+        }
+      }
+    } finally {
+      CREATURE_ART.forEach((slots, s) => slots.forEach((a, i) => a.glyph.set(saved[s]![i]!)));
+    }
+  }, 120_000);
 });
 
 describe('layout changes keep the count', () => {
