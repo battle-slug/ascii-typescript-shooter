@@ -11,21 +11,43 @@
 // uses the strict area (STRICT_FLASH_AREA: N_THR_MIN in a 6 × 12 CSS cell's
 // window), which the older fixtures below keep.
 
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { createCellBuffer, createOverlayBuffer, writeCell, createFrameMeta, FLAGS, GLYPH, ROLE, TEXEL_BYTES, type CellBuffer, type OverlayView } from '../../src/core/cells/buffer.ts';
+import { cellIndex, createCellBuffer, createOverlayBuffer, writeCell, createFrameMeta, FLAGS, GLYPH, ROLE, TEXEL_BYTES, type CellBuffer, type OverlayView } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
 import { FONT_CELL_H, FONT_CELL_W, FONT_ROWS } from '../../src/core/font/glyphs.gen.ts';
 import { LAYOUT_PRESETS, presetDpr, presetLayout } from '../../src/core/layout/presets.ts';
 import { flashArea, presetFlashArea, STRICT_FLASH_AREA, windowCellsFor, type FlashArea } from '../../src/core/layout/flash-area.ts';
-import { cellLuminance, createFlashCheck, flashReport, maxCssCellArea, N_THR_MIN, observeFlashFrame, runFlashCheck, setFlashArea, windowCells, worseVerdict, type FlashCheck, type FlashReport } from '../../src/core/replay/flash-check.ts';
-import { DEFAULT_RENDER_OPTIONS, optionBits, optionsFromPairs, withOptions } from '../../src/core/options.ts';
+import { solveLayout } from '../../src/core/layout/solve.ts';
+import {
+  cellLuminance,
+  createFlashCheck,
+  flashReport,
+  maxCssCellArea,
+  N_THR_MIN,
+  observeFlashFrame,
+  runFlashCheck,
+  setFlashArea,
+  windowCells,
+  worseVerdict,
+  type FlashCheck,
+  type FlashCheckOptions,
+  type FlashReport,
+} from '../../src/core/replay/flash-check.ts';
+import { DEFAULT_RENDER_OPTIONS, optionBits, optionsFromPairs, withOptions, type RenderOptions } from '../../src/core/options.ts';
 import { expandReplay } from '../../src/core/replay/format.ts';
 import { createSession } from '../../src/core/session.ts';
+import { Species } from '../../src/core/render/contracts.ts';
 import { PAL_W, PaletteRow } from '../../src/core/render/gpu-layout.ts';
-import { COLOR_RGB, CVD_KINDS, SIGNAL_WHITE, THREAT_FG0, THREAT_PRESETS } from '../../src/core/typeset/palette.gen.ts';
+import { SPECIES_LETTERS } from '../../src/core/typeset/classes.ts';
+import { CREATURE_ART, LETTER_MARK, POSE_COUNT, Pose } from '../../src/core/typeset/creature-art.ts';
+import { BORDER_FG, COLOR_RGB, CVD_KINDS, Family, HURT_FG0, HURT_TINT, HURT_WARN, SHADES, SIGNAL_WHITE, THREAT_FG0, THREAT_PRESETS } from '../../src/core/typeset/palette.gen.ts';
 import { cvdRow, paletteTexture } from '../../src/core/typeset/palette.ts';
 import { FLASH_AREA_CSS_PX2, FLASH_DELTA, FLASH_FAIL_TRANSITIONS, FLASH_WARN_TRANSITIONS, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, TICK_HZ, WARN_MAX, FLASH_CONCURRENT_TICKS } from '../../src/core/tuning.ts';
 import { level, replay } from '../determinism/shared.ts';
+import { drawnRows } from '../palette/views.ts';
 
 const BLANK = 0;
 const HASH = '#'.charCodeAt(0) - 0x20;
@@ -51,6 +73,27 @@ function synthCells(cols: number, rows: number, ticks: number, seq: readonly (re
     const [g, fg] = seq[t % seq.length]!;
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) writeCell(buf, c, r, g, fg, Role.empty, 0);
     buf.meta = createFrameMeta({ cols, rows, tick: t });
+    observeFlashFrame(check, buf);
+  }
+  return flashReport(check);
+}
+
+/**
+ * Two seconds of a full-height actor block on a 60 × 30 grid (in the strict area unless `opts` gives one): at tick t,
+ * column c holds body cells of entity entityOf(t, c) (0: empty), lit (reverse video) when lit(t, c).
+ */
+function actorBlock(opts: FlashCheckOptions, lit: (t: number, c: number) => boolean, entityOf: (t: number, c: number) => number): FlashReport {
+  const check = createFlashCheck(opts);
+  const buf: CellBuffer = createCellBuffer({ cols: 60, rows: 30 });
+  for (let t = 0; t <= 2 * TICK_HZ; t++) {
+    for (let r = 0; r < 30; r++) {
+      for (let c = 0; c < 60; c++) {
+        const e = entityOf(t, c);
+        writeCell(buf, c, r, BLANK, 0, e === 0 ? Role.empty : Role.creatureBody, (e === 0 ? 0 : Flag.actor) | (lit(t, c) ? Flag.reverse : 0));
+        buf.entity[r * buf.meta.stride + c + 1] = e;
+      }
+    }
+    buf.meta = createFrameMeta({ cols: 60, rows: 30, tick: t });
     observeFlashFrame(check, buf);
   }
   return flashReport(check);
@@ -228,22 +271,7 @@ describe('synthetic fixtures', () => {
 
   it('actor motion is not a flash (an actor came, went or gave way to another); the same actor cells flashing in place at 5 Hz FAIL', () => {
     // A lit, full-height actor block (one entity per column) sliding a column a tick, then the same block blinking where it stands.
-    const run = (lit: (t: number, c: number) => boolean, entityOf: (t: number, c: number) => number): FlashReport => {
-      const check = createFlashCheck();
-      const buf: CellBuffer = createCellBuffer({ cols: 60, rows: 30 });
-      for (let t = 0; t <= 2 * TICK_HZ; t++) {
-        for (let r = 0; r < 30; r++) {
-          for (let c = 0; c < 60; c++) {
-            const e = entityOf(t, c);
-            writeCell(buf, c, r, BLANK, 0, e === 0 ? Role.empty : Role.creatureBody, (e === 0 ? 0 : Flag.actor) | (lit(t, c) ? Flag.reverse : 0));
-            buf.entity[r * buf.meta.stride + c + 1] = e;
-          }
-        }
-        buf.meta = createFrameMeta({ cols: 60, rows: 30, tick: t });
-        observeFlashFrame(check, buf);
-      }
-      return flashReport(check);
-    };
+    const run = (lit: (t: number, c: number) => boolean, entityOf: (t: number, c: number) => number): FlashReport => actorBlock({}, lit, entityOf);
     const inBlock = (t: number, c: number): boolean => c >= (t % 60) - 10 && c < t % 60;
     const moving = run(inBlock, (t, c) => (inBlock(t, c) ? 1 + ((c - t + 600) % 10) : 0));
     expect(moving.verdict, JSON.stringify(moving)).toBe('PASS');
@@ -359,6 +387,235 @@ describe('the shot trace on DPR-1 monitors', () => {
     expect(b.maxPerSecond).toBeGreaterThan(FLASH_FAIL_TRANSITIONS);
     expect(b.maxPerSecond).toBe(brightPerSecond);
   }, 120_000);
+});
+
+// The identity option (test-only). The motion rule restarts a cell's run where
+// another actor shows than on the last frame (its entity and role): that is what
+// lets actors move without counting as flashes, and also what would let an
+// actor's cells pass a change in place as motion wherever their identity
+// changes. A fixture that proves cells cannot flash in place judges them with
+// identity 'none' too, every cell's identity 0, so every change counts. The
+// gate keeps the default, 'actor'.
+describe('the identity option (test-only)', () => {
+  const inBlock = (t: number, c: number): boolean => c >= (t % 60) - 10 && c < t % 60;
+  const moving = (t: number, c: number): number => (inBlock(t, c) ? 1 + ((c - t + 600) % 10) : 0);
+  const here = (c: number): boolean => c >= 20 && c < 30;
+  const standing = (_: number, c: number): number => (here(c) ? 1 + c : 0);
+
+  it("an actor block moving across the view makes no transition under the identity rule (the default, 'actor'), and its transitions count with identity 'none'", () => {
+    const byDefault = actorBlock({}, inBlock, moving);
+    expect(byDefault.verdict, JSON.stringify(byDefault)).toBe('PASS');
+    expect(byDefault.transitions).toBe(0);
+    expect(actorBlock({ identity: 'actor' }, inBlock, moving)).toEqual(byDefault);
+    const none = actorBlock({ identity: 'none' }, inBlock, moving);
+    expect(none.transitions, JSON.stringify(none)).toBeGreaterThan(0);
+    expect(none.verdict, JSON.stringify(none)).toBe('FAIL');
+  });
+
+  it("an actor block blinking in place FAILs alike under the default, 'actor' and 'none'", () => {
+    const blink = (t: number, c: number): boolean => here(c) && wave(5)(t);
+    const byDefault = actorBlock({}, blink, standing);
+    expect(byDefault.verdict).toBe('FAIL');
+    expect(actorBlock({ identity: 'actor' }, blink, standing)).toEqual(byDefault);
+    expect(actorBlock({ identity: 'none' }, blink, standing)).toEqual(byDefault);
+  });
+
+  it('the gate never turns the rule off: no createFlashCheck call in src/ or tools/ passes an identity', () => {
+    const root = fileURLToPath(new URL('../../', import.meta.url));
+    const calls: string[] = [];
+    const scan = (dir: string): void => {
+      for (const e of readdirSync(join(root, dir), { withFileTypes: true })) {
+        const rel = join(dir, e.name);
+        if (e.isDirectory()) scan(rel);
+        if (!e.isFile() || !rel.endsWith('.ts')) continue;
+        const text = readFileSync(join(root, rel), 'utf8');
+        for (let i = text.indexOf('createFlashCheck('); i >= 0; i = text.indexOf('createFlashCheck(', i + 1)) {
+          let depth = 0;
+          let j = i + 'createFlashCheck'.length;
+          do {
+            if (text[j] === '(') depth++;
+            else if (text[j] === ')') depth--;
+            j++;
+          } while (depth > 0 && j < text.length);
+          calls.push(`${rel}: ${text.slice(i, j).replace(/\s+/g, ' ')}`);
+        }
+      }
+    };
+    scan('src');
+    scan('tools');
+    // The definition, and runFlashCheck's three checks (real, headroom, strict), which the gate (tools/flash-check.ts) runs.
+    expect(calls.filter((c) => c.startsWith('src/core/replay/flash-check.ts: ')), calls.join('\n')).toHaveLength(4);
+    expect(calls.filter((c) => c.includes('identity'))).toEqual([]);
+  });
+});
+
+// Creature cells in place, from data (R4, R14). The compiled creature art
+// (typeset/creature-art.ts CREATURE_ART) and the generated palette, written as
+// creature texels into a cell buffer by this test (no production code draws
+// them): every slot of both species, and a warning cell for each, on the real
+// checker at 15360 × 8640 at DPR 1 (102 × 28 cells; N_thr 1, so one cell is a
+// flash area), in the 8 palette rows a frame can be drawn with. Every tick each
+// figure takes the next pose of an order that makes every change between two
+// poses, and the next colour of a sequence that runs through every order of
+// the in-place set {species shade 2, species shade 3, the tint}: the light's
+// step while tinted, and every other path between them. Each warning cell's
+// ink alternates between species shade 0 and a hit warning's (R6). With the
+// identity rule on (the gate's) and off ('none'), no cell makes a transition.
+// The controls each FAIL: the two-shade tint (hurt shade 2 in dim light) under
+// ?cvd=p; the tint in hurt shade 0; body glyphs swapped with `#` and `.` every
+// tick; and, with the identity rule off, a pose drawn as its letter alone (a
+// footprint of its own), which the rule would pass as motion.
+describe('creature cells cannot flash in place, from data', () => {
+  const MONITOR = solveLayout({ devW: 15360, devH: 8640 });
+  const AREA = flashArea(MONITOR, 1);
+  const { cols: MCOLS, rows: MROWS } = MONITOR;
+  const DRAWN = drawnRows();
+  const TICKS = 360;
+  /** Each species' palette family (typeset/actor-pass.ts SPECIES_FAMILY) and its uppercase letter: alerted, hit or warning. */
+  const FAMILY = [Family.threatA, Family.threatB];
+  const UPPER = [SPECIES_LETTERS.hitscan, SPECIES_LETTERS.projectile].map((l) => l.toUpperCase().charCodeAt(0) - 0x20);
+  /** The poses in an order that makes every change between two of them once (cyclic): steps of 1, 2, 3 and 4, mod 5. */
+  const POSE_ORDER: readonly number[] = [1, 2, 3, 4].flatMap((s) => Array.from({ length: POSE_COUNT }, (_, k) => (k * s) % POSE_COUNT));
+
+  const permutations = <T,>(xs: readonly T[]): T[][] => (xs.length <= 1 ? [[...xs]] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p])));
+  /** Every order of a list: its permutations, one after another (n!·n entries). */
+  const everyOrder = <T,>(xs: readonly T[]): T[] => permutations(xs).flat();
+
+  /** Every slot of both species: the 16-, 12- and 8-row slots side by side along the top, the 5-, 3- and 2-row slots below them. */
+  const FIGURES = (() => {
+    const out: { species: number; slot: number; x: number; y: number; entity: number }[] = [];
+    for (const [slots, y] of [[[5, 4, 3], 0], [[2, 1, 0], 17]] as const) {
+      let x = 1;
+      for (const slot of slots) {
+        for (const species of [Species.hitscan, Species.projectile]) {
+          out.push({ species, slot, x, y, entity: out.length + 1 });
+          x += CREATURE_ART[species]![slot]!.w + 1;
+        }
+      }
+    }
+    return out;
+  })();
+  const WARNINGS = [Species.hitscan, Species.projectile].map((species, k) => ({ species, x: 40 + 2 * k, y: 25, entity: FIGURES.length + 1 + k }));
+
+  interface InPlace {
+    /** The fgs a figure of family f takes, cycled in every order. */
+    readonly colours: (f: number) => readonly number[];
+    /** A control: a body cell's glyph at tick t. */
+    readonly body?: (g: number, t: number) => number;
+    /** A control: this pose drawn as its letter alone. */
+    readonly bare?: number;
+  }
+  const IN_PLACE: InPlace = { colours: (f) => [f * SHADES + 2, f * SHADES + 3, HURT_TINT] };
+  const glyphOf = (ch: string): number => ch.charCodeAt(0) - 0x20;
+
+  /** Runs TICKS + 1 frames of the fixture in one palette row; the report, the largest swing any cell made, and the (pose, colour) pairs shown. */
+  function inPlace(run: InPlace, options: Partial<RenderOptions>, identity: 'actor' | 'none'): { readonly report: FlashReport; readonly swing: number; readonly pairs: number } {
+    const check = createFlashCheck({ palette: 'frame', area: AREA, identity });
+    const buf = createCellBuffer({ cols: MCOLS, rows: MROWS });
+    const bits = optionBits(withOptions(DEFAULT_RENDER_OPTIONS, options));
+    const sets = FAMILY.map((f) => run.colours(f));
+    const orders = sets.map((s) => everyOrder(s));
+    const lo = new Float64Array(MCOLS * MROWS).fill(Infinity);
+    const hi = new Float64Array(MCOLS * MROWS).fill(-Infinity);
+    const pairs = new Set<string>();
+    for (let t = 0; t <= TICKS; t++) {
+      buf.gpu.fill(0);
+      buf.entity.fill(0);
+      const pose = POSE_ORDER[t % POSE_ORDER.length]!;
+      for (const fig of FIGURES) {
+        const { h, w, glyph } = CREATURE_ART[fig.species]![fig.slot]!;
+        const order = orders[fig.species]!;
+        const fg = order[t % order.length]!;
+        pairs.add(`${pose} ${sets[fig.species]!.indexOf(fg)}`);
+        for (let r = 0; r < h; r++) {
+          for (let c = 0; c < w; c++) {
+            const g = glyph[pose * h * w + r * w + c]!;
+            if (g === 0) continue;
+            const letter = g === LETTER_MARK;
+            if (!letter && run.bare === pose) continue;
+            writeCell(buf, fig.x + c, fig.y + r, letter ? UPPER[fig.species]! : (run.body?.(g, t) ?? g), fg, letter ? Role.creatureLetter : Role.creatureBody, Flag.actor);
+            buf.entity[cellIndex(buf.meta.stride, fig.x + c, fig.y + r)] = fig.entity;
+          }
+        }
+      }
+      for (const wc of WARNINGS) {
+        writeCell(buf, wc.x, wc.y, UPPER[wc.species]!, t % 2 === 0 ? FAMILY[wc.species]! * SHADES : HURT_WARN, Role.creatureLetter, Flag.actor | Flag.reverse);
+        buf.entity[cellIndex(buf.meta.stride, wc.x, wc.y)] = wc.entity;
+      }
+      buf.meta = createFrameMeta({ cols: MCOLS, rows: MROWS, tick: t, options: bits });
+      observeFlashFrame(check, buf);
+      for (let i = 0; i < MCOLS * MROWS; i++) {
+        const L = check.L[i]!;
+        if (L < lo[i]!) lo[i] = L;
+        if (L > hi[i]!) hi[i] = L;
+      }
+    }
+    let swing = 0;
+    for (let i = 0; i < MCOLS * MROWS; i++) swing = Math.max(swing, hi[i]! - lo[i]!);
+    return { report: flashReport(check), swing, pairs: pairs.size };
+  }
+  const IDENTITIES = ['actor', 'none'] as const;
+
+  it('the fixture: a 102 × 28 grid at N_thr 1 holding all 12 figures and 2 warning cells; every change between two poses, every order of the colours, every pose in every colour', () => {
+    expect([MCOLS, MROWS, AREA.nThr]).toEqual([102, 28, 1]);
+    for (const fig of FIGURES) {
+      const p = CREATURE_ART[fig.species]![fig.slot]!;
+      expect(fig.x + p.w, `${fig.species} ${fig.slot}`).toBeLessThanOrEqual(MCOLS);
+      expect(fig.y + p.h).toBeLessThanOrEqual(WARNINGS[0]!.y);
+    }
+    expect(new Set(FIGURES.map((f) => `${f.species} ${f.slot}`)).size).toBe(12);
+    const changes = new Set(POSE_ORDER.map((p, i) => `${p}>${POSE_ORDER[(i + 1) % POSE_ORDER.length]}`));
+    expect(changes.size).toBe(POSE_COUNT * (POSE_COUNT - 1));
+    for (const [a, b] of [[Pose.walkA, Pose.walkB], [Pose.walkB, Pose.walkA], [Pose.attack, Pose.pain], [Pose.pain, Pose.stand]]) expect(changes.has(`${a}>${b}`)).toBe(true);
+    const order = everyOrder(['2', '3', 'tint']);
+    expect(order).toHaveLength(18);
+    for (const p of permutations(['2', '3', 'tint'])) expect(Array.from({ length: 6 }, (_, k) => order.slice(3 * k, 3 * k + 3).join()), p.join()).toContain(p.join());
+    expect(TICKS + 1).toBeGreaterThan(order.length * POSE_ORDER.length);
+    expect(inPlace(IN_PLACE, {}, 'actor').pairs).toBe(POSE_COUNT * 3);
+  });
+
+  for (const row of DRAWN) {
+    it.each(IDENTITIES)(`${row.name}, identity %s: PASS with no transition; no cell swings by FLASH_DELTA`, (identity) => {
+      const { report, swing } = inPlace(IN_PLACE, row.options, identity);
+      expect(report.frames).toBe(TICKS + 1);
+      expect(report.verdict, JSON.stringify(report)).toBe('PASS');
+      expect(report.transitions, JSON.stringify(report)).toBe(0);
+      expect(swing).toBeLessThan(FLASH_DELTA);
+      // The cells did swing: the alerted letter by most of the bound.
+      expect(swing).toBeGreaterThan(0.05);
+    });
+  }
+
+  it("the control: the two-shade tint (hurt shade 2 in dim light, every order of the four colours) FAILs under ?cvd=p, with the rule on or off", () => {
+    const twoShade: InPlace = { colours: (f) => [f * SHADES + 2, f * SHADES + 3, HURT_FG0 + 2, HURT_TINT] };
+    const cvdP = DRAWN.find((r) => r.name === '?cvd=p')!;
+    for (const identity of IDENTITIES) {
+      const { report, swing } = inPlace(twoShade, cvdP.options, identity);
+      expect(report.verdict, JSON.stringify(report)).toBe('FAIL');
+      expect(report.maxPerSecond).toBeGreaterThan(FLASH_FAIL_TRANSITIONS);
+      expect(swing).toBeGreaterThanOrEqual(FLASH_DELTA);
+    }
+  });
+
+  it.each(DRAWN.map((r) => [r.name, r] as const))('the control: the tint in hurt shade 0 (#813939) FAILs in the %s row', (_name, row) => {
+    const report = inPlace({ colours: (f) => [f * SHADES + 2, f * SHADES + 3, BORDER_FG] }, row.options, 'actor').report;
+    expect(report.verdict, JSON.stringify(report)).toBe('FAIL');
+    expect(report.maxPerSecond).toBeGreaterThan(FLASH_FAIL_TRANSITIONS);
+  });
+
+  it.each(DRAWN.map((r) => [r.name, r] as const))('the control: body glyphs swapped with `#` and `.` every tick FAIL in the %s row', (_name, row) => {
+    const report = inPlace({ ...IN_PLACE, body: (_g, t) => glyphOf(t % 2 === 0 ? '#' : '.') }, row.options, 'actor').report;
+    expect(report.verdict, JSON.stringify(report)).toBe('FAIL');
+    expect(report.maxPerSecond).toBeGreaterThan(FLASH_FAIL_TRANSITIONS);
+  });
+
+  it.each(DRAWN.map((r) => [r.name, r] as const))("the control: a pain pose drawn as its letter alone passes as motion under the rule, and FAILs with identity 'none' in the %s row", (_name, row) => {
+    const bare: InPlace = { ...IN_PLACE, bare: Pose.pain };
+    const byRule = inPlace(bare, row.options, 'actor').report;
+    expect(byRule.verdict, JSON.stringify(byRule)).toBe('PASS');
+    const none = inPlace(bare, row.options, 'none').report;
+    expect(none.verdict, JSON.stringify(none)).toBe('FAIL');
+  });
 });
 
 describe('layout changes keep the count', () => {
