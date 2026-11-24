@@ -342,7 +342,10 @@ describe('per-layout thresholds (revised in Stage 1 execution)', () => {
 // frame observed as presented and, the negative control, with every shot cell
 // rewritten to a bright, full-coverage `#` in reverse video. The presented
 // runs keep the verdict, maximum and transition count the replay had before
-// the trace (measured on 8586aec's export: 0, 0 and 76 transitions).
+// the trace (measured on 8586aec's export: 0, 0 and 76 transitions), but at
+// 15360 × 8640, where the creature art (R4) took the count from 76 to 39:
+// the Stage 1 placeholder's body cells made 36 in-place transitions there
+// (40 with them blanked), and the art's bodies make none (39 either way).
 // runFlashCheck takes only a preset, so each drives its own session.
 describe('the shot trace on DPR-1 monitors', () => {
   const STRESS = replay('stress-arena');
@@ -352,7 +355,7 @@ describe('the shot trace on DPR-1 monitors', () => {
   it.each([
     [3840, 2160, 9, 0, 0, 7],
     [7680, 4320, 3, 0, 0, 12],
-    [15360, 8640, 1, 2, 76, 16],
+    [15360, 8640, 1, 2, 39, 16],
   ] as const)('%i×%i at DPR 1 (N_thr %i): the stress replay with its traces PASSes at gain 1 (%i/s, %i transitions); with each shot cell a reverse-video `#` it FAILs (%i/s)', (devW, devH, nThr, perSecond, transitions, brightPerSecond) => {
     const opts = optionsFromPairs(STRESS.header.options);
     if (!opts.ok) throw new Error(opts.reason);
