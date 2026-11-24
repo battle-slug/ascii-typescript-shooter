@@ -76,7 +76,7 @@ describe('context loss during createRenderer', () => {
         expect(first, 'presented after the restore').not.toBeNull();
         const mirror = new Uint8Array(L.devW * L.devH * 4);
         renderMirror(
-          { grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: session.overlay.gpu, atlas: buildAtlas(), palette: PALETTE, paletteRow: PaletteRow.color, panPx, shakeX: 0, shakeY: 0 },
+          { grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: session.overlay.gpu, atlas: buildAtlas(), palette: PALETTE, paletteRow: PaletteRow.color, panPx, shakeX: 0, shakeY: 0, border: false },
           mirror,
           createMirrorScratch(),
         );

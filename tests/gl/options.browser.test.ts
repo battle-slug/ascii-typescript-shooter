@@ -32,9 +32,9 @@ function shot(h: Harness, o: RenderOptions): { shader: Uint8Array; mirror: Uint8
   const panPx = panPxFor(cells.meta.frac, L.cellW);
   const shader = new Uint8Array(L.devW * L.devH * 4);
   const mirror = new Uint8Array(L.devW * L.devH * 4);
-  expect(h.renderer.renderAndRead({ panPx, shakeX: 0, shakeY: 0, palRow: h.renderer.paletteRow }, shader)).toBe(true);
+  expect(h.renderer.renderAndRead({ panPx, shakeX: 0, shakeY: 0, palRow: h.renderer.paletteRow, border: false }, shader)).toBe(true);
   const paletteRow = paletteRowFor({ mono: o.mono, threatPreset: o.threatPreset, cvd: o.cvd });
-  renderMirror({ grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: h.session.overlay.gpu, atlas: ATLAS, palette: paletteFor(o), paletteRow, panPx, shakeX: 0, shakeY: 0 }, mirror, createMirrorScratch());
+  renderMirror({ grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: h.session.overlay.gpu, atlas: ATLAS, palette: paletteFor(o), paletteRow, panPx, shakeX: 0, shakeY: 0, border: false }, mirror, createMirrorScratch());
   return { shader, mirror };
 }
 

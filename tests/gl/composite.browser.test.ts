@@ -51,7 +51,7 @@ const PALETTE = testPalette();
 const ATLAS = buildAtlas();
 const base = solveLayout({ devW: 1, devH: 1 });
 const L = { ...placeLayout(base, COLS * 6, ROWS * 12), s: 1, cellW: 6, cellH: 12, cols: COLS, rows: ROWS, marginX: 0, marginY: 0 } satisfies Layout;
-const SHOT = { panPx: 0, shakeX: 0, shakeY: 0, palRow: PaletteRow.color };
+const SHOT = { panPx: 0, shakeX: 0, shakeY: 0, palRow: PaletteRow.color, border: false };
 
 let rig: GlRig;
 beforeAll(() => {
@@ -61,7 +61,7 @@ afterAll(() => rig.renderer.dispose());
 
 function mirrorOf(scene: CellBuffer, overlay: OverlayBuffer): Uint8Array {
   const out = new Uint8Array(L.devW * L.devH * 4);
-  renderMirror({ grid: L, devW: L.devW, devH: L.devH, scene: scene.gpu, overlay: overlay.gpu, atlas: ATLAS, palette: PALETTE, paletteRow: SHOT.palRow, panPx: 0, shakeX: 0, shakeY: 0 }, out, createMirrorScratch());
+  renderMirror({ grid: L, devW: L.devW, devH: L.devH, scene: scene.gpu, overlay: overlay.gpu, atlas: ATLAS, palette: PALETTE, paletteRow: SHOT.palRow, panPx: 0, shakeX: 0, shakeY: 0, border: SHOT.border }, out, createMirrorScratch());
   return out;
 }
 

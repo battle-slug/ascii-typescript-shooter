@@ -21,7 +21,7 @@ const REGISTRY = [...FONT_REGISTRY, FIXTURE_FONT];
 const IDS = REGISTRY.map((f) => f.id);
 const PALETTE = paletteTexture();
 const L = solveLayout({ devW: 600, devH: 624 });
-const SHOT = { panPx: 0, shakeX: 0, shakeY: 0, palRow: PaletteRow.color } as const;
+const SHOT = { panPx: 0, shakeX: 0, shakeY: 0, palRow: PaletteRow.color, border: false } as const;
 const scene = createCellBuffer({ cols: L.cols, rows: L.rows, frac: 0 });
 const overlay = createOverlayBuffer(L.cols, L.rows);
 // Every glyph, in rows of the grid, in a lit creature colour.
@@ -46,7 +46,7 @@ function drawWith(query: string, dev: boolean): { pixels: Uint8Array; fontId: st
 
 function mirror(rows?: Uint8Array): Uint8Array {
   const out = new Uint8Array(L.devW * L.devH * 4);
-  renderMirror({ grid: L, devW: L.devW, devH: L.devH, scene: scene.gpu, overlay: overlay.gpu, atlas: buildAtlas(rows), palette: PALETTE, paletteRow: SHOT.palRow, panPx: 0, shakeX: 0, shakeY: 0 }, out, createMirrorScratch());
+  renderMirror({ grid: L, devW: L.devW, devH: L.devH, scene: scene.gpu, overlay: overlay.gpu, atlas: buildAtlas(rows), palette: PALETTE, paletteRow: SHOT.palRow, panPx: 0, shakeX: 0, shakeY: 0, border: SHOT.border }, out, createMirrorScratch());
   return out;
 }
 

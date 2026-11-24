@@ -5,7 +5,8 @@ import { FG_COUNT, FLAGS, FG, GLYPH, OVERLAY_OVER_ACTOR, ROLE, TEXEL_BYTES } fro
 import { Flag, Role } from '../cells/roles.ts';
 import { FONT_CELL_H, FONT_CELL_W, FONT_GLYPHS, FONT_ROWS } from '../font/glyphs.gen.ts';
 import { checkFontRows } from '../font/registry.ts';
-import { SIGNAL_WHITE as PALETTE_SIGNAL_WHITE } from '../typeset/palette.gen.ts';
+import { BORDER_FG as PALETTE_BORDER_FG, SIGNAL_WHITE as PALETTE_SIGNAL_WHITE } from '../typeset/palette.gen.ts';
+import { BORDER_FONT_PX } from './pixel-map.ts';
 
 /** Font cell in font pixels; a cell is CELL_W·s × CELL_H·s device pixels. */
 export const CELL_W = FONT_CELL_W;
@@ -28,6 +29,11 @@ export type PaletteRowId = (typeof PaletteRow)[keyof typeof PaletteRow];
  * family's white. The glyph's ink is drawn in the cell's fg on top of it.
  */
 export const SIGNAL_WHITE = PALETTE_SIGNAL_WHITE;
+/**
+ * The palette entry the frame border paints (hurt's border shade, palette.spec.ts HURT_BORDER_SHADE): while it shows,
+ * every pixel of its region (pixel-map.ts inBorder) that would be black, in the frame's palette row. Never a glyph.
+ */
+export const BORDER_FG = PALETTE_BORDER_FG;
 /** Glyph atlas: R8, FONT_GLYPHS cells side by side, ATLAS_W × ATLAS_H; 255 = ink. */
 export const ATLAS_W = FONT_GLYPHS * FONT_CELL_W;
 export const ATLAS_H = FONT_CELL_H;
@@ -52,6 +58,8 @@ export function glslDefines(): string {
     ['PAL_W', PAL_W],
     ['PAL_ROWS', PAL_ROWS],
     ['SIGNAL_WHITE', SIGNAL_WHITE],
+    ['BORDER_FG', BORDER_FG],
+    ['BORDER_FONT_PX', BORDER_FONT_PX],
     ['FONT_GLYPHS', FONT_GLYPHS],
     ['TEXEL_BYTES', TEXEL_BYTES],
     ['T_GLYPH', GLYPH],

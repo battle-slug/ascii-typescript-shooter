@@ -158,7 +158,7 @@ function mirror(buf: CellBuffer, ov: OverlayBuffer): Uint8Array {
   const w = COMBO_COLS * 6;
   const h = COMBO_ROWS * 12;
   const px = new Uint8Array(w * h * 4);
-  renderMirror({ grid: { cols: COMBO_COLS, rows: COMBO_ROWS, cellW: 6, cellH: 12, marginX: 0, marginY: 0 }, devW: w, devH: h, scene: buf.gpu, overlay: ov.gpu, atlas: buildAtlas(), palette: paletteTexture(), paletteRow: PaletteRow.color, panPx: 0, shakeX: 0, shakeY: 0 }, px, createMirrorScratch());
+  renderMirror({ grid: { cols: COMBO_COLS, rows: COMBO_ROWS, cellW: 6, cellH: 12, marginX: 0, marginY: 0 }, devW: w, devH: h, scene: buf.gpu, overlay: ov.gpu, atlas: buildAtlas(), palette: paletteTexture(), paletteRow: PaletteRow.color, panPx: 0, shakeX: 0, shakeY: 0, border: false }, px, createMirrorScratch());
   return px;
 }
 

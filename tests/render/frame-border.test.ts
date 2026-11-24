@@ -37,7 +37,7 @@ import { createCellBuffer, createOverlayBuffer, Flag, writeCell, writeOverlayCel
 import { Role } from '../../src/core/cells/roles.ts';
 import { LAYOUT_PRESET_IDS, LAYOUT_PRESETS, presetLayout } from '../../src/core/layout/presets.ts';
 import { placeLayout, solveLayout, type Layout } from '../../src/core/layout/solve.ts';
-import { createMirrorScratch, renderMirror } from '../../src/core/render/frag-mirror.ts';
+import { createMirrorScratch, renderMirror, shadePixel } from '../../src/core/render/frag-mirror.ts';
 import { BORDER_FG as SHADER_BORDER_FG, buildAtlas, glslDefines, PAL_W, PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { BORDER_FONT_PX, inBorder, panPxFor } from '../../src/core/render/pixel-map.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
@@ -48,7 +48,7 @@ import { BORDER_FG, HURT_FG0, SIGNAL_WHITE } from '../../src/core/typeset/palett
 import { HURT_BORDER_SHADE } from '../../src/core/typeset/palette.spec.ts';
 import { WEAPON_FLAGS } from '../../src/core/typeset/weapon.ts';
 import { bytesToLinear, contrastOnBlack, luminance, redRatio } from '../../tools/lib/color.ts';
-import { level, replay } from '../determinism/shared.ts';
+import { level, replay, REPLAY_TIMEOUT_MS } from '../determinism/shared.ts';
 
 /** The band's width in font px, as the user approved it (#813939, 3 font px; a phone that fails the playtest takes 6). */
 const BAND_FONT_PX = 3;
@@ -147,29 +147,37 @@ interface Verdict {
  */
 function judge(fr: Frame, off: Uint8Array, on: Uint8Array, r: Row = COLOUR_ROW): Verdict {
   const { L } = fr;
-  const red = borderRgb(r);
+  const [R, G, B] = borderRgb(r);
   const broken: Partial<Record<Break, { n: number; first: string }>> = {};
   const flag = (k: Break, x: number, y: number, i: number): void => {
     const b = broken[k];
     if (b === undefined) broken[k] = { n: 1, first: `(${x}, ${y}): off [${off.subarray(i, i + 4).join(', ')}], on [${on.subarray(i, i + 4).join(', ')}]` };
     else b.n++;
   };
+  // region(), inlined: the grid spans [x0, x1) × [y0, y1), the band b px inside its edges.
+  const x0 = L.marginX;
+  const y0 = L.marginY;
+  const x1 = x0 + L.cols * L.cellW;
+  const y1 = y0 + L.rows * L.cellH;
+  const b = BAND_FONT_PX * L.s;
   let changed = 0;
   let blackInRegion = 0;
   for (let y = 0; y < L.devH; y++) {
+    const rowOut = y < y0 || y >= y1;
+    const rowBand = y < y0 + b || y >= y1 - b;
     for (let x = 0; x < L.devW; x++) {
       const i = (y * L.devW + x) * 4;
-      const where = region(L, x, y);
+      const letterbox = rowOut || x < x0 || x >= x1;
+      const inRegion = letterbox || rowBand || x < x0 + b || x >= x1 - b;
       const black = off[i] === 0 && off[i + 1] === 0 && off[i + 2] === 0;
-      if (where !== null && black) blackInRegion++;
+      if (inRegion && black) blackInRegion++;
       if (on[i + 3] !== 255 || off[i + 3] !== 255) flag('alpha', x, y, i);
-      const same = off[i] === on[i] && off[i + 1] === on[i + 1] && off[i + 2] === on[i + 2] && off[i + 3] === on[i + 3];
-      if (!same) {
+      if (off[i] !== on[i] || off[i + 1] !== on[i + 1] || off[i + 2] !== on[i + 2]) {
         changed++;
-        if (where === null) flag('outside', x, y, i);
+        if (!inRegion) flag('outside', x, y, i);
         else if (!black) flag('ink', x, y, i);
-        else if (on[i] !== red[0] || on[i + 1] !== red[1] || on[i + 2] !== red[2]) flag('colour', x, y, i);
-      } else if (where !== null && black) flag(where === 'letterbox' ? 'missed letterbox' : 'missed band', x, y, i);
+        else if (on[i] !== R || on[i + 1] !== G || on[i + 2] !== B) flag('colour', x, y, i);
+      } else if (inRegion && black) flag(letterbox ? 'missed letterbox' : 'missed band', x, y, i);
     }
   }
   return { changed, blackInRegion, broken };
@@ -235,7 +243,7 @@ describe('the rule: the border paints only black pixels of the band and the lett
           expect([L.marginX, L.marginY, L.devW - L.marginX - L.cols * L.cellW]).toEqual([mx, my, mx + extra]);
           expectRule(sessionFrame(`${replayName}@${tick} s${base.s} ${parity}`, s, L));
         }
-      });
+      }, REPLAY_TIMEOUT_MS);
     }
   }
 
@@ -250,7 +258,7 @@ describe('the rule: the border paints only black pixels of the band and the lett
     // Most of the band is black (walls and floor are dim, most of a cell is not ink).
     expect(v.changed).toBeGreaterThan(band / 2);
     expect(v.changed).toBeLessThan(band);
-  });
+  }, REPLAY_TIMEOUT_MS);
 
   it('the door view at every layout preset (its own letterbox), and a preset in a larger stage (?layout=)', () => {
     const s = atTick('door-use', 205);
@@ -262,7 +270,7 @@ describe('the rule: the border paints only black pixels of the band and the lett
     const placed = placeLayout(presetLayout('pixel4a-landscape') ?? GRIDS[0]!, 2340 + 2 * 40 + 1, 1080 + 2 * 25 + 1);
     expect([placed.marginX, placed.marginY]).toEqual([40, 25]);
     expectRule(sessionFrame('door-use@205 at pixel4a-landscape in a larger stage', s, placed));
-  });
+  }, REPLAY_TIMEOUT_MS);
 });
 
 describe('the edges: what sits in the band keeps its pixels', () => {
@@ -302,47 +310,49 @@ describe('the edges: what sits in the band keeps its pixels', () => {
   it('a warning in column 0 and in the corners keeps its white ground; the edge marks and the weapon’s bottom row keep their ink', () => {
     const off = draw(still, false);
     const on = draw(still, true);
-    const at = (x: number, y: number): number[] => [...on.subarray((y * L.devW + x) * 4, (y * L.devW + x) * 4 + 3)];
-    const white = [...COLOUR.subarray(SIGNAL_WHITE * 4, SIGNAL_WHITE * 4 + 3)];
-    const rgb = (fg: number): number[] => [...COLOUR.subarray(fg * 4, fg * 4 + 3)];
-    /** The pixels of cell (c, r) that lie in the band, by what the border-off frame shows there. */
-    const inBand = (c: number, r: number): { ground: number; ink: number; kept: number } => {
-      let ground = 0;
-      let ink = 0;
-      let kept = 0;
+    const rgbAt = (px: Uint8Array, x: number, y: number): string => [...px.subarray((y * L.devW + x) * 4, (y * L.devW + x) * 4 + 3)].join();
+    const rgbOf = (fg: number): string => [...COLOUR.subarray(fg * 4, fg * 4 + 3)].join();
+    const red = borderRgb(COLOUR_ROW).join();
+    /** Cell (c, r)'s pixels in the band, by what the border-off frame shows there: black, its ink fg, the white ground, and how many keep their bytes. */
+    const inBand = (c: number, r: number, inkFg: number): { black: number; ink: number; white: number; kept: number; red: number } => {
+      const n = { black: 0, ink: 0, white: 0, kept: 0, red: 0 };
       for (let y = 0; y < L.cellH; y++) {
         for (let x = 0; x < L.cellW; x++) {
           const X = L.marginX + c * L.cellW + x;
           const Y = L.marginY + r * L.cellH + y;
           if (region(L, X, Y) !== 'band') continue;
-          const i = (Y * L.devW + X) * 4;
-          const was = [...off.subarray(i, i + 3)];
-          if (was.join() === white.join()) ground++;
-          else if (was.join() !== '0,0,0') ink++;
-          if (at(X, Y).join() === was.join()) kept++;
+          const was = rgbAt(off, X, Y);
+          const now = rgbAt(on, X, Y);
+          if (was === '0,0,0') n.black++;
+          else if (was === rgbOf(inkFg)) n.ink++;
+          else if (was === rgbOf(SIGNAL_WHITE)) n.white++;
+          if (now === was) n.kept++;
+          if (now === red) n.red++;
         }
       }
-      return { ground, ink, kept };
+      return n;
     };
+    // A warning: a reverse cell has no black pixel, so all of it in the band, its white ground and its ink, is kept.
     for (const [c, r] of [[0, 2], [0, 0], [cols - 1, rows - 1]] as const) {
-      const w = inBand(c, r);
-      expect(w.ground, `the warning at (${c}, ${r}) has its ground in the band`).toBeGreaterThan(0);
-      expect(w.kept, `the warning at (${c}, ${r}): every band pixel kept (a reverse cell has no black pixel)`).toBe(w.ground + w.ink);
+      const w = inBand(c, r, 29);
+      expect(w.white, `the warning at (${c}, ${r}) has its ground in the band`).toBeGreaterThan(0);
+      expect(w.ink, `the warning at (${c}, ${r}) has ink in the band`).toBeGreaterThan(0);
+      expect([w.black, w.red, w.kept], `the warning at (${c}, ${r}) keeps every band pixel`).toEqual([0, 0, w.white + w.ink]);
     }
-    // The edge marks: their ink (the marker's brightest shade) in the band is kept.
+    // The edge marks (their ink is the marker's brightest shade, white): kept in the band; their black pixels there turn red.
+    expect(EDGE_MARK_FG).toBe(SIGNAL_WHITE);
     for (const [c, r] of [[0, 1], [cols - 1, 2]] as const) {
-      const w = inBand(c, r);
+      const w = inBand(c, r, EDGE_MARK_FG);
       expect(w.ink, `the edge mark at (${c}, ${r}) has ink in the band`).toBeGreaterThan(0);
-      expect([w.ground, w.kept], `the edge mark at (${c}, ${r}) keeps it`).toEqual([0, w.ink]);
+      expect([w.kept, w.red], `the edge mark at (${c}, ${r}) keeps its ink, and its black pixels in the band turn red`).toEqual([w.ink, w.black]);
     }
-    expect(rgb(EDGE_MARK_FG)).not.toEqual(borderRgb(COLOUR_ROW));
-    // The weapon's bottom row: its ink in the band is kept (the rule holds), and its blanks take the border there.
+    expect(rgbOf(EDGE_MARK_FG)).not.toBe(red);
+    // The weapon's bottom row: its `_` in the band is kept, and its blanks take the border there.
     for (let c = 2; c < cols - 2; c++) {
-      const w = inBand(c, rows - 1);
-      if (c % 2 === 0) expect(w.ink, `the weapon's '_' at column ${c} has ink in the band`).toBeGreaterThan(0);
-      else expect(w.ink, `the weapon's blank at column ${c}`).toBe(0);
+      const w = inBand(c, rows - 1, 4);
+      if (c % 2 === 0) expect([w.ink > 0, w.kept, w.red], `the weapon's '_' at column ${c}`).toEqual([true, w.ink, w.black]);
+      else expect([w.ink, w.red], `the weapon's blank at column ${c}: all of it in the band turns red`).toEqual([0, w.black]);
     }
-    expect(at(L.marginX + 3 * L.cellW + 1, L.marginY + rows * L.cellH - 1), 'a weapon blank’s pixel in the band').toEqual(borderRgb(COLOUR_ROW));
   });
 });
 
@@ -371,7 +381,7 @@ describe('the band’s width and the letterbox', () => {
     };
     const b = BAND_FONT_PX * s;
     expect(runs).toEqual({ left: b, right: b, top: b, bottom: b });
-  });
+  }, REPLAY_TIMEOUT_MS);
 
   it('the letterbox is painted whole at even and odd margins (the odd one a pixel wider on the right and the bottom)', () => {
     for (const [parity, mx, my, extra] of MARGINS) {
@@ -393,9 +403,9 @@ describe('the band’s width and the letterbox', () => {
       }
       const expected = L.devW * L.devH - L.cols * L.cellW * L.rows * L.cellH;
       expect([letterbox, painted], parity).toEqual([expected, expected]);
-      expect(expected).toBe((L.devW * (my + my + extra)) + (L.rows * L.cellH) * (mx + mx + extra));
+      expect(expected).toBe(L.devW * (my + my + extra) + L.rows * L.cellH * (mx + mx + extra));
     }
-  });
+  }, REPLAY_TIMEOUT_MS);
 });
 
 describe('the border’s colour in every palette row, and the visibility bar', () => {
@@ -425,17 +435,23 @@ describe('the border’s colour in every palette row, and the visibility bar', (
     expect(Y, `${o.name}: Y`).toBeLessThanOrEqual(MAX_Y);
     expect(redRatio(lin), `${o.name}: R/(R+G+B)`).toBeLessThan(MAX_RED);
     if (o.cvd === null) expect(contrastOnBlack(Y), `${o.name}: contrast against black`).toBeGreaterThanOrEqual(MIN_CONTRAST);
-  });
+  }, REPLAY_TIMEOUT_MS);
 
   it('at every layout preset the band is at least 3 CSS px wide in the grid (BORDER_FONT_PX·s / dpr), and each edge’s red runs from the canvas edge through the letterbox', () => {
     const widths: string[] = [];
+    const px = new Uint8Array(4);
+    const red = borderRgb(COLOUR_ROW).join();
     for (const id of LAYOUT_PRESET_IDS) {
       const L = presetLayout(id);
       const dpr = LAYOUT_PRESETS[id]?.dpr;
       if (L === undefined || dpr === undefined) throw new Error(id);
-      const on = draw(emptyFrame(id, L), true);
-      const red = borderRgb(COLOUR_ROW).join();
-      const isRed = (x: number, y: number): boolean => [...on.subarray((y * L.devW + x) * 4, (y * L.devW + x) * 4 + 3)].join() === red;
+      // The mirror's pixels along the grid's middle row and column only (an empty frame: nothing in the band is ink).
+      const fr = emptyFrame(id, L);
+      const f = { grid: L, devW: L.devW, devH: L.devH, scene: fr.scene, overlay: fr.overlay, atlas: ATLAS, palette: COLOUR, paletteRow: PaletteRow.color, panPx: 0, shakeX: 0, shakeY: 0, border: true };
+      const isRed = (x: number, y: number): boolean => {
+        shadePixel(f, x, y, scratch, px, 0);
+        return [...px.subarray(0, 3)].join() === red;
+      };
       const run = (x0: number, y0: number, dx: number, dy: number, n: number): number => {
         let k = 0;
         while (k < n && isRed(x0 + k * dx, y0 + k * dy)) k++;
@@ -454,7 +470,7 @@ describe('the border’s colour in every palette row, and the visibility bar', (
       widths.push(`${id} ${(b / dpr).toFixed(2)}`);
     }
     expect(widths).toHaveLength(LAYOUT_PRESET_IDS.length);
-  });
+  }, REPLAY_TIMEOUT_MS);
 });
 
 describe('negative controls: the rule catches each broken band', () => {

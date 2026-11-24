@@ -32,6 +32,7 @@ interface Shot {
   readonly shakeX: number;
   readonly shakeY: number;
   readonly palRow: number;
+  readonly border: boolean;
 }
 
 let rig: GlRig;
@@ -57,7 +58,7 @@ function present(L: Layout, scene: ReadonlyU8, overlay: ReadonlyU8): void {
 
 /** Mirror and shader for one shot; null when they agree byte for byte. */
 async function compare(name: string, L: Layout, scene: ReadonlyU8, overlay: ReadonlyU8, shot: Shot): Promise<string | null> {
-  renderMirror({ grid: L, devW: L.devW, devH: L.devH, scene, overlay, atlas: ATLAS, palette: PALETTE, paletteRow: shot.palRow, panPx: shot.panPx, shakeX: shot.shakeX, shakeY: shot.shakeY }, mirror, scratch);
+  renderMirror({ grid: L, devW: L.devW, devH: L.devH, scene, overlay, atlas: ATLAS, palette: PALETTE, paletteRow: shot.palRow, panPx: shot.panPx, shakeX: shot.shakeX, shakeY: shot.shakeY, border: shot.border }, mirror, scratch);
   shader.fill(0x5a);
   expect(rig.renderer.renderAndRead(shot, shader), `${name}: renderAndRead`).toBe(true);
   return pixelMismatch(name, L.devW, L.devH, mirror, shader);
@@ -108,7 +109,7 @@ describe('Session frames: shader equals mirror at every pan step', () => {
           present(L, cells.gpu, session.overlay.gpu);
           for (let panPx = 0; panPx < L.cellW; panPx++) {
             for (const palRow of [PaletteRow.color, PaletteRow.mono]) {
-              const m = await compare(`${replayName}-t${tick}-s${s}-${parity}-pan${panPx}-row${palRow}`, L, cells.gpu, session.overlay.gpu, { panPx, shakeX: 0, shakeY: 0, palRow });
+              const m = await compare(`${replayName}-t${tick}-s${s}-${parity}-pan${panPx}-row${palRow}`, L, cells.gpu, session.overlay.gpu, { panPx, shakeX: 0, shakeY: 0, palRow, border: false });
               shots++;
               if (m !== null) failures.push(m);
               if (failures.length >= 3) break sweep;
@@ -144,15 +145,15 @@ describe('composite fixtures: shader equals mirror', () => {
   const L = { ...placeLayout(base, 6 * 12 + 9, 3 * 24 + 7), s: 2, cellW: 12, cellH: 24, cols, rows, marginX: 4, marginY: 3 } satisfies Layout;
 
   const SHOTS: readonly (readonly [string, Shot])[] = [
-    ['plain', { panPx: 0, shakeX: 0, shakeY: 0, palRow: PaletteRow.color }],
-    ['pan from frac 255', { panPx: panPxFor(255, 12), shakeX: 0, shakeY: 0, palRow: PaletteRow.threat }],
-    ['pan + shake within', { panPx: 7, shakeX: -3, shakeY: 5, palRow: PaletteRow.cvd }],
-    ['shake x clamps right', { panPx: 11, shakeX: 100, shakeY: 0, palRow: PaletteRow.color }],
-    ['shake x clamps left', { panPx: 0, shakeX: -100, shakeY: 0, palRow: PaletteRow.mono }],
-    ['shake y exposes the top row', { panPx: 3, shakeX: 0, shakeY: -24, palRow: PaletteRow.color }],
-    ['shake y exposes the bottom row', { panPx: 3, shakeX: 0, shakeY: 24, palRow: PaletteRow.color }],
-    ['shake y clamps', { panPx: 0, shakeX: 0, shakeY: -500, palRow: PaletteRow.color }],
-    ['shake y partial', { panPx: 5, shakeX: 2, shakeY: 13, palRow: PaletteRow.mono }],
+    ['plain', { panPx: 0, shakeX: 0, shakeY: 0, palRow: PaletteRow.color, border: false }],
+    ['pan from frac 255', { panPx: panPxFor(255, 12), shakeX: 0, shakeY: 0, palRow: PaletteRow.threat, border: false }],
+    ['pan + shake within', { panPx: 7, shakeX: -3, shakeY: 5, palRow: PaletteRow.cvd, border: false }],
+    ['shake x clamps right', { panPx: 11, shakeX: 100, shakeY: 0, palRow: PaletteRow.color, border: false }],
+    ['shake x clamps left', { panPx: 0, shakeX: -100, shakeY: 0, palRow: PaletteRow.mono, border: false }],
+    ['shake y exposes the top row', { panPx: 3, shakeX: 0, shakeY: -24, palRow: PaletteRow.color, border: false }],
+    ['shake y exposes the bottom row', { panPx: 3, shakeX: 0, shakeY: 24, palRow: PaletteRow.color, border: false }],
+    ['shake y clamps', { panPx: 0, shakeX: 0, shakeY: -500, palRow: PaletteRow.color, border: false }],
+    ['shake y partial', { panPx: 5, shakeX: 2, shakeY: 13, palRow: PaletteRow.mono, border: false }],
   ];
 
   it.each(SHOTS)('%s', async (name, shot) => {
@@ -163,7 +164,7 @@ describe('composite fixtures: shader equals mirror', () => {
 
   it('the fixture exercises both layers: weapon art and the actors through it are both inked', () => {
     present(L, scene.gpu, overlay.gpu);
-    renderMirror({ grid: L, devW: L.devW, devH: L.devH, scene: scene.gpu, overlay: overlay.gpu, atlas: ATLAS, palette: PALETTE, paletteRow: PaletteRow.color, panPx: 0, shakeX: 0, shakeY: 0 }, mirror, scratch);
+    renderMirror({ grid: L, devW: L.devW, devH: L.devH, scene: scene.gpu, overlay: overlay.gpu, atlas: ATLAS, palette: PALETTE, paletteRow: PaletteRow.color, panPx: 0, shakeX: 0, shakeY: 0, border: false }, mirror, scratch);
     const colours = new Set<number>();
     for (let i = 0; i < L.devW * L.devH; i++) colours.add(mirror[i * 4]!);
     // fg 40 (the creature letter), 50 (the pickup) and 60–63 (weapon art) all reach the screen.

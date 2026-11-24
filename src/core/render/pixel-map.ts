@@ -5,7 +5,9 @@
 //
 // Pixels are device pixels with (0, 0) at the top left (the shader flips
 // gl_FragCoord.y). The grid sits at (marginX, marginY); outside it is the
-// letterbox (black).
+// letterbox (black). The frame border's region (inBorder) is the letterbox
+// and the grid's outer BORDER_FONT_PX font px: while the border shows (a
+// player hit, R15's margins), the shader paints its black pixels red.
 //
 // Scene layer (stride cols + 2): turning right raises frac, the bearing of the
 // left screen edge past col0, so the pan is added: pixel x reads
@@ -17,9 +19,10 @@
 // Overlay layer (stride cols): unpanned and unshaken, cell = (x / cellW, y / cellH).
 
 import { overlayWins } from '../cells/buffer.ts';
-import { CELL_W } from './gpu-layout.ts';
+// The font's cell width is gpu-layout.ts's CELL_W, taken from the font here: gpu-layout.ts imports BORDER_FONT_PX.
+import { FONT_CELL_W as CELL_W } from '../font/glyphs.gen.ts';
 
-/** A letterbox pixel (outside the grid): black. */
+/** A letterbox pixel (outside the grid): black, or the frame border's colour while it shows (inBorder). */
 export const LETTERBOX = -1;
 /** A scene pixel the shake exposes beyond the texture (edge rows): black. */
 export const EXPOSED = -2;
@@ -62,6 +65,23 @@ export const sceneOffsetX = (panPx: number, shakeX: number, cellW: number): numb
 
 /** The scene's vertical offset (shake and head-bob), clamped to |offY| ≤ cellH. */
 export const sceneOffsetY = (shakeY: number, cellH: number): number => Math.min(cellH, Math.max(-cellH, shakeY));
+
+/**
+ * The frame border's band inside the grid, in font px: BORDER_FONT_PX·s device px from each edge (R15's margins turn
+ * red for a moment on a player hit). One constant: the shader takes it as a #define (gpu-layout.ts glslDefines).
+ */
+export const BORDER_FONT_PX = 3;
+
+/**
+ * True when device pixel (x, y) is in the frame border's region: the letterbox, or within BORDER_FONT_PX·s device px
+ * of the grid's edge. While the border shows, a pixel there that the shader would leave black takes BORDER_FG.
+ */
+export function inBorder(g: PixelGrid, x: number, y: number): boolean {
+  const b = BORDER_FONT_PX * (g.cellW / CELL_W);
+  const px = x - g.marginX;
+  const py = y - g.marginY;
+  return px < b || py < b || px >= g.cols * g.cellW - b || py >= g.rows * g.cellH - b;
+}
 
 /** True when (x, y) lies inside the grid; writes the grid-relative pixel to out.px, out.py. */
 function inGrid(g: PixelGrid, x: number, y: number, out: PixelHit): boolean {

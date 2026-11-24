@@ -12,6 +12,9 @@
 // - Context loss: `webglcontextlost` calls preventDefault() and reports; on
 //   `webglcontextrestored` every GL object is rebuilt from CPU state (the last
 //   layout and uploaded buffers). RenderState is not ours and is never touched.
+//   The palette row and the frame border (setBorder: R15's margins turn red
+//   for a moment on a player hit) are CPU state too, set on every draw, so a
+//   restore keeps them.
 //   A compile or link failure checks isContextLost() first: a lost context is
 //   not an error, it waits for the restore.
 // - A loss during createRenderer itself (the shader compile, the link or the
@@ -63,15 +66,21 @@ export interface Renderer {
   readonly paletteRow: number;
   /** Replaces the palette texture (PAL_W × PAL_ROWS RGBA8: a threat preset or ?cvd= change). Survives a context restore. */
   setPalette(bytes: ReadonlyU8): void;
+  /**
+   * Shows the frame border on every draw until set off (the shader's uBorder: BORDER_FG on the black pixels of the
+   * letterbox and the grid's outer BORDER_FONT_PX font px, in the palette row). Off at creation. Survives a context restore.
+   */
+  setBorder(on: boolean): void;
   /** The context is lost, or was lost during createRenderer and not yet restored: pause, nothing is drawn. */
   isLost(): boolean;
   /**
    * Test seam, dev and preview only (a no-op returning false in production),
    * never called from the game loop: draws the last uploaded frame with these
-   * pan and shake offsets (device px; the shader clamps them) and palette row,
-   * then reads the canvas back in the same task (preserveDrawingBuffer is
-   * false) into `out`, devW·devH·4 RGBA bytes, top row first. The uniforms go
-   * back to the defaults afterwards. False when lost, unlaid or `out` is short.
+   * pan and shake offsets (device px; the shader clamps them), palette row and
+   * frame border, then reads the canvas back in the same task
+   * (preserveDrawingBuffer is false) into `out`, devW·devH·4 RGBA bytes, top
+   * row first. The uniforms go back to the defaults afterwards (no shake, the
+   * set palette row and border). False when lost, unlaid or `out` is short.
    */
   renderAndRead(shot: RenderShot, out: Uint8Array): boolean;
   /**
@@ -88,6 +97,8 @@ export interface RenderShot {
   readonly shakeX: number;
   readonly shakeY: number;
   readonly palRow: number;
+  /** The frame border shows (uBorder). */
+  readonly border: boolean;
 }
 
 export type RendererResult = { readonly ok: true; readonly renderer: Renderer } | { readonly ok: false; readonly reason: string };
@@ -110,6 +121,7 @@ interface Uniforms {
   panPx: WebGLUniformLocation | null;
   shakePx: WebGLUniformLocation | null;
   palRow: WebGLUniformLocation | null;
+  border: WebGLUniformLocation | null;
 }
 
 /** Texture units. */
@@ -168,9 +180,11 @@ function build(gl: WebGL2RenderingContext, atlasBytes: Uint8Array<ArrayBuffer>, 
     panPx: gl.getUniformLocation(program, 'uPanPx'),
     shakePx: gl.getUniformLocation(program, 'uShakePx'),
     palRow: gl.getUniformLocation(program, 'uPalRow'),
+    border: gl.getUniformLocation(program, 'uBorder'),
   };
   gl.uniform2i(u.shakePx, 0, 0);
   gl.uniform1i(u.palRow, PaletteRow.color);
+  gl.uniform1i(u.border, 0);
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
 
@@ -209,6 +223,7 @@ export function createRenderer(canvas: HTMLCanvasElement, initialPalette: Readon
   // getExtension returns null once the context is lost: fetch it before the first GL call can lose it.
   let loseExt: WEBGL_lose_context | null = __DEV_TOOLS__ ? gl.getExtension('WEBGL_lose_context') : null;
   let palRow: number = PaletteRow.color;
+  let border = false;
 
   const allocateCells = (g: Gpu, L: Layout): void => {
     if (g.scene !== null) gl.deleteTexture(g.scene);
@@ -302,11 +317,15 @@ export function createRenderer(canvas: HTMLCanvasElement, initialPalette: Readon
       gl.useProgram(gpu.program);
       gl.uniform1i(gpu.u.panPx, panPxFor(frac, layout.cellW));
       gl.uniform1i(gpu.u.palRow, palRow);
+      gl.uniform1i(gpu.u.border, border ? 1 : 0);
       gl.bindVertexArray(gpu.vao);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
     setPaletteRow(row) {
       palRow = row;
+    },
+    setBorder(on) {
+      border = on;
     },
     get paletteRow() {
       return palRow;
@@ -332,12 +351,14 @@ export function createRenderer(canvas: HTMLCanvasElement, initialPalette: Readon
       gl.uniform1i(gpu.u.panPx, shot.panPx);
       gl.uniform2i(gpu.u.shakePx, shot.shakeX, shot.shakeY);
       gl.uniform1i(gpu.u.palRow, shot.palRow);
+      gl.uniform1i(gpu.u.border, shot.border ? 1 : 0);
       gl.bindVertexArray(gpu.vao);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
       gl.readPixels(0, 0, devW, devH, gl.RGBA, gl.UNSIGNED_BYTE, out);
       gl.uniform2i(gpu.u.shakePx, 0, 0);
       gl.uniform1i(gpu.u.palRow, palRow);
+      gl.uniform1i(gpu.u.border, border ? 1 : 0);
       // readPixels returns the bottom row first: flip to top-down.
       const tmp = new Uint8Array(row);
       for (let a = 0, b = devH - 1; a < b; a++, b--) {

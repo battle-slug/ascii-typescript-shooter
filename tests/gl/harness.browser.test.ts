@@ -73,7 +73,7 @@ function mirrorOf(h: Harness): Uint8Array {
   const cells = h.session.frame('cells');
   const panPx = panPxFor(cells.meta.frac, L.cellW);
   const mirror = new Uint8Array(L.devW * L.devH * 4);
-  const f = { grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: h.session.overlay.gpu, atlas: buildAtlas(), palette: paletteTexture(), paletteRow: PaletteRow.color, panPx, shakeX: 0, shakeY: 0 };
+  const f = { grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: h.session.overlay.gpu, atlas: buildAtlas(), palette: paletteTexture(), paletteRow: PaletteRow.color, panPx, shakeX: 0, shakeY: 0, border: false };
   renderMirror(f, mirror, createMirrorScratch());
   return mirror;
 }
@@ -83,7 +83,7 @@ async function presentedMatchesMirror(h: Harness, name: string): Promise<string 
   const L = h.layout;
   const panPx = panPxFor(h.session.frame('cells').meta.frac, L.cellW);
   const shader = new Uint8Array(L.devW * L.devH * 4);
-  if (!h.renderer.renderAndRead({ panPx, shakeX: 0, shakeY: 0, palRow: PaletteRow.color }, shader)) return `${name}: renderAndRead failed`;
+  if (!h.renderer.renderAndRead({ panPx, shakeX: 0, shakeY: 0, palRow: PaletteRow.color, border: false }, shader)) return `${name}: renderAndRead failed`;
   return pixelMismatch(name, L.devW, L.devH, mirrorOf(h), shader);
 }
 
@@ -163,7 +163,7 @@ function readPresented(h: Harness): Uint8Array {
   const L = h.layout;
   const out = new Uint8Array(L.devW * L.devH * 4);
   const panPx = panPxFor(h.session.frame('cells').meta.frac, L.cellW);
-  if (!h.renderer.renderAndRead({ panPx, shakeX: 0, shakeY: 0, palRow: PaletteRow.color }, out)) throw new Error('renderAndRead failed');
+  if (!h.renderer.renderAndRead({ panPx, shakeX: 0, shakeY: 0, palRow: PaletteRow.color, border: false }, out)) throw new Error('renderAndRead failed');
   return out;
 }
 
@@ -305,7 +305,7 @@ describe('Integration Scenario 2: context loss during a hitscan warning', () => 
       bare.upload(cells.gpu, h.session.overlay.gpu);
       const read = (): Uint8Array => {
         const out = new Uint8Array(L.devW * L.devH * 4);
-        if (!bare.renderAndRead({ panPx: panPxFor(cells.meta.frac, L.cellW), shakeX: 0, shakeY: 0, palRow: PaletteRow.color }, out)) throw new Error('renderAndRead failed');
+        if (!bare.renderAndRead({ panPx: panPxFor(cells.meta.frac, L.cellW), shakeX: 0, shakeY: 0, palRow: PaletteRow.color, border: false }, out)) throw new Error('renderAndRead failed');
         return out;
       };
       expect(samePixels(read(), pixels), 'the bare sink shows the same frame before the loss').toBe(true);

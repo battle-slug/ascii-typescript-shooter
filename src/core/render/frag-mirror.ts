@@ -2,12 +2,20 @@
 // It drives the Node pixel goldens now and, from task 1.11, the byte-for-byte
 // comparison against the real shader. Keep the two in lockstep: every step of
 // shadePixel has a line in the GLSL main() with the same name.
+//
+// The frame border (R15's margins turn red for a moment on a player hit):
+// while `border` is on, a pixel in its region (inBorder: the letterbox and the
+// grid's outer BORDER_FONT_PX font px) starts as BORDER_FG in the frame's
+// palette row instead of black, so each of the three returns that leave a
+// pixel black (the letterbox, a row the shake exposes, a pixel neither ink nor
+// reverse video) leaves it red there. Ink and reverse grounds overwrite it, so
+// the border never touches a glyph, and no pixel outside the region changes.
 
 import { FG, FLAGS, GLYPH, overlayWins, ROLE, TEXEL_BYTES, type ReadonlyU8 } from '../cells/buffer.ts';
 import { Flag } from '../cells/roles.ts';
 import { FONT_GLYPHS } from '../font/glyphs.gen.ts';
-import { ATLAS_W, CELL_W, PAL_W, SIGNAL_WHITE } from './gpu-layout.ts';
-import { createPixelHit, mapOverlayPixel, mapScenePixel, sceneOffsetX, sceneOffsetY, type PixelGrid, type PixelHit } from './pixel-map.ts';
+import { ATLAS_W, BORDER_FG, CELL_W, PAL_W, SIGNAL_WHITE } from './gpu-layout.ts';
+import { createPixelHit, inBorder, mapOverlayPixel, mapScenePixel, sceneOffsetX, sceneOffsetY, type PixelGrid, type PixelHit } from './pixel-map.ts';
 
 export interface MirrorInput {
   readonly grid: PixelGrid;
@@ -27,6 +35,8 @@ export interface MirrorInput {
   readonly panPx: number;
   readonly shakeX: number;
   readonly shakeY: number;
+  /** The frame border shows (the shader's uBorder): BORDER_FG on every black pixel of its region. */
+  readonly border: boolean;
 }
 
 /** Reused scratch, so a frame allocates nothing per pixel. */
@@ -46,9 +56,11 @@ export function shadePixel(f: MirrorInput, x: number, y: number, k: MirrorScratc
   const oh = k.o;
   mapScenePixel(g, offX, offY, x, y, sh);
   mapOverlayPixel(g, x, y, oh);
-  out[at] = 0;
-  out[at + 1] = 0;
-  out[at + 2] = 0;
+  // inBorder: the ground each return below leaves, black or, while the border shows, BORDER_FG in its region.
+  const ground = f.border && inBorder(g, x, y) ? (f.paletteRow * PAL_W + BORDER_FG) * 4 : -1;
+  out[at] = ground < 0 ? 0 : (f.palette[ground] ?? 0);
+  out[at + 1] = ground < 0 ? 0 : (f.palette[ground + 1] ?? 0);
+  out[at + 2] = ground < 0 ? 0 : (f.palette[ground + 2] ?? 0);
   out[at + 3] = 255;
   if (oh.cell < 0) return; // letterbox
   const sBase = sh.cell * TEXEL_BYTES;

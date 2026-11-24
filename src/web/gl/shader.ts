@@ -35,6 +35,7 @@ uniform ivec2 uMargin;        // marginX, marginY
 uniform int uPanPx;           // panPxFor(frac, cellW), computed on the CPU
 uniform ivec2 uShakePx;       // shake and head-bob (Stage 3), 0 for now
 uniform int uPalRow;
+uniform int uBorder;          // 1 while the frame border shows (renderer setBorder)
 
 out vec4 outColor;
 
@@ -48,11 +49,17 @@ void main() {
   int offX = clamp(uPanPx + uShakePx.x, 1 - uCell.x, uCell.x - 1);
   int offY = clamp(uShakePx.y, -uCell.y, uCell.y);
 
-  // inGrid: the letterbox is black.
+  // inBorder: the ground each return below leaves, black or, while the border shows, BORDER_FG in its region.
   int px = x - uMargin.x;
   int py = y - uMargin.y;
-  if (px < 0 || py < 0 || px >= uGrid.x * uCell.x || py >= uGrid.y * uCell.y) return;
   int s = uCell.x / CELL_W;
+  int b = BORDER_FONT_PX * s;
+  if (uBorder != 0 && (px < b || py < b || px >= uGrid.x * uCell.x - b || py >= uGrid.y * uCell.y - b)) {
+    outColor = vec4(texelFetch(uPalette, ivec2(BORDER_FG, uPalRow), 0).rgb, 1.0);
+  }
+
+  // inGrid: the letterbox keeps the ground.
+  if (px < 0 || py < 0 || px >= uGrid.x * uCell.x || py >= uGrid.y * uCell.y) return;
 
   // mapScenePixel: non-negative ints, biased by the spare column.
   int qx = px + uCell.x + offX;

@@ -77,6 +77,7 @@ export async function weaponOnScreen(g: Game, weapon: 1 | 2): Promise<{ readonly
     panPx: panPxFor(cells.meta.frac, L.cellW),
     shakeX: 0,
     shakeY: 0,
+    border: false,
   };
   const k = createMirrorScratch();
   const px = new Uint8Array(4);

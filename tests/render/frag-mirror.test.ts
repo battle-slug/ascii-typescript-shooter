@@ -2,6 +2,9 @@
 // characterizations of the fragment shader's TS mirror, outside the Session.
 // From task 1.11 the real shader is checked against this mirror byte for byte.
 // Each dump is reviewed by eye; accept a reviewed change with `npm run golden:accept`.
+// The cases draw with the frame border off, except the three `-border` cases:
+// the same frames with it on (R15's margins on a player hit), its rule in
+// tests/render/frame-border.test.ts.
 
 import { describe, expect, it } from 'vitest';
 import { createCellBuffer, createOverlayBuffer, Flag, writeCell, writeOverlayCell, type CellBuffer, type OverlayBuffer } from '../../src/core/cells/buffer.ts';
@@ -27,6 +30,8 @@ interface Case {
   shakeY: number;
   scene: (b: CellBuffer) => void;
   overlay?: (o: OverlayBuffer) => void;
+  /** The frame border shows: the letterbox and the grid's outer BORDER_FONT_PX font px take BORDER_FG where black. */
+  border?: boolean;
 }
 
 /** A 4×2 scene: logical 'Ab#.' / 'x|yz', spares '<' and '>', 'b' reversed, shades 0..3. */
@@ -60,6 +65,11 @@ const CASES: Case[] = [
     },
   },
 ];
+// The border on: the letterbox at odd margins and the band, rows the shake exposes, and weapon art in the band.
+for (const name of ['s1-pan0', 's1-shake', 's2-overlay']) {
+  const cs = CASES.find((c) => c.name === name);
+  if (cs !== undefined) CASES.push({ ...cs, name: `${name}-border`, border: true });
+}
 
 function input(cs: Case): { f: MirrorInput; grid: PixelGrid } {
   const cellW = 6 * cs.s;
@@ -88,6 +98,7 @@ function input(cs: Case): { f: MirrorInput; grid: PixelGrid } {
     panPx: panPxFor(b.meta.frac, cellW),
     shakeX: cs.shakeX,
     shakeY: cs.shakeY,
+    border: cs.border === true,
   };
   return { f, grid };
 }
@@ -109,7 +120,7 @@ function dump(cs: Case, f: MirrorInput, px: Uint8Array): string {
   }
   const g = f.grid;
   return [
-    `pixel-dump=1 case=${cs.name} s=${cs.s} cols=${g.cols} rows=${g.rows} dev=${f.devW}x${f.devH} margin=${g.marginX},${g.marginY} frac=${cs.frac} panPx=${f.panPx} shake=${cs.shakeX},${cs.shakeY}`,
+    `pixel-dump=1 case=${cs.name} s=${cs.s} cols=${g.cols} rows=${g.rows} dev=${f.devW}x${f.devH} margin=${g.marginX},${g.marginY} frac=${cs.frac} panPx=${f.panPx} shake=${cs.shakeX},${cs.shakeY}${f.border ? ' border=1' : ''}`,
     ...[...legend].map(([hex, k]) => `${k}=#${hex}`),
     ...rows,
     '',
@@ -133,7 +144,7 @@ describe('frag-mirror invariants', () => {
     const b = createCellBuffer({ cols: 1, rows: 1 });
     writeCell(b, 0, 0, g('M'), fg, Role.creatureLetter, Flag.reverse | Flag.actor);
     const grid: PixelGrid = { cols: 1, rows: 1, cellW: 6, cellH: 12, marginX: 0, marginY: 0 };
-    const f: MirrorInput = { grid, devW: 6, devH: 12, scene: b.gpu, overlay: createOverlayBuffer(1, 1).gpu, atlas: ATLAS, palette: PALETTE, paletteRow: PaletteRow.color, panPx: 0, shakeX: 0, shakeY: 0 };
+    const f: MirrorInput = { grid, devW: 6, devH: 12, scene: b.gpu, overlay: createOverlayBuffer(1, 1).gpu, atlas: ATLAS, palette: PALETTE, paletteRow: PaletteRow.color, panPx: 0, shakeX: 0, shakeY: 0, border: false };
     const px = new Uint8Array(6 * 12 * 4);
     renderMirror(f, px);
     const rgb = (fgi: number): number[] => [...PALETTE.subarray((PaletteRow.color * PAL_W + fgi) * 4, (PaletteRow.color * PAL_W + fgi) * 4 + 3)];

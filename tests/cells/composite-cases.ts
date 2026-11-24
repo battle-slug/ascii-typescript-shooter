@@ -87,7 +87,7 @@ function pixelsOf(t: Texel): Uint8Array {
   const b = createCellBuffer({ cols: 1, rows: 1 });
   writeCell(b, 0, 0, t.glyph, t.fg, t.role, t.flags);
   const out = new Uint8Array(6 * 12 * 4);
-  renderMirror({ grid: { cols: 1, rows: 1, cellW: 6, cellH: 12, marginX: 0, marginY: 0 }, devW: 6, devH: 12, scene: b.gpu, overlay: createOverlayBuffer(1, 1).gpu, atlas: ATLAS, palette: PALETTE, paletteRow: PaletteRow.color, panPx: 0, shakeX: 0, shakeY: 0 }, out, createMirrorScratch());
+  renderMirror({ grid: { cols: 1, rows: 1, cellW: 6, cellH: 12, marginX: 0, marginY: 0 }, devW: 6, devH: 12, scene: b.gpu, overlay: createOverlayBuffer(1, 1).gpu, atlas: ATLAS, palette: PALETTE, paletteRow: PaletteRow.color, panPx: 0, shakeX: 0, shakeY: 0, border: false }, out, createMirrorScratch());
   return out;
 }
 
@@ -96,7 +96,7 @@ function mirrorCell(buf: CellBuffer, ov: OverlayBuffer, c: number, r: number): U
   const w = COLS * 6;
   const h = ROWS * 12;
   const px = new Uint8Array(w * h * 4);
-  renderMirror({ grid: { cols: COLS, rows: ROWS, cellW: 6, cellH: 12, marginX: 0, marginY: 0 }, devW: w, devH: h, scene: buf.gpu, overlay: ov.gpu, atlas: ATLAS, palette: PALETTE, paletteRow: PaletteRow.color, panPx: 0, shakeX: 0, shakeY: 0 }, px, createMirrorScratch());
+  renderMirror({ grid: { cols: COLS, rows: ROWS, cellW: 6, cellH: 12, marginX: 0, marginY: 0 }, devW: w, devH: h, scene: buf.gpu, overlay: ov.gpu, atlas: ATLAS, palette: PALETTE, paletteRow: PaletteRow.color, panPx: 0, shakeX: 0, shakeY: 0, border: false }, px, createMirrorScratch());
   const out = new Uint8Array(6 * 12 * 4);
   for (let y = 0; y < 12; y++) out.set(px.subarray(((r * 12 + y) * w + c * 6) * 4, ((r * 12 + y) * w + c * 6 + 6) * 4), y * 6 * 4);
   return out;
