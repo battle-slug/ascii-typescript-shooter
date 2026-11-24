@@ -47,15 +47,17 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   degrade step, the flash governor, the actor pass's render state (the crowd's
   sticky offsets and the approach-cue and pickup-form latches,
   `typeset/actor-pass.ts encodeActorRender`, behind the grid they were typeset
-  on) and, last, the shot record (below, 993 bytes). A restore re-renders the
+  on) and, last, the shot record (below, 5,953 bytes). A restore re-renders the
   frame of the snapshot tick, and the run on from it is the uninterrupted
   run's, frame for frame (`tests/session/snapshot.test.ts`); restored into
   another grid, the snapshot's latches carry and the sticky offsets start
   afresh, as after a layout change, whatever the session held before, and the
   shot record (world points) is kept. Another version, version 4 included, is
   rejected, and so is a bad shot record (`'snapshot has a bad shot record'`).
-- **The shot record** (`src/core/render/shot-record.ts`): the player's last 16
-  shots, render state the Session keeps from the sim's shot report
+- **The shot record** (`src/core/render/shot-record.ts`): the player's last 96
+  shots, the fewest that keep a launcher shot, under continuous rifle fire
+  after it, through its shell's longest flight (its time-out, about 180 cells
+  out) and its burst's impact mark: render state the Session keeps from the sim's shot report
   (`sim/actors.ts`: this tick's shot, its aim target and where autoaim aimed,
   and the stops of the player's shells; derived and never encoded, so `simHash`
   and every hash file are unchanged), read after every sim tick on every

@@ -26,9 +26,14 @@
 //   reports that slot's stop, the newest launch of the slot becomes a burst
 //   ending at the stop point, at that tick. The report holds the stop point, so
 //   a creature's projectile taking the slot later in the tick changes nothing.
-// SHOT_RING entries keep every shell that stops within 39 cells of its launch
-// (its 40 ticks of cooldown, then SHOT_RING − 1 rifle shots, take 130 ticks); a
-// launch overwritten first leaves no burst.
+// SHOT_RING entries keep every launch until its burst's impact mark has shown
+// in full, under continuous rifle fire after it: the rifle's first shot comes
+// LAUNCHER_PERIOD_TICKS (40) after the launch (the cooldown is shared) and one
+// every RIFLE_PERIOD_TICKS (6) after it, so the SHOT_RING-th takes the launch's
+// entry 40 + 6·(SHOT_RING − 1) ticks after it; a shell flies at most
+// PROJECTILE_TTL_TICKS − 1 (599) ticks, about 180 cells, and its mark lasts
+// IMPACT_TICKS (8) more, so 96 entries (gone after 610 ticks) are the fewest
+// that outlive 607. A launch overwritten first would leave no burst.
 //
 // Allocation-free per tick and per typeset: typed arrays only, the walk written
 // inline, doubles through Float64Array slots (a call that the JIT does not
@@ -43,8 +48,8 @@ import type { Sim } from '../sim/state.ts';
 import { MAX_PROJECTILES, MAX_RANGE } from '../tuning.ts';
 import { ShotKind, type ShotView } from './contracts.ts';
 
-/** Shots the record keeps. */
-export const SHOT_RING = 16;
+/** Shots the record keeps: the fewest that keep a launch through its shell's longest flight and its burst's mark under continuous rifle fire (see the header). */
+export const SHOT_RING = 96;
 /** Typesets a rifle trace shows: ages 0..TRACE_TICKS − 1, fewer than RIFLE_PERIOD_TICKS, so each shot of a burst shows its own. */
 export const TRACE_TICKS = 4;
 /** Typesets an impact mark shows: ages 0..IMPACT_TICKS − 1. */

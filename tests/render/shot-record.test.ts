@@ -17,10 +17,15 @@
 //   creature's projectile takes the slot later in that tick.
 // fillShotView turns it into the ShotView a typeset draws (render/contracts.ts),
 // oldest first: a hit, wall or far trace at ages 0..TRACE_TICKS − 1, and a
-// hit's, a wall's or a burst's impact at ages 0..IMPACT_TICKS − 1. Its snapshot
-// bytes round-trip, and a bad record is refused without a change.
+// hit's, a wall's or a burst's impact at ages 0..IMPACT_TICKS − 1. The ring is
+// the fewest entries that keep a launch, under continuous rifle fire after it,
+// through its shell's longest flight and its burst's whole impact mark (the
+// worst case, in 'the ring'). Its snapshot bytes round-trip, and a bad record is
+// refused without a change.
 
 import { describe, expect, it } from 'vitest';
+import { ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
+import { Role } from '../../src/core/cells/roles.ts';
 import { parseLevel, type Level } from '../../src/core/level/format.ts';
 import { BAM_TURN } from '../../src/core/math/angle.ts';
 import { detSinCos } from '../../src/core/math/detrig.ts';
@@ -42,10 +47,11 @@ import {
   type ShotRecord,
 } from '../../src/core/render/shot-record.ts';
 import { expandReplay } from '../../src/core/replay/format.ts';
+import { createSession, type Session } from '../../src/core/session.ts';
 import { SHOT_ALONG } from '../../src/core/sim/actors.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createSim, stepSim, type Sim } from '../../src/core/sim/state.ts';
-import { CREATURE_HEIGHT, EYE_HEIGHT, LAUNCHER_PERIOD_TICKS, MAX_RANGE, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
+import { CREATURE_HEIGHT, EYE_HEIGHT, LAUNCHER_PERIOD_TICKS, MAX_RANGE, PROJECTILE_TTL_TICKS, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { level as levelText, replay } from '../determinism/shared.ts';
 import { level } from './scene.ts';
 
@@ -125,6 +131,38 @@ function corridor(row: string, things: string[], o: { tags?: string; floor?: str
 const PLAYER = ['player 1.5 1.5 0'];
 /** A wall cell at x = 6, 4.5 cells east of the player. */
 const SHORT = (): Level => corridor('.....#....', PLAYER);
+/** Three ammo pickups under the player at (1.5, 1.5), taken on the first tick: 50 + 3·20 = 110 rounds, a launch and 95 rifle shots. */
+const AMMO = ['ammo 1.5 1.5', 'ammo 1.5 1.5', 'ammo 1.5 1.5'];
+
+/** The range's row, and the yaw the rifle fires along after the launch: 10° left of the shell's, so its shots go far and leave no impact. */
+const RANGE_Y = 13.5;
+const AIM_OFF = intent({ weapon: 1, fire: 1, turnBam: -Math.round((BAM_TURN * 10) / 360) });
+const HOLD = intent({ weapon: 1, fire: 1 });
+/**
+ * An open room `w` cells wide and 14 tall inside, the player on its bottom row at (x0, RANGE_Y) facing east over
+ * three ammo pickups, and, with `pillar`, a wall cell on that row at x = pillar for the shell to stop on. The rifle's
+ * line, 10° to the left, meets no wall within MAX_RANGE.
+ */
+function rangeText(w: number, x0: number, pillar: number | null): string {
+  const plan = Array.from({ length: 16 }, (_, y) => [...Array(w + 2).keys()].map((x) => (x === 0 || y === 0 || x === w + 1 || y === 15 || (x === pillar && y === 13) ? '#' : '.')).join(''));
+  const digits = (d: string): string[] => plan.map((row) => [...row].map((ch) => (ch === '#' ? '0' : d)).join(''));
+  const at = `${x0} ${RANGE_Y}`;
+  return ['#level format=v1 id=t', '[plan]', ...plan, '[floor]', ...digits('0'), '[ceil]', ...digits('8'), '[things]', `player ${at} 0`, `ammo ${at}`, `ammo ${at}`, `ammo ${at}`, ''].join('\n');
+}
+function parsed(text: string): Level {
+  const r = parseLevel(text);
+  if (!r.ok) throw new Error(`${r.line}:${r.col}: ${r.reason}`);
+  return r.level;
+}
+const range = (w: number, x0: number, pillar: number | null): Level => parsed(rangeText(w, x0, pillar));
+
+/** The overlay texels of a Session's frame that hold an impact mark. */
+function impactCells(s: Session): number {
+  const gpu = s.overlay.gpu;
+  let n = 0;
+  for (let o = 0; o < gpu.length; o += TEXEL_BYTES) if (gpu[o + ROLE] === Role.shotImpact) n++;
+  return n;
+}
 
 describe('recordShots: the rifle', () => {
   it('a hit ends where autoaim aimed: on the aim line at the target’s along-aim distance, at its mid-height, off the aim point', () => {
@@ -342,7 +380,7 @@ describe('recordShots: the launcher', () => {
 
 describe('the ring', () => {
   it(`keeps the last SHOT_RING (${SHOT_RING}) shots: the ${SHOT_RING + 1}th overwrites the oldest`, () => {
-    const { r, step } = recorder(SHORT());
+    const { r, step } = recorder(corridor('.....#....', [...PLAYER, ...AMMO]));
     const ticks: number[] = [];
     for (let n = 0; n < SHOT_RING + 1; n++) {
       step(FIRE);
@@ -354,37 +392,137 @@ describe('the ring', () => {
     expect(entries(r).every((e) => e.kind === RecordKind.wall)).toBe(true);
   });
 
-  it(`a shell that stops within 39 cells bursts though SHOT_RING − 1 rifle shots followed it (40 ticks of cooldown, then 90)`, () => {
-    // The wall cell at x = 39: the shell reaches it 37.5 cells out, on tick 125 or 126, with the 15th rifle shot (41 + 14·6).
-    const { s, r, step } = recorder(corridor(`${'.'.repeat(38)}#${'.'.repeat(10)}`, PLAYER));
-    step(LAUNCH);
-    step(intent({ weapon: 1 }), LAUNCHER_PERIOD_TICKS - 1);
-    let shots = 0;
-    while (s.act.pAlive[0] === 1) {
-      step(FIRE);
-      if (s.act.shotWeapon === 1) shots++;
-    }
-    expect(shots).toBe(SHOT_RING - 1);
-    const kinds = entries(r).map((e) => e.kind);
-    expect(kinds).toEqual([RecordKind.burst, ...Array.from({ length: SHOT_RING - 1 }, () => RecordKind.wall)]);
-    expect(Math.floor(entries(r)[0]!.at[3]!)).toBe(38 + 1);
+  // The ring's worst case: a launcher shot, then the rifle held from the first tick the shared cooldown allows. The
+  // launch's entry must outlive the shell's flight plus IMPACT_TICKS, its burst's impact mark. The rifle's first shot
+  // comes LAUNCHER_PERIOD_TICKS (40) after the launch and one comes every RIFLE_PERIOD_TICKS (6) after it, each into
+  // the next entry, so the SHOT_RING-th takes the launch's entry 40 + 6·(SHOT_RING − 1) ticks after it. The longest
+  // flight is a shell's time-out, PROJECTILE_TTL_TICKS − 1 (599) ticks after its launch, about 179.7 cells out: so
+  // 40 + 6·(SHOT_RING − 1) ≥ 599 + 8, and SHOT_RING ≥ 96. (With 16, a shell stopping more than 39 cells out lost its
+  // burst; with 18, one stopping more than 40.5 cells out would lose part of its mark, and past 42.6 its burst.)
+  it(`SHOT_RING (${SHOT_RING}) is the smallest ring whose launch outlives the longest flight and its burst's mark under continuous rifle fire`, () => {
+    const mustOutlive = PROJECTILE_TTL_TICKS - 1 + IMPACT_TICKS;
+    const overwrittenAfter = (ring: number): number => LAUNCHER_PERIOD_TICKS + RIFLE_PERIOD_TICKS * (ring - 1);
+    expect(overwrittenAfter(SHOT_RING)).toBeGreaterThanOrEqual(mustOutlive);
+    expect(overwrittenAfter(SHOT_RING - 1)).toBeLessThan(mustOutlive);
   });
 
-  it('a launch overwritten before its shell stops leaves no burst behind', () => {
-    // The shell flies 70 cells; 40 ticks of cooldown, then 16 rifle shots, take 130 ticks (39 cells of its flight).
-    const { s, r, step } = recorder(corridor('.'.repeat(70), PLAYER));
+  /** The worst case's stops: [what, the range's width, the player's x, the pillar's x (none: the shell times out), how far out it stops]. */
+  const STOPS: readonly (readonly [string, number, number, number | null, number])[] = [
+    ['times out, the farthest a shell flies', 190, 1.5, null, 0.3 * (PROJECTILE_TTL_TICKS - 1)],
+    ['stops 40 cells out', 46, 2, 42, 40],
+    ['stops 39.5 cells out', 46, 1.5, 41, 39.5],
+  ];
+
+  it.each(STOPS)('the worst case, a shell that %s: its burst and its whole impact mark are in the view at 60 Hz and at both 30 Hz phases', (_, w, x0, pillar, out) => {
+    const { s, r, step } = recorder(range(w, x0, pillar));
+    const v = createShotView(SHOT_VIEW_ROWS);
+    /** Per tick after each step: the impact rows of the view at that tick (the rifle's far shots have none: only the burst's). */
+    const impacts = new Map<number, { age: number; at: number[] }[]>();
+    let stop = -1;
+    const look = (): void => {
+      fillShotView(r, s.tick, v);
+      impacts.set(s.tick, rows(v).filter((row) => row.kind === ShotKind.impact).map(({ age, at }) => ({ age, at })));
+    };
     step(LAUNCH);
-    step(intent({ weapon: 1 }), LAUNCHER_PERIOD_TICKS - 1);
-    let shots = 0;
-    while (shots < SHOT_RING) {
-      step(FIRE);
-      if (s.act.shotWeapon === 1) shots++;
+    const launch = s.tick;
+    look();
+    step(AIM_OFF);
+    look();
+    let stopAt: number[] = [];
+    while (stop < 0 || s.tick < stop + IMPACT_TICKS + 2) {
+      step(HOLD);
+      look();
+      if (s.act.endN > 0) {
+        stop = s.tick;
+        stopAt = [s.act.endAt[0]!, s.act.endAt[1]!, s.act.endAt[2]! / 16];
+      }
     }
-    expect(s.act.pAlive[0]).toBe(1);
-    expect(entries(r).map((e) => e.kind)).toEqual(Array.from({ length: SHOT_RING }, () => RecordKind.far));
-    while (s.act.pAlive[0] === 1) step(IDLE_INTENT);
-    expect(entries(r).map((e) => e.kind)).toEqual(Array.from({ length: SHOT_RING }, () => RecordKind.far));
+    expect(Math.hypot(stopAt[0]! - x0, stopAt[1]! - RANGE_Y), 'how far out it stopped').toBeCloseTo(out, 9);
+    expect(s.act.ammo, 'the rifle never ran dry').toBeGreaterThan(0);
+    // Its mark's ticks, the stop and the IMPACT_TICKS − 1 after it, and the burst's row on each; none before or after.
+    const want = Array.from({ length: IMPACT_TICKS }, (_, age) => stop + age);
+    for (const [cadence, typeset] of [
+      ['60 Hz', (): boolean => true],
+      ['30 Hz, even ticks', (t: number): boolean => t % 2 === 0],
+      ['30 Hz, odd ticks', (t: number): boolean => t % 2 === 1],
+    ] as const) {
+      const shown = [...impacts].filter(([t, rs]) => t > launch && typeset(t) && rs.length > 0);
+      expect(shown.map(([t]) => t), `${cadence}: the ticks the burst shows`).toEqual(want.filter(typeset));
+      for (const [t, rs] of shown) expect(rs, `${cadence}, tick ${t}`).toEqual([{ age: t - stop, at: stopAt }]);
+    }
   });
+
+  it('a stop whose launch has left the ring changes no entry', () => {
+    // The ring full of rifle shots, none a launch of slot 0, and slot 0's shell reported stopping.
+    const { s, r } = recorder(SHORT());
+    for (let k = 0; k < SHOT_RING; k++) {
+      r.kind[k] = RecordKind.far;
+      r.tick[k] = 1 + k;
+    }
+    r.head = 3;
+    const before = encodeShotRecord(r);
+    s.act.endN = 1;
+    s.act.endSlot[0] = 0;
+    s.act.endAt.set([7.25, 1.5, 9]);
+    s.tick = SHOT_RING + 10;
+    recordShots(r, s);
+    expect(encodeShotRecord(r)).toEqual(before);
+  });
+
+  it('on screen, in a Session: a shell that stops 39.5 or 39.9 cells out (the last stop the shot pass draws, within MAX_RANGE) shows its burst on every typeset of its mark with the rifle held after it, at 60 Hz and at both 30 Hz phases', () => {
+    // A stop 40 cells out lies 40 + 3e-13 out (the shell's steps round up), past MAX_RANGE: the record keeps it (above),
+    // but the pass draws no mark there, so the last stop it draws is 39.9 cells out.
+    for (const [x0, pillar, out] of [
+      [1.5, 41, 39.5],
+      [2.1, 42, 39.9],
+    ] as const) {
+      const text = rangeText(46, x0, pillar);
+      const intents = [LAUNCH, AIM_OFF, ...Array<TickIntent>(IMPACT_TICKS + 160).fill(HOLD)];
+      // The stop tick and point, from a bare sim beside it.
+      const bare = recorder(parsed(text));
+      let stop = -1;
+      for (const i of intents) {
+        bare.step(i);
+        if (bare.s.act.endN > 0) {
+          stop = bare.s.tick;
+          expect(Math.hypot(bare.s.act.endAt[0]! - x0, bare.s.act.endAt[1]! - RANGE_Y)).toBeCloseTo(out, 9);
+        }
+      }
+      expect(stop, 'the shell stopped').toBeGreaterThan(LAUNCHER_PERIOD_TICKS);
+      const want = Array.from({ length: IMPACT_TICKS }, (_, age) => stop + age);
+      for (const [cadence, lead] of [
+        ['60 Hz', 0],
+        ['30 Hz, even ticks', 0],
+        ['30 Hz, odd ticks', 1],
+      ] as const) {
+        const s = createSession({ level: text, seed: 1, layout: 'pixel4a-portrait' });
+        const shown: number[] = [];
+        const typesets: number[] = [];
+        const after = (): void => {
+          typesets.push(s.tick);
+          if (impactCells(s) > 0) shown.push(s.tick);
+        };
+        if (cadence === '60 Hz') {
+          for (const i of intents) {
+            s.step(i, { render: 'every' });
+            after();
+          }
+        } else {
+          let t = 0;
+          if (lead === 1) {
+            s.step(intents[t++]!);
+            after();
+          }
+          for (; t + 1 < intents.length; t += 2) {
+            s.step(intents.slice(t, t + 2), { render: 'last' });
+            after();
+          }
+        }
+        expect(typesets.filter((t) => t >= stop && t < stop + IMPACT_TICKS).length, `${cadence}: its typesets`).toBe(cadence === '60 Hz' ? IMPACT_TICKS : IMPACT_TICKS / 2);
+        expect(shown, `${cadence}, ${out} cells out: the typesets with the burst's mark`).toEqual(want.filter((t) => typesets.includes(t)));
+      }
+    }
+  }, 60_000);
 });
 
 describe('fillShotView', () => {
@@ -467,16 +605,16 @@ describe('fillShotView', () => {
 describe('snapshot bytes', () => {
   /**
    * A wrapped record with every kind but wall in it: 4 hits on a gunner (the 4th kills it), a launch that has burst
-   * at the end wall, a launch in flight, then 11 far rifle shots, which overwrite the first hit.
+   * at its time-out, a launch in flight, then SHOT_RING − 5 far rifle shots, which overwrite the first hit.
    */
   function busy(): ShotRecord {
-    const { r, step } = recorder(corridor('.'.repeat(60), ['player 1.5 1.5 0', 'gunner 6.5 1.5 0']));
+    const { r, step } = recorder(corridor('.'.repeat(200), ['player 1.5 1.5 0', 'gunner 6.5 1.5 0', ...AMMO]));
     step(FIRE, 4 * RIFLE_PERIOD_TICKS);
     step(LAUNCH);
-    step(intent({ weapon: 2 }), 200);
+    step(intent({ weapon: 2 }), PROJECTILE_TTL_TICKS);
     step(LAUNCH);
     step(intent({ weapon: 1 }), LAUNCHER_PERIOD_TICKS - 1);
-    step(FIRE, 11 * RIFLE_PERIOD_TICKS);
+    step(FIRE, (SHOT_RING - 5) * RIFLE_PERIOD_TICKS);
     return r;
   }
 
@@ -498,7 +636,7 @@ describe('snapshot bytes', () => {
       ...[1, 2, 3].map(() => RecordKind.hit),
       RecordKind.burst,
       RecordKind.launch,
-      ...Array.from({ length: 11 }, () => RecordKind.far),
+      ...Array.from({ length: SHOT_RING - 5 }, () => RecordKind.far),
     ]);
   });
 
