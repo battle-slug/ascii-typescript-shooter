@@ -14,6 +14,16 @@
 //      actor; every visible sample puts its cell in the footprint, and an actor
 //      that covers no sample centre still tests the one sample nearest its
 //      centre (the conservative claim: at least one cell);
+//    - the size latch (ActorPass.size; R4's size slots without popping, plan
+//      task 2.2): every creature that passes the visibility rule and projects
+//      writes the size its art takes (typeset/creature-art.ts SLOT_ROWS), its
+//      cells visible or not, so one coming out from cover keeps its size. With
+//      no entry from the last typeset, the stateless choice: the largest slot
+//      no taller than its projected rows and the grid's rows. With one, the
+//      same size, which only a size epoch (a tick t with t mod SIZE_EPOCH_TICKS
+//      < SIZE_EPOCH_WINDOW) may move, and only past the SIZE_BAND hysteresis
+//      band (nextSize). Nothing reads it yet: the footprint below is the
+//      placeholder's;
 //    - the footprint: under FOOTPRINT_LETTER_ROWS rows tall, the identity
 //      letter alone, in the footprint cell nearest the projected centre; taller,
 //      the Stage 1 placeholder: the letter at the head (the footprint cell
@@ -104,7 +114,7 @@ import {
 } from '../tuning.ts';
 import { claim, createClaimBuffer, resetClaims, type ClaimBuffer } from './claim.ts';
 import { SPECIES_LETTERS } from './classes.ts';
-import { SLOT_COUNT } from './creature-art.ts';
+import { SIZE_BAND, SIZE_EPOCH_TICKS, SIZE_EPOCH_WINDOW, SLOT_COUNT, SLOT_ROWS, slotFor } from './creature-art.ts';
 import { Family, SHADES } from './palette.gen.ts';
 import { creatureVisibility, pickupVisible, VIS_HIDDEN, visShade, visUpper } from './visibility.ts';
 
@@ -160,6 +170,9 @@ const TAN_22_5 = 0.41421356237309503;
 const CELL_W = 6;
 const CELL_H = 12;
 
+/** No entry in the size latch's last list. */
+const NO_SIZE = 0xff;
+
 const SPECIES_FAMILY: { readonly [K in keyof typeof Species]: number } = Object.freeze({ hitscan: Family.threatA, projectile: Family.threatB });
 const SPECIES_LOWER = new Uint8Array(SPECIES_COUNT);
 const SPECIES_UPPER = new Uint8Array(SPECIES_COUNT);
@@ -209,9 +222,10 @@ export interface ActorPass {
   /** BANDS.pickupForm (1 = `{+}`), by pickup entity. */
   readonly pickupForm: Latch;
   /**
-   * The art's size, by creature entity (0 the letter alone, 1..SLOT_COUNT a slot index + 1, typeset/creature-art.ts):
-   * render state in the snapshot that a layout change forgets. Nothing writes it until the art is drawn (plan task
-   * 2.2), so it holds only what a restore gave it.
+   * The size latch: the art's size, by creature entity (0 the letter alone, 1..SLOT_COUNT a slot index + 1,
+   * typeset/creature-art.ts), last frame's and this frame's. claimActors writes it for every creature that passes the
+   * visibility rule and projects (nextSize); render state in the snapshot that a layout change forgets. The placeholder
+   * body does not read it yet (the art arrives with plan task 2.2).
    */
   readonly size: Latch;
   /** Projected trail points of one projectile: column and row (fractional cells) and distance. */
@@ -220,7 +234,7 @@ export interface ActorPass {
   readonly tD: Float64Array;
 }
 
-/** A per-entity on/off hysteresis state, double-buffered by frame (render state). */
+/** A per-entity hysteresis state (on or off; the size latch's size), double-buffered by frame (render state). */
 export interface Latch {
   n: number;
   ent: Uint16Array;
@@ -488,7 +502,9 @@ const F_CSR = 10;
 const F_CD = 11;
 /** claimActors' footprint distance (the sampleBeyond clip). */
 const F_FD = 12;
-const F_SLOTS = 13;
+/** claimActors' projected height, in sample rows (nextSize's input). */
+const F_SH = 13;
+const F_SLOTS = 14;
 
 /** 0 for angles in [0, π), 1 for [π, 2π). */
 const half = (x: number, y: number): number => (y > 0 || (y === 0 && x > 0) ? 0 : 1);
@@ -557,15 +573,48 @@ function wallNearer(c: Caster, col: number, row: number, f: Float64Array): boole
 
 const isCreature = (role: number): boolean => role === Role.creatureLetter || role === Role.creatureBody;
 
+/**
+ * The size latch's rule (R4: size slots without popping; plan task 2.2): the size a creature projected f[F_SH] sample
+ * rows tall takes at `tick`, from `was`, its size in the last frame's list (NO_SIZE: none):
+ * - with none, the stateless choice: the largest slot no taller than its rows and the grid's rows (slotFor), at once,
+ *   since an appearance is motion;
+ * - off a size epoch (tick mod SIZE_EPOCH_TICKS ≥ SIZE_EPOCH_WINDOW), `was`;
+ * - on one, the stateless choice once the rows reach the next slot × (1 + SIZE_BAND) (from the letter alone,
+ *   SLOT_ROWS[0] × (1 + SIZE_BAND)) or fall under its own slot × (1 − SIZE_BAND); else `was`.
+ * So a size change, which moves the head and the letter in place, waits for an epoch: at most 3 a second, one typeset
+ * of each at either 30 Hz phase (R14). The band reads the rows before the grid's cap, so a creature still grows into
+ * the tallest slot of a grid shorter than that slot × (1 + SIZE_BAND) (8, 12, 16 or 17 rows), as a fresh one takes it
+ * at once. A size above the grid's tallest slot, which only a crafted snapshot holds (on its own grid every size is the
+ * stateless choice of some typeset), counts as that slot.
+ */
+function nextSize(ap: ActorPass, was: number, tick: number): number {
+  const h = ap.f[F_SH] ?? 0;
+  const cap = 4 * ap.rows;
+  const choice = slotFor(h < cap ? Math.floor(h) : cap) + 1;
+  if (was === NO_SIZE) return choice;
+  const top = slotFor(cap) + 1;
+  const kept = was > top ? top : was;
+  if (tick % SIZE_EPOCH_TICKS >= SIZE_EPOCH_WINDOW) return kept;
+  // The band, in sample rows (4 to a cell row): grow at the next slot × (1 + SIZE_BAND), shrink under this one ×
+  // (1 − SIZE_BAND).
+  if (choice > kept) return h >= 4 * (SLOT_ROWS[kept] ?? 0) * (1 + SIZE_BAND) ? choice : kept;
+  if (choice < kept) return h < 4 * (SLOT_ROWS[kept - 1] ?? 0) * (1 - SIZE_BAND) ? choice : kept;
+  return kept;
+}
+
 // ---------------------------------------------------------------------------
 // 1. Claims
 
-/** Resets the claims and claims every visible actor's footprint (cast frame in c, from pose at ry). */
-export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, ry: RenderYaw, actors: ActorView): void {
+/**
+ * Resets the claims and claims every visible actor's footprint (cast frame in c, from pose at ry), and writes the
+ * size latch at the frame's `tick`.
+ */
+export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, ry: RenderYaw, actors: ActorView, tick = 0): void {
   const cb = ap.claims;
   resetClaims(cb);
   ap.nLetters = 0;
   if (actors.count > ap.lEnt.length) growLetters(ap, actors.count);
+  const size = ap.size;
   const p = c.proj;
   const { M, N, SR, Fs, horizon, dir } = p;
   const n2 = 2 * M;
@@ -629,6 +678,11 @@ export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, 
       srA = srB = Math.floor(yc);
     }
 
+    // The size latch: an entry for every creature that passes the visibility rule and projects, whether or not
+    // any cell of it is visible (see nextSize). The placeholder below does not read it.
+    f[F_SH] = yBot - yTop;
+    latchPut(size, ent, nextSize(ap, latchGet(size, ent, NO_SIZE), tick));
+
     // The footprint: every cell with a visible sample.
     let nf = 0;
     f[F_FD] = d;
@@ -691,6 +745,7 @@ export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, 
     }
     for (let f = 0; f < nf; f++) fpMark[fpList[f] ?? 0] = 0;
   }
+  latchSwap(size);
 }
 
 // ---------------------------------------------------------------------------
@@ -1130,9 +1185,10 @@ export function blankUnshown(ap: ActorPass, buf: CellBuffer, pv: ProbeView): voi
 /**
  * The whole actor pass: claims (creatures, projectiles, pickups, probes),
  * crowd spread, outlines and the composite into buf; with probes, the blank
- * outside their reveal at `tick`. `hurt` is the frame's hit cues (the Session's
- * HurtView), which no claim draws yet: the hit tint, the pain pose and the
- * dying hold arrive with the art (R9; plan task 2.2).
+ * outside their reveal at `tick`, the frame's tick, which the size latch's
+ * epochs read too. `hurt` is the frame's hit cues (the Session's HurtView),
+ * which no claim draws yet: the hit tint, the pain pose and the dying hold
+ * arrive with the art (R9; plan task 2.2).
  */
 export function actorPass(
   ap: ActorPass,
@@ -1148,7 +1204,7 @@ export function actorPass(
   tick = 0,
   hurt: HurtView | null = null,
 ): void {
-  claimActors(ap, c, g, pose, ry, actors);
+  claimActors(ap, c, g, pose, ry, actors, tick);
   claimProjectiles(ap, c, pose, ry, projectiles);
   claimPickups(ap, c, g, pose, ry, pickups);
   if (probes.count > 0) claimProbes(ap, c, pose, ry, probes);

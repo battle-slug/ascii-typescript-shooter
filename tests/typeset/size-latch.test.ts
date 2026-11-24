@@ -424,8 +424,8 @@ interface Violation {
  * 1 and 22 rows beside it. Each is on screen in a fifth of the runs and off the view in the rest (an entry is written
  * either way, and the footprint's cost is the on-screen runs'). Either is left out of a typeset now and then (it comes
  * back fresh), the rows' order flips, the grid is one of GRIDS, the cadence 60 or 30 Hz with an odd catch-up now and
- * then, from a random tick. The pass sees the tick `passTick` gives; the judge, the real one. The first violation, or
- * null.
+ * then, from a random tick. The pass sees the tick `passTick` gives; the checks below, the real one. The first
+ * violation, or null.
  */
 function propertyRun(seed: number, passTick: (tick: number) => number): Violation | null {
   const next = rng(seed);

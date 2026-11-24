@@ -13,8 +13,10 @@
 //      creatures (warnings in reverse video), the projectiles (heads and
 //      trails) and the pickups claim their cells through claim(), crowd
 //      letters spread, outlines are drawn, and the claimed texels replace the
-//      surface result. A dev-only ProbeView (the font-trial harness) claims
-//      its glyphs there too, and blanks the view outside its reveal.
+//      surface result. The creatures' size latch moves only on the frame
+//      ticks of a size epoch, so the frame's tick is passed on. A dev-only
+//      ProbeView (the font-trial harness) claims its glyphs there too, and
+//      blanks the view outside its reveal.
 //   Overlay, with an OverlayBuffer, in order: with an OverlayFrame, the
 //      selected weapon (typeset/weapon.ts), the shot traces and impact marks
 //      (typeset/shots.ts) and the aim mark (typeset/aim.ts), each over the
@@ -112,6 +114,8 @@ const surfaceFamily = (walls: number, floors: number, ceils: number): number =>
  * c.proj.rows) it also draws the overlay passes there: with `view`, the
  * weapon, the shots and the aim mark; always, the warnings' edge marks.
  * Without `view` none of the three is drawn (each is cleared if drawn before).
+ * `tick` is the frame's sim tick (FrameMeta.tick), which the actor pass's size
+ * latch reads for its epochs (typeset/creature-art.ts SIZE_EPOCH_TICKS).
  * `hurt` is the frame's hit cues (render/contracts.ts HurtView, the Session's),
  * passed on to the actor pass, which draws none of them yet (null: none).
  */
