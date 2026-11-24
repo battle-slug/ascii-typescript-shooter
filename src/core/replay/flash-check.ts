@@ -21,7 +21,9 @@
 //      replaces task 1.8's per-cell rate gate, which let a cell count only
 //      once it had itself made 7 transitions in the last second, so flashes
 //      from different parts of a window never added up and a burst's first
-//      six transitions were never counted.)
+//      six transitions were never counted.) A test may switch this identity
+//      rule off (FlashCheckOptions.identity 'none'), so that every change
+//      counts as in place; the gate never does.
 // 3. Area. Per sign, the cells whose last transition is that sign and in the
 //    last FLASH_CONCURRENT_TICKS + 1 ticks (so any two within
 //    ±FLASH_CONCURRENT_TICKS of each other) go into a summed-area table, and
@@ -46,8 +48,14 @@
 //    FLASH_WARN_TRANSITIONS, or more than FLASH_SUSTAINED_TRANSITIONS a second
 //    for FLASH_SUSTAINED_TICKS (the 5-second rule); else PASS. A WARN passes
 //    the gate; CI reports it.
-// Red flashes are prevented by construction (the palette's saturated-red
-// lint), so there is no red pass.
+// Red flashes are prevented by construction, so there is no red pass: the
+// palette's saturated-red lint (tests/palette/palette.test.ts) keeps every
+// entry under RED_ANY (0.8), and splatter and the hurt family (a hit
+// creature's tint, a hit warning's ink, the frame border's dark red; R9) under
+// RED_HOT (0.75). The frame border is drawn outside the cells, which this
+// checker never sees, only on black pixels and never on a glyph, in hurt's
+// border shade, whose Y is under FLASH_DELTA in every palette row: it can make
+// no transition, general or red.
 //
 // Surface gain (the headroom check). With the shipped palette and tone ramp the
 // brightest surface cell is about 0.05 (the densest ramp glyph is 20/72 ink,
@@ -113,6 +121,13 @@ export interface FlashCheckOptions {
   readonly cells?: 'all' | 'surfaces';
   /** The layout's flash area (flashArea); default STRICT_FLASH_AREA. */
   readonly area?: FlashArea;
+  /**
+   * Test-only: the motion rule's identity. 'actor' (the default, the gate's): an actor's or an outline's entity and
+   * role, so a change where another occupant shows restarts the cell's run, as motion. 'none': every cell's identity is
+   * 0, so every change counts as in place, as a fixture proving that cells cannot flash in place needs
+   * (tests/replay/flash-check.test.ts). No gate sets it.
+   */
+  readonly identity?: 'actor' | 'none';
 }
 
 export interface FlashReport {
@@ -277,6 +292,8 @@ export interface FlashCheck {
   /** Per cell: the last frame's actor identity (motion rule); and the one luminanceAt just read. */
   who: Uint32Array;
   whoNow: number;
+  /** False with FlashCheckOptions.identity 'none' (test-only): every cell's identity is then 0. */
+  readonly identityRule: boolean;
   /** Count only surface-to-surface changes (FlashCheckOptions.cells = 'surfaces'). */
   readonly surfacesOnly: boolean;
   /** Summed-area table scratch, (cols + 1) × (rows + 1). */
@@ -328,6 +345,7 @@ export function createFlashCheck(opts: FlashCheckOptions = {}): FlashCheck {
     surfNow: 0,
     who: new Uint32Array(0),
     whoNow: 0,
+    identityRule: opts.identity !== 'none',
     surfacesOnly: opts.cells === 'surfaces',
     sat: new Int32Array(0),
     wc: 0,
@@ -451,8 +469,9 @@ function luminanceAt(c: FlashCheck, view: CellView, overlay: OverlayView | undef
   const role = src[o + ROLE] ?? 0;
   const L = cellLuminanceIn(src[o + GLYPH] ?? 0, src[o + FG] ?? 0, flags, c.Y);
   c.surfNow = src === g && (flags & Flag.reverse) === 0 && SURFACE_ROLE[g[so + ROLE] ?? 0] === 1 ? 1 : 0;
-  // The motion rule's identity: an actor (its entity and role) or an outline; 0 for everything else.
-  c.whoNow = src === g && ((flags & Flag.actor) !== 0 || role === OUTLINE_ROLE) ? ((view.entity[ci] ?? 0) * 32 + role + 1) >>> 0 : 0;
+  // The motion rule's identity: an actor (its entity and role) or an outline; 0 for everything else, and for every
+  // cell with the rule off (test-only).
+  c.whoNow = c.identityRule && src === g && ((flags & Flag.actor) !== 0 || role === OUTLINE_ROLE) ? ((view.entity[ci] ?? 0) * 32 + role + 1) >>> 0 : 0;
   if (c.surfaceGain === 1 || c.surfNow === 0) return L;
   const v = L * c.surfaceGain;
   return v > 1 ? 1 : v;
