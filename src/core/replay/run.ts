@@ -11,7 +11,7 @@ import { PLANES, type PlaneName } from '../cells/planes.ts';
 import { parseLevel } from '../level/format.ts';
 import { hex32 } from '../math/hash.ts';
 import { optionsFromPairs } from '../options.ts';
-import { createSession, SessionError, type Session } from '../session.ts';
+import { createSession, SessionError, type LayoutInput, type LayoutPresetId, type Session } from '../session.ts';
 import type { Replay } from './format.ts';
 
 export const HASHES_FORMAT = 'replay-hashes-v1';
@@ -30,8 +30,8 @@ export interface ReplayHashes {
 export interface RunOptions {
   /** The replay name (golden headers, hash files). Default '-'. */
   readonly name?: string;
-  /** Override the header's layout preset. */
-  readonly layout?: string;
+  /** Override the header's layout preset: another preset, or a stage size in device px (DPR 1, as a non-preset layout is). */
+  readonly layout?: LayoutPresetId | LayoutInput;
   /** Stop after this tick (default: the whole replay). */
   readonly to?: number;
   /** Called after each tick's typeset. */

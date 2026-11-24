@@ -45,6 +45,11 @@ export function aimMarkCells(cols: number, rows: number): [number, number][] {
   return [((cols - 1) >> 1) - 1, (cols >> 1) + 1].filter((c) => c >= 1 && c <= cols - 2).map((c) => [c, row]);
 }
 
+/** Whether (c, r) is one of the mark's cells on a cols × rows grid (aimMarkCells), allocation-free for the frame path. */
+export function isAimMarkCell(cols: number, rows: number, c: number, r: number): boolean {
+  return r === (rows - 1) >> 1 && (c === ((cols - 1) >> 1) - 1 || c === (cols >> 1) + 1) && c >= 1 && c <= cols - 2;
+}
+
 /** Writes (on) or clears (off, only a texel of the mark's own role) one arm at column `col`. */
 function arm(ov: OverlayBuffer, col: number, row: number, on: boolean, glyph: number): void {
   if (col < 1 || col > ov.cols - 2) return;

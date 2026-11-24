@@ -26,16 +26,23 @@
 //   a scene actor and wins its cell); then each impact within MAX_RANGE of the
 //   eye, `:` over `"` at its end point (a kill's too: the record keeps the
 //   point after the creature has gone).
-// - Over the weapon art: a shot cell never covers a weapon texel but a rifle
-//   trace's first cell, the muzzle cell, where `'` replaces the barrel's top
-//   (or a kick's blank top cell), so a near target cannot hide that cue unless
-//   its body covers the muzzle too.
-// - A hit's impact moves beside the body over it: when a scene actor holds
-//   either of its cells (mostly the target's body, at its mid-height), it
-//   takes the nearest columns on the same rows where neither cell holds one,
-//   left first at equal distance, within 1..cols − 2 (the creature's outline
-//   cells, which lose to the overlay); with none free it stays. A wall's or a
-//   burst's impact never moves. It reads only the scene's actor flags, which
+// - Over the weapon art and the aim mark (typeset/shot-cells.ts shotKept): a
+//   shot cell never covers a weapon texel but a rifle trace's first cell, the
+//   muzzle cell, where `'` replaces the barrel's top (or a kick's blank top
+//   cell), so a near target cannot hide that cue unless its body covers the
+//   muzzle too. While the art is drawn no other shot cell takes the muzzle
+//   cell, so no impact or streak replaces that `'`; and none takes the aim
+//   mark's two cells, which the aim pass draws over the shots.
+// - A hit's impact moves beside what blocks it (shot-cells.ts shotBlocked):
+//   when a scene actor holds either of its cells (mostly the target's body, at
+//   its mid-height), or the overlay keeps one (the art, the muzzle cell, the
+//   aim mark), it takes the nearest columns on the same rows where neither
+//   cell is blocked, left first at equal distance, within 1..cols − 2 (often
+//   the creature's outline cells, which lose to the overlay); with none free
+//   it stays. So on a 9-row grid, where the tiny art's top row lies right under
+//   the aim mark's, a near hit whose trace is one cell under the target's
+//   letter still shows its mark. A wall's or a burst's impact never moves.
+//   It reads only the scene's actor flags and the overlay's own cells, which
 //   no option changes.
 // - Tone: role shotTrace or shotImpact, the marker family's white (shade 3,
 //   the aim mark's), Flag.overlay, never reverse: at most 0.0833 in every
@@ -50,7 +57,7 @@
 // frame's muzzle cell stays), and doubles go through Float64Array slots
 // (ShotPass.f, ActorPass.f), never as call arguments or results.
 
-import { cellIndex, FG, FLAGS, GLYPH, ROLE, TEXEL_BYTES, type CellBuffer, type OverlayBuffer } from '../cells/buffer.ts';
+import { FG, FLAGS, GLYPH, ROLE, TEXEL_BYTES, type CellBuffer, type OverlayBuffer } from '../cells/buffer.ts';
 import { Flag, Role } from '../cells/roles.ts';
 import type { RenderYaw } from '../math/angle.ts';
 import type { Caster } from '../render/caster.ts';
@@ -58,6 +65,7 @@ import { ShotKind, type Pose, type ProjectileView } from '../render/contracts.ts
 import { MAX_RANGE } from '../tuning.ts';
 import { F_OCOL, F_OD, F_OSR, F_PX, F_PY, F_PZ, projectPoint, type ActorPass } from './actor-pass.ts';
 import { Family, SHADES } from './palette.gen.ts';
+import { shotBlocked, shotKept, type ShotKeep } from './shot-cells.ts';
 import type { OverlayFrame } from './typesetter.ts';
 import { muzzleRow } from './weapon.ts';
 
@@ -78,25 +86,32 @@ const S_Y0 = 1;
 const S_X1 = 2;
 const S_Y1 = 3;
 
-export interface ShotPass {
+export interface ShotPass extends ShotKeep {
   /** The overlay texel indices written this frame (n of them), cleared before the next frame's. */
   readonly written: Int32Array;
   n: number;
   /** A line's end points, in cells: x0, y0, x1, y1. */
   readonly f: Float64Array;
+  /** This frame's muzzle cell's texel index while the art is drawn, −1 with none (shot-cells.ts). */
+  muzzle: number;
+  /** 1 when this frame draws the aim mark (OverlayFrame.aim), so its cells are kept. */
+  mark: number;
 }
 
 /** The pass for a cols × rows overlay (the typesetter builds one per layout). */
-export const createShotPass = (cols: number, rows: number): ShotPass => ({ written: new Int32Array(cols * rows), n: 0, f: new Float64Array(4) });
+export const createShotPass = (cols: number, rows: number): ShotPass => ({ written: new Int32Array(cols * rows), n: 0, f: new Float64Array(4), muzzle: -1, mark: 0 });
 
-/** Writes one shot texel at (c, r): never in the edge columns or off the grid, never over the weapon art but at the muzzle cell. */
-function put(sp: ShotPass, ov: OverlayBuffer, c: number, r: number, glyph: number, role: number, overWeapon: number): void {
+/**
+ * Writes one shot texel at (c, r): never in the edge columns or off the grid, and never on a cell the overlay keeps (the
+ * art, the muzzle cell, the aim mark: shot-cells.ts shotKept) but with `first` 1, a rifle trace's first cell, the muzzle cell.
+ */
+function put(sp: ShotPass, ov: OverlayBuffer, c: number, r: number, glyph: number, role: number, first: number): void {
   if (c < 1 || c > ov.cols - 2 || r < 0 || r >= ov.rows) return;
+  if (first === 0 && shotKept(ov, sp, c, r)) return;
   const i = r * ov.cols + c;
   const o = i * TEXEL_BYTES;
   const gpu = ov.gpu;
   const was = gpu[o + ROLE];
-  if (was === Role.weapon && overWeapon === 0) return;
   if (was !== Role.shotTrace && was !== Role.shotImpact) sp.written[sp.n++] = i;
   gpu[o + GLYPH] = glyph;
   gpu[o + FG] = SHOT_FG;
@@ -107,7 +122,7 @@ function put(sp: ShotPass, ov: OverlayBuffer, c: number, r: number, glyph: numbe
 /**
  * The line from (f[S_X0], f[S_Y0]) to (f[S_X1], f[S_Y1]) of sp.f, clipped to the grid (its near end, the muzzle, is
  * inside it or on its bottom edge), one cell per half-cell sample: `'`, or `.` past two thirds of it when `fade` is 1.
- * With `muzzle` 1 its first cell may cover the weapon art (a rifle trace's muzzle cell).
+ * With `muzzle` 1 its first cell may take the muzzle cell, over the weapon art (a rifle trace's); a streak's may not.
  */
 function line(sp: ShotPass, ov: OverlayBuffer, fade: number, muzzle: number): void {
   const f = sp.f;
@@ -165,19 +180,14 @@ function project(sp: ShotPass, ap: ActorPass, c: Caster, pose: Pose, ry: RenderY
   return true;
 }
 
-/** Whether scene cell (c, r) of the logical window holds an actor (false off the window). */
-function actorAt(scene: CellBuffer, cols: number, rows: number, c: number, r: number): boolean {
-  if (c < 0 || c >= cols || r < 0 || r >= rows) return false;
-  return ((scene.gpu[cellIndex(cols + 2, c, r) * TEXEL_BYTES + FLAGS] ?? 0) & Flag.actor) !== 0;
-}
-
-/** The nearest column to `ec` within 1..cols − 2 where neither (c, er − 1) nor (c, er) holds a scene actor, left first; `ec` when none. */
-function beside(scene: CellBuffer, cols: number, rows: number, ec: number, er: number): number {
+/** The nearest column to `ec` within 1..cols − 2 where neither (c, er − 1) nor (c, er) is blocked (shot-cells.ts shotBlocked), left first; `ec` when none. */
+function beside(sp: ShotPass, ov: OverlayBuffer, scene: CellBuffer, ec: number, er: number): number {
+  const cols = ov.cols;
   for (let dc = 1; dc < cols; dc++) {
     const l = ec - dc;
-    if (l >= 1 && l <= cols - 2 && !actorAt(scene, cols, rows, l, er - 1) && !actorAt(scene, cols, rows, l, er)) return l;
+    if (l >= 1 && l <= cols - 2 && !shotBlocked(scene, ov, sp, l, er - 1) && !shotBlocked(scene, ov, sp, l, er)) return l;
     const r = ec + dc;
-    if (r >= 1 && r <= cols - 2 && !actorAt(scene, cols, rows, r, er - 1) && !actorAt(scene, cols, rows, r, er)) return r;
+    if (r >= 1 && r <= cols - 2 && !shotBlocked(scene, ov, sp, r, er - 1) && !shotBlocked(scene, ov, sp, r, er)) return r;
   }
   return ec;
 }
@@ -204,6 +214,8 @@ export function drawShots(sp: ShotPass, ap: ActorPass, c: Caster, pose: Pose, ry
   const cols = ov.cols;
   const rows = ov.rows;
   const m = muzzleRow(cols, rows, view);
+  sp.muzzle = m < rows ? m * cols + (cols >> 1) : -1;
+  sp.mark = view.aim === 1 ? 1 : 0;
   const f = sp.f;
   const af = ap.f;
   const v = view.shots;
@@ -240,7 +252,7 @@ export function drawShots(sp: ShotPass, ap: ActorPass, c: Caster, pose: Pose, ry
     if (!project(sp, ap, c, pose, ry, cols) || !((af[F_OD] ?? 0) <= MAX_RANGE)) continue;
     let ec = Math.floor(f[S_X1] ?? 0);
     const er = Math.floor(f[S_Y1] ?? 0);
-    if (kind === ShotKind.hitImpact && (actorAt(scene, cols, rows, ec, er - 1) || actorAt(scene, cols, rows, ec, er))) ec = beside(scene, cols, rows, ec, er);
+    if (kind === ShotKind.hitImpact && (shotBlocked(scene, ov, sp, ec, er - 1) || shotBlocked(scene, ov, sp, ec, er))) ec = beside(sp, ov, scene, ec, er);
     put(sp, ov, ec, er - 1, SHOT_IMPACT_TOP_GLYPH, Role.shotImpact, 0);
     put(sp, ov, ec, er, SHOT_IMPACT_GLYPH, Role.shotImpact, 0);
   }

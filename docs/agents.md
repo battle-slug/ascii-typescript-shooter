@@ -782,23 +782,36 @@ a restore draw them the same, and no option changes them.
   shot record's `ShotView` and the player's shells: each rifle shot's trace at
   ages 0-3 (4 ticks, so each shot of a 10/s burst shows its own; 2 typesets at
   30 Hz), a line of `'` from the muzzle (the drawn art's top in column
-  `cols >> 1`, lowered with it) to where the shot went, its last third `.` for
-  a far shot (no hit or wall within 40 cells), which leaves no mark; a streak
-  of `'` to each of the player's shells in flight; and an impact, `:` over `"`,
-  at a hit's, a wall's or a shell's stop for 8 ticks (a kill's too). End points
-  are projected each frame from the frame's pose, so a trace moves with the
-  world after a turn or a step, and one turned off the view runs from the
-  muzzle to the edge on its side. A shot cell covers the weapon only at a rifle
-  trace's muzzle cell and never columns 0 and `cols − 1`; a hit's impact moves
-  beside the body over it. Every scene actor, creature bodies included, shows
-  through them, and the aim mark is drawn over them. Roles `shotTrace` and
-  `shotImpact` (17, 18), marker white: at most 0.0833, below the flash
-  threshold in every palette row, so at gain 1 they can never flash, on any
-  display. They have no headroom, though, at N_thr 3 or below, which only DPR-1
-  displays with huge cells reach (7680×4320 has 3; 15360×8640 and 11520×2160
-  have 1): at the headroom gain they raise runs there that already WARN or
-  FAIL. A change that brightens surfaces re-checks them there (below, Flash
-  safety).
+  `cols >> 1`, lowered with it) to where the shot went, its last third `.` for a far
+  shot (no hit or wall within 40 cells), which leaves no mark; a streak of `'`
+  to each of the player's shells in flight; and an impact, `:` over `"`, at a
+  hit's, a wall's or a shell's stop for 8 ticks (a kill's too). End points are
+  projected each frame from the frame's pose, so a trace moves with the world
+  after a turn or a step, and one turned off the view runs from the muzzle to
+  the edge on its side. A shot cell covers the weapon only at a rifle trace's
+  first cell, the muzzle cell, and never columns 0 and `cols − 1`. While the
+  art is drawn no other shot cell takes the muzzle cell (no impact or streak
+  replaces the trace's `'` there), and none takes the aim mark's two cells
+  (`typeset/shot-cells.ts shotKept`). A hit's impact moves when either of its
+  cells is blocked, by a scene actor (the body over it) or by a cell the
+  overlay keeps (the art, the muzzle cell, the aim mark), to the nearest
+  columns where neither is, left first (`shotBlocked`, which the move and its
+  condition share); a wall's or a shell's keeps its column. So every rifle
+  shot shows a trace or impact cell in each of its frames at ages 0-3 on every
+  grid that draws the weapon, the 9-row ones included, where the tiny art's
+  top row lies right under the aim mark's
+  (`tests/determinism/onscreen.shared.test.ts` at `a51-landscape` and 113x9).
+  There, a shell's
+  streak may find no free cell as it nears the aim point; its own `*` head
+  shows its flight, and its impact where it stops. Every scene actor, creature
+  bodies included, shows through them, and the aim mark is drawn over them.
+  Roles `shotTrace` and `shotImpact` (17, 18), marker white: at most 0.0833,
+  below the flash threshold in every palette row, so at gain 1 they can never
+  flash, on any display. They have no headroom, though, at N_thr 3 or below,
+  which only DPR-1 displays with huge cells reach (7680×4320 has 3; 15360×8640
+  and 11520×2160 have 1): at the headroom gain they raise runs there that
+  already WARN or FAIL. A change that brightens surfaces re-checks them there
+  (below, Flash safety).
 
 ## Flash safety (task 1.8)
 

@@ -23,7 +23,7 @@ import { createSim, stepSim } from '../../src/core/sim/state.ts';
 import { IDLE_INTENT } from '../../src/core/sim/input.ts';
 import { EYE_HEIGHT, FLASH_DELTA, MAX_RANGE, PLAYER_RADIUS } from '../../src/core/tuning.ts';
 import { createActorPass, type ActorPass } from '../../src/core/typeset/actor-pass.ts';
-import { aimMarkCells } from '../../src/core/typeset/aim.ts';
+import { aimMarkCells, drawAim } from '../../src/core/typeset/aim.ts';
 import { isAllowed, RESERVED_GLYPHS } from '../../src/core/typeset/classes.ts';
 import { EDGE_MARK_FG, EDGE_MARK_FLAGS, EDGE_MARK_LEFT, EDGE_MARK_RIGHT } from '../../src/core/typeset/edge-mark.ts';
 import { CVD_KINDS, Family, SHADES, THREAT_PRESETS } from '../../src/core/typeset/palette.gen.ts';
@@ -536,6 +536,53 @@ describe('impact marks', () => {
     const wall = covered(28, 32, 30, 34, ShotKind.impact);
     expect(impactAt(wall)).toEqual(['30,31', '30,32']);
     for (const r of [full, wall, covered(28, 32, 30, 34, ShotKind.hitImpact)]) expect(Buffer.from(r.scene.gpu).equals(Buffer.from(r.before))).toBe(true);
+  });
+
+  /**
+   * A 9-row grid with an odd column count (113 × 9, a 1366 × 216 stage at DPR 1): the tiny rifle's top row, the muzzle's (5),
+   * lies right under the aim mark's (4), its `,,` in columns 55 and 56 and the arms at (55, 4) and (57, 4). The rig draws the
+   * weapon, the shots and the aim mark, as typesetFrame does; `body` lists the scene's actor cells, [column, row]. The impact's
+   * end point is the one that projects to overlay (x, y).
+   */
+  function nineRows(kind: number, x: number, y: number, body: readonly (readonly [number, number])[], trace = false): Rig {
+    const r = rig(113, 9);
+    r.view.aim = 1;
+    for (const [c, row] of body) writeCell(r.scene, c, row, glyphOf('#'), 29, Role.creatureBody, Flag.actor);
+    const d = 3;
+    const end = [r.pose.x + d * Math.cos((x - 113 / 2) * r.proj.dtheta), r.pose.y + d * Math.sin((x - 113 / 2) * r.proj.dtheta), EYE_Z + ((r.proj.horizon - 4 * y) * d) / r.proj.Fs] as const;
+    const [sx, sy] = screenOf(r, end);
+    expect([Math.floor(sx), Math.floor(sy)], 'the end point projects to its cell').toEqual([Math.floor(x), Math.floor(y)]);
+    if (trace) shot(r, ShotKind.wall, end);
+    shot(r, kind, end);
+    draw(r);
+    drawAim(r.ov, r.view);
+    return r;
+  }
+
+  it('on a 9-row grid, a hit’s impact moves past a column whose cell holds the aim mark: at 54, not on the arm at (55, 4), where the mark would cover its `"`', () => {
+    expect(aimMarkCells(113, 9)).toEqual([[55, 4], [57, 4]]);
+    const r = nineRows(ShotKind.hitImpact, 56.5, 4.5, [[56, 3], [56, 4]]);
+    expect(shotCells(r.ov, Role.shotImpact).map((k) => `${k.c},${k.r}:${k.ch}`)).toEqual(['54,3::', '54,4:"']);
+    for (const [c, row] of aimMarkCells(113, 9)) expect(texel(r.ov, c, row).role).toBe(Role.aim);
+  });
+
+  it('on a 9-row grid, a hit’s impact moves past a column whose cell holds a weapon texel: at 60, not at 58, whose (58, 7) is the art’s', () => {
+    const r = nineRows(ShotKind.hitImpact, 59.5, 7.5, [[59, 6], [59, 7]]);
+    expect(texel(r.ov, 58, 7).role, 'the art at (58, 7)').toBe(Role.weapon);
+    expect(shotCells(r.ov, Role.shotImpact).map((k) => `${k.c},${k.r}:${k.ch}`)).toEqual(['60,6::', '60,7:"']);
+  });
+
+  it('on a 9-row grid, an impact on the muzzle cell: a wall’s leaves the rifle trace’s `\'` there and draws only its `:`; a hit’s moves beside, past the aim mark’s arms', () => {
+    const m = muzzleRow(113, 9, { weapon: 1, sinceShot: -1, wait: 0, aim: 1, shots: createShotView(0) });
+    expect(m).toBe(5);
+    const wall = nineRows(ShotKind.impact, 56.5, 5.5, [], true);
+    expect(texel(wall.ov, 56, 5), "the muzzle cell keeps the trace's first cell").toMatchObject({ ch: "'", role: Role.shotTrace });
+    expect(shotCells(wall.ov, Role.shotImpact).map((k) => `${k.c},${k.r}:${k.ch}`)).toEqual(['56,4::']);
+    const art = nineRows(ShotKind.impact, 56.5, 5.5, []);
+    expect(texel(art.ov, 56, 5), 'with no trace, the art keeps the muzzle cell').toMatchObject({ ch: ',', role: Role.weapon });
+    const hit = nineRows(ShotKind.hitImpact, 56.5, 5.5, [], true);
+    expect(texel(hit.ov, 56, 5)).toMatchObject({ ch: "'", role: Role.shotTrace });
+    expect(shotCells(hit.ov, Role.shotImpact).map((k) => `${k.c},${k.r}:${k.ch}`)).toEqual(['54,4::', '54,5:"']);
   });
 });
 
