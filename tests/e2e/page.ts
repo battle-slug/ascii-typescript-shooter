@@ -5,8 +5,10 @@
 //
 // - useBrowser() launches the engine once per file (Chromium with the software
 //   GL flags of the browser project) and open() gives each test its own context
-//   and page: 1280x720 CSS px at dpr 1, ?agent=1&lockstep=1 and no ?layout=,
-//   so the grid is the measured one. (A preset keeps its own grid in any stage:
+//   and page: 1280x720 CSS px at dpr 1, ?agent=1&lockstep=1 (open({ lockstep:
+//   false }): ?agent=1 alone, so main.ts's rAF loop runs the ticks, for
+//   tests/e2e/frame-loop.e2e.test.ts) and no ?layout=, so the grid is the
+//   measured one. (A preset keeps its own grid in any stage:
 //   pixel4a-landscape's 2340x1080 device px would leave the weapon's rows past
 //   this canvas, which shows only what fits.) open() waits for the Session and
 //   #stage[data-layout], and checks the grid fits the canvas.
@@ -101,6 +103,11 @@ export interface OpenOptions {
   readonly eat?: readonly string[];
   /** What navigator.clipboard.writeText does after recording the text (default: resolve). */
   readonly clipboard?: 'resolve' | 'reject';
+  /**
+   * ?lockstep=1 (default true): the agent's clock runs every tick. False: main.ts's own rAF loop runs them from Start, as in
+   * play, and advance() runs nothing (a blur or a hidden page then pauses, as in play).
+   */
+  readonly lockstep?: boolean;
 }
 
 interface InitArgs {
@@ -360,7 +367,7 @@ class GamePage implements Game {
       const page = await context.newPage();
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
-      await page.goto(`${inject('e2eUrl')}?agent=1&lockstep=1`);
+      await page.goto(`${inject('e2eUrl')}?agent=1${o.lockstep === false ? '' : '&lockstep=1'}`);
       await page.waitForFunction(() => window.__glyph?.session != null && document.querySelector('#stage[data-layout]') !== null, undefined, { timeout: 30_000 });
       const layout = await page.evaluate(() => window.__glyph?.layout() ?? null);
       if (layout === null) throw new Error('no layout after boot');

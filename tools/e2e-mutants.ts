@@ -65,6 +65,7 @@ const T = Object.freeze({
   copy: { file: 'copy.e2e.test.ts', title: 'Shift+C writes the frame text, the status line reads the copy message for the grid, and no tick runs' },
   death: { file: 'death.e2e.test.ts', title: 'idle, the player dies on tick 683: the rifle at rest and the aim mark stay, behind the pause dialog, after the resume and a tick later' },
   boot: { file: 'boot.e2e.test.ts', title: 'no text screen, window.__glyph, the start dialog at tick 0 with the clock stopped, the grid inside the canvas, the aim mark, no CSP violation' },
+  frame: { file: 'frame-loop.e2e.test.ts', title: 'after Start the page runs its own ticks: Shift+I turns immortal mode on and shows the IMMORTAL label, 2 selects the launcher, and a tap of Space fires it' },
 });
 
 /** The planned mutants: one exact string each, and the test that must catch it. */
@@ -99,6 +100,14 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
     replace: 'takeIntent(controls.pending, false)',
     breaks: "the keyboard tick (frame()'s and the agent's 'keys') never takes the latched presses",
     test: T.launcher,
+  },
+  {
+    id: 'frame-first',
+    file: 'src/web/main.ts',
+    find: 'keyboardTick(i === 0)',
+    replace: 'keyboardTick(false)',
+    breaks: "the rAF loop's frames never take the latched presses (the weapon, the immortal toggle, a tap); the agent's 'keys' still do",
+    test: T.frame,
   },
   { id: 'devices-active', file: 'src/web/input/devices.ts', find: '!active() ||', replace: '', breaks: 'keys latch while paused', test: T.pause },
   {

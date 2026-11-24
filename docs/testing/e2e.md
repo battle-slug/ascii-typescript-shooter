@@ -14,11 +14,13 @@ Install the two engines once, as for the browser tests: `npx playwright install 
 | `npm run test:e2e:chromium -- tests/e2e/weapon.e2e.test.ts -t "<title>"` | one test, by its exact title |
 | `npm run e2e:mutants` | the e2e mutants (below), in Chromium |
 
-`npm test` never runs them, and `npm run test:browser` neither. The whole suite, both engines, takes about two and a half minutes (212 tests in 20 files locally); each project runs one file at a time.
+`npm test` never runs them, and `npm run test:browser` neither. The whole suite, both engines, takes about three minutes (214 tests in 22 files locally: 80 s in Chromium, 88 s in WebKit); each project runs one file at a time.
 
 **What a run does.** `tests/e2e/setup.ts`, the projects' `globalSetup`, builds the preview page into a fresh temporary directory (`tools/lib/preview-server.ts buildPreview`: `vite build --mode preview`, then the CSP stamp of `tools/csp.ts`, as `npm run build:preview` does; nothing is written into the repo). It serves that directory on 127.0.0.1 with the headers of `public/_headers` (`serveDir`), as the host does, and removes it afterwards. With `GLYPH_E2E_URL=<url>` it builds nothing and tests that URL instead: the mutant tool uses it, and so can you, for a preview build you serve yourself with its headers.
 
 **Each test** (`tests/e2e/page.ts`) opens its own browser context and page at 1280x720 CSS px and dpr 1, on `?agent=1&lockstep=1` with no `?layout=`, so the grid is the one the page measures. It reads the page only through `__glyph.read()`, `frameText()`, `layout()` and the Session's getters, and steps it only through the agent's clock, mostly `advance(n, 'keys')`, which feeds the real keyboard into the ticks. A Node twin, a Session on the page's level, seed 0 and layout stepped through the same intents, gives the expected state, hash and frames. After every test the page must have logged no CSP violation and no uncaught error, counted from before the boot.
+
+**One test runs the real loop.** `frame-loop` opens the page without lockstep (`open({ lockstep: false })`, `?agent=1` alone), so from Start main.ts's own rAF loop runs the ticks, as in play, and the agent's clock runs none. `advance(n, 'keys')` shares the keyboard tick with that loop but not the loop's own flag that gives a frame's first tick the latched presses (`keyboardTick(i === 0)` in `frame()`), so only this test covers it. With real keys it waits on the page's state (`expect.poll` over `read()`, no sleeps): Shift+I turns immortal mode on and the `IMMORTAL` label and status line show it, 2 selects the launcher, and a tap of Space (down and up back to back) fires it. Its mutant, `frame-first`, turns that flag into `false`; the immortal check kills it in Chromium and WebKit, and the weapon check would too, while the tap alone might not (a frame can run between its keydown and keyup, and a held key fires on any tick).
 
 ## What they cover
 
@@ -33,14 +35,17 @@ Install the two engines once, as for the browser tests: `npx playwright install 
 | `immortal` | Shift+I, the `IMMORTAL` label and its status line, one DOM write per toggle; plain I, Ctrl+Shift+I and a repeat do nothing |
 | `death` | the at-rest rifle and the aim mark stay after the player dies, behind the pause dialog and after the resume |
 | `copy` | Shift+C writes the frame text; a rejected write opens the fallback, whose Escape closes only it |
+| `frame-loop` | without lockstep, the page's own rAF loop: Shift+I and its label, 2 and a tap of Space, each taken by a frame's first tick |
 
 In every test the aim mark is checked at every step (in `start`, `paused` and after every advance), and after every keyboard tick that fires, the next frame must hold that shot: a rifle trace from the muzzle cell up, or the launcher's streak to its shell.
+
+**The one CSP violation a test may log: a WebKit screenshot's.** Playwright's `page.screenshot` appends `<style>body {}</style>` to the page in WebKit, then removes it, to sync the page's animations before it captures (its `inPagePrepareForScreenshots`, whatever the screenshot's options). The page's CSP admits only hashed styles, so WebKit logs one `style-src-elem` violation of an inline style for each screenshot: Playwright's, not the page's, and Chromium logs none. The weapon test's on-screen check needs the screenshot (it compares the composited pixels, not the canvas), so `inkAt` in `tests/e2e/page.ts` vouches for exactly that one: after each WebKit screenshot it waits for the log to gain exactly `{ directive: 'style-src-elem', blocked: 'inline', sample: '' }`, one entry, and allows only it. Any other violation, or a second one, still fails the test in the check after it, so the allowance cannot hide a violation of the page's own.
 
 **Every test fails when its control is broken.** Each binding's case also runs with KeyQ, which no rule binds (the idle twin, and its effect fails), and under a key-eater: a capture listener added before the page's own that stops the key's events, so its positive assertion fails. A control case that passes is a broken test.
 
 ## The e2e mutants
 
-`npm run e2e:mutants` (`tools/e2e-mutants.ts`) breaks the code itself, one exact string at a time: 24 mutants, from a swapped binding and the Shift+I rule to the immortal guard, the pause gate, the dialog's click, the copy key, the launcher's art, the rifle's lowering, the shot record, the weapon and the aim mark when dead, the wall walk, the aim pass and the `IMMORTAL` label.
+`npm run e2e:mutants` (`tools/e2e-mutants.ts`) breaks the code itself, one exact string at a time: 25 mutants, from a swapped binding and the Shift+I rule to the immortal guard, the keyboard tick and frame()'s first-tick flag, the pause gate, the dialog's click, the copy key, the launcher's art, the rifle's lowering, the shot record, the weapon and the aim mark when dead, the wall walk, the aim pass and the `IMMORTAL` label.
 
 - For each, a transform plugin builds a preview of its own with the string replaced. The build fails unless the string occurs exactly once in its module and the module is in the bundle, so a mutant whose code has moved is never a silent no-op.
 - The tool serves that build and runs the one e2e test named for the mutant, by its file and exact title, with `GLYPH_E2E_URL`. That test must fail.

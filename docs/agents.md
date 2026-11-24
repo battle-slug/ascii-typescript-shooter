@@ -596,7 +596,8 @@ runs them). They are Node tests that drive the built page through the
   host does. With `GLYPH_E2E_URL` set it builds nothing and tests that URL.
 - **Each test** opens its own context and page (`tests/e2e/page.ts`): 1280x720
   CSS px at dpr 1, `?agent=1&lockstep=1` and no `?layout=`, so the grid is the
-  measured one. Init scripts, which run before the page's and are exempt from
+  measured one. One test, `frame-loop`, opens `?agent=1` alone, so main.ts's
+  own rAF loop runs its ticks, as in play. Init scripts, which run before the page's and are exempt from
   its CSP, record every `securitypolicyviolation` and every
   `navigator.clipboard.writeText` text (resolving, or rejecting on request:
   WebKit grants no clipboard permission). After each test the page must have
@@ -605,7 +606,8 @@ runs them). They are Node tests that drive the built page through the
   toggles a `<style>` in the page to sync animations, which the CSP blocks;
   the screenshot helper allows exactly that one.
 - Tests read only through `__glyph.read()`, `frameText()`, `layout()` and the
-  Session's getters, and step only through the agent's clock. Their sim is
+  Session's getters, and the lockstep ones step only through the agent's
+  clock. Their sim is
   checked against a Node twin: a Session on the page's level, seed 0 and
   layout, stepped through the same intents one typeset a tick, as lockstep
   steps it, so its state, hash and frames are the page's.
@@ -620,8 +622,10 @@ runs them). They are Node tests that drive the built page through the
   frame, E at the mech-room door), `chords`, `weapon` (1 and 2; the rifle
   lowered after a launcher shot, rising to rest, firing 40 ticks after it: the
   shared cooldown), `immortal` (Shift+I, its label and status line, one DOM
-  write a toggle), `death` (the rifle and the aim mark stay) and `copy`
-  (Shift+C, the fallback on a rejected write).
+  write a toggle), `death` (the rifle and the aim mark stay), `copy`
+  (Shift+C, the fallback on a rejected write) and `frame-loop` (no lockstep:
+  frame()'s own first tick takes Shift+I and its label, 2 and a tap of Space,
+  waiting on `read()`, with no sleeps).
 - **At every step** the aim mark is checked (in `start`, `paused` and after
   every advance: both cells hold it, and the text shows it where it wins the
   composite), and after every keyboard tick that fires, the next frame holds
@@ -637,10 +641,10 @@ runs them). They are Node tests that drive the built page through the
   (`render/frag-mirror.ts`), ink against black; under the Digit2 key-eater the
   launcher's do not.
 - **The mutants** (`npm run e2e:mutants`, `tools/e2e-mutants.ts`; `-- --only
-  id,id`, `-- --engine webkit`, `-- --json`): 24 source mutants, each one
+  id,id`, `-- --engine webkit`, `-- --json`): 25 source mutants, each one
   exact string replaced in one module (a binding swapped, the Shift+I rule,
-  the immortal guard, main.ts's resume drop and its shared keyboard tick, the
-  pause gate, the pause key, the dialog's click and its
+  the immortal guard, main.ts's resume drop, its shared keyboard tick and
+  frame()'s own first-tick flag, the pause gate, the pause key, the dialog's click and its
   `stopImmediatePropagation`, the copy key's Shift, the launcher's art, the
   rifle's lowering, the shot record, the weapon and the aim mark when dead, a
   hit's end height, the wall walk, the aim pass, the IMMORTAL label). Each is

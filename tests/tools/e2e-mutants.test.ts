@@ -61,8 +61,10 @@ describe('the e2e mutants', () => {
       shotRecord: count('src/core/render/shot-record.ts'),
       typesetter: count('src/core/typeset/typesetter.ts'),
       immortalUi: count('src/web/ui/immortal.ts'),
-    }).toEqual({ controls: 7, actors: 1, main: 2, devices: 1, dialogRules: 1, dialogUi: 2, copy: 1, weapon: 1, session: 4, shotRecord: 2, typesetter: 1, immortalUi: 1 });
-    expect(MUTANTS).toHaveLength(24);
+    }).toEqual({ controls: 7, actors: 1, main: 3, devices: 1, dialogRules: 1, dialogUi: 2, copy: 1, weapon: 1, session: 4, shotRecord: 2, typesetter: 1, immortalUi: 1 });
+    expect(MUTANTS).toHaveLength(25);
+    // frame()'s own first-tick flag, apart from the keyboard tick it shares with the agent's 'keys' (the rAF-loop test).
+    expect(MUTANTS.find((m) => m.find === 'keyboardTick(i === 0)')).toMatchObject({ file: 'src/web/main.ts', replace: 'keyboardTick(false)', test: { file: 'frame-loop.e2e.test.ts' } });
   });
 
   it('the plugin replaces the one occurrence in its module, and leaves every other module alone', () => {
