@@ -132,7 +132,7 @@ import { claim, createClaimBuffer, resetClaims, type ClaimBuffer } from './claim
 import { SPECIES_LETTERS } from './classes.ts';
 import { CREATURE_ART, LETTER_MARK, Pose as ArtPose, SIZE_BAND, SIZE_EPOCH_TICKS, SIZE_EPOCH_WINDOW, SLOT_COUNT, SLOT_ROWS, slotFor, STRIDE } from './creature-art.ts';
 import { Family, SHADES } from './palette.gen.ts';
-import { creatureVisibility, pickupVisible, VIS_HIDDEN, visShade, visUpper } from './visibility.ts';
+import { creatureVisibilityAt, pickupVisible, VIS_HIDDEN, visShade, visUpper } from './visibility.ts';
 
 /** Crowd spread candidates as [dCol, dRow], in scan order: N, S, E, W, then the diagonals. */
 export const SPREAD_DIRS: readonly (readonly [number, number])[] = Object.freeze([
@@ -655,11 +655,14 @@ export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, 
     const r = actors.radius[k] ?? 0;
     if (!(d > r)) continue; // at the eye (or NaN)
 
-    // The visibility rule, from the static light of the actor's cell.
+    // The visibility rule, from the static light of the actor's cell. The distance goes in f[F_FD], where the depth
+    // clips below read it too: a double passed to the call would be boxed.
     const cx = Math.floor(actors.x[k] ?? 0);
     const cy = Math.floor(actors.y[k] ?? 0);
     const light = cx >= 0 && cy >= 0 && cx < g.w && cy < g.h ? (g.staticLight[cy * g.w + cx] ?? 0) : 0;
-    const vis = creatureVisibility((actors.alert[k] ?? AlertState.unaware) !== AlertState.unaware, d, light);
+    const f = ap.f;
+    f[F_FD] = d;
+    const vis = creatureVisibilityAt((actors.alert[k] ?? AlertState.unaware) !== AlertState.unaware, f, F_FD, light);
     if (vis === VIS_HIDDEN) continue;
     const glyph = visUpper(vis) ? (SPECIES_UPPER[sp] ?? 0) : (SPECIES_LOWER[sp] ?? 0);
     const warn = actors.warn[k] === 1;
@@ -672,7 +675,6 @@ export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, 
     // Columns: the rays whose centres fall between the left and right edges.
     const ux = dx / d;
     const uy = dy / d;
-    const f = ap.f;
     f[F_VX] = dx + uy * r;
     f[F_VY] = dy - ux * r;
     let g0 = raysBefore(dir, n2, f, 0) % n2;
@@ -707,9 +709,9 @@ export function claimActors(ap: ActorPass, c: Caster, g: WorldGrid, pose: Pose, 
     const sz = nextSize(ap, latchGet(size, ent, NO_SIZE), tick);
     latchPut(size, ent, sz);
 
-    // The projected footprint: every cell with a visible sample (the letter alone's cells; the art letter's fallback).
+    // The projected footprint: every cell with a visible sample beyond f[F_FD] (the letter alone's cells; the art
+    // letter's fallback).
     let nf = 0;
-    f[F_FD] = d;
     for (let q = 0; q < nr; q++) {
       const gq = (g0 + q) % n2;
       const j = screenCol(gq >> 1, col0, M, N);

@@ -16,7 +16,10 @@
 //   uppercase.
 //
 // The result packs into one small integer (no allocation per actor):
-// VIS_HIDDEN, or shade | VIS_UPPER when uppercase.
+// VIS_HIDDEN, or shade | VIS_UPPER when uppercase. The frame path passes the
+// distance in a Float64Array slot (creatureVisibilityAt), never as an
+// argument: a JIT boxes a double it passes to a call it does not inline, a
+// heap number a creature a typeset.
 
 import { FOG } from '../math/trig-table.gen.ts';
 import { CREATURE_BRIGHT_LIGHT, D_CLOSE, FLOOR_LEVEL, FOG_SIZE, FOG_STEPS_PER_CELL, L_DARK } from '../tuning.ts';
@@ -27,15 +30,32 @@ export const VIS_HIDDEN = -1;
 export const VIS_UPPER = 4;
 const SHADE_MASK = 3;
 
+/** The distance a caller off the frame path passes, put in a slot for the frame path's forms below. */
+const DIST = new Float64Array(1);
+
+/** A static light under the fog at the distance in f[slot], in cells (any distance, +Infinity included). */
+export function foggedLightAt(light: number, f: Float64Array, slot: number): number {
+  return ((light * (FOG[Math.min(FOG_SIZE - 1, (f[slot] ?? 0) * FOG_STEPS_PER_CELL) | 0] ?? 0) + 127) / 255) | 0;
+}
+
 /** A static light under the fog at `dist` cells (any distance, +Infinity included). */
-export const foggedLight = (light: number, dist: number): number => ((light * (FOG[Math.min(FOG_SIZE - 1, dist * FOG_STEPS_PER_CELL) | 0] ?? 0) + 127) / 255) | 0;
+export function foggedLight(light: number, dist: number): number {
+  DIST[0] = dist;
+  return foggedLightAt(light, DIST, 0);
+}
+
+/** creatureVisibility with the creature's distance in f[slot]: the frame path's form (typeset/actor-pass.ts). */
+export function creatureVisibilityAt(alerted: boolean, f: Float64Array, slot: number, cellLight: number): number {
+  if (!alerted && cellLight < L_DARK && (f[slot] ?? 0) > D_CLOSE) return VIS_HIDDEN;
+  const base = foggedLightAt(cellLight, f, slot) >= CREATURE_BRIGHT_LIGHT ? 1 : 0;
+  const unaware = base > FLOOR_LEVEL ? base : FLOOR_LEVEL;
+  return alerted ? (unaware + ALERT_SHADE_OFFSET) | VIS_UPPER : unaware;
+}
 
 /** VIS_HIDDEN, or the shade (0–3) | VIS_UPPER for an alerted creature. */
 export function creatureVisibility(alerted: boolean, dist: number, cellLight: number): number {
-  if (!alerted && cellLight < L_DARK && dist > D_CLOSE) return VIS_HIDDEN;
-  const base = foggedLight(cellLight, dist) >= CREATURE_BRIGHT_LIGHT ? 1 : 0;
-  const unaware = base > FLOOR_LEVEL ? base : FLOOR_LEVEL;
-  return alerted ? (unaware + ALERT_SHADE_OFFSET) | VIS_UPPER : unaware;
+  DIST[0] = dist;
+  return creatureVisibilityAt(alerted, DIST, 0, cellLight);
 }
 
 export const visShade = (v: number): number => v & SHADE_MASK;
