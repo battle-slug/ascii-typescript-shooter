@@ -19,23 +19,26 @@
 //   3 on every layout preset and on a 320 px phone at dpr 2 or 3; a dev or
 //   preview build's, with the dev group, at most 5 on every preset
 //   (tests/gl/legend.browser.test.ts). Off the presets the bound is in CSS px:
-//   at most 36 on any view 320 CSS px wide or more, at most 4 lines and 48 px
-//   narrower. The text size is the page's (index.html #legend): 12 px, one or
-//   two lines; under 560 CSS px wide (a portrait phone) 10 px in compact lines,
-//   at most three (35 CSS px) for the ten entries, where three lines of 12 px
-//   would be 53; under 360 px (a 320 px phone, narrower than the device matrix)
-//   9 px in key boxes with no side padding (--legend-key-pad), three compact
-//   lines. The compact lines have line-height 1.1, no row gap, 1 px vertical
-//   padding and key boxes with side borders only, so no key box's top or
-//   bottom edge crosses into the next line; index.html sets them through
-//   --legend-gap, --legend-pad and --legend-key-border, which the inline
-//   styles here read (an inline style beats any page rule), and the dialog's
-//   list, outside #legend, keeps its full boxes and row gap. Where a grid row
-//   is under 12 CSS px the strip costs more rows than on a preset: 6 CSS px
-//   rows at scale 1 on a 2x landscape phone under about 600 CSS px wide, so 6
-//   rows at 568x320, whose 3 rows are 18 CSS px, less than one line; 8 CSS px
-//   rows on a 1.5-dpr phone (scale 1) and the folded 280 px Fold (dpr 3), so
-//   4 or 5 rows.
+//   at most 36 on any view 320 CSS px wide or more, and from 280 px (the
+//   folded Fold, the floor) to 319 px at most 4 lines and 48 px; below 280 px
+//   only the 9 px text floor holds (4 lines down to about 215 px, then 5). The
+//   text size is the page's (index.html #legend): 12 px, one or two lines;
+//   under 600 CSS px wide (a portrait phone, and a 568x320 phone at scale 1;
+//   no layout preset is 560 to 599 px wide) 10 px in compact lines, at most
+//   three (35 CSS px) for the ten entries, where three lines of 12 px would be
+//   53; under 360 px (a 320 px phone, narrower than the device matrix) 9 px in
+//   key boxes with no side padding (--legend-key-pad), three compact lines.
+//   The compact lines have line-height 1.1, no row gap, 1 px vertical padding
+//   and key boxes with side borders only, so no key box's top or bottom edge
+//   crosses into the next line; index.html sets them through --legend-gap,
+//   --legend-pad and --legend-key-border, which the inline styles here read
+//   (an inline style beats any page rule), and the dialog's list, outside
+//   #legend, keeps its full boxes and row gap. Where a grid row is under 12
+//   CSS px the strip costs more rows than on a preset: 6 CSS px rows at scale
+//   1 on a 2x landscape phone under 600 CSS px wide, so 4 rows at 568x320 for
+//   its two compact lines (24 CSS px), where 3 rows are 18 CSS px and the ten
+//   entries take two lines even at 9 px; 8 CSS px rows on a 1.5-dpr phone
+//   (scale 1) and the folded 280 px Fold (dpr 3), so 4 or 5 rows.
 // - user-select: none, so a stray double-click never selects a key name that
 //   Ctrl/Cmd+C would then copy instead of the frame. Nothing in it is
 //   focusable, so Tab never lands in it and Space (Fire) never presses it.
@@ -89,7 +92,7 @@ export function playerEntries(groups: readonly LegendGroup[]): readonly LegendEn
  * A key's box: the surrounding font at its size (a kbd defaults to a smaller monospace) and a thin border, kept tight (the
  * strip's height is grid rows). Its side padding is 1 px unless the host sets --legend-key-pad: the strip's 0 under 360 CSS px
  * wide (index.html), so the table still takes three compact lines on a 320 px phone. Its border is 1 px all round unless the
- * host sets --legend-key-border: the strip's side borders only in its compact lines (under 560 px), whose line pitch is less
+ * host sets --legend-key-border: the strip's side borders only in its compact lines (under 600 px), whose line pitch is less
  * than a full box. The dialog's list keeps the 1 px padding and the full box.
  */
 const KBD_STYLE = Object.freeze({

@@ -27,10 +27,11 @@
       #stage canvas { display: block; width: 100%; height: 100%; }
       #hint { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px; text-align: center; background: #000; }
       #legend { flex: none; font: 12px/1.25 ui-monospace, monospace; }
-      /* Under 560 px (a portrait phone): 10 px keys in compact lines (line-height 1.1, no row gap, 1 px vertical padding, key boxes
-         with side borders only; ui/legend.ts reads the properties), so production's strip takes at most three lines, 36 CSS px and
-         3 grid rows on every layout preset (a dev or preview build's, with its dev keys, at most 5: tests/gl/legend.browser.test.ts). */
-      @media (max-width: 559px) { #legend { font-size: 10px; line-height: 1.1; --legend-gap: 0 1ch; --legend-pad: 1px 4px; --legend-key-border: 0 1px; } }
+      /* Under 600 px (a portrait phone, and a 568x320 phone at scale 1; no layout preset is 560 to 599 px wide): 10 px keys in compact
+         lines (line-height 1.1, no row gap, 1 px vertical padding, key boxes with side borders only; ui/legend.ts reads the
+         properties), so production's strip takes at most three lines, 36 CSS px and 3 grid rows on every layout preset (a dev or
+         preview build's, with its dev keys, at most 5: tests/gl/legend.browser.test.ts), and two lines, 24 CSS px, at 568x320. */
+      @media (max-width: 599px) { #legend { font-size: 10px; line-height: 1.1; --legend-gap: 0 1ch; --legend-pad: 1px 4px; --legend-key-border: 0 1px; } }
       /* Narrower than the device matrix (a 320 px iPhone): 9 px keys in tight boxes (ui/legend.ts reads --legend-key-pad), still three compact lines. */
       @media (max-width: 359px) { #legend { font-size: 9px; --legend-key-pad: 0; } }
       /* A short view, below the layout presets (a 568x270 phone under Safari's bars): the dialog spaced tighter (ui/dialog.ts reads these), so it still fits. */

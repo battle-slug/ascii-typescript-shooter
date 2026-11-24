@@ -167,15 +167,15 @@ describe('the built page', () => {
     }
   });
 
-  it('production ships the key legend strip below the view, every player action, its 12 px text, under 560 px wide 10 px in compact lines and under 360 px 9 px in tight key boxes, and the iOS text-size rule; its dev group only in preview (the control)', () => {
+  it('production ships the key legend strip below the view, every player action, its 12 px text, under 600 px wide 10 px in compact lines and under 360 px 9 px in tight key boxes, and the iOS text-size rule; its dev group only in preview (the control)', () => {
     expect(production).toMatch(/<div id="view">[\s\S]*<\/div>\s*<div id="legend"><\/div>\s*<\/div>/);
     for (const e of PLAYER_LEGEND) expect(production, e.action).toContain(e.action);
     expect(production).toMatch(/#legend\s*\{[^}]*font:\s*12px\/1\.25 ui-monospace,\s*monospace/);
-    // Under 560 px (a portrait phone): 10 px in compact lines (line-height 1.1, no row gap, 1 px vertical padding and side-only
-    // key boxes, through the properties ui/legend.ts reads). The minifier may write the query as (max-width:559px) or
-    // (width<=559px), and reorders the declarations (the custom properties first).
+    // Under 600 px (a portrait phone, and a 568x320 phone at scale 1): 10 px in compact lines (line-height 1.1, no row gap, 1 px
+    // vertical padding and side-only key boxes, through the properties ui/legend.ts reads). The minifier may write the query as
+    // (max-width:599px) or (width<=599px), and reorders the declarations (the custom properties first).
     for (const [prop, value] of [['font-size', '10px'], ['line-height', '1\\.1'], ['--legend-gap', '0 1ch'], ['--legend-pad', '1px 4px'], ['--legend-key-border', '0 1px']] as const) {
-      expect(production, prop).toMatch(new RegExp(`@media[^{]*\\b559px\\)\\s*\\{\\s*#legend\\s*\\{[^}]*${prop}:\\s*${value}\\s*[;}]`));
+      expect(production, prop).toMatch(new RegExp(`@media[^{]*\\b599px\\)\\s*\\{\\s*#legend\\s*\\{[^}]*${prop}:\\s*${value}\\s*[;}]`));
     }
     for (const d of ['var(--legend-key-border, 1px)', 'var(--legend-gap, 2px 1ch)', 'var(--legend-pad, 2px 4px)']) expect(production, d).toContain(d);
     // Narrower than the device matrix (a 320 px phone): 9 px, and no side padding in the key boxes, which read the property;

@@ -335,31 +335,40 @@ controls). To change one of these replays, change its bot and re-record.
     layout preset, whatever the browser's chrome leaves of the screen
     (`tests/gl/legend.browser.test.ts`): 1 on a desktop (one line), 1 to 3 on
     a landscape phone (two lines of 12 px text), and 3 on a portrait phone.
-    Under 560 CSS px wide (`index.html`) its text is 10 px in compact lines:
+    Under 600 CSS px wide (`index.html`) its text is 10 px in compact lines:
     line-height 1.1, no row gap, 1 px vertical padding and key boxes with side
     borders only (`--legend-gap`, `--legend-pad` and `--legend-key-border`,
     which the strip's inline styles read), so its ten entries take three
     lines, 35 CSS px, and no key box's top or bottom edge crosses into the
-    next line. On a 320 px phone, narrower than the device matrix (the iPhone
-    SE of 2016, or an iPhone in Display Zoom), its text is 9 px in key boxes
-    with no side padding (under 360 px): three compact lines, 31.67 CSS px,
-    and at most 3 rows at dpr 2 and 3. The dialog's list keeps full key boxes
-    and its row gap. The presets and the goldens are unchanged.
+    next line. The breakpoint is 599 px, not 479 as first designed (a view
+    480 to 503 CSS px wide then took three lines of 12 px, 53 px), nor 559,
+    so the 568x320 phone at scale 1 (below) takes two compact lines. No
+    layout preset is 560 to 599 CSS px wide (the landscape presets start at
+    667 px, the portrait presets end at 414 px); a desktop window 480 to 599
+    px wide gets the compact strip too, its 10 px above the 9 px floor. On a
+    320 px phone, narrower than the device matrix (the iPhone SE of 2016, or
+    an iPhone in Display Zoom), its text is 9 px in key boxes with no side
+    padding (under 360 px): three compact lines, 31.67 CSS px, and at most 3
+    rows at dpr 2 and 3. The dialog's list keeps full key boxes and its row
+    gap. The presets and the goldens are unchanged.
   - **A dev or preview build's strip**, with the dev keys below, costs at most
     5 rows on every layout preset: on a portrait phone 1 or 2 more than
     production's (the same as production's with `?bakeoff=1`, which leaves out
     the game keys), on a landscape phone 0 to 2 more.
   - **Off the presets** the bound is in CSS px: production's strip is at most
     36 CSS px tall on any view 320 CSS px wide or more (two lines of 12 px, or
-    three compact lines of 10 px), at most 4 lines and 48 px narrower, and its
-    text is never under 9 px (the test sweeps every width from 280 to 1100 CSS
-    px). The rows that costs follow from the row height: where a grid row is
-    under 12 CSS px it costs more than 3 rows, reported for the user's
-    sign-off.
+    three compact lines of 10 px), and from 280 CSS px (the folded Fold, the
+    bound's floor) to 319 px at most 4 lines and 48 px; its text is never
+    under 9 px, the one bound below 280 px, where it takes 4 lines down to
+    about 215 px and 5 below that (the test sweeps every width from 200 to
+    1100 CSS px). The rows that costs follow from the row height: where a
+    grid row is under 12 CSS px it costs more than 3 rows, reported for the
+    user's sign-off.
     - The scale-1 class. On a 2x landscape phone under about 600 CSS px wide
       (the 568x320 iPhone SE of 2016) the grid is at scale 1 with rows of 6
-      CSS px, so 3 rows (18 px) are less than one line of the strip: its two
-      lines of 12 px (36 px) cost 6 rows. On a 1.5-dpr phone the grid is at
+      CSS px, so 3 rows are 18 px, and the ten entries take two lines there
+      even at 9 px: its two compact lines of 10 px (24 px) cost 4 rows (6
+      while the breakpoint was 559 px). On a 1.5-dpr phone the grid is at
       scale 1 with rows of 8 CSS px: 320x569 (three compact lines, 31.67 px)
       costs 4 rows, 360x640 (three, 35 px) 5, and 640x360 (two lines of 12
       px, 36 px) 5. A folded Galaxy Fold (280x653 at dpr 3) has rows of 8 CSS
@@ -546,7 +555,7 @@ one; `npx playwright install chromium webkit` once):
   wired as in main.ts): in sight for a whole session and unchanged in the DOM;
   production's strip at most 3 grid rows on every layout preset and on a 320
   px phone at dpr 2 and 3, and off the presets at most 36 CSS px from 320 px
-  wide (4 lines and 48 px narrower; 6 rows at scale 1 on a 2x phone), a dev or
+  wide (4 lines and 48 px from 280 px; 4 rows at scale 1 on a 2x phone), a dev or
   preview build's at most 5 rows on the presets; the dev group per run; and
   copy as text never taking it.
   `tests/gl/dev-bars.browser.test.ts`: the dev bars give the keys back after a

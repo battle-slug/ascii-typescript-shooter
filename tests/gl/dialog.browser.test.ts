@@ -774,9 +774,10 @@ describe('layout', () => {
   }
 
   /**
-   * Below the presets: 568x270 CSS px, the iPhone SE of 2016 in landscape under Safari's bars, a view of 234 CSS px over the
-   * production strip. Under 300 CSS px of height the box is spaced tighter (index.html sets --dialog-inset, --dialog-pad and
-   * --dialog-gap, which ui/dialog.ts reads), so it still fits (negative control: with the full spacing, the start box scrolls).
+   * Below the presets: 568x270 CSS px, the iPhone SE of 2016 in landscape under Safari's bars, a view of 246 CSS px over the
+   * production strip (two compact lines, 24 CSS px, under 600 px wide). Under 300 CSS px of height the box is spaced tighter
+   * (index.html sets --dialog-inset, --dialog-pad and --dialog-gap, which ui/dialog.ts reads), so the start box, 204 px, still
+   * fits (negative control: with the full spacing it is 232 px, and with its 8 px insets it scrolls by 2 px).
    */
   const SHORT = { w: 568, h: 270 };
   it(`${SHORT.w}x${SHORT.h} CSS px less the production strip, below the presets: the box, button included, still fits without scrolling, in both states`, async () => {
