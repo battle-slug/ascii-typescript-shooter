@@ -83,12 +83,13 @@ const IDENTITY_SPECIES = LOWER.split('')
 /**
  * Palette families as named placeholders. Task 1.2 (typeset/palette.spec.ts)
  * gives them ids, hues and shades. Bands (plan: "Palette"): scenery (stone,
- * metal, wood, tech, floor, ceiling, splatter), threat (3 creature families),
- * signal (projectile, marker), keys (3) and pickup.
+ * metal, wood, tech, floor, ceiling, splatter), threat (the 2 species
+ * families, then hurt: a hit creature's tint, a hit warning's ink and the frame
+ * border's red, R9), signal (projectile, marker), keys (3) and pickup.
  */
 export const PALETTE_FAMILIES = Object.freeze([
   'stone', 'metal', 'wood', 'tech', 'floor', 'ceiling', 'splatter',
-  'threatA', 'threatB', 'threatC',
+  'threatA', 'threatB', 'hurt',
   'projectile', 'marker',
   'keyA', 'keyB', 'keyC',
   'pickup',
@@ -149,7 +150,10 @@ const rule = (id: RoleId, priority: number, r: RuleInit): RoleRule =>
   Object.freeze({ id, priority, glyphs: r.glyphs, owns: r.owns ?? '', families: Object.freeze([...(r.families ?? [])]), floor: r.floor ?? Floor.none });
 
 const SCENERY: readonly PaletteFamily[] = ['stone', 'metal', 'wood', 'tech'];
-const THREAT: readonly PaletteFamily[] = ['threatA', 'threatB', 'threatC'];
+/** The species families, one per creature species (typeset/actor-pass.ts SPECIES_FAMILY). */
+const THREAT: readonly PaletteFamily[] = ['threatA', 'threatB'];
+/** A creature cell's families: its species' family, or hurt while its creature is hit (R9). */
+const CREATURE: readonly PaletteFamily[] = [...THREAT, 'hurt'];
 const KEYS: readonly PaletteFamily[] = ['keyA', 'keyB', 'keyC'];
 /** Interactive roles draw their reserved glyph in patterns with strokes and blanks (e.g. `=]`). */
 const PATTERN = ` ${GLYPH_POOLS.strokes}`;
@@ -179,12 +183,12 @@ export const ROLE_RULES = Object.freeze({
     ...rule(Role.creatureLetter, 3, {
       glyphs: IDENTITY_SPECIES + IDENTITY_SPECIES.toUpperCase(),
       owns: LOWER + UPPER, // every letter, the excluded ones too: nothing else in the 3D view draws a letter
-      families: THREAT,
+      families: CREATURE,
       floor: Floor.creature,
     }),
     warnPriority: 1,
   }) satisfies WarningRoleRule,
-  creatureBody: rule(Role.creatureBody, 6, { glyphs: SHARED_INK, families: THREAT, floor: Floor.creature }),
+  creatureBody: rule(Role.creatureBody, 6, { glyphs: SHARED_INK, families: CREATURE, floor: Floor.creature }),
   projectileHead: rule(Role.projectileHead, 2, { glyphs: '*@', owns: '*@', families: ['projectile'], floor: Floor.selfLit }),
   projectileTrail: rule(Role.projectileTrail, 4, { glyphs: '-/|\\', families: ['projectile'], floor: Floor.selfLit }),
   pickup: rule(Role.pickup, 7, { glyphs: `{}$${KEY_GLYPHS}${SHARED_INK}`, owns: '{}$', families: ['pickup', ...KEYS], floor: Floor.pickup }),
