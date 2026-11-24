@@ -221,6 +221,24 @@ describe('recordShots: the rifle', () => {
     expect(newest(r)).toEqual({ kind: RecordKind.far, slot: NO_SHELL, tick: 1, end: 0, yaw: 0, at: [1.5, 1.5, EYE, 1.5 + MAX_RANGE, 1.5, EYE] });
   });
 
+  it(`MAX_RANGE bounds the walk: a wall the aim enters ${MAX_RANGE - 0.5} or exactly ${MAX_RANGE} cells out is a wall shot; ${MAX_RANGE + 0.5} cells out, far`, () => {
+    // [how far out the aim enters the corridor's end wall, the player's x, the kind]. The end wall is the cell at
+    // x = x0 + d, after x0 + d − 1 open cells.
+    for (const [d, x0, kind] of [
+      [MAX_RANGE - 0.5, 1.5, RecordKind.wall],
+      [MAX_RANGE, 2, RecordKind.wall],
+      [MAX_RANGE + 0.5, 1.5, RecordKind.far],
+    ] as const) {
+      const { s, r, step } = recorder(corridor('.'.repeat(x0 + d - 1), [`player ${x0} 1.5 0`]));
+      step(FIRE);
+      const what = `the end wall ${d} cells out`;
+      expect(s.act.shotTarget, what).toBe(-1);
+      // A wall shot ends where the aim enters the wall; a far one MAX_RANGE cells along the aim, at eye height.
+      const ex = kind === RecordKind.wall ? x0 + d : x0 + MAX_RANGE;
+      expect(newest(r), what).toEqual({ kind, slot: NO_SHELL, tick: 1, end: 0, yaw: 0, at: [x0, 1.5, EYE, ex, 1.5, EYE] });
+    }
+  });
+
   it('firing east at the end of walk-route, down the test level’s 76-cell corridor: far', () => {
     const rp = replay('walk-route');
     const lv = parseLevel(levelText(rp.header.level));
@@ -244,6 +262,26 @@ describe('recordShots: the rifle', () => {
     expect(e).toMatchObject({ kind: RecordKind.far, slot: NO_SHELL, tick: 1, end: 0 });
     expect(e.at.slice(0, 5)).toEqual([1.5, 1.5, EYE, 1.5 + MAX_RANGE, 1.5]);
     expect(e.at[5]).toBeCloseTo((EYE_HEIGHT + ((CREATURE_HEIGHT / 2 - EYE_HEIGHT) * MAX_RANGE) / 50) / 16, 12);
+  });
+
+  it(`MAX_RANGE bounds a hit too: a target ${MAX_RANGE - 0.5} or exactly ${MAX_RANGE} cells along the aim is a hit; ${MAX_RANGE + 0.5} cells along, far`, () => {
+    for (const [along, kind] of [
+      [MAX_RANGE - 0.5, RecordKind.hit],
+      [MAX_RANGE, RecordKind.hit],
+      [MAX_RANGE + 0.5, RecordKind.far],
+    ] as const) {
+      const { s, r, step } = recorder(corridor('.'.repeat(60), ['player 1.5 1.5 0', `gunner ${1.5 + along} 1.5 180`]));
+      step(FIRE);
+      const what = `a gunner ${along} cells along`;
+      expect([s.act.shotTarget, s.act.shotAt[SHOT_ALONG]], what).toEqual([0, along]);
+      const e = newest(r);
+      expect(e, what).toMatchObject({ kind, slot: NO_SHELL, tick: 1, end: 0 });
+      // A hit ends at the target's along-aim distance and mid-height; a far one MAX_RANGE cells along its path.
+      const ex = kind === RecordKind.hit ? 1.5 + along : 1.5 + MAX_RANGE;
+      const ez = kind === RecordKind.hit ? CREATURE_HEIGHT / 2 : EYE_HEIGHT + ((CREATURE_HEIGHT / 2 - EYE_HEIGHT) * MAX_RANGE) / along;
+      expect(e.at.slice(0, 5), what).toEqual([1.5, 1.5, EYE, ex, 1.5]);
+      expect(e.at[5], what).toBeCloseTo(ez / 16, 12);
+    }
   });
 });
 
