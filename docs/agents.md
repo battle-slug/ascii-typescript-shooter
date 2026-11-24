@@ -103,8 +103,9 @@ The sim runs at 60 ticks a second. Yaw 0 faces east (+x); y grows south.
 `Session.step` rejects any value but 0, 1 or absent. Immortal mode is sim state
 (the sim header's byte 54, the last tick's toggle, and the actor header's byte
 17, the mode), 0 in a stream that never toggles: every committed hash and the
-state version stay as they were, and a snapshot from before it restores with
-the mode off.
+sim state version (`SIM_STATE_VERSION`, 3) stay as they were. A snapshot from
+before it (version 4) is refused all the same, since the shot record made
+snapshots version 5 (The Session, above).
 
 ## Replays
 
@@ -732,12 +733,13 @@ Dev and preview builds show a debug health readout over the stage
 ## The weapon, the aim mark and the shot trace
 
 All three are overlay texels the Session draws on every typeset, in every
-build; the overlay passes run in that order (each over the last), then the
-debug edge marks. The weapon and the mark are there alive or dead, paused or
-behind the dialog; a Session with a probe view (the dev bakeoff) draws neither.
-They read only sim state that is already encoded and the shot record (in the
-snapshot), so a re-render, `setLayout` and a restore draw them the same, and no
-option changes them.
+build; the overlay passes run the weapon, then the shots, then the aim mark,
+each over the last, and then the debug edge marks
+(`src/core/typeset/typesetter.ts typesetFrame`). The weapon and the mark are
+there alive or dead, paused or behind the dialog; a Session with a probe view
+(the dev bakeoff) draws neither. They read only sim state that is already
+encoded and the shot record (in the snapshot), so a re-render, `setLayout` and
+a restore draw them the same, and no option changes them.
 
 - **The weapon** (`src/core/typeset/weapon.ts`; art in `src/core/art/weapons/`):
   the selected weapon at the bottom centre of the 3D view, its barrel on the aim
