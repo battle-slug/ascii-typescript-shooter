@@ -15,7 +15,7 @@
 // 5. Shift+Esc and an Escape key repeat do not pause.
 //
 // Controls: Escape eaten at the DOM never pauses; a resume key eaten resumes
-// nothing.
+// nothing; Tab eaten leaves the focus on the body.
 
 import { describe, expect, it } from 'vitest';
 import { Button } from '../../src/core/sim/input.ts';
@@ -114,6 +114,15 @@ describe('the pause, on the built page', () => {
     await g.up('Escape');
     await g.advanceKeys(...idle(1));
     await g.expectTwin('two idle ticks');
+  });
+
+  it('the control: Tab eaten at the DOM, the focus stays on the body after a click on the backdrop', async () => {
+    const g = await browser.open({ eat: ['Tab'] });
+    await startAndSetup(g);
+    await pauseWithEsc(g);
+    await g.blurDialog();
+    await g.press('Tab');
+    expect(await buttonFocused(g), 'the button never takes the focus back').toBe(false);
   });
 
   it('the control: Escape eaten at the DOM never pauses', async () => {

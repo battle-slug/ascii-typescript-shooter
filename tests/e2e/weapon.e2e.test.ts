@@ -87,6 +87,20 @@ describe('the weapon, real keys on the built page', () => {
     await g.expectTwinFrame('after KeyQ');
   });
 
+  it('the control: Digit1 eaten at the DOM, after a launcher shot the launcher stays: no rifle', async () => {
+    const g = await browser.open({ eat: ['Digit1'] });
+    await startAndSetup(g);
+    await g.press('Digit2');
+    await g.advanceKeys(intent({ weapon: 2 }));
+    await g.press('Space');
+    await g.advanceKeys(FIRE);
+    await g.press('Digit1');
+    const v = await g.advanceKeys(intent({ weapon: 1 }));
+    expect(stateOf(v).player.weapon, 'still the launcher').toBe(2);
+    expect(() => expectWeaponAtRest(v, 1, 'the rifle'), 'no rifle drawn').toThrow();
+    await expect(g.expectTwin('1 eaten'), 'not the twin that selected the rifle').rejects.toThrow();
+  });
+
   it("the control: Digit2 eaten at the DOM, the launcher's checks fail, on screen too", async () => {
     const g = await browser.open({ eat: ['Digit2'] });
     await startAndSetup(g);
