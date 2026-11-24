@@ -1,8 +1,10 @@
 // The dist checks (plan: "Size (origin R21) and build", "Security and supply
 // chain"): the production dist/index.html has the agent hook, the perf recorder
 // and the debug context loss compiled out, and carries the Spleen BSD-2 notice.
-// Builds production and preview into temporary directories; the preview build
-// is the control (it must contain what production must not). Neither build
+// Builds production and preview into temporary directories, removed with the
+// module lists beside them when the file finishes (as tests/e2e/setup.ts
+// removes its own); the preview build is the control (it must contain what
+// production must not). Neither build
 // ships what BANNED lists: pointer lock, mouse look, a hidden cursor (the game
 // is keyboard-only) or "doom" (an original game). Production ships the page
 // shell, the start and pause dialog and the key legend strip, which are
@@ -10,11 +12,11 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FONT_CREDITS } from '../../src/core/font/credits.ts';
 import { DIALOG_TEXT } from '../../src/core/input/dialog.ts';
 import { IMMORTAL_LABEL, immortalMessage } from '../../src/core/input/immortal.ts';
@@ -42,9 +44,19 @@ const IMMORTAL_IDS = ['glyph-immortal', 'glyph-immortal-status'];
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VITE = join(ROOT, 'node_modules/vite/bin/vite.js');
 
-/** Builds as `npm run build` does: vite, then the CSP stamp (tools/csp.ts) on the page. */
+/** The temporary builds' directories (each with a module list beside it, <dir>.modules.json: tools/vite-modules.ts). */
+const builds: string[] = [];
+afterAll(() => {
+  for (const dir of builds.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(`${dir}.modules.json`, { force: true });
+  }
+});
+
+/** Builds as `npm run build` does: vite, then the CSP stamp (tools/csp.ts) on the page; the build is removed after the file. */
 function build(mode: 'production' | 'preview'): string {
   const out = mkdtempSync(join(tmpdir(), `glyph-${mode}-`));
+  builds.push(out);
   execFileSync(process.execPath, [VITE, 'build', '--mode', mode, '--outDir', out, '--emptyOutDir', '--logLevel', 'error'], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'] });
   execFileSync(process.execPath, [join(ROOT, 'tools/csp.ts'), join(out, 'index.html')], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'] });
   return readFileSync(join(out, 'index.html'), 'utf8');

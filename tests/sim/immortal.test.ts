@@ -13,7 +13,7 @@
 // - Its bytes: the sim header's byte 54 (the previous tick's toggle) and the
 //   actor header's byte 17 (the mode). Both stay 0 in a stream that never
 //   toggles, so encodeSim, simHash and every committed hash are unchanged; a
-//   snapshot from before them restores with the mode off.
+//   sim state from before them (both bytes 0) restores with the mode off.
 //
 // The negative controls are the same runs without the toggle, the twins of
 // tests/sim/actors.test.ts and tests/sim/spawners.test.ts: there each hit hurts.
@@ -229,7 +229,7 @@ describe('its bytes', () => {
   /** Where the actor state's combat header starts in encodeSim's output. */
   const actorHeader = (s: Sim): number => creatureByteOffset(s, 0) - ACTOR_HEADER_BYTES;
 
-  it('the sim header byte 54 holds the last tick\'s toggle and the actor header byte 17 the mode; a snapshot with the mode on round-trips, and the run goes on identically', () => {
+  it('the sim header byte 54 holds the last tick\'s toggle and the actor header byte 17 the mode; a sim state with the mode on round-trips, and the run goes on identically', () => {
     const a = createSim(GUNNER(), 1);
     stepSim(a, TOGGLE);
     const bytes = encodeSim(a);
@@ -262,7 +262,7 @@ describe('its bytes', () => {
     expect(simHash(b)).toBe(h);
   });
 
-  it('a snapshot from before the mode (both bytes 0) restores with it off', () => {
+  it('a sim state from before them (both bytes 0) restores with the mode off', () => {
     const a = createSim(GUNNER(), 1);
     stepSim(a, TOGGLE);
     const old = encodeSim(a);
