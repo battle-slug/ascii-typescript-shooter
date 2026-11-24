@@ -4,8 +4,9 @@
 // replay/run.ts and src/web/main.ts all step it through stepSim.
 //
 // Per tick, in order (a dead player skips 0 to 3), after clearing the last
-// tick's shot report (sim/actors.ts clearShotReport, before the alive gate, so
-// it holds this tick's shot and shell stops only, a dead player's ticks too):
+// tick's shot report and hit count (sim/actors.ts clearShotReport, before the
+// alive gate, so they hold this tick's shot, shell stops and landed hits only,
+// a dead player's ticks too):
 //   0. immortal mode, toggled on the rising edge of intent.toggleImmortal (a
 //      tick with 1 after one with 0, as use is): first in the tick, so every
 //      hit later in it (steps 5 and 7) already sees the new mode; a dead

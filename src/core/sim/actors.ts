@@ -59,6 +59,13 @@
 // Session's shot record (render/shot-record.ts) reads it after every tick. Only
 // these two steps know it: later in the tick the creatures move, a kill takes
 // the target out of `bodies`, and a creature's projectile may take a freed slot.
+// With it, hurtN: this tick's hits that landed on the live player, from every
+// source (a gunner's shot, a spit, a spawner's projectile; immortal mode's
+// too), counted in damagePlayer, the one place a hit on the player lands, and
+// cleared with the report. A player hit leaves no other trace a later reader
+// can trust: a projectile's hit is in no report, immortal mode moves neither
+// health nor armor, and a same-tick pickup can undo the drop. The Session's hit
+// record (render/hit-record.ts) reads it after every tick (the frame border).
 //
 // Entity ids: creature k is 1 + k; projectile slot s is 1 + n + s; pickup j is
 // 1 + n + MAX_PROJECTILES + j (n = creatures). The ActorView rows are the live
@@ -189,6 +196,12 @@ export interface ActorState {
   readonly endSlot: Uint8Array;
   readonly endAt: Float64Array;
   endN: number;
+  /**
+   * This tick's hits that landed on the live player, from every source, immortal mode's included (derived, never
+   * encoded; cleared with the shot report, see the header). None counts once the player is dead, so on the death tick a
+   * gunner shot after the killing one is in hitBy but not here.
+   */
+  hurtN: number;
 
   /** Projectile slots (MAX_PROJECTILES); positions in cells, z in 1/16 cell, velocities per tick. */
   readonly pAlive: Uint8Array;
@@ -270,6 +283,7 @@ export function createActorState(level: Level, world: World, warnTicks: number =
     endSlot: new Uint8Array(MAX_PROJECTILES),
     endAt: new Float64Array(3 * MAX_PROJECTILES),
     endN: 0,
+    hurtN: 0,
     pAlive: new Uint8Array(MAX_PROJECTILES),
     pFromPlayer: new Uint8Array(MAX_PROJECTILES),
     pX: new Float64Array(MAX_PROJECTILES),
@@ -323,9 +337,14 @@ export const pickupId = (a: ActorState, k: number): number => 1 + a.n + MAX_PROJ
 // ---------------------------------------------------------------------------
 // Damage
 
-/** Applies a hit to the player through armor; in immortal mode, nothing (the caller still consumes or records the shot). */
+/**
+ * Applies a hit to the player through armor, counting it in hurtN when the player is alive; in immortal mode it
+ * counts and changes nothing else (the caller still consumes or records the shot).
+ */
 function damagePlayer(a: ActorState, dmg: number): void {
-  if (a.health <= 0 || a.immortal === 1) return;
+  if (a.health <= 0) return;
+  a.hurtN += 1;
+  if (a.immortal === 1) return;
   let absorbed = Math.floor(dmg / ARMOR_ABSORB_DIVISOR);
   if (absorbed > a.armor) absorbed = a.armor;
   a.armor -= absorbed;
@@ -404,13 +423,14 @@ function spawnProjectile(a: ActorState, fromPlayer: number, x: number, y: number
   return -1;
 }
 
-/** Clears the shot report (sim/state.ts, first in every tick; decodeActors). */
+/** Clears the shot report and the hit count (sim/state.ts, first in every tick; decodeActors). */
 export function clearShotReport(a: ActorState): void {
   a.shotWeapon = 0;
   a.shotTarget = -1;
   a.shotSlot = -1;
   a.shotAt.fill(0);
   a.endN = 0;
+  a.hurtN = 0;
 }
 
 /** Reports the stop of the player's shell in slot k at its stored position (no double crosses the call). */
@@ -840,7 +860,8 @@ export function fillPickupView(a: ActorState, world: World, v: PickupView): void
 
 // ---------------------------------------------------------------------------
 // Snapshot bytes (sim/state.ts appends them after the grid). The derived
-// fields (hitBy and the shot report) are never written; decodeActors clears them.
+// fields (hitBy, the shot report and hurtN) are never written; decodeActors
+// clears them.
 
 /**
  * The combat header: health, armor, ammo, fire cooldown (int32), weapon (u8 @16), immortal mode (u8 @17, 0 or 1; 0 when

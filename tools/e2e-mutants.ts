@@ -91,7 +91,7 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
   { id: 'e-fire', file: CONTROLS, find: "['KeyE', Button.Use],", replace: "['KeyE', Button.Fire],", breaks: 'E drives Fire', test: T.door },
   { id: 'digit2-rifle', file: CONTROLS, find: "['Digit2', 2],", replace: "['Digit2', 1],", breaks: '2 picks the rifle', test: T.launcher },
   { id: 'shift-i', file: CONTROLS, find: 'if (shift) toggleImmortal', replace: 'if (!shift) toggleImmortal', breaks: 'I toggles without Shift, never with it', test: T.immortal },
-  { id: 'immortal-guard', file: 'src/core/sim/actors.ts', find: 'if (a.health <= 0 || a.immortal === 1) return;', replace: 'if (a.health <= 0) return;', breaks: 'immortal mode lowers health', test: T.immortal },
+  { id: 'immortal-guard', file: 'src/core/sim/actors.ts', find: 'if (a.immortal === 1) return;', replace: '', breaks: 'immortal mode lowers health', test: T.immortal },
   { id: 'resume-drop', file: 'src/web/main.ts', find: 'dropControls(controls);', replace: '', breaks: 'a resume keeps the queued input', test: T.pause },
   {
     id: 'keyboard-first',
