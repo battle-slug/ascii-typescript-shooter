@@ -268,6 +268,28 @@ function letterCells(cv: Pick<CellView, 'meta' | 'gpu' | 'entity'>): LetterCell[
   return out;
 }
 
+/** The entities of `ids` drawn as the 2-row figure (R4: a stick figure from 2 rows): their arms, `/` and `\`, either side of their letter. */
+function stickFigures(cv: Pick<CellView, 'meta' | 'gpu' | 'entity'>, ids: readonly number[]): number[] {
+  const { cols, rows, stride } = cv.meta;
+  const out: number[] = [];
+  const at = (c: number, r: number): [number, number, number] => {
+    const i = cellIndex(stride, c, r);
+    return [cv.entity[i]!, cv.gpu[i * TEXEL_BYTES + ROLE]!, cv.gpu[i * TEXEL_BYTES + GLYPH]!];
+  };
+  const slash = '/'.charCodeAt(0) - 0x20;
+  const back = '\\'.charCodeAt(0) - 0x20;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const [ent, role] = at(c, r);
+      if (role !== Role.creatureLetter || !ids.includes(ent)) continue;
+      const [le, lr, lg] = at(c - 1, r);
+      const [re, rr, rg] = at(c + 1, r);
+      if (le === ent && re === ent && lr === Role.creatureBody && rr === Role.creatureBody && lg === slash && rg === back) out.push(ent);
+    }
+  }
+  return out;
+}
+
 describe('warnings on every replay', () => {
   it.each(NAMES)('%s: at most WARN_MAX at once; only a warning attacker’s letter is reversed, and an on-screen one always is', (name) => {
     let warned = 0;
@@ -323,11 +345,12 @@ describe('crowd-alert', () => {
   const pen = lv.level.scenes.find((sc) => sc.name === 'crowd')!;
   const inPen = (a: { x: number; y: number }): boolean => a.x >= pen.x0 && a.x < pen.x1 + 1 && a.y >= pen.y0 && a.y < pen.y1 + 1;
 
-  it('the penned creatures stay unaware until one shot alerts them all on one tick; their letters turn uppercase on it', () => {
+  it('the penned creatures stay unaware until one shot alerts them all on one tick; their letters turn uppercase on it; each keeps one letter cell behind the sill, 2-row figures among them', () => {
     const replay = readReplay('crowd-alert');
     const shot = replay.marks.find((m) => m.note.startsWith('one shot'))!.tick + 1;
     let penIds: number[] = [];
     let lowerBefore: string[] = [];
+    const stick = new Set<number>();
     run('crowd-alert', (s) => {
       const st = s.state();
       const penned = st.actors.filter(inPen);
@@ -337,6 +360,7 @@ describe('crowd-alert', () => {
       }
       expect(penned.map((a) => a.id), `tick ${s.tick}: the sill keeps them in`).toEqual(penIds);
       const letters = letterCells(s.frame('cells')).filter((l) => penIds.includes(l.ent));
+      for (const e of stickFigures(s.frame('cells'), penIds)) stick.add(e);
       if (s.tick < shot) {
         expect(penned.every((a) => a.state === 'unaware'), `tick ${s.tick}`).toBe(true);
         if (s.tick === shot - 1) {
@@ -352,6 +376,7 @@ describe('crowd-alert', () => {
       }
       expect(st.player.alive, `tick ${s.tick}`).toBe(true);
     });
+    expect(stick.size, 'penned creatures drawn as the 2-row figure').toBeGreaterThan(0);
   }, REPLAY_TIMEOUT_MS);
 });
 

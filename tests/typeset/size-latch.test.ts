@@ -13,9 +13,9 @@
 //   slot, as a fresh one takes it at once.
 // So a size change, which moves a creature's head and letter in place, falls on at most 3 typesets a second for the
 // whole frame (R14), one typeset at either 30 Hz phase, and a size lags its projection by at most one epoch (20
-// ticks). The typesetter passes the frame's tick on. Nothing draws the size yet: the placeholder body is drawn as
-// before, so no frame changes. The snapshot's side (the bytes in a session, a restore, a layout change) is in
-// tests/session/snapshot.test.ts.
+// ticks). The typesetter passes the frame's tick on, and the actor pass draws each creature's art at its latched size
+// (tests/typeset/creature-placement.test.ts). The snapshot's side (the bytes in a session, a restore, a layout
+// change) is in tests/session/snapshot.test.ts.
 
 import { describe, expect, it } from 'vitest';
 import { createCellBuffer, type CellBuffer } from '../../src/core/cells/buffer.ts';
@@ -309,13 +309,20 @@ describe('the size latch: the epochs', () => {
     expect(sizes(ts.actors).get(9), 'tick 40').toBe(SLOT_COUNT);
   });
 
-  it('nothing draws it yet: a creature whose latched size its projection has outgrown is drawn as a fresh typesetter draws it, the placeholder unchanged', () => {
+  it('the latched size is what is drawn: a creature whose projection has outgrown its latched size is drawn at that size off the epoch, not at the stateless one a fresh typesetter draws, and at the new size from the epoch', () => {
     const held = createTypesetter(sc.c);
     const a = bufFor(sc);
     frame(held, sc, [{ ent: 9, rows: 4.9 }], 2, a);
     frame(held, sc, [{ ent: 9, rows: 5.3 }], 5, a);
     const b = frame(createTypesetter(sc.c), sc, [{ ent: 9, rows: 5.3 }], 5, bufFor(sc));
     expect([sizes(held.actors).get(9), stateSize(5.3)], 'held under its band, against the stateless size').toEqual([2, 3]);
+    // The gunner's 3-row figure has 10 cells and its 5-row figure 19 (tests/art/creatures.test.ts).
+    const cells = (buf: CellBuffer): number => buf.entity.filter((e) => e === 9).length;
+    expect([cells(a), cells(b)], 'the held 3-row figure against the fresh 5-row one').toEqual([10, 19]);
+    // On the epoch the held creature takes its stateless size, and is drawn as the fresh one is.
+    frame(held, sc, [{ ent: 9, rows: 5.3 }], 20, a);
+    frame(createTypesetter(sc.c), sc, [{ ent: 9, rows: 5.3 }], 20, b);
+    expect(sizes(held.actors).get(9), 'tick 20').toBe(3);
     expect(Buffer.from(a.gpu).equals(Buffer.from(b.gpu))).toBe(true);
     expect([...a.entity]).toEqual([...b.entity]);
     expect([...a.depth]).toEqual([...b.depth]);

@@ -214,15 +214,16 @@ describe('the actor pass: footprints, alert state and visibility (R4, R8)', () =
     expect(cs[0]!.col).toBe(20);
   });
 
-  it('at FOOTPRINT_LETTER_ROWS + 1 rows: the identity letter at the head plus a body of shared symbols in the same threat colour', () => {
+  it('from FOOTPRINT_LETTER_ROWS rows tall, its art: at FOOTPRINT_LETTER_ROWS rows the 2-row figure, the identity letter at its head on the centre column and 4 body cells of the ink band in the same threat colour', () => {
     const w = world();
-    const d = distForRows(w, FOOTPRINT_LETTER_ROWS + 1);
+    const d = distForRows(w, FOOTPRINT_LETTER_ROWS * 1.02);
     const cs = creatureCells(render(w, [{ ...at(w, 20, d), ent: 1, species: Species.projectile }]));
     const ls = cs.filter((c) => c.role === Role.creatureLetter);
     const body = cs.filter((c) => c.role === Role.creatureBody);
     expect(ls.length).toBe(1);
     expect(ls[0]!.glyph).toBe(SPECIES_LETTERS.projectile);
-    expect(body.length).toBeGreaterThan(FOOTPRINT_LETTER_ROWS);
+    // `/p\` over `) (`: the letter between its arms, its legs below.
+    expect(body.map((b) => `${b.col - 20},${b.row - ls[0]!.row},${b.glyph}`).sort()).toEqual(['-1,0,/', '-1,1,)', '1,0,\\', '1,1,('].sort());
     expect(ls[0]!.row).toBe(Math.min(...cs.map((c) => c.row))); // the head row
     expect(ls[0]!.col).toBe(20);
     for (const b of body) {
@@ -231,6 +232,8 @@ describe('the actor pass: footprints, alert state and visibility (R4, R8)', () =
       expect(b.ent).toBe(1);
     }
     expect(Math.floor(ls[0]!.fg / SHADES)).toBe(Family.threatB);
+    // At FOOTPRINT_LETTER_ROWS + 1 rows, a figure of more cells than that.
+    expect(creatureCells(render(world(), [{ ...at(w, 20, distForRows(w, FOOTPRINT_LETTER_ROWS + 1)), ent: 1 }])).length).toBeGreaterThan(FOOTPRINT_LETTER_ROWS);
   });
 
   it('alert state: lowercase when unaware, uppercase and ALERT_SHADE_OFFSET shades brighter when alerted, same light', () => {
