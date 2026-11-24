@@ -10,7 +10,8 @@
 //   reason, the dialog's state, the keyboard's queued input (the held keys and
 //   their buttons, the latched edges, the weapon and the immortal toggle) and
 //   session.state(). Each call gives a fresh, JSON-safe object; reading never
-//   steps or renders, and changing what it gave changes nothing.
+//   steps or renders, before Start and mid-game with keys held and latched
+//   alike, and changing what it gave changes nothing.
 // - advance(n, 'keys') takes each tick's intent from the keyboard, through
 //   frame()'s own keyboard tick: the call's first tick takes the latched
 //   edges, the weapon and the toggle, later ticks the held keys only, so a tap
@@ -151,6 +152,13 @@ describe('window.__glyph.read()', () => {
     expect(g.read().controls).toEqual({ keys: ['KeyW', 'ArrowLeft'], held: Button.Forward | Button.TurnLeft, pressed: Button.Forward | Button.TurnLeft, weapon: 0, immortal: 0 });
     await userEvent.keyboard('[Space]2{Shift>}I{/Shift}');
     expect(g.read().controls).toEqual({ keys: ['KeyW', 'ArrowLeft'], held: Button.Forward | Button.TurnLeft, pressed: Button.Forward | Button.TurnLeft | Button.Fire, weapon: 2, immortal: 1 });
+    // Mid-game (the mask 0), with keys held and latched: reading steps, renders and takes nothing, as before Start.
+    expect(g.read().mask, 'playing').toBe(0);
+    const before = untouched();
+    const queued = g.read().controls;
+    for (let i = 0; i < 100; i++) g.read();
+    expect(untouched(), 'mid-game: nothing stepped or rendered').toEqual(before);
+    expect(g.read().controls, 'mid-game: the queue is as it was').toEqual(queued);
     await userEvent.keyboard('{/w}{/ArrowLeft}');
     expect(g.read().controls, 'released: the edges stay latched').toEqual({ keys: [], held: 0, pressed: Button.Forward | Button.TurnLeft | Button.Fire, weapon: 2, immortal: 1 });
     expect(g.read().tick, 'nothing ran').toBe(1);
