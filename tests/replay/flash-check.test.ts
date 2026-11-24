@@ -15,7 +15,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { cellIndex, createCellBuffer, createOverlayBuffer, writeCell, createFrameMeta, FLAGS, GLYPH, ROLE, setFrameMeta, TEXEL_BYTES, type CellBuffer, type OverlayView } from '../../src/core/cells/buffer.ts';
+import { cellIndex, createCellBuffer, createOverlayBuffer, writeCell, createFrameMeta, FG, FLAGS, GLYPH, ROLE, setFrameMeta, TEXEL_BYTES, type CellBuffer, type OverlayView } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
 import { FONT_CELL_H, FONT_CELL_W, FONT_ROWS } from '../../src/core/font/glyphs.gen.ts';
 import { LAYOUT_PRESETS, presetDpr, presetLayout } from '../../src/core/layout/presets.ts';
@@ -41,7 +41,7 @@ import { expandReplay } from '../../src/core/replay/format.ts';
 import { createSession } from '../../src/core/session.ts';
 import { simYaw } from '../../src/core/math/angle.ts';
 import { castFrame, createCaster } from '../../src/core/render/caster.ts';
-import { AlertState, createActorView, Species } from '../../src/core/render/contracts.ts';
+import { AlertState, createActorView, createHurtView, HURT_NONE, Species, type WorldGrid } from '../../src/core/render/contracts.ts';
 import { createProjection, renderYawFor } from '../../src/core/render/projection.ts';
 import { PAL_W, PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { SPECIES_LETTERS } from '../../src/core/typeset/classes.ts';
@@ -49,7 +49,8 @@ import { CREATURE_ART, LETTER_MARK, POSE_COUNT, Pose, SLOT_ROWS, STRIDE, type Cr
 import { BORDER_FG, COLOR_RGB, CVD_KINDS, Family, HURT_FG0, HURT_TINT, HURT_WARN, SHADES, SIGNAL_WHITE, THREAT_FG0, THREAT_PRESETS } from '../../src/core/typeset/palette.gen.ts';
 import { cvdRow, paletteTexture } from '../../src/core/typeset/palette.ts';
 import { createTypesetter, typesetFrame } from '../../src/core/typeset/typesetter.ts';
-import { CREATURE_HEIGHT, CREATURE_RADIUS, EYE_HEIGHT, FLASH_AREA_CSS_PX2, FLASH_DELTA, FLASH_FAIL_TRANSITIONS, FLASH_WARN_TRANSITIONS, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, MAX_RANGE, TICK_HZ, WARN_MAX, FLASH_CONCURRENT_TICKS } from '../../src/core/tuning.ts';
+import { CREATURE_BRIGHT_LIGHT, CREATURE_HEIGHT, CREATURE_RADIUS, EYE_HEIGHT, FLASH_AREA_CSS_PX2, FLASH_DELTA, FLASH_FAIL_TRANSITIONS, FLASH_WARN_TRANSITIONS, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, FOG_STEPS_PER_CELL, MAX_RANGE, TICK_HZ, WARN_MAX, FLASH_CONCURRENT_TICKS } from '../../src/core/tuning.ts';
+import { creatureVisibility, foggedLight, visShade } from '../../src/core/typeset/visibility.ts';
 import { level, replay } from '../determinism/shared.ts';
 import { drawnRows } from '../palette/views.ts';
 import { level as roomLevel } from '../render/scene.ts';
@@ -840,6 +841,238 @@ describe('creature cells cannot flash in place, end to end', () => {
       CREATURE_ART.forEach((slots, s) => slots.forEach((a, i) => a.glyph.set(saved[s]![i]!)));
     }
   }, 120_000);
+
+  // The hit cues in place (R9, R14), from real inputs: the tint, one shade at every light, and the pain pose. The
+  // frame's HurtView (render/contracts.ts; scripted here as the Session's fillHurtView fills it) toggles each figure's
+  // hit every 3 ticks, while the step of its light or of its distance through the fog crosses CREATURE_BRIGHT_LIGHT
+  // every 4 ticks: so its colour runs through {species shade 2, species shade 3, the tint} in every order, and the
+  // light steps while it is tinted too.
+  // - the light: each figure, alerted, steps ±WIGGLE along its view ray across a cell edge, from an unlit cell
+  //   (static light 0) into a lit one (255);
+  // - the fog: each figure stands still where its fogged light crosses CREATURE_BRIGHT_LIGHT (its cell's light
+  //   chosen for it), and the eye steps ±WIGGLE along x across that distance;
+  // - the dying hold: the same, each figure a dying row (killed, held where it fell), while the eye steps back and
+  //   forth through the fog.
+  // On every frame each figure shows its slot's art, cell for cell: while hit (a dying row always) in its pain pose,
+  // every cell in the tint; else in its walk frame at the shade its light and distance pick. Expected, in every row
+  // with the rule on and off: PASS with 0 transitions, no cell swinging by FLASH_DELTA. The control, the tint drawn at
+  // the light's own shade (hurt shade 2 in dim light, the first design), FAILs under ?cvd=p.
+  const hitAt = (t: number): boolean => Math.floor(t / 3) % 2 === 1;
+  const stepAt = (t: number): number => (Math.floor(t / 4) % 2 === 0 ? -WIGGLE : WIGGLE);
+  interface Placed {
+    readonly slot: number;
+    readonly th: number;
+    readonly d: number;
+  }
+  interface HitScene {
+    /** Its static light per cell. */
+    readonly grid: WorldGrid;
+    readonly figures: readonly Placed[];
+    /** The figures' offset along their view rays at tick t (the light's step). */
+    readonly move: (t: number) => number;
+    /** The eye's offset along x at tick t (the fog's step). */
+    readonly eye: (t: number) => number;
+  }
+  const posOf = (f: Placed, dd: number): { x: number; y: number } => ({ x: EYE.x + (f.d + dd) * Math.cos(f.th), y: EYE.y + (f.d + dd) * Math.sin(f.th) });
+  const cellOf = (q: { x: number; y: number }): number => Math.floor(q.y) * plan[0]!.length + Math.floor(q.x);
+  const stable = (slot: number, ds: readonly number[]): boolean => ds.every((dd) => slotOf(rowsAt(dd)) === slot && feetRow(dd) === feetRow(ds[0]!)) && feetRow(ds[0]!) < MROWS;
+  const scene = (): WorldGrid => {
+    const lv = roomLevel({ plan, things: [`player ${EYE.x} ${EYE.y}`] });
+    lv.grid.staticLight.fill(255);
+    return lv.grid;
+  };
+
+  /** Each figure on a cell edge: its x or its y a whole number at d, so its step crosses from one cell into another. */
+  const LIGHT_SCENE: HitScene = (() => {
+    const grid = scene();
+    const figures = PLACES.map(([slot, at, rows]) => {
+      const d0 = (PROJ.Fs * BODY_H) / (4 * rows);
+      // Its column, or one to three beside it, where an edge falls within its slot.
+      for (const col of [at, at - 1, at + 1, at - 2, at + 2, at - 3, at + 3])
+      for (let i = 0; i < 40; i++) {
+        const th = (2 * Math.PI * (RY.col0 + col + 0.5)) / PROJ.M;
+        for (const axis of [0, 1] as const) {
+          const cs = axis === 0 ? Math.cos(th) : Math.sin(th);
+          if (Math.abs(cs) < 0.1) continue;
+          const e0 = axis === 0 ? EYE.x : EYE.y;
+          const k = Math.round(e0 + d0 * cs) + ((i + 1) >> 1) * (i % 2 === 0 ? 1 : -1);
+          const d = (k - e0) / cs;
+          const f = { slot, th, d };
+          if (d > 0 && stable(slot, [d, d - WIGGLE, d + WIGGLE]) && cellOf(posOf(f, -WIGGLE)) !== cellOf(posOf(f, WIGGLE))) return f;
+        }
+      }
+      throw new Error(`no cell edge for slot ${slot}`);
+    });
+    for (const f of figures) grid.staticLight[cellOf(posOf(f, -WIGGLE))] = 0;
+    return { grid, figures, move: stepAt, eye: () => 0 };
+  })();
+
+  /** The eye at its offset e: a figure's distance from it. */
+  const distFrom = (f: Placed, e: number): number => {
+    const q = posOf(f, 0);
+    return Math.hypot(q.x - EYE.x - e, q.y - EYE.y);
+  };
+  /** Each figure where a fog step lies between its distances from the eye's two places, its cell lit so that its fogged light crosses CREATURE_BRIGHT_LIGHT there. */
+  const FOG_SCENE: HitScene = (() => {
+    const grid = scene();
+    const figures = PLACES.map(([slot, col, rows]) => {
+      const th = (2 * Math.PI * (RY.col0 + col + 0.5)) / PROJ.M;
+      const d0 = (PROJ.Fs * BODY_H) / (4 * rows);
+      for (let i = 0; i < 40; i++) {
+        const k = Math.round(d0 * FOG_STEPS_PER_CELL) + ((i + 1) >> 1) * (i % 2 === 0 ? 1 : -1);
+        const f = { slot, th, d: k / FOG_STEPS_PER_CELL };
+        const [dNear, dFar] = [distFrom(f, WIGGLE), distFrom(f, -WIGGLE)];
+        if (!stable(slot, [f.d, dNear, dFar])) continue;
+        for (let light = 255; light > 0; light--) {
+          if (foggedLight(light, dNear) >= CREATURE_BRIGHT_LIGHT && foggedLight(light, dFar) < CREATURE_BRIGHT_LIGHT) {
+            grid.staticLight[cellOf(posOf(f, 0))] = light;
+            return f;
+          }
+        }
+      }
+      throw new Error(`no fog step for slot ${slot}`);
+    });
+    return { grid, figures, move: () => 0, eye: stepAt };
+  })();
+
+  interface HitRun {
+    readonly reports: Map<string, FlashReport>;
+    /** Per palette row: the cells (logical indices) that swung by FLASH_DELTA or more. */
+    readonly swung: Map<string, number[]>;
+    /** The first frame a figure did not show its art in the pose and colours its hit and its light pick, or ''. */
+    readonly absent: string;
+    /** Frames on which the figures were hit (tinted). */
+    readonly hitFrames: number;
+    /** Per figure: the shades it took unhit (both 2 and 3, when its step crosses CREATURE_BRIGHT_LIGHT). */
+    readonly shades: Set<number>[];
+  }
+
+  /**
+   * Typesets one species' figures in `sc` for TICKS + 1 frames: live and alerted, hit every other 3 ticks, or dying
+   * rows; `plant` rewrites each frame before it is judged (a control).
+   */
+  function hitRun(sc: HitScene, species: number, dying: boolean, plant?: (buf: CellBuffer, ent: number, bright: boolean) => void): HitRun {
+    const caster = createCaster(PROJ);
+    const ts = createTypesetter(caster);
+    const buf = createCellBuffer({ cols: MCOLS, rows: MROWS, M: PROJ.M });
+    const v = createActorView();
+    const hv = createHurtView(sc.figures.length);
+    const checks = new Map<string, FlashCheck>();
+    for (const row of DRAWN) for (const id of IDENTITIES) checks.set(`${row.name} ${id}`, createFlashCheck({ palette: 'frame', area: AREA, identity: id }));
+    const lo = new Map(DRAWN.map((r) => [r.name, new Float64Array(MCOLS * MROWS).fill(Infinity)]));
+    const hi = new Map(DRAWN.map((r) => [r.name, new Float64Array(MCOLS * MROWS).fill(-Infinity)]));
+    const shades = sc.figures.map(() => new Set<number>());
+    const family = species === Species.hitscan ? Family.threatA : Family.threatB;
+    let absent = '';
+    let hitFrames = 0;
+    for (let t = 0; t <= TICKS; t++) {
+      const eye = { x: EYE.x + sc.eye(t), y: EYE.y, eyeZ: POSE_EYE.eyeZ };
+      castFrame(caster, sc.grid, eye, RY, MAX_RANGE);
+      const hit = dying || hitAt(t);
+      if (hit) hitFrames++;
+      v.count = 0;
+      hv.age.fill(HURT_NONE);
+      hv.count = 0;
+      const looks = sc.figures.map((f, i) => {
+        const q = posOf(f, sc.move(t));
+        if (dying) {
+          [hv.x[i], hv.y[i], hv.z[i], hv.radius[i], hv.height[i]] = [q.x, q.y, 0, CREATURE_RADIUS, BODY_H];
+          [hv.species[i], hv.entity[i], hv.killAge[i]] = [species, i + 1, 0];
+          hv.count = i + 1;
+        } else {
+          [v.x[i], v.y[i], v.z[i], v.radius[i], v.height[i]] = [q.x, q.y, 0, CREATURE_RADIUS, BODY_H];
+          [v.species[i], v.alert[i], v.entity[i], v.warn[i]] = [species, AlertState.alerted, i + 1, 0];
+          v.count = i + 1;
+          if (hit) hv.age[i + 1] = t % 3;
+        }
+        const light = sc.grid.staticLight[cellOf(q)] ?? 0;
+        return { pose: hit ? Pose.pain : parity(q.x, q.y) === 0 ? Pose.walkA : Pose.walkB, shade: visShade(creatureVisibility(true, Math.hypot(q.x - eye.x, q.y - eye.y), light)) };
+      });
+      typesetFrame(ts, caster, sc.grid, eye, RY, [], 0, t, 0, buf, 0, 0, v, undefined, undefined, undefined, null, null, hv);
+      sc.figures.forEach((f, i) => {
+        const { pose, shade } = looks[i]!;
+        if (!hit) shades[i]!.add(shade);
+        if (absent !== '') return;
+        const bad = artMismatch(buf, i + 1, CREATURE_ART[species]![f.slot]!, pose);
+        if (bad !== '') absent = `tick ${t}, the ${SLOT_ROWS[f.slot]}-row figure: ${bad}`;
+        const want = hit ? HURT_TINT : family * SHADES + shade;
+        for (let k = 0; k < buf.entity.length && absent === ''; k++) {
+          const role = buf.gpu[k * TEXEL_BYTES + ROLE];
+          if (buf.entity[k] === i + 1 && (role === Role.creatureLetter || role === Role.creatureBody) && buf.gpu[k * TEXEL_BYTES + FG] !== want) absent = `tick ${t}, the ${SLOT_ROWS[f.slot]}-row figure: fg ${buf.gpu[k * TEXEL_BYTES + FG]}, not ${want}`;
+        }
+      });
+      if (plant !== undefined && hit) sc.figures.forEach((_, i) => plant(buf, i + 1, looks[i]!.shade === 3));
+      for (const row of DRAWN) {
+        setFrameMeta(buf, MCOLS, MROWS, PROJ.M, RY.col0, RY.frac, t, 0, optionBits(withOptions(DEFAULT_RENDER_OPTIONS, row.options)));
+        for (const id of IDENTITIES) observeFlashFrame(checks.get(`${row.name} ${id}`)!, buf);
+        const L = checks.get(`${row.name} none`)!.L;
+        const l = lo.get(row.name)!;
+        const h = hi.get(row.name)!;
+        for (let k = 0; k < MCOLS * MROWS; k++) {
+          if (L[k]! < l[k]!) l[k] = L[k]!;
+          if (L[k]! > h[k]!) h[k] = L[k]!;
+        }
+      }
+    }
+    const reports = new Map([...checks].map(([k, c]) => [k, flashReport(c)]));
+    const swung = new Map(DRAWN.map((r) => [r.name, Array.from({ length: MCOLS * MROWS }, (_, k) => k).filter((k) => hi.get(r.name)![k]! - lo.get(r.name)![k]! >= FLASH_DELTA)]));
+    return { reports, swung, absent, hitFrames, shades };
+  }
+
+  it('the hit fixture: each scene has a figure at every slot; the light scene’s steps cross a cell edge from an unlit cell into a lit one, and the fog scene’s distances a fog step, each figure’s shade 2 on one side and 3 on the other', () => {
+    for (const sc of [LIGHT_SCENE, FOG_SCENE]) expect(sc.figures.map((f) => f.slot).sort()).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(new Set(FOG_SCENE.figures.map((f) => cellOf(posOf(f, 0)))).size, 'the fog scene: no two figures share a cell (each has its own light)').toBe(6);
+    for (const f of LIGHT_SCENE.figures) {
+      const [a, b] = [posOf(f, -WIGGLE), posOf(f, WIGGLE)];
+      const [la, lb] = [LIGHT_SCENE.grid.staticLight[cellOf(a)]!, LIGHT_SCENE.grid.staticLight[cellOf(b)]!];
+      expect([la, lb], `slot ${f.slot}: an unlit cell, then a lit one`).toEqual([0, 255]);
+      expect([visShade(creatureVisibility(true, f.d - WIGGLE, la)), visShade(creatureVisibility(true, f.d + WIGGLE, lb))], `slot ${f.slot}`).toEqual([2, 3]);
+    }
+    for (const f of FOG_SCENE.figures) {
+      const light = FOG_SCENE.grid.staticLight[cellOf(posOf(f, 0))]!;
+      expect([visShade(creatureVisibility(true, distFrom(f, WIGGLE), light)), visShade(creatureVisibility(true, distFrom(f, -WIGGLE), light))], `slot ${f.slot}`).toEqual([3, 2]);
+    }
+    expect([0, 1, 2, 3, 4, 5, 6, 7].map(hitAt)).toEqual([false, false, false, true, true, true, false, false]);
+    expect([0, 3, 4, 7, 8].map(stepAt)).toEqual([-WIGGLE, -WIGGLE, WIGGLE, WIGGLE, -WIGGLE]);
+  });
+
+  for (const species of [Species.hitscan, Species.projectile]) {
+    const name = species === Species.hitscan ? 'gunner' : 'spitter';
+    for (const [what, sc, dying] of [
+      ['the light: each figure stepping between an unlit and a lit cell', () => LIGHT_SCENE, false],
+      ['the fog: the eye stepping back and forth across each figure’s fog step', () => FOG_SCENE, false],
+      ['the dying hold: each figure a dying row while the eye steps back and forth through the fog', () => FOG_SCENE, true],
+    ] as const) {
+      it(`${name}, ${what}: every frame shows the art in its pose and colours (the tint on every hit frame), and in every row with the rule on and off PASS with 0 transitions`, () => {
+        const r = hitRun(sc(), species, dying);
+        expect(r.absent, 'every frame shows each figure as its hit and its light pick').toBe('');
+        expect(r.hitFrames, 'hit frames').toBeGreaterThan(dying ? TICKS : TICKS / 3);
+        if (!dying) for (const [i, set] of r.shades.entries()) expect([...set].sort(), `figure ${i}: both shades, unhit`).toEqual([2, 3]);
+        for (const [k, rep] of r.reports) {
+          expect(rep.frames, k).toBe(TICKS + 1);
+          expect(rep.verdict, `${k}: ${JSON.stringify(rep)}`).toBe('PASS');
+          expect(rep.transitions, `${k}: ${JSON.stringify(rep)}`).toBe(0);
+        }
+        for (const [k, cells] of r.swung) expect(cells, k).toEqual([]);
+      }, 60_000);
+    }
+  }
+
+  it('the control: the tint drawn at the light’s own shade (hurt shade 3 lit, hurt shade 2 dim: the first design) FAILs the light scene under ?cvd=p, with the rule on and off', () => {
+    const atLight = (buf: CellBuffer, ent: number, bright: boolean): void => {
+      for (let k = 0; k < buf.entity.length; k++) {
+        const role = buf.gpu[k * TEXEL_BYTES + ROLE];
+        if (buf.entity[k] === ent && (role === Role.creatureLetter || role === Role.creatureBody)) buf.gpu[k * TEXEL_BYTES + FG] = HURT_FG0 + (bright ? 3 : 2);
+      }
+    };
+    const r = hitRun(LIGHT_SCENE, Species.hitscan, false, atLight);
+    for (const id of IDENTITIES) {
+      const rep = r.reports.get(`?cvd=p ${id}`)!;
+      expect(rep.verdict, `${id}: ${JSON.stringify(rep)}`).toBe('FAIL');
+      expect(rep.maxPerSecond).toBeGreaterThan(FLASH_FAIL_TRANSITIONS);
+    }
+    expect(r.swung.get('?cvd=p')!.length, 'cells that swung by FLASH_DELTA').toBeGreaterThan(0);
+  }, 60_000);
 });
 
 describe('layout changes keep the count', () => {
