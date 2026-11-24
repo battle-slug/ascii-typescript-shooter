@@ -695,7 +695,13 @@ function atanRatio(y: number, x: number): number {
 /**
  * Projects the world point (f[F_PX], f[F_PY], f[F_PZ]) of ap.f from pose: writes its
  * distance (F_OD), fractional sample row (F_OSR) and fractional screen column
- * (F_OCOL). Returns false when it is inside the player's radius or behind the eye.
+ * (F_OCOL). Returns false only when it is within the player's radius (PLAYER_RADIUS).
+ * The column comes from the nearer of the two half-column rays that bracket its
+ * bearing, out of the 2M around the whole circle, so a point beside or behind the eye
+ * projects too, off the grid on its own side: F_OCOL is taken about col0 into
+ * (−M/2, M/2] (typeset/shots.ts takes it about the view's centre instead). So the dot
+ * product with that ray is always positive, and its guard refuses only a degenerate
+ * point (NaN), never one behind the eye.
  */
 export function projectPoint(ap: ActorPass, c: Caster, pose: Pose, col0: number): boolean {
   const f = ap.f;

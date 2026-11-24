@@ -787,8 +787,10 @@ a restore draw them the same, and no option changes them.
   to each of the player's shells in flight; and an impact, `:` over `"`, at a
   hit's, a wall's or a shell's stop for 8 ticks (a kill's too). End points are
   projected each frame from the frame's pose, so a trace moves with the world
-  after a turn or a step, and one turned off the view runs from the muzzle to
-  the edge on its side. A shot cell covers the weapon only at a rifle trace's
+  after a turn or a step, and one whose end point is beside or behind the eye
+  (after a turn of any size) runs from the muzzle to the edge on that point's
+  side; only an end point within `PLAYER_RADIUS` of the eye draws nothing.
+  A shot cell covers the weapon only at a rifle trace's
   first cell, the muzzle cell, and never columns 0 and `cols − 1`. While the
   art is drawn no other shot cell takes the muzzle cell (no impact or streak
   replaces the trace's `'` there), and none takes the aim mark's two cells
