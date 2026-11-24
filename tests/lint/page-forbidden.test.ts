@@ -31,6 +31,7 @@ describe('page lint', () => {
         'src/web/dom.ts:6:cursor-none', // setProperty('cursor', 'NONE')
         'src/web/dom.ts:7:cursor-none', // ['cursor'] = 'none'
         'src/web/dom.ts:8:cursor-none', // ["cursor"] = "none"
+        'src/web/dom.ts:16:cursor-none', // [ 'cursor' ] = 'none', spaces inside the brackets
         'index.html:8:cursor-none', // CURSOR: NONE
         'index.html:9:cursor-none', // cursor:none
         // What the CSP rejects: HTML strings (set or appended), style attributes, runtime stylesheets.
@@ -41,6 +42,11 @@ describe('page lint', () => {
         'src/web/dom.ts:13:style-attribute',
         'src/web/dom.ts:14:style-element',
         'src/web/dom.ts:15:adopted-style-sheets',
+        // outerHTML in brackets, any quote, with or without spaces inside them.
+        'src/web/dom.ts:17:outer-html', // ['outerHTML'] =
+        'src/web/dom.ts:18:outer-html', // ["outerHTML"] +=
+        'src/web/dom.ts:19:outer-html', // [`outerHTML`] =
+        'src/web/dom.ts:20:outer-html', // [ 'outerHTML' ] +=
         // An inline script in index.html is code too.
         'index.html:16:pointer-lock',
       ].sort(),

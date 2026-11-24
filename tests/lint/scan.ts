@@ -342,12 +342,13 @@ const PAGE_RULES: readonly (readonly [rule: string, re: RegExp])[] = [
   // requestPointerLock, exitPointerLock, pointerLockElement, pointerlockchange, pointerlockerror, onpointerlock*.
   ['pointer-lock', /pointer-?lock/gi],
   ['mouse-movement', /\bmovement[XY]\b/g],
-  // CSS `cursor: none`, the CSSOM `cursor: 'none'`, `.cursor = 'none'` and `['cursor'] = 'none'` (any quote), and
-  // setProperty('cursor', 'none'); never a comparison (`=== 'none'`) or another value.
-  ['cursor-none', /\bcursor['"`]?\]?\s*[:=,]\s*['"`]?none\b/gi],
+  // CSS `cursor: none`, the CSSOM `cursor: 'none'`, `.cursor = 'none'` and `['cursor'] = 'none'` (any quote, spaces inside
+  // the brackets or not), and setProperty('cursor', 'none'); never a comparison (`=== 'none'`), a read or another value.
+  ['cursor-none', /\bcursor['"`]?\s*\]?\s*[:=,]\s*['"`]?none\b/gi],
   ['inner-html', /\binnerHTML\b/g],
-  // Set or appended (`=`, `+=`); never read or compared (`===`, `+ '...'`).
-  ['outer-html', /\bouterHTML\s*\+?=(?!=)/g],
+  // Set or appended (`=`, `+=`), as a property or in brackets (any quote, spaces inside them or not); never read or
+  // compared (`===`, `+ '...'`).
+  ['outer-html', /\bouterHTML['"`]?\s*\]?\s*\+?=(?!=)/g],
   ['insert-adjacent-html', /\binsertAdjacentHTML\b/g],
   ['style-attribute', /\bsetAttribute\s*\(\s*['"`]style['"`]/gi],
   ['style-element', /\bcreateElement\s*\(\s*['"`]style['"`]/gi],

@@ -10,5 +10,11 @@ export function ok(el: HTMLElement, cursor: number): boolean {
   b.addEventListener('pointerdown', () => b.blur());
   const hidden = el.style["cursor"] === "none";
   const html = el.outerHTML + '<b></b>';
-  return el.outerHTML === b.outerHTML && el.innerText !== '' && cursor === 0 && hidden && html !== '';
+  // In brackets, with or without spaces inside them: another value, a comparison and a read.
+  el.style[ 'cursor' ] = 'default';
+  const bracketed = el.style[ "cursor" ] === 'none' || el.style[`cursor`] !== 'none';
+  const read = el.style[ 'cursor' ];
+  const outer = el['outerHTML'] + el[ `outerHTML` ];
+  const same = el["outerHTML"] === b[ 'outerHTML' ] || el['outerHTML'] == b.outerHTML;
+  return el.outerHTML === b.outerHTML && el.innerText !== '' && cursor === 0 && hidden && html !== '' && bracketed && read !== '' && outer !== '' && same;
 }

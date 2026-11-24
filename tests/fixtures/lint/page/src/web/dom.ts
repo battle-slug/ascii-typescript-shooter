@@ -13,4 +13,9 @@ export function hide(el: HTMLElement): void {
   el.setAttribute('style', 'color: red');
   document.head.append(document.createElement('style'));
   document.adoptedStyleSheets = [];
+  el.style[ 'cursor' ] = 'none';
+  el['outerHTML'] = '<i></i>';
+  el["outerHTML"] += '<u></u>';
+  el[`outerHTML`] = '<s></s>';
+  el[ 'outerHTML' ] += '<q></q>';
 }
