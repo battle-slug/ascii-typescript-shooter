@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "outDir": ".tsbuild/tests-e2e"
+  },
+  "include": ["tests/e2e/**/*.ts"],
+  "references": [
+    { "path": "./tsconfig.core-base.json" },
+    { "path": "./tsconfig.core-sim.json" },
+    { "path": "./tsconfig.core-render.json" },
+    { "path": "./tsconfig.core-session.json" },
+    { "path": "./tsconfig.web.json" },
+    { "path": "./tsconfig.tools.json" }
+  ]
+}

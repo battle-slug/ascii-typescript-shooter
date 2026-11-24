@@ -6,16 +6,39 @@
 //   Chromium and WebKit through Playwright (headless). One committed hash set:
 //   only the Node project may write a golden; the browsers compare against it.
 //
+// - e2e-chromium and e2e-webkit: tests/e2e/*.e2e.test.ts, in Node, each driving
+//   the built preview page (served by tests/e2e/setup.ts, the globalSetup) in
+//   its engine through the playwright library: the real main.ts, the bundle and
+//   its CSP. The two run one after the other (groupOrder), one file at a time.
+//
 // `npm test` runs the two Node projects; `npm run test:browser` the browsers
-// (`-- --browser=chromium` or `-- --browser=webkit` for one).
+// (`-- --browser=chromium` or `-- --browser=webkit` for one); `npm run
+// test:e2e` both e2e projects (`test:e2e:chromium` or `test:e2e:webkit` for one).
 
 import { playwright } from '@vitest/browser-playwright';
 import { BaseSequencer, type TestSpecification } from 'vitest/node';
-import { defineConfig } from 'vitest/config';
+import { defineConfig, type TestProjectInlineConfiguration } from 'vitest/config';
 
 const SHARED = ['tests/determinism/*.shared.test.ts'];
 const BROWSER = ['tests/gl/*.browser.test.ts'];
 const FIRST = 'tests/gl/backend.browser.test.ts';
+
+/** An e2e project: the built page in one engine (tests/e2e/page.ts reads GLYPH_E2E_ENGINE). */
+const e2e = (engine: 'chromium' | 'webkit', groupOrder: number): TestProjectInlineConfiguration => ({
+  extends: true,
+  test: {
+    name: `e2e-${engine}`,
+    environment: 'node',
+    include: ['tests/e2e/*.e2e.test.ts'],
+    globalSetup: ['tests/e2e/setup.ts'],
+    // One page at a time (each test boots its own), and one engine after the other.
+    fileParallelism: false,
+    sequence: { groupOrder },
+    testTimeout: 60_000,
+    hookTimeout: 180_000,
+    env: { GLYPH_E2E_ENGINE: engine },
+  },
+});
 
 /** The WebGL2 backend check runs before every other browser file, so a lost GL fails first and loudly. */
 class BackendFirst extends BaseSequencer {
@@ -41,7 +64,7 @@ export default defineConfig({
           name: 'unit',
           environment: 'node',
           include: ['tests/**/*.test.ts'],
-          exclude: ['tests/fixtures/**', 'node_modules/**', 'tests/**/*.shared.test.ts', 'tests/**/*.browser.test.ts'],
+          exclude: ['tests/fixtures/**', 'node_modules/**', 'tests/**/*.shared.test.ts', 'tests/**/*.browser.test.ts', 'tests/**/*.e2e.test.ts'],
         },
       },
       {
@@ -73,6 +96,8 @@ export default defineConfig({
           },
         },
       },
+      e2e('chromium', 1),
+      e2e('webkit', 2),
     ],
   },
 });

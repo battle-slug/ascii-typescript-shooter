@@ -8,6 +8,7 @@
     { "path": "./tsconfig.web.json" },
     { "path": "./tsconfig.tools.json" },
     { "path": "./tsconfig.tests.json" },
-    { "path": "./tsconfig.tests-browser.json" }
+    { "path": "./tsconfig.tests-browser.json" },
+    { "path": "./tsconfig.tests-e2e.json" }
   ]
 }

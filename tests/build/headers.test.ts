@@ -1,30 +1,14 @@
 // public/_headers (plan: "Security and supply chain", host headers): the
 // headers a meta CSP cannot set, for Cloudflare Pages, plus the LICENSES.txt
-// content type. Vite copies public/ into dist/ unchanged.
+// content type. Vite copies public/ into dist/ unchanged. The parser is the e2e
+// server's (tools/lib/preview-server.ts), which sends these headers.
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { parseHeaders } from '../../tools/lib/preview-server.ts';
 
 const FILE = fileURLToPath(new URL('../../public/_headers', import.meta.url));
-
-/** Cloudflare's _headers grammar: a URL pattern at column 0, then indented `Name: value` lines; `#` comments. */
-function parseHeaders(text: string): Map<string, Map<string, string>> {
-  const rules = new Map<string, Map<string, string>>();
-  let current: Map<string, string> | undefined;
-  for (const line of text.split('\n')) {
-    if (line.trim() === '' || line.trimStart().startsWith('#')) continue;
-    if (!/^\s/.test(line)) {
-      current = new Map();
-      rules.set(line.trim(), current);
-      continue;
-    }
-    const m = /^\s+([A-Za-z-]+):\s*(.+)$/.exec(line);
-    if (m === null || current === undefined) throw new Error(`bad _headers line: ${line}`);
-    current.set((m[1] ?? '').toLowerCase(), (m[2] ?? '').trim());
-  }
-  return rules;
-}
 
 describe('public/_headers', () => {
   const rules = parseHeaders(readFileSync(FILE, 'utf8'));

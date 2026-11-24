@@ -6,7 +6,7 @@
     "outDir": ".tsbuild/tests"
   },
   "include": ["tests/**/*.ts"],
-  "exclude": ["tests/fixtures/**", "tests/gl/**"],
+  "exclude": ["tests/fixtures/**", "tests/gl/**", "tests/e2e/**"],
   "references": [
     { "path": "./tsconfig.core-base.json" },
     { "path": "./tsconfig.core-sim.json" },

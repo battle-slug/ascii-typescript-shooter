@@ -558,11 +558,44 @@ one; `npx playwright install chromium webkit` once):
   main.ts's own wiring. `tests/gl/main-perf.browser.test.ts` boots it with
   `?perf=1` at a portrait phone preset's CSS size: the strip is production's,
   so its first layout is the grid production's strip leaves.
+- **End-to-end tests** (`npm run test:e2e`; `test:e2e:chromium` or
+  `test:e2e:webkit` for one engine): see the next section.
 - **The iOS Safari replay-hash spot check** (a stage-gate sign-off,
   `ios-replay-hashes`) runs on a real iPhone, through `window.__glyph` on the
   preview deploy, with `?agent=1&lockstep=1&layout=<preset>`. Call
   `__glyph.start()` first: until then the start dialog holds the clock, and
   `__glyph.clock.advance()` returns 0.
+
+## End-to-end tests (the built page)
+
+`npm run test:e2e` runs `tests/e2e/*.e2e.test.ts` in the `e2e-chromium` and
+`e2e-webkit` Vitest projects, one engine after the other, one file at a time
+(`npm run test:e2e:chromium` or `test:e2e:webkit` for one; `npm test` never
+runs them). They are Node tests that drive the built page through the
+`playwright` library, so they run what the browser tests cannot: the real
+`main.ts`, the bundle and its CSP.
+
+- **The page.** `tests/e2e/setup.ts` (the projects' `globalSetup`) builds the
+  preview page into a fresh temporary directory (`tools/lib/preview-server.ts
+  buildPreview`: `vite build --mode preview`, then the CSP stamp, as `npm run
+  build:preview` does; the module list lands beside it, never in the repo) and
+  serves it on 127.0.0.1 with `public/_headers`' headers (`serveDir`), as the
+  host does. With `GLYPH_E2E_URL` set it builds nothing and tests that URL.
+- **Each test** opens its own context and page (`tests/e2e/page.ts`): 1280x720
+  CSS px at dpr 1, `?agent=1&lockstep=1` and no `?layout=`, so the grid is the
+  measured one. Init scripts, which run before the page's and are exempt from
+  its CSP, record every `securitypolicyviolation` and every
+  `navigator.clipboard.writeText` text (resolving, or rejecting on request:
+  WebKit grants no clipboard permission). After each test the page must have
+  logged no CSP violation and no uncaught error (a planted blocked image is
+  the control). A WebKit `page.screenshot` logs one, Playwright's own: it
+  toggles a `<style>` in the page to sync animations, which the CSP blocks;
+  the screenshot helper allows exactly that one.
+- Tests read only through `__glyph.read()`, `frameText()`, `layout()` and the
+  Session's getters, and step only through the agent's clock. Their sim is
+  checked against a Node twin: a Session on the page's level, seed 0 and
+  layout, stepped through the same intents one typeset a tick, as lockstep
+  steps it, so its state, hash and frames are the page's.
 
 ## Allocation check
 
