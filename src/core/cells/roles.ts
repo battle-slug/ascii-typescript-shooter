@@ -43,7 +43,10 @@ export type FlagName = keyof typeof Flag;
 /** The priority of a role that never claims (empty): it loses to every claimant. */
 export const PRIORITY_NONE = 0xff;
 
-/** The highest R5a priority that counts as an actor (shows through the overlay layer). */
+/**
+ * The highest R5a priority that counts as an actor (shows through the overlay layer, except a creature body under the aim
+ * mark: cells/buffer.ts OVERLAY_OVER_ACTOR).
+ */
 export const ACTOR_PRIORITY_MAX = 7;
 
 /**
@@ -156,7 +159,10 @@ const KEY_GLYPHS = '!?&';
 // R5a (origin): 1 warnings, 2 projectile heads, 3 letters, 4 trails, 5 marker,
 // 6 bodies, 7 pickups, 8 weapon art, 9 outlines, 10 debris, 11 splatter and surfaces.
 // Priority 8 is the overlay tier: the weapon art, the aim mark and the shot
-// marks are overlay texels, never claimed, so never actors. The aim mark draws
+// marks are overlay texels, never claimed, so never actors. Every actor shows
+// through them, with one exception: a creature body under the aim mark, which
+// the mark beats so it stays on screen behind a crowd (cells/buffer.ts
+// OVERLAY_OVER_ACTOR, the one table every composite reads). The aim mark draws
 // the shared `-` or `_` either side of the aim cells (typeset/aim.ts); a shot's
 // trace the shared `'` (`.` where a far trace fades) and its impact mark `:`
 // over `"` (typeset/shots.ts), never a projectile trail's `-` strokes, which

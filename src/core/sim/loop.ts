@@ -1,7 +1,8 @@
 // Tick pacing: a pure accumulator plus pace(), driven by an injected clock.
 //
 // src/web/main.ts owns rAF and calls pace(state, rafT, P, tier) once per rAF,
-// with the rAF timestamp (ms) and P, the median rAF delta measured after boot.
+// with the rAF timestamp (ms) and P, the median rAF delta over the first
+// PACE_MEASURE_MS after Start (no rAF runs before Start: main.ts).
 // The result says how many fixed 60 Hz ticks to run (0..MAX_TICKS_PER_FRAME),
 // whether to typeset (once, at the latest tick) and whether to present.
 // No rAF, no DOM, no wall clock: tests drive it with fake timestamps.
