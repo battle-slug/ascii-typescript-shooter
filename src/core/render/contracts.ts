@@ -412,3 +412,59 @@ export function createProbeView(capacity: number): ProbeView {
     until: 0,
   };
 }
+
+// ---------------------------------------------------------------------------
+// HurtView (R9: a creature turns red for a moment when the player's shot hits
+// it): the hit cues for one typeset, which render/hit-record.ts fillHurtView
+// fills from the Session's hit record and the sim's encoded state, and the
+// actor pass reads. `age` is by entity id: a live creature's ticks since its
+// last hit while under the record's HURT_TICKS, else HURT_NONE (a creature's
+// id is 1 + its index, so entry 0 is never one). The dying rows are the
+// killed creatures still held on screen (they have left the ActorView): each
+// where it fell, as an ActorView row has it (positions in cells, z the feet
+// height and height in cells), in index order.
+
+/** The `age` of an entity with no hit to show. */
+export const HURT_NONE = 0xff;
+
+export interface HurtView {
+  /** By entity id, 0..capacity: a live creature's ticks since its last hit (0 on the hit's frame), or HURT_NONE. */
+  readonly age: Uint8Array;
+  /** Dying rows the view can hold: the level's creatures. */
+  readonly capacity: number;
+  /** Dying rows this typeset. */
+  count: number;
+  readonly x: Float64Array;
+  readonly y: Float64Array;
+  /** Feet height, in cells. */
+  readonly z: Float64Array;
+  /** Body radius, in cells. */
+  readonly radius: Float64Array;
+  /** Body height, in cells. */
+  readonly height: Float64Array;
+  /** Species id. */
+  readonly species: Uint8Array;
+  /** Its entity id. */
+  readonly entity: Uint16Array;
+  /** Ticks since the kill (0 on the kill's frame). */
+  readonly killAge: Uint8Array;
+}
+
+/** A HurtView for a level of `creatures` creatures (ids 1..creatures): no ages, no dying rows. */
+export function createHurtView(creatures: number): HurtView {
+  if (!Number.isInteger(creatures) || creatures < 0) throw new RangeError(`creatures must be a non-negative integer, got ${creatures}`);
+  const n = creatures;
+  return {
+    age: new Uint8Array(n + 1).fill(HURT_NONE),
+    capacity: n,
+    count: 0,
+    x: new Float64Array(n),
+    y: new Float64Array(n),
+    z: new Float64Array(n),
+    radius: new Float64Array(n),
+    height: new Float64Array(n),
+    species: new Uint8Array(n),
+    entity: new Uint16Array(n),
+    killAge: new Uint8Array(n),
+  };
+}
