@@ -1,7 +1,7 @@
 frame-format=1 cell-buffer=1
 replay=turn-sweep seed=42 tick=0 layout=pixel4a-portrait options=0 degrade=0
 cols=60 rows=65 stride=62 viewRow0=0 viewRows=65 col0=279 frac=0 M=309 layoutId=1
-font=44f56431 ramp=9ff3cde7 palette=b9223a97 tuning=56dbc130 lut=-
+font=44f56431 ramp=9ff3cde7 palette=78a6fe9b tuning=56dbc130 lut=-
 [glyph]
 ############################################################¦
 ############################################################¦
