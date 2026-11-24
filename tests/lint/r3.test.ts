@@ -58,6 +58,24 @@ describe('R3 lint: negative controls', () => {
     expect(findR3Violation(unknown)).toMatchObject({ role: 31 });
   });
 
+  it('FAILS a creature body outside the ink band, `#` (20 px of ink) and `.` (1 px) among them, and passes each of its ten glyphs (5-12 px)', () => {
+    for (const ch of '#.:;[]\'`,') {
+      const buf = cleanBuffer();
+      writeCell(buf, 1, 1, glyph(ch), 0, Role.creatureBody, 0);
+      expect(findR3Violation(buf), ch).toMatchObject({ layer: 'scene', col: 1, row: 1, glyph: glyph(ch), role: Role.creatureBody });
+    }
+    expect(formatR3Violation(findR3Violation((() => {
+      const buf = cleanBuffer();
+      writeCell(buf, 2, 0, glyph('#'), 0, Role.creatureBody, 0);
+      return buf;
+    })())!)).toBe("R3: glyph '#' is not allowed in role creatureBody at scene cell (2, 0)");
+    for (const ch of '_-"+|/\\%()') {
+      const buf = cleanBuffer();
+      writeCell(buf, 1, 1, glyph(ch), 0, Role.creatureBody, 0);
+      expect(findR3Violation(buf), ch).toBeNull();
+    }
+  });
+
   it('passes a clean buffer, and an identity letter in its own role', () => {
     const buf = cleanBuffer();
     writeCell(buf, 1, 1, glyph('P'), 0, Role.creatureLetter, 0);

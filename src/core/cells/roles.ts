@@ -70,6 +70,13 @@ export const GLYPH_POOLS = Object.freeze({
 const SHARED_GLYPHS = [...new Set(GLYPH_POOLS.tone + GLYPH_POOLS.strokes + GLYPH_POOLS.helpers + GLYPH_POOLS.textures + GLYPH_POOLS.splatter)].join('');
 /** The shared glyphs with ink (no space). */
 const SHARED_INK = SHARED_GLYPHS.replace(' ', '');
+/**
+ * The ink band creature bodies draw (R3): the shared glyphs of 5 to 12 ink px out of 72, `_ - " + | / \ % ( )`. A
+ * body cell that changes between two of them, at its creature's shades or in the hit tint, never moves by the flash
+ * step in place (tests/art/creatures.test.ts, tests/replay/flash-check.test.ts), and the art draws nothing else
+ * (typeset/creature-art.ts).
+ */
+const CREATURE_INK_BAND = '_-"+|/\\%()';
 
 /** Never identity letters (origin R4); excluding `I` and `l` also takes species i and l. */
 export const IDENTITY_EXCLUDED = 'cosuvwxzlI';
@@ -188,7 +195,7 @@ export const ROLE_RULES = Object.freeze({
     }),
     warnPriority: 1,
   }) satisfies WarningRoleRule,
-  creatureBody: rule(Role.creatureBody, 6, { glyphs: SHARED_INK, families: CREATURE, floor: Floor.creature }),
+  creatureBody: rule(Role.creatureBody, 6, { glyphs: CREATURE_INK_BAND, families: CREATURE, floor: Floor.creature }),
   projectileHead: rule(Role.projectileHead, 2, { glyphs: '*@', owns: '*@', families: ['projectile'], floor: Floor.selfLit }),
   projectileTrail: rule(Role.projectileTrail, 4, { glyphs: '-/|\\', families: ['projectile'], floor: Floor.selfLit }),
   pickup: rule(Role.pickup, 7, { glyphs: `{}$${KEY_GLYPHS}${SHARED_INK}`, owns: '{}$', families: ['pickup', ...KEYS], floor: Floor.pickup }),

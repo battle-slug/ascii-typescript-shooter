@@ -14,6 +14,7 @@ import {
   type RoleName,
 } from '../../src/core/cells/roles.ts';
 import { RESERVED as SCREEN_RESERVED, SHARED as SCREEN_SHARED, CANDIDATES as SCREEN_CANDIDATES } from '../../tools/letter-screen.ts';
+import { INK_BAND } from '../palette/views.ts';
 
 const ROLES_SRC = readFileSync(new URL('../../src/core/cells/roles.ts', import.meta.url), 'utf8');
 
@@ -200,6 +201,9 @@ describe('ROLE_RULES glyph allocation (origin R3)', () => {
     expect(ROLE_RULES.empty.glyphs).toBe(' ');
     expect(ROLE_RULES.outline.glyphs).toBe(' '); // a blank (dark) outline
     expect(sorted(ROLE_RULES.projectileTrail.glyphs)).toBe(sorted('-/|\\'));
+    // Creature bodies: the ink band, the shared glyphs of 5-12 ink px (R3), so no body cell flashes in place.
+    expect(sorted(ROLE_RULES.creatureBody.glyphs)).toBe(sorted(INK_BAND));
+    expect(sorted(INK_BAND)).toBe(sorted('_-"+|/\\%()'));
     expect(sorted(ROLE_RULES.splatter.glyphs)).toBe(sorted(GLYPH_POOLS.splatter));
     expect(sorted(ROLE_RULES.debris.glyphs)).toBe(sorted(GLYPH_POOLS.splatter));
     const shared = sorted(GLYPH_POOLS.tone + GLYPH_POOLS.strokes + GLYPH_POOLS.helpers + GLYPH_POOLS.textures + GLYPH_POOLS.splatter);
