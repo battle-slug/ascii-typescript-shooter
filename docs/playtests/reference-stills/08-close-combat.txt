@@ -3,15 +3,28 @@ Reference still 08: Close combat
 View: the lit room, up close to its back wall, an alerted creature in front of it, firing.
 Frame: a 60x22 crop of the 3D view (glyph plane only, no HUD). Coordinates are
 (col,row) from the top-left, 0-based. Colors are not shown; see the README.
+The crop is the whole view here, as a 60x22 grid draws it: the weapon has that
+grid's size, and the view's centre is the crop's, the aim cells (29-30,10-11),
+just left of the creature.
 
 Elements, by the stage they arrive in:
 Stage 1  `Y` (31,11): species y, alerted, close, with its 1-cell dark outline cutting the
           texture so the letter stays readable against brick.
 Stage 1  muzzle light: a dynamic light brightens the floor one tone step (`;` to `+`) and
           never changes the creature, projectiles, pickups or warnings (R8).
+Stage 1  weapon art on the overlay: the shipped rifle at its small size, at rest (rows
+          16-21, cols 24-35), its `,,` sight over the foot of the back wall; shared glyphs
+          only. Revised before Stage 2: it was Stage 2's, a 4-row stand-in at rows 18-21.
+Stage 1  aim mark `_` (28,10) and (31,10), either side of the aim cells: it wins over
+          the brick at (28,10) and over the blank outline above `Y` at (31,10), never
+          over the letter. In plain text it looks like the brick's `_`; on screen it is
+          the marker family's white. Revised before Stage 2.
+Stage 1  no shot trace or impact mark is drawn, though the player is firing: see the
+          README's format notes.
 Stage 2  splatter on the wall and floor: `'` (27,9), `"` (35,8), `,` (36,12), `;` (26,13),
-          `'` (38,18), `;` (33,19), `.` (24,20). Splatter ranks with surfaces (R5a).
-Stage 2  weapon art (rows 18-21) on the overlay, shared glyphs only; the muzzle frame uses no `*`.
+          `'` (38,18), `;` (35,19), `.` (24,20). Splatter ranks with surfaces (R5a), so
+          the weapon art covers it: the floor's `;` sits beside the art, not under it.
+Stage 2  the weapon's muzzle-flash frame, on the overlay; it uses no `*`.
 Stage 3  brick `[__|__]` on the whole back wall and the near side-wall columns: every
           surface here is close enough for texture.
 
@@ -28,16 +41,16 @@ _][__||_][__|__][__|__][__|__][__|__][__|__][__|__][_||__][_
 _][__||_][__|__][__|__][__|__][__|__][__|__][__|__][_||__][_
 [__|__|[__|__][__|__][__|__][__|__]"__|__][__|__][__||_][__|
 _][__||_][__|__][__|__][__|'_][__|__][__|__][__|__][_||__][_
-[__|__|[__|__][__|__][__|__][_   _][__|__][__|__][__||_][__|
+[__|__|[__|__][__|__][__|__]__ _ _][__|__][__|__][__||_][__|
 _][__||_][__|__][__|__][__|__] Y |__][__|__][__|__][_||__][_
 [__|__|[__|__][__|__][__|__][_   _][,_|__][__|__][__||_][__|
 _][__||_][__|__][__|__][__;__][__|__][__|__][__|__][_||__][_
 [__|__|[__|__][__|__][__|__][__|__][__|__][__|__][__||_][__|
 _][__||_][__|__][__|__][__|__][__|__][__|__][__|__][_||__][_
-[__|__|[__|__][__|__][__|__][__|__][__|__][__|__][__||_][__|
-_][__||______________________________________________||__][_
-[__|/-;;;;;;;;;;;;;;;;;;;;;;_||_;;;;;;';;;;;;;;;;;;;;;-\[__|
-_][/+++++++++++++++++++++++/[##]\;++++++++++++++++++++++\][_
-[/-+++++++++++++++++++++.+|[####]|+++++++++++++++++++++++-\|
--+++++++++++++++++++++++++|[####]|+++++++++++++++++++++++++-
+[__|__|[__|__][__|__][__|__][,,|__][__|__][__|__][__||_][__|
+_][__||_____________________[||]_____________________||__][_
+[__|/-;;;;;;;;;;;;;;;;;;;;;_|##|_;;;;;';;;;;;;;;;;;;;;-\[__|
+_][/++++++++++++++++++++++/ |##| \+;++++++++++++++++++++\][_
+[/-+++++++++++++++++++++./ /|##|\ \++++++++++++++++++++++-\|
+-+++++++++++++++++++++++/_/_|##|_\_\+++++++++++++++++++++++-
 === end ===

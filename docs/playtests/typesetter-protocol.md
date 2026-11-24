@@ -113,7 +113,7 @@ After each block, ask: "Did anything make you uncomfortable, dizzy or tired? Did
 
 ### Look check (once per gate)
 
-The developer and one tester compare the game with each still in `reference-stills/`, at the same scene and pose, covering only the elements tagged with stages delivered so far. Each still is approved or gets a note on what differs.
+The developer and one tester compare the game with each still in `reference-stills/`, at the same scene and pose, covering only the elements tagged with stages delivered so far. Each still is approved or gets a note on what differs. Stills 05 and 08 are drawn as a whole 60x22 view, so their rifle has the small size a 60x22 grid gets: on a device compare the weapon's shape and the aim mark's place, not their size (the stills' README, "The overlay in a crop").
 
 ## Recording sheet
 

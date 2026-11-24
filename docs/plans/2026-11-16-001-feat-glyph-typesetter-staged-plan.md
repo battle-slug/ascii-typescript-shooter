@@ -1677,13 +1677,13 @@ The design settled the open points, each open to the user's veto: Shift+I is the
 - **The trace has no flash headroom at N_thr 3 or below.** At gain 1 it can never flash. At the headroom gain, off the gate, on DPR-1 monitors whose N_thr is 3 or 1, it worsens runs that already WARN or FAIL there. On the design's prototype, stress-arena at 7680×4320 (N_thr 3) went from FAIL 7 to 12 a second; at N_thr 1, stress-arena from FAIL 10 to 16, crowd-alert from FAIL 8 to 16, and weapon-switch from WARN 4 to as much as FAIL 11. A palette, light or texture change that brightens surfaces (task 2.1's edges, 3.1's textures) must re-check the traces there (the flash solution's gap 6).
 - **No weapon on a grid under 9 rows.** The solver bounds rows only from below, so a short desktop window gets few: 1280×215 solves to 106×8, with no room for the art below the aim mark, so it shows none.
 - **On a 9-11-row grid the tiny art takes 36–44% of the rows**, past R9's third; R9 allows 4 rows there. A 1280×287 or 1920×431 stage solves to 106×11, and 11520×2160 to 101×9.
-- **A near body can cover a whole rifle trace.** Bodies win over the traces (R5), so on 37 of the 2,352 stress-arena shot-runs, on landscape phones and two ultrawide monitors, a near creature covers the trace and its muzzle cell, and only the impact beside it shows (measured on the prototype). Every shot still shows a trace or impact cell on each of its frames.
+- **A near body can cover a whole rifle trace.** Bodies win over the traces (R5), so on 37 of the 2,352 stress-arena shot-runs, on landscape phones and two ultrawide monitors, a near creature covers the trace and its muzzle cell, and only the impact beside it shows (measured on the prototype). Every rifle shot still shows a trace or impact cell in each of its 4 trace frames.
 - **Firefox by hand.** Browser and e2e CI run Chromium and WebKit only, so Shift+I and its label, the weapon, the aim mark and the trace are checked in Firefox by hand (`docs/testing/device-matrix.md`).
 - **The strip off the presets** costs 4 or 5 rows on a 1.5-dpr phone and 4 on a folded Fold (above), for the user's sign-off.
 
 #### Phase 2: Stage 2 "Structure and feedback". Estimate 8–10 days, plus the gate.
 
-Origin R22 Stage 2 scope: R1 edges; R4 (size slots, glitch effect, placeholder close-up art); R7; R9; R14 (reduced-flash setting).
+Origin R22 Stage 2 scope: R1 edges; R4 (size slots, glitch effect, placeholder close-up art); R7; R9 (the rest: splatter, debris, the weapon's muzzle-flash frames, its lowering for the lock-on target and warnings, the lower or hide option; revised before Stage 2, when the art, its recoil, the aim mark and the shot traces moved to Stage 1); R14 (reduced-flash setting).
 
 **Tasks**
 - [ ] **2.1 EDGE_LUT and structure path:**

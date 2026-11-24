@@ -3,6 +3,9 @@ Reference still 05: Corridor
 View: the long corridor (scene `corridor`) from its west end, facing east, with the hitscan gunner at the far end.
 Frame: a 60x22 crop of the 3D view (glyph plane only, no HUD). Coordinates are
 (col,row) from the top-left, 0-based. Colors are not shown; see the README.
+The crop is the whole view here, as a 60x22 grid draws it: the weapon has that
+grid's size, and the view's centre is the crop's, the aim cells (29-30,10-11),
+where the far gunner stands.
 
 Elements, by the stage they arrive in:
 Stage 1  `T` (29,11): the far hitscan gunner, alerted, in its 15-tick (250 ms) warning: this
@@ -12,8 +15,16 @@ Stage 1  `--*` (19-21,10): a projectile moving sideways, `*` head with a `-` str
           projectile color. No outline.
 Stage 1  `@` (40,12): a projectile approaching head-on (lateral motion under 2 cells/s).
 Stage 1  tone: floor `. : ;`, walls `+ ; : .` fading to `.` at the far end (fog).
-Stage 2  weapon art (rows 18-21, cols 26-33) on the overlay layer, shared glyphs only
-          (`_ | / \ [ ] #`), never a reserved glyph. Corridor edges `/ \ - _ |`.
+Stage 1  weapon art on the overlay layer: the shipped rifle at its small size, at rest
+          (rows 16-21, cols 24-35), shared glyphs only (`, _ | / \ [ ] #`), never a
+          reserved glyph. Above each column's top ink cell the scene shows through; from
+          it down a blank is black, as at (27,19). Every actor would show through it.
+          Revised before Stage 2: it was Stage 2's, a 4-row stand-in at rows 18-21.
+Stage 1  aim mark `_` (28,10) and (31,10), on the overlay layer either side of the aim
+          cells, never on them: `_` on a grid with an even row count, in the marker
+          family's white. At (28,10) it wins over the gunner's blank outline, which an
+          overlay cell does; it never covers the letter. Revised before Stage 2.
+Stage 2  corridor edges `/ \ - _ |`.
 Stage 3  brick on the near 6 columns of each wall.
 
 Stage 1 look of this frame: every edge and brick cell shows its surface's tone instead.
@@ -29,16 +40,16 @@ _][__|++++;;;;\__                          __/;;;;++++|__][_
 _][__|++++;;;;;:::::\__  __________  __/:::::;;;;;++++|__][_
 [__|__++++;;;;;:::::...\|..........|/...:::::;;;;;++++_][__|
 _][__|++++;;;;;:::::....|..........|....:::::;;;;;++++|__][_
-[__|__++++;;;;;::::--*..|...   ....|....:::::;;;;;++++_][__|
+[__|__++++;;;;;::::--*..|..._  _...|....:::::;;;;;++++_][__|
 _][__|++++;;;;;:::::....|... T ....|....:::::;;;;;++++|__][_
 [__|__++++;;;;;:::::....|...   ....|....@::::;;;;;++++_][__|
 _][__|++++;;;;;:::::.../|__________|\...:::::;;;;;++++|__][_
 [__|__++++;;;;;:::::/--..............--\:::::;;;;;++++_][__|
 _][__|++++;;;;;::/--....................--\::;;;;;++++|__][_
-[__|__++++;;;;/--..........................--\;;;;++++_][__|
-_][__|++++;/--::::::::::::::::::::::::::::::::--\;++++|__][_
-[__|__++/--:::::::::::::::::_||_:::::::::::::::::--\++_][__|
-_][__/--:::::::::::::::::::/[##]\:::::::::::::::::::--\__][_
-[_/--;;;;;;;;;;;;;;;;;;;;;|[####]|;;;;;;;;;;;;;;;;;;;;;--\_|
---;;;;;;;;;;;;;;;;;;;;;;;;|[####]|;;;;;;;;;;;;;;;;;;;;;;;;--
+[__|__++++;;;;/--............,,............--\;;;;++++_][__|
+_][__|++++;/--::::::::::::::[||]::::::::::::::--\;++++|__][_
+[__|__++/--::::::::::::::::_|##|_::::::::::::::::--\++_][__|
+_][__/--::::::::::::::::::/ |##| \::::::::::::::::::--\__][_
+[_/--;;;;;;;;;;;;;;;;;;;;/ /|##|\ \;;;;;;;;;;;;;;;;;;;;--\_|
+--;;;;;;;;;;;;;;;;;;;;;;/_/_|##|_\_\;;;;;;;;;;;;;;;;;;;;;;--
 === end ===
