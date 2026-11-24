@@ -100,8 +100,8 @@ Browser and e2e CI run Chromium and WebKit only (`tests/e2e/`, `docs/testing/e2e
 - [ ] With immortal mode on, the lit-room gunner's shots land and `HP` stays put; with it off, the next hit lowers it.
 - [ ] The rifle is at the bottom centre from the first frame, behind the start dialog too. 2 shows the launcher on the next frame, and 1 the rifle again.
 - [ ] Each Space press kicks the weapon once; after a launcher shot, 1 shows the rifle lowered, rising to rest, and held Space fires it only once it is at rest.
-- [ ] The aim mark's two cells sit either side of the view's centre on every frame, playing, paused, behind the dialog and after the player dies, and a creature walking behind them never hides them.
-- [ ] Every Space press that fires shows a trace from the weapon's top towards where the shot went, then a small impact mark at a wall or beside the creature hit; a launcher shot shows a streak to its shell all through its flight.
+- [ ] The aim mark's two cells sit either side of the view's centre on every frame, playing, paused, behind the dialog and after the player dies, and a creature's body passing behind them never hides them (a creature's letter, a projectile or a pickup on a mark cell still shows there).
+- [ ] Every Space press that fires shows a trace from the weapon's top towards where the shot went, then a small impact mark at a wall or beside the creature hit (a far shot, with no hit or wall within 40 cells, fades out and leaves none); a launcher shot shows a streak to its shell all through its flight.
 - [ ] Shift+C copies a frame holding the weapon and the aim mark.
 
 Note the Firefox version and the OS in the stage gate notes.

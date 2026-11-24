@@ -112,7 +112,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
   - Debris and splatter never use a reserved class (R3), even in monochrome, and never overwrite actor cells (R5a).
   - **Weapon art.** The first-person weapon is hand-authored ASCII art at the bottom of the view, with recoil and muzzle-flash frames.
     - It takes at most about a third of the 3D view's rows (4 rows on a grid of 9 to 11 rows) and about 40% of its columns in every orientation. *Revised before Stage 2, on 2026-11-23:* this was about 20% of the rows, and the user asked for the chosen weapon to be visible on the screen "like in real Doom game". On a grid of 9 to 11 rows the 4-row art takes 36–44% of the rows; a grid under 9 rows has no room for it below the aim mark, so it shows none.
-    - It is authored in fixed sizes, never stretched: four, 12, 8, 6 and 4 rows tall, the largest that fits the grid (revised before Stage 2: this was one portrait and one landscape/desktop size).
+    - It is authored in four fixed sizes, never stretched: 12, 8, 6 and 4 rows tall, the largest that fits the grid (revised before Stage 2: this was one portrait and one landscape/desktop size).
     - It is on screen for the whole session, while playing, paused or behind the start and pause dialog, alive or dead (revised before Stage 2).
     - It never covers the center of the view or the lock-on target.
     - A setting lets players lower or hide it.
