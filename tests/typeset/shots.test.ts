@@ -7,7 +7,7 @@
 // scene actor shows through them.
 
 import { describe, expect, it } from 'vitest';
-import { createCellBuffer, createOverlayBuffer, FG, FLAGS, GLYPH, overlayIndex, ROLE, TEXEL_BYTES, writeCell, writeOverlayCell, type CellBuffer, type OverlayBuffer } from '../../src/core/cells/buffer.ts';
+import { createCellBuffer, createOverlayBuffer, FG, FLAGS, GLYPH, overlayIndex, ROLE, TEXEL_BYTES, writeCell, writeOverlayCell, type CellBuffer, type OverlayBuffer, type OverlayView } from '../../src/core/cells/buffer.ts';
 import { Flag, Role, ROLE_RULES } from '../../src/core/cells/roles.ts';
 import { FONT_CELL_H, FONT_CELL_W, FONT_ROWS } from '../../src/core/font/glyphs.gen.ts';
 import { BAM_TURN, simYaw, type RenderYaw } from '../../src/core/math/angle.ts';
@@ -17,6 +17,8 @@ import { createActorView, createProjectileView, createShotView, ShotKind, type P
 import { createProjection, renderYawFor, type Projection } from '../../src/core/render/projection.ts';
 import { createShotRecord, fillShotView, recordShots, SHOT_VIEW_ROWS, TRACE_TICKS } from '../../src/core/render/shot-record.ts';
 import { lumaForOptionBits } from '../../src/core/replay/flash-check.ts';
+import { expandReplay } from '../../src/core/replay/format.ts';
+import { sessionForReplay } from '../../src/core/replay/run.ts';
 import { createSim, stepSim } from '../../src/core/sim/state.ts';
 import { IDLE_INTENT } from '../../src/core/sim/input.ts';
 import { EYE_HEIGHT, FLASH_DELTA, MAX_RANGE, PLAYER_RADIUS } from '../../src/core/tuning.ts';
@@ -28,6 +30,7 @@ import { CVD_KINDS, Family, SHADES, THREAT_PRESETS } from '../../src/core/typese
 import { createShotPass, drawShots, SHOT_FADE_GLYPH, SHOT_FG, SHOT_FLAGS, SHOT_GLYPHS, SHOT_IMPACT_GLYPH, SHOT_IMPACT_TOP_GLYPH, SHOT_TRACE_GLYPH, type ShotPass } from '../../src/core/typeset/shots.ts';
 import { createTypesetter, typesetFrame, type OverlayFrame } from '../../src/core/typeset/typesetter.ts';
 import { createWeaponPass, drawWeapon, muzzleRow, type WeaponPass } from '../../src/core/typeset/weapon.ts';
+import { level as levelText, replay } from '../determinism/shared.ts';
 import { level } from '../render/scene.ts';
 
 const FOV = 70;
@@ -132,12 +135,12 @@ interface Cell {
   readonly fg: number;
   readonly flags: number;
 }
-const texel = (ov: OverlayBuffer, c: number, r: number): Cell => {
+const texel = (ov: OverlayView, c: number, r: number): Cell => {
   const o = overlayIndex(ov.cols, c, r) * TEXEL_BYTES;
   return { c, r, ch: chOf(ov.gpu[o + GLYPH]!), role: ov.gpu[o + ROLE]!, fg: ov.gpu[o + FG]!, flags: ov.gpu[o + FLAGS]! };
 };
 /** Every overlay texel of the shot roles, row-major. */
-function shotCells(ov: OverlayBuffer, role?: number): Cell[] {
+function shotCells(ov: OverlayView, role?: number): Cell[] {
   const out: Cell[] = [];
   for (let r = 0; r < ov.rows; r++) {
     for (let c = 0; c < ov.cols; c++) {
@@ -600,6 +603,22 @@ describe('across frames', () => {
     expect(sp.f).toBeInstanceOf(Float64Array);
     expect(sp.f).toHaveLength(4);
     expect(sp.n).toBe(0);
+  });
+});
+
+describe('in a Session, on the test level', () => {
+  it('the far shot east at the end of walk-route, down the 76-cell corridor (desktop-1920): a column of `\'` from the muzzle cell to the horizon row, its last third `.`, and no impact', () => {
+    const rp = replay('walk-route');
+    const s = sessionForReplay(rp, levelText(rp.header.level), { name: 'walk-route', layout: 'desktop-1920' });
+    s.step(expandReplay(rp), { render: 'last' });
+    expect(s.state().player.yaw).toBe(0);
+    s.step({ ...IDLE_INTENT, fire: 1 }, { render: 'every' });
+    const cells = shotCells(s.overlay);
+    const { cols, rows } = s.layout;
+    expect([cols, rows]).toEqual([106, 30]);
+    const m = muzzleRow(cols, rows, { weapon: 1, sinceShot: 0, wait: 0, aim: 1, shots: createShotView(0) });
+    expect(cells.map((k) => `${k.c},${k.r}`)).toEqual(Array.from({ length: m - (rows >> 1) + 1 }, (_, i) => `${cols >> 1},${(rows >> 1) + i}`));
+    expect(cells.map((k) => k.ch).join('')).toBe("..''''''");
   });
 });
 
