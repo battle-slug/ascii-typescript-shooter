@@ -29,7 +29,11 @@
 //   clipboard write succeeds late, with nobody there.
 // - The button takes clicks and taps. Opening focuses it (not under the copy
 //   fallback); closing blurs it, so the keys go back to the page. pause() and
-//   resume() are idempotent.
+//   resume() are idempotent. When the copy fallback closes while it is open
+//   (its Escape or button, or a slow write's late success), focus() gives the
+//   button the focus back, which the fallback kept (main.ts calls it from the
+//   copy UI's modal hook), so the focus and a screen reader are back on the
+//   dialog rather than on the page's body.
 // - The box lists the player's keys in both states, between the intro and the
 //   prompt: title, intro (start only), keys, prompt, button. deps.keys is the
 //   key legend strip's player entries (main.ts), rendered by the strip's own
@@ -73,6 +77,8 @@ export interface DialogUi {
   pause(): void;
   /** The button: Start, or Resume. Closes it; nothing while it is closed. */
   resume(): void;
+  /** While it is open and the copy fallback is not, focuses its button (main.ts: when the fallback closes over it); otherwise nothing. */
+  focus(): void;
   dispose(): void;
 }
 
@@ -209,6 +215,10 @@ export function mountDialog(host: HTMLElement, deps: DialogDeps): DialogUi {
     },
     pause,
     resume,
+    focus() {
+      if (disposed || state === null || deps.modalOpen()) return;
+      button.focus();
+    },
     dispose() {
       if (disposed) return;
       disposed = true;

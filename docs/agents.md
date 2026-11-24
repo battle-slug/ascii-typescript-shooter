@@ -295,7 +295,10 @@ controls). To change one of these replays, change its bot and re-record.
     fallback only. A blur or a hidden page still opens the dialog then, in
     `paused` under the fallback, which keeps the focus: so the game stays
     paused when the fallback closes, even by itself, when a slow write
-    succeeds late with nobody there.
+    succeeds late with nobody there. However the fallback closes over the
+    start or pause dialog (its Escape, its button or that late success), the
+    dialog's button then takes the focus back (`DialogUi.focus`, called from
+    main.ts's copy modal hook), not the page's body.
   - **It lists the keys** in both states, between its intro and its prompt:
     the key legend strip's player entries (`ui/legend.ts playerEntries`),
     rendered by the strip's own function, so the two never disagree, and
@@ -881,8 +884,10 @@ a restore draw them the same, and no option changes them.
   fallback only: while the fallback is open the start and pause dialog leaves
   every key to it. A blur or a hidden page meanwhile opens the pause dialog
   under it, so the game stays paused when the fallback closes, a late success
-  included (`tests/gl/dialog.browser.test.ts`). Shift+C works behind the
-  dialog too (before Start it copies the tick-0 frame). A `role=status`
+  included, and the dialog's button takes the focus back
+  (`tests/gl/dialog.browser.test.ts`, `tests/gl/main.browser.test.ts`).
+  Shift+C works behind the dialog too (before Start it copies the tick-0
+  frame). A `role=status`
   message (`#glyph-copy-status`) says which, within `COPY_FEEDBACK_DEADLINE_MS`
   (200); a write still pending at `COPY_PENDING_MS` shows a pending message and
   opens nothing, so a slow write that succeeds never pauses the game.

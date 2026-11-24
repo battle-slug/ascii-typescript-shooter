@@ -481,7 +481,12 @@ function boot(): void {
   // Copy as text: the frame on screen; the fallback textarea pauses (modal) and covers the 3D view only.
   const copyUi = mountCopy(document, {
     frame: () => (session === null ? null : presentedFrame(session)),
-    modal: (open) => pause(Pause.modal, open),
+    modal: (open) => {
+      pause(Pause.modal, open);
+      // The fallback kept the focus while it was open; closed over the start or pause dialog (its Escape, its button or a slow
+      // write's late success), it gives the dialog's button the focus back, not the page's body.
+      if (!open) dialog?.focus();
+    },
     ...(view === null ? {} : { host: view }),
   });
 

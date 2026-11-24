@@ -22,7 +22,11 @@
 //   only. A blur, a hide or a pagehide then still opens it, in 'paused' under
 //   the fallback, which keeps the focus: so when the fallback closes (its
 //   Escape, or a slow write's late success) the game stays paused (negative
-//   control: with nobody leaving, the late success resumes it).
+//   control: with nobody leaving, the late success resumes it), and the
+//   dialog's button takes the focus back through focus(), which main.ts calls
+//   from the copy UI's modal hook (negative control: wired without it, the
+//   focus is left on the body); focus() does nothing while the fallback is
+//   open or the dialog closed.
 // - The key list, in both states: exactly the strip's player entries, the
 //   same text in the same order (one renderer), never the dev entries the
 //   strip has in this dev build (negative control: a list built from another
@@ -519,9 +523,11 @@ describe('a blur or a hidden page while the copy fallback is open still pauses',
 
   /**
    * Playing, then a copy whose write is still pending at COPY_GIVE_UP_MS: the fallback opens over the view, with the focus
-   * (Pause.modal). Returns the write's settle: a success then closes the fallback by itself, as a slow clipboard can.
+   * (Pause.modal). Returns the write's settle: a success then closes the fallback by itself, as a slow clipboard can. The
+   * copy UI is wired as main.ts wires it: its modal hook sets or clears Pause.modal, and on a close calls the dialog's
+   * focus() (`refocus` false: without it, the negative control).
    */
-  function playingWithFallback(r: Rig): (ok: boolean) => void {
+  function playingWithFallback(r: Rig, refocus = true): (ok: boolean) => void {
     let pending: { resolve: () => void; reject: (e: unknown) => void } | null = null;
     const writeText = (): Promise<void> => new Promise((resolve, reject) => (pending = { resolve, reject }));
     const nav = navigator as { clipboard?: Clipboard };
@@ -534,7 +540,11 @@ describe('a blur or a hidden page while the copy fallback is open still pauses',
       cleanups.push(() => delete (clip as { writeText?: unknown }).writeText);
     }
     const clock = manualClock();
-    const copy = mountCopy(document, { frame: () => FRAME, modal: (open) => r.pause(Pause.modal, open), host: r.host, timers: clock });
+    const modal = (open: boolean): void => {
+      r.pause(Pause.modal, open);
+      if (!open && refocus) r.ui.focus();
+    };
+    const copy = mountCopy(document, { frame: () => FRAME, modal, host: r.host, timers: clock });
     cleanups.push(() => copy.dispose());
     r.ui.resume();
     void copy.copy();
@@ -566,6 +576,7 @@ describe('a blur or a hidden page while the copy fallback is open still pauses',
       expect(shown()).toBe(true);
       expect(r.pm.mask, 'still paused, with nobody back').toBe(Pause.user);
       expect(r.log.filter((x) => x === 'resume'), 'only the Start resumed').toHaveLength(1);
+      expect(document.activeElement, "the dialog's button takes the focus back").toBe(button());
     });
   }
 
@@ -579,9 +590,33 @@ describe('a blur or a hidden page while the copy fallback is open still pauses',
     expect(fallbackArea()).toBeNull();
     expect(r.ui.state).toBe('paused');
     expect(r.pm.mask).toBe(Pause.user);
+    expect(document.activeElement, "after the fallback's Escape, the dialog's button has the focus").toBe(button());
     await userEvent.keyboard('{Enter}');
     expect(r.ui.state).toBeNull();
     expect(r.pm.mask).toBe(0);
+  });
+
+  it("focus() leaves the focus alone while the fallback is open (it keeps it) and while the dialog is closed", () => {
+    const r = mount();
+    playingWithFallback(r);
+    const area = fallbackArea();
+    r.ui.focus();
+    expect(document.activeElement, 'closed: nothing').toBe(area);
+    window.dispatchEvent(new Event('blur'));
+    expect(r.ui.state).toBe('paused');
+    r.ui.focus();
+    expect(document.activeElement, 'under the fallback: the fallback keeps it').toBe(area);
+  });
+
+  it("negative control: with the copy UI wired without the dialog's focus(), the late success leaves the focus on the body", async () => {
+    const r = mount();
+    const settle = playingWithFallback(r, false);
+    window.dispatchEvent(new Event('blur'));
+    settle(true);
+    await settleHandlers();
+    expect(fallbackArea()).toBeNull();
+    expect(r.ui.state).toBe('paused');
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('negative control: with nobody leaving, the late success closes the fallback and the game resumes', async () => {
