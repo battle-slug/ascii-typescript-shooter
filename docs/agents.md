@@ -544,8 +544,13 @@ one; `npx playwright install chromium webkit` once):
 them over already boxed): per tick a Session step with `render: 'none'`, per
 typeset `render()`, `options`, the cell and overlay texels and the degrade
 latch, per present the pan. The matrix is `stress-arena` and `crowd-alert`
-(looped) at the 60, 120 and 30 tiers, plus `stress-arena` with a layout change
-to the tallest preset during the warm-up. Each case runs 4,500 warm-up typesets,
+(looped) at the 60, 120 and 30 tiers; `weapon-range` at 60, a stream outside
+`tests/replays` (`tests/fixtures/alloc/weapon-range.replay.txt`, `AllocCase.file`)
+on the creature-free `levels/alloc-range.txt`, the one case whose measured
+window holds shots (both replays' shots fall in the warm-up): a far, a wall
+and a launcher shot every 480 ticks, the swaps, the lowered rifle, and every
+phase of their traces and impact marks; plus `stress-arena` with a layout
+change to the tallest preset during the warm-up. Each case runs 4,500 warm-up typesets,
 `gc()`, then 3,000 typesets with no minor GC and at most 64 KB of heap growth.
 It lowers V8's tier-up thresholds (`V8_FLAGS` in the tool): the check is about
 the optimized steady state, which the once-a-frame functions reach only after

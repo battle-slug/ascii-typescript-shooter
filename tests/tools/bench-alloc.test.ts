@@ -4,14 +4,19 @@
 // Vitest worker, and its gate has a negative control.
 
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { LAYOUT_PRESET_IDS, presetLayout } from '../../src/core/layout/presets.ts';
+import { parseLevel } from '../../src/core/level/format.ts';
 import { MAX_ACTORS } from '../../src/core/render/contracts.ts';
-import { CASES, HEAP_GROWTH_LIMIT, LAYOUT_CHANGE, TIERS, WARMUP_FRAMES } from '../../tools/alloc-check.ts';
+import { createShotRecord, recordShots, RecordKind } from '../../src/core/render/shot-record.ts';
+import { expandReplay, parseReplay } from '../../src/core/replay/format.ts';
+import { createSim, stepSim } from '../../src/core/sim/state.ts';
+import { RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
+import { CASES, HEAP_GROWTH_LIMIT, LAYOUT_CHANGE, MEASURED_FRAMES, TIERS, WARMUP_FRAMES } from '../../tools/alloc-check.ts';
 
 const BENCH = fileURLToPath(new URL('../../tools/bench.ts', import.meta.url));
 const ALLOC = fileURLToPath(new URL('../../tools/alloc-check.ts', import.meta.url));
@@ -83,13 +88,64 @@ describe('tools/alloc-check.ts', () => {
     expect(r.code).toBe(1);
   }, 120_000);
 
-  it('runs the CI matrix by default: both replays at every tier, plus a layout change to the tallest preset', () => {
-    expect(CASES.map((c) => `${c.replay}@${c.tier}`)).toEqual([...TIERS.map((t) => `stress-arena@${t}`), ...TIERS.map((t) => `crowd-alert@${t}`), 'stress-arena@60']);
+  it('runs the CI matrix by default: both replays at every tier, the weapon-range stream, plus a layout change to the tallest preset', () => {
+    expect(CASES.map((c) => `${c.replay}@${c.tier}`)).toEqual([...TIERS.map((t) => `stress-arena@${t}`), ...TIERS.map((t) => `crowd-alert@${t}`), 'weapon-range@60', 'stress-arena@60']);
     const last = CASES[CASES.length - 1]!;
     expect(last.layouts).toEqual(LAYOUT_CHANGE);
     const rows = LAYOUT_PRESET_IDS.map((id) => presetLayout(id)!.rows);
     expect(presetLayout(LAYOUT_CHANGE[LAYOUT_CHANGE.length - 1]!)!.rows).toBe(Math.max(...rows));
     expect(Math.max(...rows)).toBeGreaterThan(MAX_ACTORS);
+  });
+
+  // Every shot of the replays above falls in the warm-up (their players run out of ammo or die), so this case is the
+  // one that measures a shot: both weapons, the swaps, the lowered rifle and every phase of the trace and impact marks.
+  it('the weapon-range case: a stream outside tests/replays, on the creature-free alloc-range level, that fires both weapons in every loop of the measured window', () => {
+    const c = CASES.find((x) => x.replay === 'weapon-range')!;
+    expect(c).toMatchObject({ tier: 60, layouts: [], file: 'tests/fixtures/alloc/weapon-range.replay.txt' });
+    const path = fileURLToPath(new URL(`../../${c.file}`, import.meta.url));
+    expect(existsSync(path)).toBe(true);
+    const rp = parseReplay(readFileSync(path, 'utf8'));
+    if (!rp.ok) throw new Error(rp.reason);
+    expect(rp.replay.header.level).toBe('alloc-range');
+    const text = readFileSync(fileURLToPath(new URL('../../levels/alloc-range.txt', import.meta.url)), 'utf8');
+    const lv = parseLevel(text);
+    if (!lv.ok) throw new Error(lv.reason);
+    // Nothing can hurt the player: no creature, no spawner. The page never bundles the level.
+    expect(lv.level.things.filter((t) => t.kind === 'gunner' || t.kind === 'spitter' || t.kind === 'spawner')).toEqual([]);
+    expect(readFileSync(fileURLToPath(new URL('../../src/web/main.ts', import.meta.url)), 'utf8')).not.toContain('alloc-range');
+    const intents = expandReplay(rp.replay);
+    // The warm-up and the measured window never wrap the stream (one tick a typeset at the 60 Hz tier).
+    expect(intents.length).toBe(7690);
+    expect(intents.length).toBeGreaterThanOrEqual(WARMUP_FRAMES + MEASURED_FRAMES);
+    const sim = createSim(lv.level, rp.replay.header.seed);
+    const rec = createShotRecord();
+    const all = { far: 0, wall: 0, launch: 0, burst: 0 };
+    const window = { far: 0, wall: 0, launch: 0, burst: 0, swaps: 0, lowered: 0 };
+    let minAmmo = Infinity;
+    let weapon = sim.act.weapon;
+    for (let t = 0; t < intents.length; t++) {
+      stepSim(sim, intents[t]!);
+      const head = rec.head;
+      recordShots(rec, sim);
+      const inWindow = sim.tick > WARMUP_FRAMES && sim.tick <= WARMUP_FRAMES + MEASURED_FRAMES;
+      const count = (k: keyof typeof all): void => {
+        all[k]++;
+        if (inWindow) window[k]++;
+      };
+      if (rec.head !== head) count(rec.kind[head] === RecordKind.far ? 'far' : rec.kind[head] === RecordKind.wall ? 'wall' : 'launch');
+      if (sim.act.endN > 0) count('burst');
+      if (inWindow && sim.act.weapon !== weapon) window.swaps++;
+      if (inWindow && sim.act.weapon === 1 && sim.act.fireCooldown > RIFLE_PERIOD_TICKS) window.lowered++;
+      weapon = sim.act.weapon;
+      minAmmo = Math.min(minAmmo, sim.act.ammo);
+      expect(sim.act.health, `tick ${sim.tick}`).toBe(100);
+    }
+    expect(all).toEqual({ far: 16, wall: 16, launch: 16, burst: 16 });
+    expect(minAmmo).toBeGreaterThanOrEqual(116);
+    // 3,000 measured ticks hold 6 whole loops of 480.
+    for (const k of ['far', 'wall', 'launch', 'burst'] as const) expect(window[k], k).toBeGreaterThanOrEqual(6);
+    expect(window.swaps).toBeGreaterThanOrEqual(12);
+    expect(window.lowered).toBeGreaterThanOrEqual(6 * 25);
   });
 
   it('rejects a bad tier (exit 2)', () => {

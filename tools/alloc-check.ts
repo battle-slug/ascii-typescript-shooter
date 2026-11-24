@@ -16,8 +16,14 @@
 // Without --replay and --tier it runs the CI matrix (CASES): the stress-arena
 // and crowd-alert replays at each pacing tier (60: one tick per typeset; 120:
 // one typeset every second vsync, re-presenting between; 30: 2 ticks per
-// typeset), plus a layout change (LAYOUT_CHANGE) during the warm-up: portrait
-// to landscape to the tallest preset, whose view outgrows 64 rows.
+// typeset); the weapon-range stream (tests/fixtures/alloc, on the
+// creature-free levels/alloc-range.txt) at 60, the one case whose measured
+// window holds shots, as every shot of the two replays falls in the warm-up
+// (their players run out of ammo or die): both weapons, the swaps, the
+// lowered rifle, a far, a wall and a launcher shot every 480 ticks, and every
+// phase of their traces and impact marks; plus a layout change
+// (LAYOUT_CHANGE) during the warm-up: portrait to landscape to the tallest
+// preset, whose view outgrows 64 rows.
 //
 // Each case: WARMUP_FRAMES typesets, gc() twice, then a PerformanceObserver on
 // gc entries over MEASURED_FRAMES typesets. A case fails on any minor GC, or on
@@ -39,8 +45,9 @@ import { PhaseIndex, type Session, type StepOptions } from '../src/core/session.
 import type { TickIntent } from '../src/core/sim/input.ts';
 import { createLoopState, pace, type PacingTier } from '../src/core/sim/loop.ts';
 import { WARN_MAX } from '../src/core/tuning.ts';
+import { resolve } from 'node:path';
 import { emit, intValue, parseArgs, runTool, ToolError } from './lib/cli.ts';
-import { readLevel, readReplay, replayName, replayPath } from './lib/files.ts';
+import { readLevel, readReplay, replayName, replayPath, ROOT } from './lib/files.ts';
 
 /** heapUsed growth allowed across the measured frames, in bytes. */
 export const HEAP_GROWTH_LIMIT = 64 * 1024;
@@ -62,11 +69,20 @@ export interface AllocCase {
   readonly tier: 60 | 120 | 30;
   /** Layouts set in turn during the warm-up (empty: none). */
   readonly layouts: readonly string[];
+  /** The stream's path from the repo root when it is not a committed replay (tests/replays/<replay>.replay.txt). */
+  readonly file?: string;
 }
+
+/**
+ * The weapon-range stream: 7,690 ticks, so the warm-up and the measured window never wrap it, on a level with no
+ * creatures (a live creature's own code paths allocate today, so it cannot hold one), firing both weapons every loop.
+ */
+export const WEAPON_RANGE: AllocCase = { replay: 'weapon-range', tier: 60, layouts: [], file: 'tests/fixtures/alloc/weapon-range.replay.txt' };
 
 /** The CI matrix. */
 export const CASES: readonly AllocCase[] = [
   ...['stress-arena', 'crowd-alert'].flatMap((replay) => TIERS.map((tier) => ({ replay, tier, layouts: [] }))),
+  WEAPON_RANGE,
   { replay: 'stress-arena', tier: 60, layouts: LAYOUT_CHANGE },
 ];
 
@@ -194,7 +210,7 @@ async function main(argv: readonly string[]): Promise<number> {
   const layout = args.values.get('layout');
   const plan: { file: string; tier: 60 | 120 | 30; layouts: readonly string[] }[] =
     replay === undefined && tier === undefined && layout === undefined
-      ? CASES.map((c) => ({ file: replayPath(c.replay), tier: c.tier, layouts: c.layouts }))
+      ? CASES.map((c) => ({ file: c.file === undefined ? replayPath(c.replay) : resolve(ROOT, c.file), tier: c.tier, layouts: c.layouts }))
       : (tier === undefined ? TIERS : [tier]).map((t) => ({ file: replay ?? replayPath('stress-arena'), tier: t, layouts: [] }));
 
   const cases: CaseResult[] = [];

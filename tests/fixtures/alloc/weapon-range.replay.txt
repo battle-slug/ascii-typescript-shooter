@@ -1,0 +1,171 @@
+#replay format=v1 intent=v1 level=alloc-range seed=42 layout=pixel4a-portrait options=mono:0,reducedFlash:0,reducedMotion:0
+# move strafe turnBam fire use weapon  [xN repeats]
+# The allocation check's weapon-range case (tools/alloc-check.ts), on levels/alloc-range.txt (no
+# creatures): 10 idle ticks, then 16 loops of 480 ticks, 7,690 in all, so the 4,500 warm-up and
+# 3,000 measured typesets never wrap. Each loop: turn 180 degrees up the corridor, one rifle shot
+# there (a far shot: its trace fades and leaves no mark), 10 idle, turn back; select the launcher
+# and fire it at the south wall 24 cells away (its swap, its kick, its streak over an 81-tick
+# flight, its burst and impact); 8 idle; select the rifle, lowered by the shared cooldown and
+# rising, and hold fire 34 ticks: one wall shot (its kick, muzzle cell, trace and impact); rest.
+# Not a gate replay: it lives outside tests/replays, so no hash, flash or lint check runs it.
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
+0 0 -2147483648 0 0 0
+0 0 0 1 0 0
+0 0 0 0 0 0 x10
+0 0 -2147483648 0 0 0
+0 0 0 0 0 2
+0 0 0 1 0 0
+0 0 0 0 0 0 x8
+0 0 0 0 0 1
+0 0 0 1 0 0 x34
+0 0 0 0 0 0 x422
