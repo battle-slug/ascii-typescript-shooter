@@ -237,6 +237,8 @@ These values were printed from the code with `presetLayout`, `presetFlashArea` a
 
   At gain 1, every one of those runs is 0. The command was `node tools/flash-check.ts --replay tests/replays/<name>.replay.txt … --mode color --headroom --json`. This corrects the Phase 1 status, which gave the figure as 7 a second on two desktops.
 
+  Since the creature art (2026-11-24, before Stage 2), turn-sweep reaches 12 on `desktop-1920` and walk-route 7 on the two larger desktops; every other run over 6 a second is as it was just before the art (gap 4 below).
+
 ## Why This Works
 
 WCAG's unit is area in the viewer's visual field. A flash counts when the area flashing together covers 25% of any 10° field (21,824 CSS px²), and more than three flashes, 6 transitions, in any second fail. A threshold in grid cells therefore depends on each layout's CSS cell, its device cell over its DPR: 72 px² and 304 cells on an iPhone, 1,152 px² and 19 cells on `desktop-2560`. With no DPR on the presets, task 1.8 could only bound the threshold. The bound, 19 cells, is exact only for `desktop-2560`, and it was paired with the 6 × 12 cell's 57 × 22-cell window, a pairing no device has.
@@ -256,15 +258,16 @@ Motion and flashing differ by identity, not by rate. A moving actor changes a ce
 1. **Derive each threshold from the standard's unit, for every output configuration, and test the table.**
    - Convert 21,824 CSS px² through each configuration's device cell and DPR. Test one row per preset (`tests/replay/flash-check.test.ts:100`) and the solver's open range (`tests/layout/flash-area.test.ts:13, 25`).
    - Never assemble a threshold from the strictest value of each factor, because no configuration has that combination. Here it was wrong both ways: 7 to 16 times too strict on phones, while the governor's 19 was too lax for a 4K monitor at DPR 1, whose N_thr is 9.
-   - *Stage 2:* the damage ring (task 2.6) must stay under the threshold in every 10° window, not in total. By the window arithmetic, a full one-cell border ring puts 15 + 6 − 1 = 20 cells into `desktop-2560`'s corner window (N_thr 19), and 13 cells into a 4K monitor's 10 × 4 window (N_thr 9). Test the ring's worst window against each layout's own N_thr, and test the reduced-flash indicator that replaces it the same way.
+   - ~~*Stage 2:* the damage ring (task 2.6) must stay under the threshold in every 10° window, not in total. By the window arithmetic, a full one-cell border ring puts 15 + 6 − 1 = 20 cells into `desktop-2560`'s corner window (N_thr 19), and 13 cells into a 4K monitor's 10 × 4 window (N_thr 9). Test the ring's worst window against each layout's own N_thr, and test the reduced-flash indicator that replaces it the same way.~~
+   - *Superseded before Stage 2, on 2026-11-24, at the user's request:* the ring became the frame border, a dark-red band (`BORDER_FG`, hurt shade 0, #813939) that the shader paints only on pixels it would leave black, in the letterbox and the grid's outer 3 font px, and never in a cell. Every pixel it changes goes from black to a Y of at most 0.0890 in every palette row, under `FLASH_DELTA`, so it is never a flash per pixel, at any area, rate or display, and needs no window test (`tests/render/frame-border.test.ts` holds the rule on every pixel). A brighter band, safe by area instead of per pixel, was offered to the user as the alternative; if it is ever picked, it needs exactly this window test, with its CSS-px cap on large DPR-1 monitors.
 2. **Never narrow a gate to silence a false positive. Name the cause, give it a rule of its own, and test the rule both ways.**
    - The model is `tests/replay/flash-check.test.ts:227`: an actor block moving across the view PASSes, and the same actor cells blinking in place FAIL.
    - Keep the gate's whole scope. `cells: 'surfaces'` survives only as a diagnostic.
-   - One narrowing remains: only the stress replay is judged at the headroom gain (see above). Stage 2's pain frames and glitch (2.2) and debris (2.4), and Stage 3's textures (3.1), will each raise "is this a flash?". Answer each with a named rule and fixtures both ways, never by leaving out a role or a replay.
+   - One narrowing remains: only the stress replay is judged at the headroom gain (see above). Stage 2's pain frames and glitch (2.2) and debris (2.4), and Stage 3's textures (3.1), will each raise "is this a flash?". Answer each with a named rule and fixtures both ways, never by leaving out a role or a replay. The pain frames arrived before Stage 2 (2026-11-24, with the creature art) and answered it by construction, with fixtures both ways and the identity rule switched off (gap 1 below); the glitch, debris and textures still will.
 3. **Count in the unit the standard counts in.**
    - That unit is opposing changes of at least 0.1 whose darker side is under 0.8, in any one-second period, over the area flashing concurrently in any 10° field. The checker takes changes within ±2 ticks (`FLASH_CONCURRENT_TICKS`) as concurrent; that number is the plan's, not WCAG's.
    - A heuristic that changes the unit (per cell, per step, per layout segment, onsets only) is a deviation, and it needs a fixture built to defeat it.
-   - State a limiter's rate in transitions, both edges counted. The ring's "at most once per 30 ticks" is 4 transitions a second, which is already `FLASH_WARN_TRANSITIONS`.
+   - State a limiter's rate in transitions, both edges counted. The ring's "at most once per 30 ticks" is 4 transitions a second, which is already `FLASH_WARN_TRANSITIONS`. That limiter went with the ring before Stage 2 (2026-11-24): the frame border that replaced it is never a flash, so it shows for `BORDER_TICKS` (16) from each hit with no limiter and no governor token.
 4. **Make the gate prove it can fail against the likely wrong implementations, not only against a stub.**
    - What worked: task 1.8 wrote its fixtures red against a stub that always said PASS, and the gate fails if a negative control passes.
    - What that missed: every FAIL fixture flashed every cell at 4 Hz or more, which the rate gate also passed. The ungoverned stress replay FAILs with the rate gate and without it, so it could not tell the two counters apart either.
@@ -278,7 +281,7 @@ Motion and flashing differ by identity, not by rate. A moving actor changes a ce
 5. **A governor that shares the checker's assumptions shares its blind spots.**
    - Test it against the real light pass: the property test over random poses (`tests/render/flash-governor.test.ts:153`). Mirror the checker's ±2 ticks, and limit falls as well as rises.
    - Still blind:
-     - The governor reads only `LightEvent`s, so Stage 2's muzzle art (2.5), the ring (2.6) and debris (2.4) need a budget of their own or a route through the token.
+     - The governor reads only `LightEvent`s, so Stage 2's muzzle art (2.5), the ring (2.6) and debris (2.4) need a budget of their own or a route through the token. The ring no longer does: its replacement, the frame border (before Stage 2, 2026-11-24), is never a flash per pixel. Only the brighter, area-safe band, if the user ever picks it, would need exactly that budget, and the checker, which never sees the border, would have to model it.
      - The property test lights with `perCell` false only.
      - `maxSurfaceLuminance`, and with it the headroom gain, reads only the tone ramp's densest glyph. Re-derive both over the edge glyphs (2.1) and the textures (3.1).
 
@@ -316,6 +319,15 @@ These are the flash follow-ups in the plan's Phase 1 status, with a way to close
    - *To close:* treat a change as motion only when the entity's footprint moved between frames.
    - *Fixture:* the block from `tests/replay/flash-check.test.ts:227`, with entity 0 on its off frames at 5 Hz, should FAIL (it passes today).
    - *Hit first by:* task 2.2's pain frames and glitch, which act on creature bodies.
+   - *Creature cells no longer rely on the rule* (revised before Stage 2, on 2026-11-24, when the creature art, its pain frames and the red hit arrived at the user's request). They are flash-safe in place by construction, so no in-place change of a creature's own cells needs the identity rule's motion argument:
+     - each slot has one footprint and one letter cell, so a pose or a walk frame never adds or removes a cell;
+     - bodies draw only the ink band (`_ - " + | / \ % ( )`, 5 to 12 ink px), so a glyph change in a cell is small;
+     - the hit tint is one shade, hurt shade 3, at every light, and is matched to the species' shades, so no light step moves a tinted cell.
+
+     Together no in-place change reaches `FLASH_DELTA` in any palette row: an alerted letter spans at most 0.0927 (the gunner's `M` under `?cvd=p`) over the set it can pass through, {species shade 2, species shade 3, the tint}, in any order. A bound over same-shade pairs alone misses the light step: a tint drawn at the light's own shade (hurt shade 3 lit, 2 dim) lets a cell run from species shade 3 through the tint to hurt shade 2, which spans 0.1086 under `?cvd=p`, and the checker FAILs it at N_thr 1 (the fixtures' control).
+   - *The fixtures* (`tests/replay/flash-check.test.ts`) run the real checker at 15360×8640 at DPR 1 (N_thr 1) in all 8 palette rows with the identity rule on and with `FlashCheckOptions.identity: 'none'`, a test-only option that gives every cell identity 0, so no change passes as motion (no gate sets it, and a test holds that no `createFlashCheck` call in `src/` or `tools/` does). From data, every figure cycles its poses and its colour through every order of that set; through the typesetter, the walk frames flip on a stride line, the states cycle, the tint toggles while the light and the fog step, and a dying creature is held while the player walks away. All PASS with 0 transitions, and their controls FAIL: the tint at the light's own shade (under `?cvd=p`), the tint in hurt shade 0, `#` and `.` swapped into the bodies, and a pose with a footprint of its own (with identity `'none'`).
+   - *What the old placeholder hid:* the Stage 1 placeholder body, a projected rectangle of `( # )` and `|`, PASSed its walk under the identity rule (0/s) and FAILed it with identity `'none'` at 16/s (12,960 transitions) in every row: the wiggle moved its box's edge cells in place, which the rule passed as motion. The art does not.
+   - *Still on the rule:* genuine motion (a creature or the camera moving, entering or leaving), the letter's alert step (once per creature), warnings (capped by `WARN_MAX`) and the size epochs (at most 3 a second for the whole frame). The gate's identity rule is unchanged; a footprint-anchored rule (above) is still the way to close this gap for the glitch effect, debris and any effect sprite.
 2. **A transition on the first frame after a grid change goes unseen.**
    - *To close:* seed the new grid's runs from the old frame, resampled, instead of restarting them.
    - *Fixture:* a 4 Hz strobe whose grid rotates on its rises, at t % 30 = 0. It should FAIL; today it reaches 6, a WARN. The existing fixture rotates between transitions on purpose.
@@ -329,6 +341,7 @@ These are the flash follow-ups in the plan's Phase 1 status, with a way to close
    - *Fixtures:* a textured wall panning under steady light should PASS, and a still camera with a lamp at 4 Hz should FAIL. Then judge every replay at both gains.
    - *A tripwire to add now:* assert that `maxSurfaceLuminance` stays under `FLASH_DELTA` in colour and in mono.
    - *Hit first by:* task 2.1, since edge glyphs move with the camera. It is hardest at 3.1.
+   - *The creature art made it a little worse* (2026-11-24, before Stage 2; off the gate). More lit wall shows through the figures' holes and between their limbs than through the placeholder's solid block, so turn-sweep's headroom maxima rose: from 1 or 2 to 3 a second at every phone preset (still PASS), and from 11 to 12 at `desktop-1920` (it already FAILed); `desktop-1366` (7) and `desktop-2560` (11) are unchanged. Elsewhere they fell: door-use's from 4 to 2 or 3 at five landscape phone presets (WARN to PASS) and from 3 to 2 at two more, walk-route's from 8 to 7 at `desktop-1920` and `desktop-2560`. At gain 1 every run is still 0, and every judged verdict and maximum is as it was (`npm run flash -- --json`, each run's `headroom` against the commit before the art).
 5. **Spaced falls may feel stepped.** Large falls, such as the muzzle glow's and a near lamp's, now come at most every 20 ticks (`FALL_GAP_TICKS`); small ones still pass at once.
    - *To close:* add a fade item to `docs/playtests/typesetter-protocol.md` for the 2.7 gate: a burst's glow tail and a lamp dimming, in colour and in reduced-flash.
 6. **The shot trace has no headroom at N_thr 3 or below** (added 2026-11-23, when the weapon view, the aim mark and the shot trace arrived before Stage 2).
@@ -344,6 +357,10 @@ These are the flash follow-ups in the plan's Phase 1 status, with a way to close
   - Rerun the `FLASH_LIGHT_DELTA` test in colour and mono.
   - If a surface can reach `FLASH_DELTA` at gain 1, build gap 4's rule first.
   - Re-check the shot traces at the headroom gain on DPR-1 monitors down to N_thr 1 (gap 6), and keep every overlay pass's cells under `FLASH_DELTA`.
+- **Changing the creature art, its colours or the hit cues** (since before Stage 2, 2026-11-24):
+  - Keep every pose of a slot on one footprint and one letter cell, the bodies in the ink band, and the tint one shade at every light (`tests/art/creatures.test.ts` holds the art's rules and its cell bound in every palette row).
+  - Rerun the in-place fixtures with `identity: 'none'`, from data and through the typesetter, and their controls (gap 1).
+  - Keep the frame border on black pixels only, under `FLASH_DELTA` in every row (`tests/render/frame-border.test.ts`).
 - **Changing the lights, their reach or the light pass's rounding:**
   - Every dynamic light must go through the governor.
   - Extend the predicted-area property test, with `perCell` both ways.

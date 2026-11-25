@@ -43,12 +43,14 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 - **R3. Characters are reserved by meaning.**
   - **Reserved glyphs.** The roles a player must *identify* own exclusive glyphs that nothing else uses: creature identity letters, projectile heads, pickups, the lock-on marker, doors, switches and lifts, and locked doors. Each can therefore be recognized by shape alone, without color (R11).
   - **Shared glyphs.** Everything else (architecture, creature art bodies, weapon art, the aim mark, shot traces and impact marks, projectile trails, splatter and debris) shares the remaining punctuation and symbols. These are told apart by position, color and draw priority (R5a), and never use a reserved glyph.
+  - **Creature art bodies draw only the ink band** (*revised before Stage 2, on 2026-11-24, at the user's request*): the ten shared glyphs with 5 to 12 ink pixels of 72, `_ - " + | / \ % ( )`. A body cell that changes glyph, pose or color in place therefore never moves by the flash step (R14).
   - **Digits** are not used in the 3D view; they belong to the HUD.
   - **Assignments are provisional.** Planning may reassign glyphs, but the reserved ones must stay exclusive and recognizable in monochrome.
 
   | Role | Glyphs (provisional) | Color |
   |---|---|---|
-  | Creatures | **Reserved:** letters (identity letters only). Creature art bodies add shared symbols, never reserved glyphs | Reserved threat color families |
+  | Creatures | **Reserved:** letters (identity letters only). Creature art bodies add the ink band's shared symbols, never reserved glyphs (the band: revised before Stage 2) | Reserved threat color families; the hurt family while hit |
+  | Hit cues (*revised before Stage 2, on 2026-11-24, at the user's request*) | None of their own: a hit creature keeps its glyphs, and the frame border (R15) is drawn on black pixels, never in a cell | The hurt family, one job per shade: shade 3 the tint of a hit creature (R9), shade 1 a hit warning's ink (R6), shade 0 the frame border's dark red (R15); shade 2 has no job |
   | Projectiles | **Reserved:** head glyphs `*` and `@`. A short trail of shared stroke glyphs (`- / \| \`) behind the head shows direction | Reserved; always self-lit |
   | Pickups | **Reserved:** a symbol inside `{ }`, e.g. `{+}`; at a single cell, the glyph `$` | Reserved |
   | Lock-on marker (behavior owned by #4) | **Reserved:** `> <` around the target | Reserved |
@@ -62,21 +64,27 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 
 - **R4. Creatures.**
   - **Identity letter.** Each species has one. Identity letters must have clearly different lowercase and uppercase shapes in the chosen font, and must not resemble a reserved non-letter glyph. At minimum, `c o s u v w x z l I` are excluded; planning removes any other ambiguous letters once the font is chosen.
-  - **Small creatures** (under about 3 rows tall on screen) are drawn as just the identity letter in the creature's threat color. Creature brightness follows scene light within the threat family, but never drops below R8's visibility floor.
-  - **Larger creatures** use hand-authored ASCII art at fixed size slots, defined in Stage 2. The art is never stretched or resampled, keeps the identity letter visible, and uses only that letter plus symbols.
-  - **Alert state.** Unaware creatures show lowercase; alerted ones show uppercase plus a brightness step that survives monochrome mode. The step is measured against the same creature's unaware level under the same light. Close-up art shows the alert state too.
+  - **Small creatures** (under about 2 rows tall on screen; *revised before Stage 2, on 2026-11-24, at the user's request*: this was about 3) are drawn as just the identity letter in the creature's threat color. Creature brightness follows scene light within the threat family, but never drops below R8's visibility floor.
+  - **Larger creatures** use hand-authored ASCII art at fixed size slots. The art is never stretched or resampled, keeps the identity letter visible, and uses only that letter plus symbols.
+    - *Revised before Stage 2, on 2026-11-24, at the user's request* (the user asked for "shapes with identifiable legs, heads, arms"; the slots were Stage 2's): six slots, 2, 3, 5, 8, 12 and 16 rows tall; a creature takes the largest slot no taller than its projection and the grid. Each species has a head (its identity letter is the face), arms and legs at every slot; at 2 and 3 rows they are stick figures whose arms stand clear of the body.
+    - Five poses at every slot: stand (unaware), two walk frames (alerted, by stride), attack and pain. Every pose of a slot has the same cells and the same letter cell, and the bodies use only the ink band (R3).
+    - A creature's slot changes only on a size epoch (a tick t with t mod 20 < 2, at most 3 a second for the whole frame), past a hysteresis band, so sizes never pop in place. A size can lag the projection by up to 20 ticks.
+  - **Alert state.** Unaware creatures show lowercase; alerted ones show uppercase plus a brightness step that survives monochrome mode. The step is measured against the same creature's unaware level under the same light. Close-up art shows the alert state too. While a hit's moment lasts (R9), the hurt tint replaces the step; the case and the pain pose keep the alert state readable (*revised before Stage 2, on 2026-11-24, at the user's request*).
   - **Outline.** A one-cell blank (dark) outline separates every creature from the *scenery only*. An outline never overwrites another actor's cell, and no outline is drawn between creatures that touch.
   - **Crowds.** In a crowd of 6 or more, every identity letter stays individually visible. When distant creatures would share one cell, the extra letters spread to the nearest free cells, at most one cell away. Only when no free cell exists does the nearer creature win.
-  - **Glitch look.** In the grim tone, creatures look jagged and glitched: menacing, not cute. The renderer applies the glitch effect to every creature; authored art may add more.
+  - **Glitch look.** In the grim tone, creatures look jagged and glitched: menacing, not cute. The renderer applies the glitch effect to every creature; authored art may add more. It stays in Stage 2 (the art arrived before it, at the user's request, on 2026-11-24).
 - **R4a. What the identity work (#2) must supply per species.**
   - An identity letter from the allowed set.
   - A threat color family from the reserved set.
-  - Close-up art at the Stage 2 size slots, in unaware and alerted variants, with attack and pain frames.
+  - Close-up art at the size slots, in unaware and alerted variants, with attack and pain frames.
+    - *Revised before Stage 2, on 2026-11-24, at the user's request:* in the format of `src/core/art/creatures/`. Per slot (2, 3, 5, 8, 12 and 16 rows), one string holds the five poses (stand, walkA, walkB, attack, pain), every pose on the same cells, with the identity letter on one cell in the top row's centre column and every other cell in the ink band (R3). The unaware and alerted variants are that one frame set, drawn in the unaware or alerted shade and case. The two stand-in species' art is original, traced from no game's sprites.
 
   Death debris needs no art: the renderer turns the creature's glyphs into punctuation debris (R9).
 - **R5. Actors always win their cells.**
   - Any creature, projectile or pickup that is *not hidden by nearer architecture* claims the cells it covers, so nothing shows through walls. The only exceptions are an unaware creature or a distant pickup that R8's darkness rule hides.
   - A creature's footprint is its letter cell when small, or its art cells when large.
+    - *Revised before Stage 2, on 2026-11-24, at the user's request:* an art cell is drawn unless nearer architecture hides every one of its samples. The letter sits in the art's letter cell; where that cell is hidden or off screen, it goes in the nearest visible cell of the art or of the creature's projected footprint, so a creature with any part in view keeps its letter.
+    - A killed creature held for its dying moment (R9) is drawn behind every live creature: a live letter, a warning or a projectile always wins a cell from it, and a live body wins where it is nearer.
   - Anything smaller than a cell still claims at least one cell, so a distant enemy never blinks out between columns or dissolves into a wall texture.
   - **One exception: the aim mark beats creature art bodies** (*revised before Stage 2, on 2026-11-23*; the user asked for the aim mark to be always on the screen). The mark's two cells sit either side of the aim cells, never on them. A creature body passing behind them would otherwise hide both on many frames, so the mark wins over the body there. Every other actor cell still wins over the mark: a creature's identity letter, a warning, a projectile head or trail, the lock-on marker and a pickup. The aim cells stay free, so a creature at the aim point stays readable. The weapon art and the shot traces get no exception: every actor, creature bodies included, wins over them.
 - **R5a. Draw priority.** When several things want the same cell, the earlier one in this list wins:
@@ -95,6 +103,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
   Projectiles, letters and pickups therefore always show through the weapon art, the aim mark and the shot traces. One exception to the order, R5's: the aim mark (8) also wins over creature art bodies (6). Bodies still show through the weapon art and the shot traces (revised before Stage 2).
 - **R6. Readable combat events.**
   - **Hitscan warnings.** An instant-hit attacker warns about 250 ms before firing. Only its identity letter cell inverts (reverse video), never its whole close-up art, and that cell is the brightest on screen in both color and monochrome. Simultaneous warnings are capped in number and area to respect R14. No hitscan attack ever lands without its warning: an attacker that would exceed the cap waits to fire until a warning slot frees. Warnings from off-screen attackers belong to #4's bearing ring.
+    - *Revised before Stage 2, on 2026-11-24, at the user's request:* while its creature is hit (R9), a warning keeps its reverse video and its ink turns brick red, the hurt family's shade 1 (a darker grey in monochrome), so a hit on a far warning gunner shows too. The cell stays the brightest on screen.
   - **Projectiles** show their reserved head glyph and a direction trail (R3), always at full brightness, so they can be seen and dodged.
 - **R7. Interactive architecture stands out.** Doors, switches, lifts and locked doors can be told apart from plain walls by their reserved patterns. A locked door shows which key it needs by glyph pattern as well as by color. Key colors are never creature threat colors.
 - **R8. Light shapes the glyphs.**
@@ -121,16 +130,24 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
   - Its muzzle flash lights the scene (R8) within the flash limits (R14).
   - **The aim mark** (*revised before Stage 2, on 2026-11-23, at the user's request*). Two cells either side of the view's center, never on it, mark where every shot goes. It is always on screen: while playing, paused or behind the dialog, alive or dead. It wins over creature art bodies (R5's one exception).
   - **Shot traces** (*revised before Stage 2, on 2026-11-23, at the user's request*). Every player shot shows a trace from the weapon's muzzle to where the shot went: the creature hit, the first wall, or a fade at the view range. A launcher shell shows a streak from the muzzle on every frame of its flight. Each hit, wall shot and shell burst leaves a small impact mark for a moment, even after a kill. Traces are anchored in the world, stay below the flash threshold as drawn, and are the same under every render option.
+  - **The red hit** (*revised before Stage 2, on 2026-11-24, at the user's request*: "When a monster is hit by a player's shot, it should turn red for a moment").
+    - A creature hit by the player's shot turns red for 12 ticks (0.2 s) from the hit. Every cell of it, its letter included, takes the hurt tint, a coral red (#ff9181; a grey in monochrome, R11), whatever its light, so no light step moves a tinted cell (R14). Held fire hits every 6 ticks, so a creature under fire stays red with no gap.
+    - It shows its pain pose meanwhile, unless it is attacking: a hit never cancels a wind-up, and the attack pose is the only cue of a coming spit. An unaware creature that is hit shows alerted at once.
+    - A far creature drawn as its letter alone turns its letter red, and a hit warning's ink turns red (R6).
+    - **The dying hold.** A killed creature stays where it fell, uppercase, in its pain pose and the tint, on every frame before the first multiple of 20 ticks at or after 12 ticks from the kill: 12 to 31 ticks (0.2 to 0.5 s), so a launcher kill shows red too. It vanishes on a size epoch (R4) and is drawn behind every live creature (R5). Stage 2's debris (below) is still to come.
+    - Both hit cues are the same under every render option (R14).
 
 ### Color
 
 - **R10. Meaning-coded palette on black.**
   - About 16 hue families, each with a few brightness levels used by lighting (R8). There are muted families for architecture, hot reserved families for creatures, and distinct reserved families for pickups, projectiles, the lock-on marker, key colors and splatter.
+    - *Revised before Stage 2, on 2026-11-24, at the user's request:* the third creature family, which no species used, is now the hurt family of the hit cues (R3's table). The 64-entry palette is full, so a third species needs a palette decision first: growing it means a 128-entry palette texture, a contract change. Hurt's reds are never saturated, as splatter's are not (R14).
   - A dimmed creature stays in its threat family and never shares a level with an architecture color.
-  - Only the character is colored, always on black. The only background colors are the reverse-video warnings (R6).
+  - Only the character is colored, always on black. The only background colors are the reverse-video warnings (R6) and, since before Stage 2 (revised on 2026-11-24, at the user's request), the frame border's dark red (R15), drawn only on black pixels at the grid's edge and in the letterbox, never under a glyph.
 - **R11. Monochrome mode.**
   - With color turned off, the game stays fully playable: one hue (light grey by default) with a few brightness levels.
   - Meaning is carried by glyph class (R3), never by brightness alone.
+  - *Revised before Stage 2, on 2026-11-24, at the user's request:* a hit (R9) shows in monochrome as the creature dimming to the tint's grey plus its pain pose, and a hit warning's ink turns a darker grey (R6). The one exception to "never by brightness alone", which the user accepted: a far creature drawn as its letter alone shows a hit as its letter dimming plus the shot's impact mark beside it for the first 8 of the hit's 12 ticks, so its last 4 ticks are brightness alone. The frame border (R15) is a grey band.
   - The typesetter exposes monochrome as a render option; the toggle lives in #4's settings menu.
 
 ### Motion and comfort
@@ -148,7 +165,8 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
   - **Default flash limits.** In every mode, including the default, all flashes stay within the WCAG 2.3.1 general and red flash thresholds.
     - Scene-lighting flashes are limited to at most 3 per second over large areas, whatever the weapon's fire rate.
     - Hitscan warnings are capped in number and area (R6).
-  - **Reduced-flash** also removes the remaining full-view flashes, such as damage flashes, and dims muzzle lighting.
+  - **Reduced-flash** also removes the remaining full-view flashes and dims muzzle lighting.
+    - *Revised before Stage 2, on 2026-11-24, at the user's request* (this read "the remaining full-view flashes, such as damage flashes"): it keeps both hit cues, the red hit (R9) and the red frame border (R15), because neither is a flash. In every palette row the tint moves no creature cell by the flash step from the creature's own shades, and the border lifts only black pixels, to under the flash step; nor is the border full-view.
   - **Reduced-motion** turns off head-bob and screen shake.
   - The typesetter exposes these as render options; the toggles live in #4's settings menu.
 
@@ -157,6 +175,10 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 - **R15. Readable glyph size.**
   - Characters stay legible as characters. The 3D view targets about 50–75 columns in phone portrait, and about 100–160 in landscape and on desktop. Larger screens get larger glyphs, not more columns.
   - **When the rules collide:** glyph crispness (integer scaling) is never traded away. When no integer scale lands inside the target range, the view uses the scale that comes closest and centers the grid with black margins.
+  - **The margins turn red for a moment when the player is hit** (*revised before Stage 2, on 2026-11-24, at the user's request*: "When a player is hit, the border of the frame should turn red for a moment").
+    - For 16 ticks (0.27 s) after any hit that lands on the player, immortal mode's included (the hit lands; only the damage is skipped), every black pixel of the letterbox margins and of the grid's outer 3 font pixels turns dark red, #813939 (the hurt family's shade 0; a grey in monochrome). A new hit restarts it.
+    - Glyphs and reverse-video grounds are never covered, so the band is 3 to 4.6 CSS pixels wide on the reference phones, plus the margins on its side. It is never a flash (R14), is not in the copied text (R18), and needs no rate limit.
+    - Whether players notice it is a playtest bar (Success Criteria). If a phone fails it, the band widens to 6 font pixels, at no flash cost; only if a phone fails again does a brighter band, safe by area instead of per pixel, go back to the user.
   - Planning may choose the font cell size to hit the ranges on the reference devices.
 - **R16. Both orientations and resizes.** The look holds in portrait and landscape and through resizes, including iOS toolbars appearing and disappearing, without blurring or breaking the rules above. The phone-mode work (#4) owns the per-orientation layout and field of view.
 - **R17. GPU canvas display.** The live view is drawn on a canvas from the character grid, with crisp, pixel-exact glyphs at the device's pixel ratio.
@@ -189,8 +211,8 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 
   | Stage | Requirements | Stage-specific check |
   |---|---|---|
-  | **1. Readable at speed** | R2, R3, R4 (identity letters, alert states, outline, crowds), R5, R5a, R6, R8 (lighting, the visibility rule, and dynamic lights: flickering lamps plus muzzle lighting from the player's weapon), R9 (the weapon art in its four sizes with its recoil, the aim mark and the shot traces; revised before Stage 2, at the user's request: Stage 1 first had a placeholder weapon with no art), R10, R11, R12, R14 (default flash limits), R15–R17, R18 (desktop shortcut), R19, R20, R21 | Turning, hitscan-warning and copy-as-text checks (Success Criteria) |
-  | **2. Structure and feedback** | R1 edges; R4 (size slots, glitch effect, with placeholder close-up art); R7; R9 (the rest: splatter, debris, the weapon's muzzle-flash frames, its lowering for the lock-on target, the lower or hide setting); R14 (reduced-flash setting) | Weapon art stays within its R9 row and column budget in both orientations and never covers the center or the lock-on target; Look check for edges |
+  | **1. Readable at speed** | R2, R3, R4 (identity letters, alert states, outline, crowds; and, revised before Stage 2 on 2026-11-24 at the user's request, the art at its six size slots with its walk, attack and pain frames), R5, R5a, R6, R8 (lighting, the visibility rule, and dynamic lights: flickering lamps plus muzzle lighting from the player's weapon), R9 (the weapon art in its four sizes with its recoil, the aim mark and the shot traces; revised before Stage 2, at the user's request: Stage 1 first had a placeholder weapon with no art; and the red hit and the dying hold, revised before Stage 2 on 2026-11-24), R10, R11, R12, R14 (default flash limits), R15–R17 (with R15's red margins on a player hit, revised before Stage 2 on 2026-11-24), R18 (desktop shortcut), R19, R20, R21 | Turning, hitscan-warning and copy-as-text checks (Success Criteria) |
+  | **2. Structure and feedback** | R1 edges; R4 (the glitch effect; revised before Stage 2, on 2026-11-24, at the user's request: the size slots and the close-up art moved to Stage 1); R7; R9 (the rest: splatter, debris, the weapon's muzzle-flash frames, its lowering for the lock-on target, the lower or hide setting); R14 (reduced-flash setting) | Weapon art stays within its R9 row and column budget in both orientations and never covers the center or the lock-on target; Look check for edges |
   | **3. Texture and calm** | R1 surface, floor and ceiling textures; R13 (including head-bob, sway and shake); R14 (reduced-motion setting) | Circle-strafe check; Look check for textures |
 
   - **Exit gate:** a stage is done only when all of these hold.
@@ -201,7 +223,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
     - The stage-specific check in the table passes.
     - Nothing regresses against earlier stages' checks.
   - **Stand-ins until other work delivers:**
-    - Placeholder single-letter creatures, from the R24 inventory.
+    - Placeholder creatures, from the R24 inventory: single letters at first, and since before Stage 2 (revised on 2026-11-24, at the user's request) two stand-in species drawn in original art at R4's size slots.
     - One hand-written #5 test level.
     - A provisional field of view per orientation, set by this work and replaced by #4's.
     - A 3D view with no HUD or touch deck until #4 lands. It fills the screen above the key legend strip.
@@ -213,6 +235,8 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
     *Revised before Stage 2, on 2026-11-23, at the user's request:* keyboard-only control that never hides the mouse, a legend of every action's keys for the whole session, and a start dialog with a Start button. Asked, the user chose the keyboard on every device, phones included, and Esc to pause; a follow-up put the keys on the dialog too. The keyboard replaces the debug touch scheme on phones (left-half drag to move and strafe, right-half drag to turn, tap to fire) and the paired gamepad. All three are Stage 1 stand-ins that #4's controls, HUD, menus and pause screen replace. Until then the legend and the dialog are page text in the browser's monospace font, outside the 3D view, so R19's bitmap font does not cover them.
 
     *Revised again before Stage 2, on 2026-11-23, at the user's request:* immortal mode on Shift+I, in the legend and the dialog; the chosen weapon visible on the screen; the aim mark always on the screen as well as the weapon; and a trace every time the player shoots (R9). The weapon art, the aim mark and the traces are cells of the 3D view, so copy as text includes them (R18); the `IMMORTAL` label is page text, like the legend.
+
+    *Revised a third time before Stage 2, on 2026-11-24, at the user's request:* "now I want monsters to have shapes with identifiable legs, heads, arms. When a monster is hit by a player's shot, it should turn red for a moment. When a player is hit, the border of the frame should turn red for a moment." So the creature art and its size slots arrived in Stage 1 (R3, R4, R4a, R5), with the red hit and the dying hold (R6, R9, R11) and the frame border's red moment (R10, R14, R15). The art is cells of the 3D view, so copy as text includes it; the border is drawn outside the cells, so it does not.
 - **R23. Tuned by playing.**
   - Look and shimmer are judged on real devices.
   - The core's golden text frames (#3) are re-baselined when a stage lands, and guard against regressions from then on.
@@ -236,6 +260,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 **Criteria:**
 - **Threat readability:** while circle-strafing at full speed, every tester names the species and alert state (unaware or alerted) of every visible enemy within about 1 second. Visible means alerted, lit, or within the darkness floor range. No tester loses track of an alerted enemy against a wall. Monochrome mode passes the same check.
 - **Hitscan warnings:** on a portrait phone, each tester notices a single-cell warning in at least 9 of 10 trials while strafing. The warning comes from the farthest point in the test level from which a hitscan enemy can attack.
+- **Creature shapes and the red cues** (*revised before Stage 2, on 2026-11-24, at the user's request*): testers name each species' head, arms and legs at every size slot, in color and monochrome, and at the 2- and 3-row sizes on a phone at arm's length; they see a hit creature turn red. **The frame border's bar:** a tester who was not told where the cue appears notices the border on at least 4 of 5 hits, on a phone in portrait, on a phone in landscape and on a desktop, at arm's length and during play.
 - **Turning:** checked as a property over scripted replays.
   - The test scene has no dynamic lights, animation or actors.
   - A scripted turn of exactly k columns must give a 3D-view grid equal to the previous grid shifted by k columns, except for the k entering columns.
@@ -278,6 +303,13 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 - **Alerted enemies are always visible.** Only unaware enemies may hide in total darkness beyond close range, and projectiles always glow. This keeps ambush tension without unfair deaths.
 - **Keyboard only, with a key legend and a start dialog, until #4** (2026-11-23, before Stage 2; R22). The mouse is never hidden, every device plays with the keyboard (a phone needs a paired keyboard), the keys for every action stay on screen all session and on the start dialog, and the page waits on a Start button. Esc pauses.
 - **Immortal mode, and the weapon, the aim mark and the shot trace on screen** (2026-11-23, before Stage 2; R9, R22). Shift+I toggles immortal mode, listed in the legend and the dialog. The chosen weapon is visible "like in real Doom game", so its art takes up to about a third of the rows. The aim mark is always on the screen as well as the weapon, and every shot shows its trace.
+- **Creature shapes, the red hit and the red frame border** (2026-11-24, before Stage 2; R3, R4, R4a, R5, R6, R9, R10, R11, R14, R15, R22). Creatures get original art with heads, arms and legs at six size slots; a hit creature turns red for a moment; the frame's border turns red for a moment when the player is hit. Asked six questions, the user chose:
+  - the 2-row stick figure, so a creature is its letter alone only under about 2 rows (R4);
+  - both cues kept under reduced-flash, since neither is a flash (R14);
+  - the coral tint, #ff9181 (#b4b4b4 in monochrome), the deepest red the in-place flash bound allows (R9);
+  - the dark-red band, #813939, 3 font pixels inside the grid plus the letterbox, safe per pixel, with the playtest bar and its escalation (R15);
+  - 16 ticks (0.27 s) for the border, which is red on 26–36% of the ticks of the four busiest replays;
+  - a far hit in monochrome shown as a dimming plus the shot's impact mark (R11's one exception).
 
 **Defaults set after the review (veto any):**
 - **Exclusive glyph classes** (R3): projectiles get unique head glyphs, with stroke trails shared with edges, instead of reserving stroke glyphs and taking them away from wall edges. Pickups use `{ }`, or `$` when they shrink to a single cell. The lock-on marker uses `> <`. Locked doors carry a per-key glyph pattern.
@@ -319,7 +351,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 - [Affects R3][Technical/Art] Final glyph assignments within the exclusive classes. The provisional assignments are in R3's table.
 - [Affects R12, R16][Technical] Field of view and projection per orientation: wide cylindrical views bend horizontal lines, and a wide portrait field of view shrinks threats. Coordinate with #4.
 - [Affects R13][Technical] What are the surface-damping thresholds, and how does damping state follow the turning scroll?
-- [Affects R4][Technical/Art] Exact creature size slots, and how creatures switch between them without visible popping.
+- [Affects R4][Technical/Art] Exact creature size slots, and how creatures switch between them without visible popping. *Settled before Stage 2, on 2026-11-24, at the user's request:* six slots (2, 3, 5, 8, 12 and 16 rows), a hysteresis band and size epochs (R4).
 - [Affects R10, R7, R9][Art] The exact palette and the monochrome brightness levels.
 - [Affects R19][Needs research] Draw an original font, or adopt base Unscii-8/16 (public domain) or Spleen (BSD-2)? Verify licenses and ASCII coverage.
 - [Affects R20][Needs research] Get a real-device baseline, including thermals, and set the typesetter's share of the frame budget.

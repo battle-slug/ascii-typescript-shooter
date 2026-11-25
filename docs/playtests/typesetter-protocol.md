@@ -33,7 +33,8 @@ These exist:
 - the test level and its scenes (`levels/typesetter-test.txt`);
 - `?record=1` session recording (preview builds);
 - the `?mono=1` view (every build) and the `?cvd=d` and `?cvd=t` simulations (preview builds);
-- the Stage 1 creatures, alert states, hitscan warnings and projectiles.
+- the Stage 1 creatures, alert states, hitscan warnings and projectiles;
+- the creatures' art at its six sizes and five poses, the red hit, the dying hold and the red frame border (revised before Stage 2, on 2026-11-24, at the user's request).
 
 Two things are still missing:
 - the preview deploy, which is written up in [../testing/preview-deploy.md](../testing/preview-deploy.md) but not set up yet;
@@ -107,6 +108,21 @@ Added before Stage 2, when the weapon art, the aim mark, the shot trace and immo
 
 Pass: every tester names the weapon right at every size, and says yes to the rest. A no gets a note with the replay and tick.
 
+### Creature shapes, the red hit and the red border (all blocks)
+
+Added before Stage 2, on 2026-11-24, when the creatures' art, the red hit and the red frame border arrived at the user's request (the plan's Phase 1 status, "Creature art, the red hit and the red frame border"). In each block the developer asks and notes the answers:
+- **Heads, arms and legs at every size.** Walk toward a creature of each kind, the gunner `m` and the spitter `p`, from far to near (in `lit`, and in `stress`), so it grows from its letter alone through its 2-, 3-, 5-, 8-, 12- and 16-row figures. At each size the block shows, the tester names its head, its arms and its legs. In the monochrome block too. In the portrait and landscape blocks, at arm's length (the measured 30–40 cm), the 2- and 3-row figures matter most: they are the sizes players see most in a fight, and a far creature in a big fight on an upright phone is still mostly its letter alone.
+- **The poses.** The tester says which pose a creature shows: standing (unaware), walking (the legs alternate), attacking (forearms forward, the spitter's jaw open) or in pain (arms flung, knees buckled).
+- **The red hit.** Shoot creatures near and far (in `lit`, and down the corridor): the tester says whether each hit creature turns red for a moment, a far one drawn as its letter alone included. Hit a gunner while it warns (its letter reversed): its ink turns red. In the monochrome block the tester says whether the hit shows at all: a near creature dims and takes its pain pose, a far letter dims with the shot's impact mark beside it, and a warning's ink turns a darker grey.
+- **A kill holds for a moment.** Kill a creature with the launcher (2): it stays where it fell, red and in pain, for a third to half a second, then vanishes. The tester says whether that reads as the creature dying, and whether it ever hid a live creature.
+- **The border's bar** (portrait, landscape and desktop blocks). Turn on immortal mode (Shift+I), so no health drops, and tell the tester only to say "hit" whenever the player is hit, never where a cue appears. Play R8 at arm's length until at least 5 hits have landed. Scoring from the recording: run the session's `?record=1` replay through a Session (`src/core/replay/run.ts runReplay`, reading `Session.hurtBorder` after each tick; `docs/agents.md`) and list the ticks where it turns on; a "hit" within 1.0 s of one counts as noticed. **Pass:** noticed on at least 4 of 5 hits, by every tester, in each of the three blocks.
+  - If a phone block fails: the band widens from 3 to 6 font px (`BORDER_FONT_PX`, `src/core/render/pixel-map.ts`, one constant and its tests), which costs nothing in flash safety, and the bar runs again on a new build.
+  - If a phone block fails again: the brighter band (#ff8272, the hurt family's shade 2), safe by area instead of per pixel, goes back to the user to decide; it needs a flash budget of its own in the governor and the checker.
+- **"For a moment".** After R8, ask: did the red border feel like a moment, or like it was on much of the time? In the four busiest committed replays it is red on 26–36% of the ticks (16 ticks from each hit).
+- **Nothing hides an edge mark.** When a warning's attacker is off screen while the border is red, its edge mark (`<` or `>` in the edge column) still reads.
+
+Pass: every tester names the head, arms and legs of both kinds at every size the block shows, the border passes its bar, and the tester says yes to the rest. A no gets a note with the replay and tick.
+
 ### Turning and strafing (all blocks)
 
 After each block, ask: "Did anything make you uncomfortable, dizzy or tired? Did the walls seem to crawl or shimmer while you strafed? Did the view step or jump while you turned?" Pass: no tester reports discomfort, nobody reports crawling walls, and nobody sees stepping while turning at the key rate (origin R12).
@@ -155,6 +171,8 @@ Keyboard (model, paired or built in): ______  Chord check (Up+Left+Space, A+Righ
 Total noticed: ___ / 10 (pass ≥ 9).
 
 **The weapon, the aim mark and the trace** (per block): weapon named at each size: large ☐ medium ☐ small ☐ tiny ☐  kick ☐  rifle lowered reads ☐  aim mark: lit wall ☐ dark floor ☐ mono ☐  a trace per shot ☐  impacts near ☐ far ☐ beside a creature ☐  muzzle cell ☐  `IMMORTAL` shown ☐ announced ☐  notes: ______
+
+**Shapes and the red cues** (per block): head, arms and legs named, gunner and spitter, at 2 rows ☐ 3 ☐ 5 ☐ 8 ☐ 12 ☐ 16 ☐  poses ☐  red hit near ☐ far (letter alone) ☐ warning's ink ☐  mono: hit shows ☐  kill held ☐  border noticed ___ / 5 (pass ≥ 4; portrait, landscape, desktop)  missed hits (replay + tick): ______  "a moment"? ______  edge mark reads under the border ☐
 
 **Comfort** (per block): discomfort? ______  crawling or shimmering walls? ______
 

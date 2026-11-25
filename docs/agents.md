@@ -22,6 +22,7 @@ s.frame('cells');      // the CellView (typed arrays)
 s.state();             // debug truth: player (health, armor, ammo, weapon, keys, immortal, fireCooldown), doors and
                        // lifts, creatures, projectiles, pickups, hitscan warnings, the warn queue and this tick's hits
 s.immortal;            // immortal mode is on (a getter that allocates nothing, unlike state())
+s.hurtBorder;          // the frame border shows a player hit (BORDER_TICKS from the last; allocates nothing)
 s.setOptions({ mono: true, degradeStep: 1 });     // render only; never touches the sim
 s.setLayout('pixel4a-landscape');                 // or { devW, devH } in device pixels
 const snap = s.snapshot(); s.restore(snap);       // deterministic bytes: sim + render state (below)
@@ -75,6 +76,25 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   `fillShotView` turns it into a typeset's `ShotView` (`render/contracts.ts`):
   traces at ages 0-3, impacts at 0-7, which the overlay draws (below, the shot
   trace).
+- **The hit record** (`src/core/render/hit-record.ts`; revised before Stage 2,
+  on 2026-11-24, at the user's request): render state the Session keeps for
+  the two hit cues, each creature's and the player's last hit tick (mod 2^32,
+  0 for none). Around every sim tick on every `step()` path, `hitBeforeTick`
+  copies the creatures' health and `recordHits` stamps each creature whose
+  health fell (only the player's rifle and shells lower it, so a dead
+  creature's stamp is its kill) and the player when the sim's `hurtN` counted
+  a hit. `ActorState.hurtN` (`sim/actors.ts damagePlayer`) counts this tick's
+  hits that landed on the live player, a gunner's shot, a spit or a spawner's
+  shell, immortal mode's included and none after death; it is derived and
+  never encoded, so `simHash` and every hash file are unchanged. Before every
+  typeset `fillHurtView` fills the frame's `HurtView` (`render/contracts.ts`):
+  each live creature's ticks since its last hit while under `HURT_TICKS` (12),
+  by entity id (`HURT_NONE` otherwise), and the dying rows, each killed
+  creature where it fell, on every typeset at a tick t < M, M the first
+  multiple of `SIZE_EPOCH_TICKS` (20) at or after the kill + `HURT_TICKS`.
+  `Session.hurtBorder` is true for `BORDER_TICKS` (16) ticks from the
+  player's last hit; main.ts gives it to the renderer with every frame it
+  uploads (below, the frame border).
 - **Options** (`src/core/options.ts`, `OPTION_DEFS`) are `mono`, `reducedFlash`,
   `reducedMotion` (booleans), `threatPreset` (`'default'`, `'deutan'`,
   `'protan'`, `'tritan'`: palette row 2) and `cvd` (`null`, `'p'`, `'d'`, `'t'`:
@@ -86,8 +106,12 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   and 3 from them), never `simHash`. In Stage 1 `reducedFlash` and
   `reducedMotion` have no effect of their own yet (task 2.6 dims the muzzle
   light, task 3.3 turns off bob and shake); their goldens are
-  `tests/golden/session/stress-arena.reduced-*.frame.txt`. A bad option throws
-  `SessionError`. There is no `weapon` option (show, lower, hide) yet (plan
+  `tests/golden/session/stress-arena.reduced-*.frame.txt`. The creature art and
+  both hit cues read no option, so their cells are the same under every option
+  set, and reduced-flash keeps them, since neither is a flash (revised before
+  Stage 2, on 2026-11-24, at the user's request); the mono and `?cvd=` rows
+  draw the hurt family as they draw every entry, and no threat preset changes
+  it. A bad option throws `SessionError`. There is no `weapon` option (show, lower, hide) yet (plan
   task 2.5): the weapon and the aim mark are drawn under every option.
   The degrade step names levers in order: step 1 engages
   `degrade.rangeCut`, step 2 also `degrade.cellLight`. The browser's latch is off
@@ -214,6 +238,7 @@ the baseline, one per mutant and a summary (its usage errors are still one
 | `tools/dist-check.ts` | `dist-check` | 0 clean; 1 a dev-only string, a string no page may ship (pointer lock, `movementX`, a hidden cursor, or "doom" in any case), a missing font notice, or a CSP mismatch (the sha256 of every inline script and style, recomputed from the page, must be exactly its policy's, one policy meta before them, no `'unsafe-*'`); 2 |
 | `tools/bots/crowd-alert.ts`, `tools/bots/stress-arena.ts` `[--out f] [--check]` | | 0 written, or identical to the committed replay; 1 `--check` and different; 2 |
 | `tools/alloc-check.ts [--replay f] [--layout id] [--tier 60\|120\|30] [--warmup N] [--frames N]` | `alloc-check` (no `--replay`, `--tier` or `--layout`: the CI matrix) | 0 every case passes; 1 a minor GC or heap growth over 64 KB in a case; 2 (needs `--expose-gc`) |
+| `tools/alloc-typeset.ts [--warmup N] [--typesets N] [--inject-bytes N]` | none: `tests/tools/bench-alloc.test.ts` runs it with `--expose-gc` | 0 the case passes; 1 a minor GC or heap growth over 64 KB; 2 (needs `--expose-gc`) |
 | `tools/bench.ts` | `bench` | 0 (advisory); 1 only with `--strict` and a regression; 2 |
 | `tools/perf-report.ts run.json` | `perf-report` | 0 valid PASS; 1 FAIL; 4 INVALID; 2 |
 | `tools/generated.ts check` | `gen:check` | 0 up to date; 1 drift; 2 |
@@ -527,6 +552,15 @@ metadata to `tests/palette/palette.meta.gen.ts`. The rules live in
 the tests say which rule it broke. Texture rows: 0 colour, 1 mono, 2 threat
 preset, 3 `?cvd=`. A reverse-video cell (a warning) fills with `SIGNAL_WHITE`
 and draws its glyph in `fg`.
+- Family 9 (fg 36-39) is `hurt`, the hit cues' family (revised before Stage
+  2, on 2026-11-24, at the user's request: it was threatC, which no species
+  drew). Each shade has one job, named in the spec (`HURT_BORDER_SHADE`,
+  `HURT_WARN_SHADE`, `HURT_TINT_SHADE`), and the generator writes each job's
+  fg into `palette.gen.ts` as it writes `SIGNAL_WHITE`: `BORDER_FG` 36 (shade
+  0, the frame border, #813939), `HURT_WARN` 37 (shade 1, a hit warning's ink,
+  #b96559) and `HURT_TINT` 39 (shade 3, the tint, #ff9181); shade 2
+  (#ff8272) has no job and only keeps L rising by shade. The species are
+  threatA and threatB, and every threat preset lists hurt as row 0 does.
 - `src/web/harness.ts` is the same lockstep loop for browser tests
   (`createHarness(canvas, { level, seed, layout })`, then `stepTicks(n)`).
 
@@ -577,6 +611,15 @@ one; `npx playwright install chromium webkit` once):
   copy as text never taking it.
   `tests/gl/dev-bars.browser.test.ts`: the dev bars give the keys back after a
   click, and the bottom ones sit in `#view`, usable over the open dialog.
+- `tests/gl/frame-border.browser.test.ts` (revised before Stage 2, on
+  2026-11-24): the shader equals the mirror at zero tolerance with the frame
+  border on and off, in every palette row, at even and odd margins; a context
+  loss keeps `setBorder`'s state. `tests/gl/frame-border-page.browser.test.ts`
+  boots main.ts with `?agent=1&lockstep=1` and holds every presented frame to
+  the mirror of the Session's frame, the border shown exactly while
+  `hurtBorder` holds: off through tick 15 of the idle stream, on from 16
+  (gunner 1's hit) through 31, off at 32, through layout changes, mono, a
+  threat preset, `?cvd=p`, a pause, a context loss and a canvas replacement.
 - `tests/gl/main.browser.test.ts` boots `src/web/main.ts` itself, once, on
   `index.html`'s own `#shell` with `?record=1&bakeoff=1`: the strip is in the
   first layout, the start dialog lists the strip's player entries and none of
@@ -640,6 +683,15 @@ runs them). They are Node tests that drive the built page through the
   (Shift+C, the fallback on a rejected write) and `frame-loop` (no lockstep:
   frame()'s own first tick takes Shift+I and its label, 2 and a tap of Space,
   waiting on `read()`, with no sleeps).
+- **The hit cues on screen** (revised before Stage 2, on 2026-11-24):
+  `hurt-border` holds the canvas's edge strips to the CPU mirror of the twin's
+  frame drawn with the border off, so the band reads red only on its black
+  pixels while `hurtBorder` holds (idle, immortal mode, paused under the
+  dialog, and dead), with ink kept and nothing else changed; `hurt-creature`
+  checks gunner 1, hit on tick 8, red and in its attack then pain pose for
+  `HURT_TICKS`, its pixels redder on screen (darker in mono), and killed on
+  tick 26, held in its last live typeset's cells (tick 25's) until M (40).
+  The Look's `hurtBorder` is read through the hook's Session getter.
 - **At every step** the aim mark is checked (in `start`, `paused` and after
   every advance: both cells hold it, and the text shows it where it wins the
   composite), and after every keyboard tick that fires, the next frame holds
@@ -655,20 +707,25 @@ runs them). They are Node tests that drive the built page through the
   (`render/frag-mirror.ts`), ink against black; under the Digit2 key-eater the
   launcher's do not.
 - **The mutants** (`npm run e2e:mutants`, `tools/e2e-mutants.ts`; `-- --only
-  id,id`, `-- --engine webkit`, `-- --json`): 25 source mutants, each one
+  id,id`, `-- --engine webkit`, `-- --json`): 34 source mutants, each one
   exact string replaced in one module (a binding swapped, the Shift+I rule,
   the immortal guard, main.ts's resume drop, its shared keyboard tick and
   frame()'s own first-tick flag, the pause gate, the pause key, the dialog's click and its
   `stopImmediatePropagation`, the copy key's Shift, the launcher's art, the
   rifle's lowering, the shot record, the weapon and the aim mark when dead, a
-  hit's end height, the wall walk, the aim pass, the IMMORTAL label). Each is
+  hit's end height, the wall walk, the aim pass, the IMMORTAL label; and,
+  revised before Stage 2 on 2026-11-24, the hit cues: `hurtBorder` always
+  false or always true, uploadCurrent's border set to false, the band painted
+  over ink, `damagePlayer` counting no hit or none in immortal mode, `tick()`
+  recording no hit, the tint in the species' colour, the dying rows skipped). Each is
   built into a preview of its own by a transform plugin that fails the build
   unless the string occurs exactly once in its module, served, and the one e2e
   test named for it (its file and exact title) must fail; the unmutated
   baseline must first pass all of them. Exit 0 when every mutant is killed, 1
   when one survives or the baseline fails, 2 for a build error or a test that
   did not run as named. `tests/tools/e2e-mutants.test.ts` checks the strings
-  without building. About a minute in Chromium.
+  without building. About three minutes in Chromium and two in WebKit
+  (`docs/testing/e2e.md`).
 - **CI**: the chromium job runs `test:e2e:chromium` right after its browser
   tests, then `e2e:mutants -- --json`; the webkit job runs `test:e2e:webkit`
   after its own (`tests/build/ci-workflow.test.ts` requires the three steps).
@@ -693,6 +750,17 @@ It lowers V8's tier-up thresholds (`V8_FLAGS` in the tool): the check is about
 the optimized steady state, which the once-a-frame functions reach only after
 a few minutes of play at the defaults. `--inject-bytes N` is the negative
 control (N bytes of garbage per typeset; it must fail).
+
+The creature art and the hit cues have a case of their own,
+`tools/alloc-typeset.ts` (revised before Stage 2, on 2026-11-24), since no
+replay's measured window holds one creature at every size, or a hit: at
+`pixel4a-portrait` an alerted gunner walks from 12 cells to 0.7 and back,
+drawn as its letter alone and at every slot, its size latch moving on the
+size epochs, while a scripted `HurtView` turns the tint, a hit warning and a
+dying row on and off. It measures with alloc-check's own `measureAlloc`
+(the warm-up, both criteria, the same V8 flags), 4,500 warm-up and 20,000
+measured typesets. `tests/tools/bench-alloc.test.ts` runs it in a child
+process: it must pass, and fail with `--inject-bytes 256`.
 
 Keeping it green, in `src/core` code that runs every frame or tick:
 - no objects, closures, arrays or strings; reuse one (the FrameMeta, the
@@ -726,6 +794,79 @@ the three keys are pickups; a dead player stops moving, using and firing.
 Dev and preview builds show a debug health readout over the stage
 (`src/web/debug-hud.ts`, compiled out of production).
 
+## The creatures' art and the hit cues (revised before Stage 2)
+
+Revised before Stage 2, on 2026-11-24, at the user's request: creatures with
+heads, arms and legs, red for a moment when the player's shot hits them, and
+the frame's border red for a moment when the player is hit.
+
+- **The art** (`src/core/art/creatures/gunner.ts` and `spitter.ts`, original
+  and traced from no game's sprites), compiled once at load by
+  `src/core/typeset/creature-art.ts` into `CREATURE_ART[species][slot]`. Six
+  slots, `SLOT_ROWS` 2, 3, 5, 8, 12 and 16 rows: both species are 3, 5, 7, 11
+  and 15 columns wide at 2 to 12 rows, and at 16 rows the gunner is 21 and the
+  spitter 19. Five poses each (`Pose`: stand, walkA, walkB, attack, pain). The
+  identity letter is the face, on one cell in the top row's centre column;
+  every pose of a slot has the same cells and that same letter cell, and every
+  other cell is one of the ink band `_ - " + | / \ % ( )`, which is
+  `ROLE_RULES.creatureBody.glyphs` (R3). `tests/art/creatures.test.ts` holds
+  the rules on all 60 frames.
+- **Its size** (`typeset/actor-pass.ts`, the size latch). Under `SLOT_ROWS[0]`
+  (2) projected rows a creature is its letter alone (`tuning.ts`
+  `FOOTPRINT_LETTER_ROWS`, which a test pins to it); otherwise it takes the
+  largest slot no taller than its projection and the grid's rows (`slotFor`). The latch holds each creature's size (0 the
+  letter alone, 1 to 6 a slot): a creature not latched on the last typeset
+  takes that choice at once; a latched one keeps its size but on a size epoch,
+  a tick t with t mod `SIZE_EPOCH_TICKS` (20) < `SIZE_EPOCH_WINDOW` (2), one
+  typeset in each window at either 30 Hz phase. There it grows once its rows
+  reach the next slot × (1 + `SIZE_BAND`, 0.08) and shrinks once they fall
+  under its own × (1 − 0.08). The latch is render state in the snapshot's size
+  list; a layout change, or a restore into another grid, starts it afresh.
+- **Placement.** The letter column sits on the centre ray's column, so the
+  figure is bearing-locked like the walls, and the bottom row on the projected
+  feet row; with the feet below the grid the art stands on its bottom row, but
+  never above the true head. An art cell is drawn when any of its 8 samples
+  lies beyond the creature, so nothing shows through walls. The letter goes in
+  its art cell when that cell is visible in the window, else in the nearest
+  visible cell of the art or of the projected footprint (window cells before
+  the spare columns, rows counted double, ties to the lower index), so a
+  creature with any part of its projected box in view keeps its letter.
+- **The pose**, the first match: a dying row, pain; attacking (the gunner's
+  warning, the spitter's wind-up), attack; hit, pain; alerted, walkA or walkB
+  by the parity of floor(x / `STRIDE`) + floor(y / `STRIDE`), `STRIDE` 0.4
+  cells; unaware, stand. Every pose of a slot has the same cells, so a pose
+  never moves one.
+- **The red hit.** A creature whose `HurtView` age is not `HURT_NONE` is drawn
+  alerted (uppercase), every cell it claims, its letter included, in
+  `HURT_TINT` (fg 39, hurt shade 3: #ff9181, #b4b4b4 in mono), whatever its
+  light. A hit warning keeps its reverse video and `warnPriority`, its ink
+  `HURT_WARN` (fg 37, hurt shade 1: #b96559, grey 128 in mono against threat
+  shade 0's 166).
+- **The dying hold.** Each dying row is drawn after the live creatures, where
+  it fell, alerted, in pain and the tint, at its latched size. Every one of its
+  cells claims at body priority, its letter included, and its letter never
+  joins the crowd spread: a live letter, a warning or a projectile always wins
+  a cell from it, and a live body wins where it is nearer.
+- **The frame border** (R15's margins). While it shows, every pixel of the
+  letterbox and of the grid's outer `BORDER_FONT_PX` (3) font px (·s device
+  px; `render/pixel-map.ts inBorder`) that the fragment shader would leave
+  black takes `BORDER_FG` (fg 36, hurt shade 0: #813939, #525252 in mono) in
+  the frame's palette row; ink and reverse-video grounds are never touched.
+  `web/gl/shader.ts` (`uBorder`) and `render/frag-mirror.ts`
+  (`MirrorInput.border`) do it line for line. `renderer.setBorder(on)` keeps
+  it as CPU state, so a context restore keeps it, and main.ts's uploadCurrent
+  calls `renderer.setBorder(session.hurtBorder)` on every upload, beside the
+  immortal label. `RenderShot.border` sets it for the dev `renderAndRead`
+  seam. It is drawn outside the cells, so copy text, goldens, plane hashes and
+  the flash checker never see it.
+- **The tests:** `tests/typeset/creature-placement.test.ts`,
+  `size-latch.test.ts` and `hit-cues.test.ts`; `tests/sim/player-hits.test.ts`;
+  `tests/render/hit-record.test.ts` and `frame-border.test.ts`;
+  `tests/session/hit-red.test.ts` and `hurt-border.test.ts`;
+  `tests/gl/frame-border.browser.test.ts` and
+  `frame-border-page.browser.test.ts`; `tests/e2e/hurt-border.e2e.test.ts`
+  and `hurt-creature.e2e.test.ts` (below, End-to-end tests).
+
 ## Combat readability (task 1.5)
 
 - **Hitscan warnings** (`src/core/sim/warn.ts`): a gunner that sees the player
@@ -736,7 +877,8 @@ Dev and preview builds show a debug health readout over the stage
   (`id`, `attacker`, `ticks`, `slot`), `state().warnQueue` the queue, and
   `state().hits` this tick's hitscan hits. The attacker's letter cell alone draws
   in reverse video (`frame('annotated').reverse`): `SIGNAL_WHITE` ground and
-  threat shade-0 ink, the brightest cell on screen. `Session.activeWarnings` is
+  threat shade-0 ink, the brightest cell on screen; while its creature is hit,
+  `HURT_WARN` ink (revised before Stage 2: above, the red hit). `Session.activeWarnings` is
   the browser degrade latch's hold input.
 - **The debug edge mark** (`src/core/typeset/edge-mark.ts`, every build): a
   warning whose letter is not drawn in a fully visible column (behind the
@@ -877,6 +1019,26 @@ a restore draw them the same, and no option changes them.
   At the headroom gain the traces have no margin at N_thr 3 or below, so a
   palette, light or texture change that brightens surfaces re-checks them
   there.
+- **Creature cells are flash-safe in place by construction** (revised before
+  Stage 2, on 2026-11-24, at the user's request): each slot has one footprint
+  and one letter cell, bodies draw only the ink band, and the hit tint is one
+  shade at every light. So no pose, walk frame, tint or light step moves a
+  creature cell by `FLASH_DELTA` in place, in any palette row: the largest
+  swing is 0.0927, the gunner's alerted `M` under `?cvd=p`.
+  `tests/art/creatures.test.ts` bounds it from the art and the palette, and
+  `tests/replay/flash-check.test.ts` runs it on the real checker at
+  15360×8640 at DPR 1 (N_thr 1) in all 8 palette rows, from data and through
+  the typesetter, with the identity rule on and with
+  `FlashCheckOptions.identity: 'none'` (test-only: every cell has identity 0,
+  so no change passes as motion; no gate sets it): PASS with 0 transitions,
+  and its controls FAIL. The identity rule still covers genuine motion, the
+  letter's alert step (once per creature), warnings and the size epochs.
+- **The frame border is never a flash per pixel** (revised before Stage 2, on
+  2026-11-24): every pixel it changes goes from black to `BORDER_FG`, whose Y
+  is at most 0.0890 in every palette row (under `?cvd=d`), under
+  `FLASH_DELTA`, with a red ratio of at most 0.728, under the palette lint's
+  0.75 for splatter and hurt. It never changes an ink pixel, so it can only
+  shrink a swing. The checker judges cells and never sees it.
 - **The gate** (`npm run flash`): every committed replay on every preset in
   colour, mono and reduced-flash, every cell (scene and overlay) against the
   layout's own threshold, at gain 1, and the stress replay at the headroom gain

@@ -112,7 +112,7 @@ These were settled by the research and SpecFlow pass on 2026-11-16 and revised b
 | P2 | **Pure cylindrical projection**, with an integer M columns per 360° and no cosine (fisheye) correction. **Sim yaw is a layout-independent binary angle**: `SimYaw`, a `Uint32` with 2^32 units per turn. Render derives `col256 = floor(yawBam · M · 256 / 2^32)` (the screen centre), then the left edge `colLeft256 = (col256 − N·128 + M·256) mod (M·256)`, `col0 = colLeft256 >> 8` and `frac = colLeft256 & 255` (`RenderYaw`; see Projection step 2). Per-M ray-direction tables come from a deterministic sin/cos built from basic IEEE operations. (revised in deepening) | It is the only projection under which a pure turn is an exact glyph scroll (R12). Pannini and the cosine correction both break that. Keeping M out of the sim means rotation and resize never change sim state, replays or hashes. |
 | P3 | **Renderer = one fullscreen-triangle WebGL2 pass** reading two RGBA8UI cell textures: a panned scene and an unpanned overlay. It also reads an R8 glyph atlas and an RGBA8 palette texture with `texelFetch`. (revised in deepening) | It uploads the same bytes as instanced quads, makes about 6 GL calls per frame (Safari forwards GL calls to a separate GPU process), and keeps pan, letterbox, band and layer logic in one integer formula. `src/core/render/pixel-map.ts` mirrors that formula for Node tests. |
 | P4 | **R20 is measured in missed vsyncs**, not raw `delta ≤ 16.7 ms`. Mid-tier devices are gated at P = 16.7 ms. The floor device is gated in its explicit 30 Hz tier at P = 33.3 ms. A run is self-validating: it is INVALID in an iframe, after a visibility, DPR or size change, after a pause between Start and the export (the pause dialog, which Esc, a blur or a hidden page opens; the copy fallback; a lost WebGL context; revised before Stage 2), on a dev-server build, or under an external cap (Low Power Mode or Energy Saver) while the *requested* tier is 60. The timer granularity is recorded. (revised in deepening) | Raw rAF deltas jitter around 16.7 ms, so a literal test fails smooth frames. A Low Power Mode cap is not a performance result, but the floor device's own 30 Hz pacing is. |
-| P5 | **Flash safety = a Node checker at cell resolution** (WCAG 2.2 area: 21,824 CSS px² per 10° window, judged in each layout's own CSS cells; revised in Stage 1 execution, where the plan first had one strictest threshold) **plus a deterministic render-side governor**, `src/core/render/flash-governor.ts`, which advances once per typeset tick. The sim emits layout-free `LightEvent`s and never reads layout or options. Rapid fire becomes a held "firing glow"; damage feedback is a small-area border ring. (revised in deepening) | R14 requires the flash limits to apply by default. Easing a flash does not remove it: only lower amplitude, lower rate or smaller area does. Screen area is a render quantity, so its rules belong on the render side. |
+| P5 | **Flash safety = a Node checker at cell resolution** (WCAG 2.2 area: 21,824 CSS px² per 10° window, judged in each layout's own CSS cells; revised in Stage 1 execution, where the plan first had one strictest threshold) **plus a deterministic render-side governor**, `src/core/render/flash-governor.ts`, which advances once per typeset tick. The sim emits layout-free `LightEvent`s and never reads layout or options. Rapid fire becomes a held "firing glow"; damage feedback is a small-area border ring (revised before Stage 2, on 2026-11-24, at the user's request: it is the frame border, a dark-red band on the black pixels at the grid's edge and in the letterbox, never a flash per pixel; Phase 1 status). (revised in deepening) | R14 requires the flash limits to apply by default. Easing a flash does not remove it: only lower amplitude, lower rate or smaller area does. Screen area is a render quantity, so its rules belong on the render side. |
 | P6 | **Glyph budget**: after letters, digits and `* @ { } < > $`, **26 shared glyphs** remain. Six more (`= ^ ~ ! ? &`) are provisionally reserved for interactive architecture. | The pool is tight, so allocating it is a task with a lint test, not an art detail (origin R3). |
 | P7 | **Provisional field of view: about 70° in portrait, about 85° in landscape and on desktop.** No value above 90°. | Wall tops bow by cos(FOV/2): about 18% at 70° and 26% at 85°, against 43% at 110°. #4 owns the final values (origin R16). |
 | P8 | **`prefers-reduced-motion: reduce` turns reduced-motion on by default.** Every option is defined once in a typed `RenderOptions` schema (`src/core/options.ts`). URL parameters, debug keys, the Session and the tests all go through it. `src/web/url.ts` is the only reader of `location`, and URL parameters can only turn safety and accessibility options *on*. Every render option is render-only. (revised in deepening) | This is an accessibility default. One schema lets every option be tested from Stage 1, and nothing outside the game can switch a safety option off. |
@@ -145,7 +145,7 @@ These were settled by the research and SpecFlow pass on 2026-11-16 and revised b
 | [R3] Final glyph assignments | Task 1.1, using the provisional allocation, `ROLE_RULES`, the R3 lint and the `letter-screen` gate. |
 | [R12, R16] FOV and projection per orientation | P2 pure cylinder; P7 provisional FOV; final values from #4. |
 | [R13] Damping thresholds; how damping state follows the scroll | Schmitt h ≈ 0.2–0.3 of a step, through the one Schmitt helper; state keyed by `bearing mod M`. |
-| [R4] Creature size slots without popping | Task 2.2 art sizes plus their hysteresis band. |
+| [R4] Creature size slots without popping | Task 2.2 art sizes plus their hysteresis band. Revised before Stage 2, on 2026-11-24, at the user's request: six slots (2, 3, 5, 8, 12 and 16 rows) and a size latch that changes a slot only on a size epoch, past its band (Actor channel; Phase 1 status). |
 | [R10, R7, R9] Exact palette and monochrome levels | Task 1.2: palette v0 authored in OKLCH, 16 families × 4 shades, with the CVD, lightness-band, luminance-floor and red-flag tests. |
 | [R19] Font source and license | Spleen 6x12 (BSD-2) pinned at 2.2.0 and vendored with its SHA-256; the full notice is embedded in the bundle. |
 | [R20] Real-device baseline; typesetter share of the frame | Task 0.11 calibration; the work-per-frame and budget-closure tables. |
@@ -209,11 +209,12 @@ src/core/                         # NO DOM; tsconfig lib ES2023, types: []
   render/contracts.ts             # WorldGrid, SampleBuffer, span-table types
   render/projection.ts            # M, dθ, F_s, K[y], per-M direction table, SimYaw → RenderYaw
   render/caster.ts                # castRay → spans; spans → samples (geometry only, no light)
-  render/pixel-map.ts             # integer pixel → cell mapping (pan, letterbox, spare bias, layers); panPxFor(frac, cellWpx); TDD
+  render/pixel-map.ts             # integer pixel → cell mapping (pan, letterbox, spare bias, layers); panPxFor(frac, cellWpx); the frame border's band, inBorder (revised before Stage 2, on 2026-11-24); TDD
   render/frag-mirror.ts           # TS mirror of the fragment shader, built on pixel-map.ts
   render/gpu-layout.ts            # CELL_W, CELL_H, SPARE, flag bits, PAL_W, palette rows → GLSL #defines
   render/flash-governor.ts        # deterministic render-side governor; advances once per typeset
   render/shot-record.ts           # the player's last 96 shots, render state beside the governor, in the snapshot (new before Stage 2; 16 shots until revised before Stage 2, on 2026-11-24, at the user's request)
+  render/hit-record.ts            # each creature's and the player's last hit tick, for the hit cues: render state in the snapshot, its last section (new before Stage 2, on 2026-11-24, at the user's request)
   render/state.ts                 # RenderState: createRenderState(layout); ownership and reset table
   cells/roles.ts                  # ROLE_RULES: role id, R5a priority, allowed glyphs, families, visibility floor
   cells/buffer.ts                 # CellBuffer v1 (interleaved RGBA texels + entity + depth) and OverlayBuffer
@@ -230,15 +231,16 @@ src/core/                         # NO DOM; tsconfig lib ES2023, types: []
   typeset/textures.ts             # procedural surface textures (Stage 3)
   typeset/hysteresis.ts           # surface-only Schmitt state, ring keyed by bearing (Stage 3)
   typeset/claim.ts                # the one claim() primitive (strict priority, nearer-depth tiebreak, then lower entity id)
-  typeset/actor-pass.ts           # footprints, visibility, crowd spread, outlines, warnings, projectiles, pickups
-  typeset/effects.ts              # splatter, debris, glitch, damage ring (Stage 2)
+  typeset/actor-pass.ts           # footprints, visibility, crowd spread, outlines, warnings, projectiles, pickups; the creature art at its latched size and the hit cues (revised before Stage 2, on 2026-11-24)
+  typeset/creature-art.ts         # the creature art compiled: its slots, poses and size latch constants (new before Stage 2, on 2026-11-24, at the user's request)
+  typeset/effects.ts              # splatter, debris, glitch (Stage 2); the damage ring became the frame border, drawn in the shader (revised before Stage 2, on 2026-11-24)
   typeset/weapon.ts               # weapon art → OverlayBuffer (Stage 1, revised before Stage 2: it was Stage 2)
   typeset/shots.ts                # the shot trace and impact marks → OverlayBuffer (new before Stage 2)
   typeset/aim.ts                  # the aim mark → OverlayBuffer (new before Stage 2)
   typeset/typesetter.ts           # fused dense pass + sparse passes → CellBuffer
   font/glyphs.gen.ts              # generated packed 6×12 rows for 0x20–0x7E (about 440 B gzipped)
   font/credits.ts                 # full Spleen BSD-2 notice, embedded in the bundle
-  art/                            # weapon art (art/weapons/, Stage 1, revised before Stage 2) and placeholder creature art (Stage 2), as text constants
+  art/                            # weapon art (art/weapons/, Stage 1, revised before Stage 2) and the stand-in creatures' art (art/creatures/, revised before Stage 2, on 2026-11-24: it was Stage 2's), as text constants
 src/web/                          # DOM (lib ES2023 + DOM, types: [])
   env.d.ts                        # declares __DEV_TOOLS__: boolean (the only build-time global)
   main.ts                         # boot, rAF owner, pause mask, no-WebGL2 screen; calls sim/loop.ts pace() for tick pacing; opens the start dialog, so no tick runs before Start (revised before Stage 2)
@@ -280,7 +282,7 @@ These names are normative in code and prose.
 | **shade** | One of the 4 brightness steps of a palette family: `fg = family·4 + shade`. `FLOOR_LEVEL` is a shade; `ALERT_STEP` is a minimum luminance ratio (`Y_alerted / Y_unaware`) (fixed in verification). | "level" for brightness |
 | **degrade step** | The degradation latch's state (0, 1, 2, …): the count of levers engaged. Prose and code name the levers, never step numbers: `degrade.textureDistance` (Stage 3), `degrade.rangeCut`, `degrade.cellLight`. | "degradation level" |
 | **pacing tier** | Display pacing, one of {120, 60, 30, acc}: 120 (1 tick every 2 rAFs), 60 (one tick per presented frame), 30 (2 ticks per presented frame; entered only as described in Render cadence) and acc (the accumulator, for other refresh rates). | "tier" in general |
-| **art size** | A creature art size class (Stage 2). | "size slot" |
+| **art size** | A creature art size class: one of six fixed heights, 2, 3, 5, 8, 12 and 16 rows (`SLOT_ROWS`, whose index the code calls the slot; revised before Stage 2, on 2026-11-24, at the user's request: it was Stage 2's). | "size slot" |
 | **warn slot** | One of the `WARN_MAX` concurrent hitscan warnings. | "slot" used alone |
 | **render options** | The `RenderOptions` record (mono, reducedFlash, reducedMotion, weapon, threatPreset). The cell buffer carries them as option bits. | "mode" |
 | **level** | A map file only (`levels/*.txt`). | — |
@@ -486,7 +488,7 @@ Floor and ceiling depth and `(u, v)` are recomputed on demand from `planeZ`, `K[
 
 #### Typesetter passes (revised in deepening)
 
-**Pass structure.** The dense pass is one fused loop over cells, column-major to match the G-buffer. It reads each sample at most once. The sparse passes (claims, effects, warnings, the damage ring, weapon art) iterate their own entity or art lists, and none of them loops over all cells.
+**Pass structure.** The dense pass is one fused loop over cells, column-major to match the G-buffer. It reads each sample at most once. The sparse passes (claims, effects, warnings, weapon art) iterate their own entity or art lists, and none of them loops over all cells. The damage ring that was listed here is now the frame border, which the shader draws outside the cells (revised before Stage 2, on 2026-11-24, at the user's request; WebGL2 sink).
 
 | Order | Pass | Stage | Rule |
 |---|---|---|---|
@@ -586,7 +588,7 @@ export const GATES = {
 | Band | Families (16 total) | L per shade (starting values) |
 |---|---|---|
 | Scenery | stone, metal, wood, tech (architecture, muted); floor, ceiling; splatter | 0.30 / 0.42 / 0.54 / 0.64 (all within ±0.02 of the target; C ≤ 0.05) |
-| Threat | 3 creature families | about 0.70 / 0.76 / 0.88 / 0.93 (C ≥ 0.15). Unaware creatures use shades {0, 1}, alerted creatures {2, 3}, with alerted = unaware + 2 (fixed in verification). |
+| Threat | 2 creature families, threatA and threatB (revised before Stage 2, on 2026-11-24, at the user's request: there were 3, and the third, threatC, which no species drew, is now hurt, below) | about 0.70 / 0.76 / 0.88 / 0.93 (C ≥ 0.15). Unaware creatures use shades {0, 1}, alerted creatures {2, 3}, with alerted = unaware + 2 (fixed in verification). |
 | Signal | projectile (near-white, C ≤ 0.04); lock-on marker (white, including `SIGNAL_WHITE`); warning background (a dedicated signal white, L = 1.0) | ≥ 0.97, so the 0.04 signal-threat gap holds against the widened threat band (warning background 1.0) |
 | Keys and pickups | 3 key colors; pickup green | Either band; backed by glyphs |
 
@@ -594,14 +596,30 @@ export const GATES = {
 
 | Family group | Hue rule (OKLCH) | Notes |
 |---|---|---|
-| Creatures (hot, reserved) | Orange h ≈ 50–65°. Magenta or rose h ≈ 340–10°, with `R/(R+G+B) < 0.75`. The third family is chosen by the CVD test, and is *not* yellow near the projectile's white. | Each keeps C ≥ 0.10 after P, D and T simulation. |
+| Creatures (hot, reserved) | Orange h ≈ 50–65°. Magenta or rose h ≈ 340–10°, with `R/(R+G+B) < 0.75`. The third family is chosen by the CVD test, and is *not* yellow near the projectile's white. (Revised before Stage 2, on 2026-11-24: there is no third species family; its place is hurt's, below.) | Each keeps C ≥ 0.10 after P, D and T simulation. |
 | Projectiles | Near-white, signal band | Separated from threats by lightness, not hue. |
 | Key colors | Blue (L ≈ 0.60), cyan (L ≈ 0.85), violet or lavender (L ≈ 0.72) | Keys are chosen by lightness as well as hue: a gap of ≥ 0.10 between them. Kept light (sky blue, cyan, lavender), never a saturated #0000FF-like blue. The glyphs `! ? &` remain the primary cue. |
 | Pickups | Green | Expected to merge with orange under deutan. That is acceptable because `{ } $` are reserved. |
-| Splatter and debris | Salmon or brown, in the scenery band | The top shade is orange-hued (h ≈ 45–60°) and serves the damage ring. |
+| Splatter and debris | Salmon or brown, in the scenery band | The top shade is orange-hued (h ≈ 45–60°): fresh splatter. It served the damage ring, which became the frame border, drawn in hurt shade 0 (revised before Stage 2, on 2026-11-24); splatter is unchanged. |
+
+**The hurt family** (revised before Stage 2, on 2026-11-24, at the user's request). Family 9, fg 36–39, was threatC; no species drew it and the palette was full (64 of 64), so it became the hit cues' family, with no texture, plane or shader change. Its spec is `fam('hurt', [22, 29, 29, 29], [0.10, 0.11, 0.16, 0.16], [0.44, 0.60, 0.745, 0.77])`: h 29° (sRGB red's hue) at shades 1–3 and 22° at shade 0, L strictly increasing, as the mono row and the tone ladder need. Each shade has one job, named in `typeset/palette.spec.ts`, and `tools/gen-palette.ts` writes each job's fg into `palette.gen.ts`:
+
+| Shade | Job | Colour | Y | R/(R+G+B) | Mono |
+|---|---|---|---|---|---|
+| 0, `BORDER_FG` 36 | the frame border, on black pixels only, never a glyph | #813939 | 0.0789 | 0.728 | #525252, 0.0844 |
+| 1, `HURT_WARN` 37 | a hit warning's ink, while its creature is hit | #b96559 | 0.2034 | 0.678 | #808080, 0.2159 (threat shade 0: #a6a6a6, 0.3813) |
+| 2 | none: it keeps L strictly increasing | #ff8272 | 0.3844 | 0.719 | #acacac, 0.4125 |
+| 3, `HURT_TINT` 39 | the tint: every cell of a hit or dying creature, at any light | #ff9181 | 0.4310 | 0.665 | #b4b4b4, 0.4564 |
+
+- Every threat preset lists hurt as row 0 does, so `THREAT_ENTRIES` stays 12 and no threat preset changes a hit cue; the mono and `?cvd=` rows draw hurt as they draw every entry.
+- Its rules are per drawn row (colour, mono, the three presets, the three `?cvd=` rows; `tests/palette/palette.test.ts`):
+  - the tint's in-place bound: a letter and a body glyph of the ink band, over the set an alerted cell passes through, {species shade 2, species shade 3, the tint}, span at most 0.095 (0.0927 at worst, the gunner's `M` under `?cvd=p`; a body cell 0.0901);
+  - a hit warning's ink changes its cell by at most 0.095, sits at least 0.1 below species shade 0 in mono L (grey 166 to 128), and keeps the warning cell the brightest on screen;
+  - the border's Y is at most 0.095 (0.0890 at worst, under `?cvd=d`) and its contrast against black at least 2.5:1 in the colour, mono and preset rows (2.58:1; 2.69:1 in mono);
+  - every shade under `RED_HOT`, 0.75, and L rising by shade.
 
 **Rules and tests** (`tests/palette/*.test.ts`):
-- **No saturated red.** No family that can change over a large area may be saturated red, meaning linear `R/(R+G+B) ≥ 0.8`. Splatter and the damage ring stay under 0.75. This is how red flashes are prevented by construction (see Flash safety).
+- **No saturated red.** No family that can change over a large area may be saturated red, meaning linear `R/(R+G+B) ≥ 0.8`. Splatter and the hurt family stay under 0.75 (`RED_HOT`; revised before Stage 2, on 2026-11-24: hurt took the damage ring's place here). This is how red flashes are prevented by construction (see Flash safety).
 - **CVD simulation.** Viénot 1999 for protan and deutan, Brettel 1997 for tritan, both in linear RGB, using the libDaltonLens matrices. Distance is a glyph-weighted OKLab metric, `dEglyph`. Each must-distinguish pair must pass in normal vision (N) and under P, D and T:
   1. every threat shade ≥ `FLOOR_LEVEL` against every scenery shade;
   2. the projectile against every threat and scenery shade;
@@ -611,17 +629,17 @@ export const GATES = {
   Starting thresholds: `dEglyph ≥ 0.10` in N and ≥ 0.07 in each simulation. Pairs backed by glyphs (creature families among themselves, keys, pickups, marker) are reported but do not fail.
 - **Band gaps.** `min(L_threat) − max(L_scenery) ≥ 0.06` and `min(L_signal) − max(L_threat) ≥ 0.04`, in N, P, D, T and the mono row.
 - **`FLOOR_LEVEL`** is the lowest threat shade whose ink has a luminance contrast against black of ≥ 3:1 (Y ≥ 0.10). That is the *minimum* over N, P, D and T.
-- **The warning cell** is reverse video (fixed in verification). Its background is the dedicated signal white (L = 1.0; the marker family's white entry, exported as `SIGNAL_WHITE` through `gpu-layout.ts`, so the family count stays 16), and its ink is the attacker's threat family at shade 0, so the hue cue survives. With `Flag.reverse`, the shader and the mirror fill the cell with `SIGNAL_WHITE` and draw the glyph in `fg`. It is tested with coverage-weighted cell luminance: `(1 − c)·Y_bg + c·Y_ink ≥ max over every other (entry, glyph) of c·Y_fg + 0.1`, in N, P, D, T and the mono row.
+- **The warning cell** is reverse video (fixed in verification). Its background is the dedicated signal white (L = 1.0; the marker family's white entry, exported as `SIGNAL_WHITE` through `gpu-layout.ts`, so the family count stays 16), and its ink is the attacker's threat family at shade 0, so the hue cue survives. With `Flag.reverse`, the shader and the mirror fill the cell with `SIGNAL_WHITE` and draw the glyph in `fg`. It is tested with coverage-weighted cell luminance: `(1 − c)·Y_bg + c·Y_ink ≥ max over every other (entry, glyph) of c·Y_fg + 0.1`, in N, P, D, T and the mono row. While its creature is hit, the ink is a hit warning's, hurt shade 1, and the rule holds with it too, by at least 0.31 (revised before Stage 2, on 2026-11-24, at the user's request).
 - **`ALERT_STEP`** is a minimum luminance ratio: `Y(unaware + 2) / Y(unaware) ≥ 1.6` for every creature family and both unaware shades {0, 1}, in the color and mono rows, and under every simulation (starting value). The widened threat band makes both `Y(s2)/Y(s0)` and `Y(s3)/Y(s1)` reach it. The 2-px case cue reads only when fixated, so away from fixation the brightness step must carry alert state.
   - **Origin R4 still holds:** within each state's pair of shades, brightness follows the scene light, and it never drops below `FLOOR_LEVEL` (fixed in verification).
 - **Luminance floors for glyphs read by shape.**
   - The alerted ink at unaware shade `FLOOR_LEVEL` (that is, shade `FLOOR_LEVEL + 2`) has ≥ 4.5:1 contrast against black.
   - Every reserved family's dimmest shade (projectiles, pickups, marker, keys) ≥ 4.5:1.
-  - The damage ring and fresh splatter (shade 3, used at hit time): minimum simulated Y ≥ 0.18, which meets the protan floor. Faded or dim splatter is exempt, because it is not read by shape (fixed in verification).
+  - Fresh splatter (shade 3, used at hit time): minimum simulated Y ≥ 0.18, which meets the protan floor. Faded or dim splatter is exempt, because it is not read by shape (fixed in verification). (Revised before Stage 2, on 2026-11-24: this was the damage ring's and fresh splatter's floor; the ring went, and the test's constant is `FRESH_SPLATTER_MIN_Y`.)
   - The same floors apply to the mono row.
 - **Trails.** The trail rule ("at least one shade apart from the surface underneath") is measured as ΔY and ΔL in each simulation, not as an index difference.
 - **One-level steps.** Assert the largest change in cell luminance (ΔL_cell) produced by a one-shade step for every glyph coverage.
-- **Spare row 2 = threat presets.** It is a copy of row 0 with only the 3 creature families replaced, chosen from `THREAT_PRESETS = {default, deutan, protan, tritan}`. Each preset passes the same tests. The typesetter exposes `threatPreset` as a render option, and #4 owns the menu. There is no full-screen daltonization filter.
+- **Spare row 2 = threat presets.** It is a copy of row 0 with only the 3 creature families replaced, chosen from `THREAT_PRESETS = {default, deutan, protan, tritan}` (revised before Stage 2, on 2026-11-24: the two species families, with hurt listed as row 0 lists it in every preset). Each preset passes the same tests. The typesetter exposes `threatPreset` as a render option, and #4 owns the menu. There is no full-screen daltonization filter.
 - **Debug view `?cvd=p|d|t`** (dev and preview builds only). It writes the simulated color row into row 3 and selects it, taking effect on the next frame. The Node pixel mirror also writes `*.cvd-{p,d,t}.png` review artifacts for each Stage 1 reference still. These are not asserted.
 
 ### Research Insights: palette
@@ -651,6 +669,10 @@ export const dEglyph = (p: Lab, q: Lab) => Math.hypot(p.L - q.L, (p.a - q.a) / 1
   - `uOverlay`: RGBA8UI, `cols × rows`, unpanned. It is offset only by `swayPx` inside the weapon rectangle. It holds weapon art, the shot trace and impact marks, the aim mark (revised before Stage 2), debug edge marks and #4's HUD band.
   - **Composite (R5a).** The overlay wins unless the scene cell has R5a priority 1–7: warnings, projectile heads and trails, creature letters and bodies, the marker and pickups all show through weapon art. The overlay beats outlines, debris, splatter and surfaces. Copy-as-text and goldens apply the same per-cell composite, ignoring pan, shake and sway.
     - **One exception** (origin R5; revised before Stage 2): an aim-mark texel also beats a creature body, so the mark stays on screen behind a crowd. Every other actor, and every actor over the weapon art and the shot marks, still wins. The rule is one table, `cells/buffer.ts OVERLAY_OVER_ACTOR`, that `overlayWins` is built from; the shader's `OVER_ACTOR` macro is generated from it (`render/gpu-layout.ts`). The shader, its mirror, copy, the golden planes, the plane hashes, annotated frames and the flash checker all composite by it, and a test holds each to it over every scene role, scene flag set and overlay role.
+- **The frame border** (R15's margins turn red for a moment when the player is hit; revised before Stage 2, on 2026-11-24, at the user's request, in place of task 2.6's damage ring). While `uBorder` is 1, a pixel the shader would leave black takes palette entry `BORDER_FG` (hurt shade 0, fg 36) in the frame's row (`uPalRow`) when it is in the letterbox or within `BORDER_FONT_PX` (3) × s device px of the grid's edge (s = `uCell.x / CELL_W`), at the three returns that leave a pixel black: the letterbox, a row the shake exposes, and a pixel neither ink nor reverse video. Ink and reverse-video grounds are never touched.
+  - `render/frag-mirror.ts` (`MirrorInput.border`) does the same line for line, `render/pixel-map.ts inBorder` is the region, and `render/gpu-layout.ts` puts `BORDER_FG` and `BORDER_FONT_PX` in the shader's `#define`s.
+  - `renderer.setBorder(on)` keeps the flag as CPU state, set on every draw and off at creation, so a context restore keeps it. `src/web/main.ts`'s uploadCurrent calls `renderer.setBorder(session.hurtBorder)` with every frame it uploads, beside the immortal label, which covers every typeset path, and so a replaced canvas shows it on its first draw. `RenderShot.border` sets it for the dev `renderAndRead` seam.
+  - In CSS px the band is 3.0 to 4.6 wide on the phone presets and 6 to 12 on the desktops, plus the letterbox on its side. It is never a flash per pixel (Flash safety), and it is not in the cells: copy, the goldens, the plane hashes and the flash checker never see it, and the pixel goldens render with it off.
 - **Textures:**
   - Cell textures: `texStorage2D` once per layout, then one `texSubImage2D(RGBA_INTEGER, UNSIGNED_BYTE)` per layer when a new tick frame exists.
   - Atlas: R8 with `UNPACK_ALIGNMENT=1`.
@@ -778,7 +800,11 @@ Spleen 6x12 has a cap height of 8 px, an x-height of 6 px and a 1-px stroke.
 #### Actor channel (origin R4, R5, R5a, R6) (revised in deepening)
 
 - **Projection:** actors use the same bearing-to-column mapping as the walls, found by binary search of the direction table, so they never drift against the scenery during the sub-cell pan. They are clipped against `depthAt()`. Any visible sample claims its cell, and an actor smaller than a cell still claims one.
-- **Footprints:** under about 3 rows, the identity letter alone. The Stage 1 placeholder at larger sizes is the letter at head position, with a body of shared symbols in the threat color. Stage 2 adds fixed art sizes, with the `BANDS.artSize` hysteresis band.
+- **Footprints:** ~~under about 3 rows, the identity letter alone. The Stage 1 placeholder at larger sizes is the letter at head position, with a body of shared symbols in the threat color. Stage 2 adds fixed art sizes, with the `BANDS.artSize` hysteresis band.~~
+  - *Revised before Stage 2, on 2026-11-24, at the user's request:* the art sizes arrived before Stage 2 (task 2.2), and the placeholder body is gone. Under `FOOTPRINT_LETTER_ROWS` (2, which is `SLOT_ROWS[0]`) the identity letter alone; from 2 rows the creature's art at its latched size, one of six slots (2, 3, 5, 8, 12 and 16 rows), each in five poses on one footprint (`typeset/creature-art.ts`). The size latch replaces `BANDS.artSize`: render state in typed arrays, in the snapshot's size list, reset with the sticky offsets on a layout change. A fresh creature takes the largest slot no taller than its projection and the grid at once; a latched one changes only on a size epoch (`tick mod 20 < 2`), once its rows pass the next slot × 1.08 or fall under its own × 0.92.
+  - The art's letter column is the centre ray's column and its bottom row the projected feet row (the grid's bottom row when the feet are below it, never above the true head); each art cell is drawn when any of its 8 samples lies beyond the creature. The letter takes its art cell when that cell is visible in the window, else the nearest visible cell of the art or of the projected footprint (window first, rows counted double, ties to the lower index).
+  - The pose, the first match: a dying row, pain; attacking, attack; hit, pain; alerted, walkA or walkB by the stride parity of its position (`STRIDE` 0.4 cells); unaware, stand.
+  - The hit cues: a creature hit in the last `HURT_TICKS` (12) is drawn alerted, every cell in the tint (hurt shade 3) whatever its light; a hit warning's ink is hurt shade 1; a killed creature is drawn where it fell, in pain and the tint, until M, the first multiple of 20 at or after the kill + 12, every cell at body priority and its letter outside the crowd spread, so it never takes a live letter's cell.
 - **`ROLE_RULES`** (`cells/roles.ts`): a single table of role id, R5a priority, allowed glyphs, palette families and visibility floor. The `creatureLetter` row also carries `warnPriority: 1`, the priority a reverse-flagged letter (a warning) claims at, so the warning exception lives in the table too (fixed in verification). Every other list derives from it: the priorities, the R3 `ALLOW` bitmap and the family checks. Its tests:
   1. the R5a order equals the origin list, covering all 11 origin items: warnings (1, via `warnPriority`), projectile heads 2, letters 3, trails 4, marker 5, bodies 6, pickups 7, weapon art 8, outlines 9, debris 10, and splatter and surfaces 11;
   2. every reserved glyph is allowed by exactly one role family;
@@ -808,7 +834,7 @@ Spleen 6x12 has a cap height of 8 px, an x-height of 6 px and a 1-px stroke.
     A kill on tick 15 therefore always cancels the shot.
   - **Re-warn cooldown:** a cancelled attacker may not request a slot again for `REWARN_COOLDOWN = 24` ticks (400 ms), and it re-enters at the tail of the FIFO. This stops line of sight that flickers at a pillar edge from strobing the brightest cell.
   - **Pause** freezes the count.
-  - The warning cell beats weapon art and is the brightest cell on screen: a `SIGNAL_WHITE` background with threat shade-0 ink, which passes the coverage-weighted cell-luminance test in N, P, D, T and mono (see Palette), and the muzzle relight is capped below the warning level (fixed in verification).
+  - The warning cell beats weapon art and is the brightest cell on screen: a `SIGNAL_WHITE` background with threat shade-0 ink, which passes the coverage-weighted cell-luminance test in N, P, D, T and mono (see Palette), and the muzzle relight is capped below the warning level (fixed in verification). While its creature is hit, the ink is hurt shade 1, which passes the same test (revised before Stage 2, on 2026-11-24, at the user's request).
   - If the letter cell is off-grid or in the partial pan column, Stage 1 shows a debug edge mark in the overlay layer; later, #4's bearing ring takes it.
   - Every warning is presented for **≥ 4 frames** before its shot (`WARN_MIN_PRESENTED`). `?perf=1` logs the presented-frame count per warning id.
   - A replay asserts **zero unwarned hits**. An unwarned-hit detector must catch a deliberately planted unwarned shot (negative control).
@@ -846,7 +872,7 @@ export function claim(i: number, prio: number, dq: number,
    - The checker also reports a **strict** verdict: `N_THR_MIN` over the window of the smallest CSS cell (6×12), the single threshold task 1.8 judged every layout by. On a phone it is 7 to 16 times stricter than WCAG, so it is advisory: it is in `--json` and never sets the exit code.
 5. **Layouts** (revised in Stage 1 execution). Run every committed replay at every `LAYOUT_PRESETS` entry, in color, mono and reduced-flash, judging **every cell**: each cell is the composite of the scene and the overlay, actors and trails included. Each window counts every large transition in it, whichever cells made it (revised in review: task 1.8's per-cell rate gate, which admitted a cell only from its own 7th transition in a second, is gone). Motion is not a flash: a change where an actor (or its outline) came, went or gave way to another restarts that cell's run; an actor flashing in place counts (revised in review). A layout change carries each window's count. The stress replay is judged at gain 1 and at the headroom gain. No gate judges surface cells alone (task 1.8 did, for the stress replay; `--cells surfaces` survives as a diagnostic).
 6. **Verdict.** FAIL at more than 6 transitions (3 flashes) in any second; WARN at 4 or more, and on the 5-second sustained rule.
-7. **Red flashes** are prevented by construction. The palette test fails on any large-area family with `R/(R+G+B) ≥ 0.8`, and splatter, the damage ring and warnings use non-saturated families. There is no separate red pass.
+7. **Red flashes** are prevented by construction. The palette test fails on any large-area family with `R/(R+G+B) ≥ 0.8`, and splatter, the hurt family (the hit tint, a hit warning's ink and the frame border's dark red: at most 0.728, under `RED_HOT` 0.75 like splatter) and warnings use non-saturated families. There is no separate red pass. (Revised before Stage 2, on 2026-11-24, at the user's request: the hurt family took the damage ring's place here.)
 8. **Fixtures** prove the checker itself. Each is written red first (see task 1.8):
 
    | Fixture | Expected |
@@ -868,7 +894,14 @@ export function claim(i: number, prio: number, dq: number,
    | An actor block moving across the view; the same block flashing in place at 5 Hz (revised in review) | PASS; FAIL |
    | The stress replay, with its shot traces, at 3840×2160, 7680×4320 and 15360×8640 at DPR 1 (N_thr 9, 3 and 1), gain 1 (revised before Stage 2) | PASS |
    | The same frames with every shot-trace and impact texel a reverse-video `#` (negative control; revised before Stage 2) | FAIL |
+   | Creature cells in place, from data, at 15360×8640 at DPR 1 (N_thr 1) in all 8 palette rows, with the identity rule on and with `identity: 'none'`: every figure's poses, and its colour through every order of {species shade 2, species shade 3, the tint}; a warning's two inks (revised before Stage 2, on 2026-11-24) | PASS, 0 transitions |
+   | The same with the tint at the light's own shade (under `?cvd=p`), the tint in hurt shade 0, or `#` and `.` swapped into the bodies (negative controls) | FAIL |
+   | Creature cells in place, through the typesetter, the same monitor and rows: walk frames flipping on a stride line, the states cycling, the tint toggling while the light and the fog step, a dying creature held while the player walks away (revised before Stage 2) | PASS, 0 transitions |
+   | The same with a pose given a footprint of its own, with `identity: 'none'` (negative control); the Stage 1 placeholder's walk measured the same way FAILed at 16/s | FAIL |
 9. **The overlay passes are flash-safe as drawn** (revised before Stage 2). Every cell the weapon art (its brightest, the rifle's `[`: 0.0414 in colour, 0.0410 in mono, at most 0.0424 in any palette row, under `?cvd=p`), the aim mark (0.0694 in every row) and the shot marks (at most 0.0833 in every row) draw stays below `FLASH_DELTA`, and every cell they cover or reveal is a surface (its brightest 0.0552 in colour, 0.0560 in mono, at most 0.0571 in any row, under `?cvd=d`), the weapon, one of their own or empty, never an edge mark. So none of them can make a gain-1 transition on any display, with no area or actor-identity argument (`tests/typeset/weapon.test.ts`, `aim.test.ts`, `shots.test.ts`). At the headroom gain the weapon's footprint is fixed through a kick, so a kick is never counted; but the trace has no headroom at N_thr 3 or below, so a change that brightens surfaces re-checks the traces (Phase 1 status).
+10. **Creature cells are flash-safe in place by construction, and the frame border per pixel** (revised before Stage 2, on 2026-11-24, at the user's request).
+    - Each art slot has one footprint and one letter cell, bodies draw only the ink band (`_ - " + | / \ % ( )`, 5 to 12 ink px), and the hit tint is one shade at every light. So no pose, walk frame, tint or light step moves a creature cell by `FLASH_DELTA` in place in any palette row: an alerted letter spans at most 0.0927 (the gunner's `M` under `?cvd=p`) and a body cell 0.0901 over {species shade 2, species shade 3, the tint}, in any order (`tests/art/creatures.test.ts` and the fixtures above, which hold with `identity: 'none'`, a test-only option no gate sets). The identity rule still covers genuine motion, the letter's alert step (once per creature), warnings and the size epochs.
+    - The frame border only lifts pixels that would be black, to `BORDER_FG`, whose Y is at most 0.0890 in every row (under `?cvd=d`): under `FLASH_DELTA`, so it is never a flash at any area, rate or display, and it never changes an ink pixel, so it can only shrink a swing. It needs no rate limit and no governor token (`tests/render/frame-border.test.ts`).
 
 **Governor** (`src/core/render/flash-governor.ts`; render-side, deterministic):
 - **Interface.** Its inputs are the sim's `LightEvent`s, the layout's cells per window and the render options. Its output is a per-event amplitude scale and the firing-glow envelope. Its state lives in `RenderState`, and it advances once per typeset, consuming the ticks elapsed. It never writes sim state, and the checker runs the same code.
@@ -882,10 +915,11 @@ export function claim(i: number, prio: number, dq: number,
   - Sustained fire becomes a held **firing glow** (`T.GLOW_TAU_TICKS` ≈ 16, about 267 ms) whose per-shot ripple stays under 0.08 luminance.
   - The per-shot feel comes from weapon art frames, recoil, the muzzle glyph and screen shake.
 - **Damage (Stage 2):**
-  - The sim emits damage events, and the render side draws a **border ring** of edge cells below the area threshold.
-  - The ring is orange-hued, non-saturated, and meets the protan luminance floor.
-  - It fires at most once per 30 ticks (500 ms), with hit merging.
-  - Reduced-flash replaces it with a static directional indicator and dims the muzzle light.
+  - ~~The sim emits damage events, and the render side draws a **border ring** of edge cells below the area threshold.~~
+  - ~~The ring is orange-hued, non-saturated, and meets the protan luminance floor.~~
+  - ~~It fires at most once per 30 ticks (500 ms), with hit merging.~~
+  - ~~Reduced-flash replaces it with a static directional indicator and dims the muzzle light.~~
+  - *Revised before Stage 2, on 2026-11-24, at the user's request:* the ring became **the frame border** (WebGL2 sink), so the four lines above no longer apply. The sim counts each hit that lands on the live player (`ActorState.hurtN`, derived and never encoded), the Session's hit record keeps its tick, and for `BORDER_TICKS` (16) ticks from the last one the shader paints its dark red band on black pixels only. It is never a flash per pixel, so it needs no area budget, no rate limit and no governor token, and a new hit simply restarts it; reduced-flash keeps it (origin R14 revised) and still dims the muzzle light (task 2.6).
 - **Toggles and layout changes.** Toggling reduced-flash never resets the onset clock, and the governor envelope persists across layout changes (rotation, resize), so neither a toggle nor a rotation can create an extra onset. A test rotates twice during the stress replay, and the checker still PASSes (fixed in verification). No URL can turn the governor or reduced-flash off.
 - **Naming:** the setting is called **"Reduce screen flashes"**, never "epilepsy safe".
 
@@ -1423,7 +1457,7 @@ Origin R22 Stage 1 scope: R2, R3, R4 (identity letters, alert states, outline, c
   - The degradation latch (`perf/degrade.ts`, disabled in lockstep) with its Stage 1 levers, `degrade.rangeCut` (with the occlusion-only DDA and `farOccluderDepth`) and `degrade.cellLight`.
 - [x] **1.4 Actor channel** (`typeset/claim.ts`, `typeset/actor-pass.ts`):
   - Projection by direction-table search, the `depthAt` clip and conservative claim.
-  - Footprints with the Stage 1 placeholder body, the alert case and step, and the visibility rule.
+  - Footprints with the Stage 1 placeholder body, the alert case and step, and the visibility rule. (Revised before Stage 2, on 2026-11-24, at the user's request: the creature art replaced the placeholder body; task 2.2.)
   - `claim()` with its permutation property test, crowd spread (N, S, E, W), outlines and the composite.
 - [x] **1.5 Combat readability:**
   - The hitscan warning lifecycle: in-tick order, warn slots and FIFO, the re-warn cooldown, the presented-frames invariant.
@@ -1697,7 +1731,7 @@ The design settled the open points, each open to the user's veto: Shift+I is the
 
 #### Phase 2: Stage 2 "Structure and feedback". Estimate 8–10 days, plus the gate.
 
-Origin R22 Stage 2 scope: R1 edges; R4 (size slots, glitch effect, placeholder close-up art); R7; R9 (the rest: splatter, debris, the weapon's muzzle-flash frames, its lowering for the lock-on target and warnings, the lower or hide option; revised before Stage 2, when the art, its recoil, the aim mark and the shot traces moved to Stage 1); R14 (reduced-flash setting).
+Origin R22 Stage 2 scope: R1 edges; R4 (size slots, glitch effect, placeholder close-up art; revised before Stage 2, on 2026-11-24, at the user's request: the size slots and the close-up art moved to Stage 1, and the glitch effect stays); R7; R9 (the rest: splatter, debris, the weapon's muzzle-flash frames, its lowering for the lock-on target and warnings, the lower or hide option; revised before Stage 2, when the art, its recoil, the aim mark and the shot traces moved to Stage 1, and on 2026-11-24 the red hit too); R14 (reduced-flash setting).
 
 **Tasks**
 - [ ] **2.1 EDGE_LUT and structure path:**
@@ -1706,11 +1740,11 @@ Origin R22 Stage 2 scope: R1 edges; R4 (size slots, glitch effect, placeholder c
   - The golden 256-entry dump.
   - The structure-path classifier with its evidence gate.
   - The top-quarter boundary rule, with a defined evaluation order.
-- [ ] **2.2 Creature art:**
-  - The art text format (`src/core/art/creatures/*.ts`).
-  - Art sizes, with the `BANDS.artSize` hysteresis band.
-  - Unaware and alerted variants, with attack and pain frames.
-  - Glitch effect: deterministic per tick. It never changes the identity letter or its case, which is asserted over 1,000 replay frames.
+- [ ] **2.2 Creature art.** *Partly done before Stage 2, on 2026-11-24, at the user's request (Phase 1 status, "Creature art, the red hit and the red frame border"): the art format, six sizes, the size latch with its band and its epochs, and the poses, attack and pain included. Only the glitch effect stays here.*
+  - ~~The art text format (`src/core/art/creatures/*.ts`).~~ Done: per species, one string per slot holding its five poses, compiled by `typeset/creature-art.ts`.
+  - ~~Art sizes, with the `BANDS.artSize` hysteresis band.~~ Done: six slots, 2, 3, 5, 8, 12 and 16 rows, with the size latch (its band, 8%, and its size epochs, `tick mod 20 < 2`), not `BANDS.artSize`.
+  - ~~Unaware and alerted variants, with attack and pain frames.~~ Done: one frame set per slot (stand, walkA, walkB, attack, pain), drawn in the unaware or alerted shade and case, the pain pose for a hit's moment.
+  - Glitch effect: deterministic per tick. It never changes the identity letter or its case, which is asserted over 1,000 replay frames. It must keep each slot's one footprint and the ink band, or answer "is this a flash?" with a rule and fixtures of its own (the flash solution's gap 1).
 - [ ] **2.3 Interactive architecture** (R7):
   - Reserved patterns for doors, switches and lifts, and per-key door glyphs (with the patched glyphs).
   - Patterns are exempt from distance shading out to the maximum cast range, or collapse to their single reserved glyph.
@@ -1728,9 +1762,9 @@ Origin R22 Stage 2 scope: R1 edges; R4 (size slots, glitch effect, placeholder c
   - A lower or hide render option (`weapon`). With a URL key that turns it on in every build, as `mono`'s does, `options.ts optionPairs` would write `weapon:0` into every recorded header, so the bots' replays would no longer match the committed ones; a dev-only key at its default would not.
   - Sway (task 3.3) and lighting the art.
   - #4's lock-on marker (`> <`) is a separate thing from the aim mark (`typeset/aim.ts`), which is drawn on every frame and never moves.
-- [ ] **2.6 Damage ring and reduced-flash:**
-  - The render-side border ring: orange, under the area threshold, meeting the protan floor, with hit merging.
-  - Reduced-flash swaps in a static directional indicator and dims the muzzle light.
+- [ ] **2.6 Damage ring and reduced-flash.** *Partly done before Stage 2, on 2026-11-24, at the user's request: the damage ring became the frame border (Phase 1 status, "Creature art, the red hit and the red frame border").*
+  - ~~The render-side border ring: orange, under the area threshold, meeting the protan floor, with hit merging.~~ Done as the frame border: a dark-red band (hurt shade 0, #813939) in the shader, on the black pixels of the letterbox and the grid's outer 3 font px, for 16 ticks from the player's last hit, never a flash per pixel (WebGL2 sink; Flash safety). Fresh splatter keeps the 0.18 luminance floor the ring shared (`FRESH_SPLATTER_MIN_Y`, `tests/palette/palette.test.ts`).
+  - Reduced-flash ~~swaps in a static directional indicator and~~ dims the muzzle light. It keeps both hit cues, which are not flashes (origin R14, revised before Stage 2).
 - [ ] **2.7 Stage 2 gate:**
   - `npm run gate:stage2`.
   - The weapon-art budget check in both orientations (the art's size rule is already unit-tested at every preset and on short grids, `tests/typeset/weapon.test.ts`; revised before Stage 2).
@@ -1799,10 +1833,10 @@ Origin R22 Stage 3 scope: R1 surface, floor and ceiling textures; R13 (including
 
 1. A key event writes `pending` input while the game runs: held levels, OR-latched press edges, a latched weapon and a latched immortal toggle (an XOR latch; revised before Stage 2). A pause releases the held keys, and every resume drops all of it (revised before Stage 2: the keyboard is the only input, so there is no mouse or touch event and no BAM mouse delta).
 2. On a rAF, the pacing rule (`sim/loop.ts` `pace()`) decides how many ticks to run (0–3). The first tick takes the edges, the weapon and the immortal toggle. No rAF runs before Start or while any pause bit is set (revised before Stage 2: the first tick took the edges and the mouse delta, and the page had no start dialog).
-3. Each tick runs the in-tick order: intent and fire, damage, line of sight, warnings, slot release and grant, render flags. It also moves projectiles (recording their world history), doors and lifts, and emits `LightEvent`s and damage events. The sim never reads layout or render options.
+3. Each tick runs the in-tick order: intent and fire, damage, line of sight, warnings, slot release and grant, render flags. It also moves projectiles (recording their world history), doors and lifts, and emits `LightEvent`s and damage events. The sim never reads layout or render options. Around each tick the Session's hit record notes which creatures lost health and whether a hit landed on the player (the sim's derived `hurtN`), for the hit cues (revised before Stage 2, on 2026-11-24, at the user's request).
 4. When a new tick frame is due, the caster reads `WorldGrid` and the tick pose and writes spans and samples. The typesetter then runs the light pass with the governor's amplitude scales, the dense pass, claims, the composite and the overlay. It advances `RenderState` once.
 5. The cell buffers are read by:
-   - the GPU sink, which uploads them and presents them with that tick's pan;
+   - the GPU sink, which uploads them and presents them with that tick's pan, and the frame border while the Session's `hurtBorder` holds (revised before Stage 2, on 2026-11-24);
    - `ui/copy.ts`, on demand, from the last presented buffer;
    - the perf recorder, for timings only.
 6. In Node and in the browser test projects, the Session runs steps 3–4 in lockstep for the goldens, the hash tests and `tools/flash-check.ts`.
@@ -1831,7 +1865,9 @@ There is one `RenderState` value (`src/core/render/state.ts`), created by `creat
 |---|---|---|---|
 | Pose, actors, warn slots, projectile world history (last 4 positions), splatter decals (surface id, u, v, age), debris particles (world space), lamps | Sim | Once per tick | Level load |
 | Bearing-keyed state: hysteresis ring (bearing mod M), crowd sticky offsets | `RenderState` | Once per typeset (`elapsedTicks = 0` on a layout re-render) | Layout change that alters cols or M. |
-| Art-size, pickup-form and approach-cue bands, flash governor envelope, degrade step | `RenderState` | Once per typeset (`elapsedTicks = 0` on a layout re-render) | **Persists across layout changes** (fixed in verification): only bearing-keyed state resets. The degrade step persists for the session. A test rotates twice during the stress replay and the flash checker still PASSes. |
+| The creature art's size latch (revised before Stage 2, on 2026-11-24, at the user's request; it replaces the art-size band) | The actor pass, in the snapshot's size list | Once per typeset; a size moves only on a size epoch | A layout change that alters the grid (cols, rows or M), and a restore into another grid, with the sticky offsets; a same-grid restore keeps it. |
+| Pickup-form and approach-cue bands, flash governor envelope, degrade step | `RenderState` | Once per typeset (`elapsedTicks = 0` on a layout re-render) | **Persists across layout changes** (fixed in verification): only bearing-keyed state resets. The degrade step persists for the session. A test rotates twice during the stress replay and the flash checker still PASSes. (Revised before Stage 2, on 2026-11-24: this row listed the art-size band too, which the size latch above replaced.) |
+| The shot record and the hit record (revised before Stage 2) | The Session, in the snapshot | After every sim tick, on every `step()` path | Never: a layout change, and a restore into another grid, keep them (world points and ticks); a restore takes the snapshot's. |
 | GL objects | Renderer | — | Context restore: rebuilt from CPU state. **`RenderState` is untouched.** |
 
 - No render option toggle resets state, except that a degrade-step or reduced-motion change takes effect on the next typeset. Mono resets nothing.
@@ -1895,15 +1931,16 @@ Document all of them in `docs/architecture/typesetter.md` and `docs/agents.md`.
   - The shader equals the mirror byte for byte in Chromium and WebKit.
 - [ ] R18 (desktop): the shortcut and the native copy event both work and ignore key repeat. The text is the last presented buffer (equal to the golden frame in lockstep), is ASCII-only, and never replaces a user's selection. It includes the weapon art, the aim mark and the shot traces (revised before Stage 2). Feedback appears within 200 ms, and the fallback works.
 - [ ] R9 (Stage 1 part, revised before Stage 2): the weapon art fits its budget at every preset and on short grids; it kicks only after its own shot and never for a dead player; the lowered rifle rises as the shared cooldown drains; the weapon and the aim mark are on every frame, alive or dead, paused or behind the dialog; every shot's first frame holds its trace, and each impact sits at its end point as projected in that frame, or, for a hit under a body or on a cell the overlay keeps (the art, the muzzle cell, the aim mark), in the nearest free columns beside it.
+- [ ] R4 art, R9's red hit and R15's red margins (revised before Stage 2, on 2026-11-24, at the user's request): the art's rules hold on all 60 frames (one footprint and one letter cell per slot, the ink band, the species apart at every slot); the size latch changes a size only on a size epoch or for a fresh creature (a seeded property, 1,000 runs); every art cell is clipped per cell, and a creature with any part in view keeps its letter; a hit creature is in the tint, uppercase, in pain unless attacking, for `HURT_TICKS` ticks and not after; a kill is held where it fell until M and behind every live creature; the border shows exactly while `hurtBorder` holds, on black pixels only, in every palette row; creature cells pass the in-place flash fixtures with the identity rule off; the playtest's shape items and the border's bar pass.
 - [ ] R19: one embedded bitmap font, vendored with its hash, and the full license embedded in the bundle. No font requests.
 - [ ] R20 / R21: the gates described under Non-Functional Requirements.
 
 **Stage 2**
 - [ ] R1 edges: the EDGE_LUT properties and named-mask tests hold, every override has its test, and the Look check passes for edges.
-- [ ] R4 (rest): art sizes with hysteresis; unaware and alerted art plus attack and pain frames; the glitch effect never alters the identity letter or its case.
+- [ ] R4 (rest): ~~art sizes with hysteresis; unaware and alerted art plus attack and pain frames;~~ the glitch effect never alters the identity letter or its case. (Revised before Stage 2, on 2026-11-24: the sizes and the frames moved to Stage 1, above; the glitch effect stays.)
 - [ ] R7: reserved patterns persist at distance or collapse to their reserved glyph, door animation leaves no residue, and key doors are distinguishable in monochrome and under CVD simulation.
 - [ ] R9: splatter and debris caps and lifetimes hold, and neither overwrites an actor. Weapon art stays within budget in both orientations (a third of the rows, revised before Stage 2), sits in the overlay layer, and gives way to the lock-on target and to warnings. The hide and lower option works.
-- [ ] R14 (reduced-flash): the setting swaps in the static indicator and dims the muzzle light. The damage ring meets the protan floor, and the checker passes.
+- [ ] R14 (reduced-flash): the setting ~~swaps in the static indicator and~~ dims the muzzle light, and the checker passes. ~~The damage ring meets the protan floor.~~ (Revised before Stage 2, on 2026-11-24, at the user's request: the setting keeps both hit cues, which are not flashes, and the ring became the frame border, in Stage 1.)
 
 **Stage 3**
 - [ ] R1 textures: the texture/tone switch has a hysteresis band, there is no screen-column dithering, and the Look check passes for textures.
