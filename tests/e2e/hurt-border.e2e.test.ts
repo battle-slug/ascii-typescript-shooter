@@ -350,7 +350,12 @@ describe('the frame border on a player hit, on the built page', () => {
       expect(stateOf(v).player.alive, `tick ${t}: dead`).toBe(false);
       if (t === death || t === death + BORDER_TICKS) await expectBand(g, v.hurtBorder, `dead, tick ${t}`);
     }
-    for (let t = death + BORDER_TICKS + 1; t <= death + BORDER_TICKS + 120; t++) await idleTick(g, t);
+    // A hit shows the border on BORDER_TICKS ticks in a row, so a look every BORDER_TICKS / 2 ticks sees any later one.
+    const every = BORDER_TICKS >> 1;
+    for (let t = death + BORDER_TICKS + every; t <= death + BORDER_TICKS + 120; t += every) {
+      const v = await g.advanceKeys(...idle(every));
+      expect([v.read.tick, v.hurtBorder, g.twin().hurtBorder, borderAt(t)], `tick ${t}: no border, the twin's neither, and no hit since the death`).toEqual([t, false, false, false]);
+    }
     await expectBand(g, false, `dead, tick ${death + BORDER_TICKS + 120}`);
   });
 });
