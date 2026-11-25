@@ -174,14 +174,14 @@ export interface PlayerSummary {
   readonly health: number;
   readonly armor: number;
   readonly ammo: number;
-  /** 1 the rapid-fire hitscan, 2 the projectile launcher. */
-  readonly weapon: 1 | 2;
+  /** 1 the rapid-fire hitscan, 2 the projectile launcher, 3 the fist. */
+  readonly weapon: 1 | 2 | 3;
   /** The Tag.key1..3 bits held. */
   readonly keys: number;
   readonly alive: boolean;
   /** Immortal mode (TickIntent.toggleImmortal): while on, no hit lowers health or armor. */
   readonly immortal: boolean;
-  /** Ticks until the weapon may fire again; shared by both weapons, so a switch keeps the last shot's recovery. */
+  /** Ticks until the weapon may fire or strike again; shared by every weapon, so a switch keeps the last shot's or strike's recovery. */
   readonly fireCooldown: number;
   /**
    * The refill count (sim/actors.ts stepRefill): the ticks the live player has been out of ammo, 1 on the tick the
@@ -352,7 +352,7 @@ function checkIntent(x: TickIntent, i: number): void {
   if (!Number.isInteger(x.turnBam) || x.turnBam < INT32_MIN || x.turnBam > INT32_MAX) throw new SessionError(`intent ${i}: turnBam must be an Int32`);
   if (!isBit(x.fire)) throw new SessionError(`intent ${i}: fire must be 0 or 1`);
   if (!isBit(x.use)) throw new SessionError(`intent ${i}: use must be 0 or 1`);
-  if (x.weapon !== 0 && x.weapon !== 1 && x.weapon !== 2) throw new SessionError(`intent ${i}: weapon must be 0, 1 or 2`);
+  if (x.weapon !== 0 && x.weapon !== 1 && x.weapon !== 2 && x.weapon !== 3) throw new SessionError(`intent ${i}: weapon must be 0, 1, 2 or 3`);
   // Optional: an intent from before it has none, which is 0.
   if (x.toggleImmortal !== undefined && !isBit(x.toggleImmortal)) throw new SessionError(`intent ${i}: toggleImmortal must be 0 or 1`);
 }

@@ -17,7 +17,8 @@
 //      selects one, the launcher only from LAUNCHER_AMMO rounds;
 //   2. use, edge-triggered (a tick with use = 1 after one with use = 0): the
 //      first switch, door or lift within USE_REACH along the new yaw;
-//   3. the player's weapon fires (damage and deaths resolve here);
+//   3. the player's weapon fires, or the fist strikes (damage and deaths
+//      resolve here);
 //   4. tickWorld: doors and lifts advance, never closing on a body; a lift
 //      carries the bodies standing on it;
 //   5. projectiles move and hit;

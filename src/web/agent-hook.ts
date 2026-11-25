@@ -57,7 +57,7 @@ export interface AgentRead {
    * buttons they hold (sim/input.ts Button bits), the buttons pressed since the last first tick, the latched weapon
    * and the latched immortal toggle.
    */
-  readonly controls: { readonly keys: readonly string[]; readonly held: number; readonly pressed: number; readonly weapon: 0 | 1 | 2; readonly immortal: 0 | 1 };
+  readonly controls: { readonly keys: readonly string[]; readonly held: number; readonly pressed: number; readonly weapon: 0 | 1 | 2 | 3; readonly immortal: 0 | 1 };
   /** session.state(), or null before the first layout. */
   readonly state: SimSummary | null;
 }

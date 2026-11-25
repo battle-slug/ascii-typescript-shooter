@@ -12,7 +12,12 @@
 //      only into a free projectile slot: with every slot in use it does not
 //      fire at all (no ammo, no cooldown), so a held fire tries again next
 //      tick. A shot is a noise: unaware creatures within NOISE_RANGE are
-//      alerted.
+//      alerted. Weapon 3, the fist, strikes behind the same gate at any ammo,
+//      once per FIST_PERIOD_TICKS on the shared cooldown: its blow lands at
+//      once on that same nearest creature when it stands within FIST_REACH
+//      along the aim, for FIST_DAMAGE. A strike costs no ammo, is no shot (no
+//      report, no muzzle light) and makes no noise; the strike bit marks the
+//      last attack as the fist's, and a gun's shot clears it.
 //   2. (tickWorld: doors and lifts, sim/world.ts.)
 //   3. stepProjectiles: each projectile moves in substeps of PROJECTILE_STEP,
 //      dies on a wall, floor or ceiling, or hits a body (the player's hit
@@ -98,6 +103,9 @@ import {
   CREATURE_KEEP_GAP,
   CREATURE_RADIUS,
   EYE_HEIGHT,
+  FIST_DAMAGE,
+  FIST_PERIOD_TICKS,
+  FIST_REACH,
   GUNNER_COOLDOWN_TICKS,
   GUNNER_DAMAGE,
   GUNNER_HEALTH,
@@ -166,8 +174,8 @@ export interface ActorState {
   health: number;
   armor: number;
   ammo: number;
-  /** The selected weapon: 1 the rapid-fire hitscan, 2 the projectile launcher. */
-  weapon: 1 | 2;
+  /** The selected weapon: 1 the rapid-fire hitscan, 2 the projectile launcher, 3 the fist. */
+  weapon: 1 | 2 | 3;
   /** Ticks until the weapon may fire again. */
   fireCooldown: number;
   /** Immortal mode: 1 while on (sim/state.ts toggles it), when no hit lowers health or armor. Off at every start. */
@@ -210,10 +218,10 @@ export interface ActorState {
 
   /**
    * This tick's player shot (derived, never encoded; cleared first in every tick and on decode, see the header): the
-   * weapon that fired (0 none, 1 the rifle, 2 the launcher), its aim target's creature index (−1 for none), the
-   * launcher shell's projectile slot (−1 for the rifle), and in shotAt (SHOT_X..SHOT_TARGET_Z) the shooter's x, y and
-   * eye z, the target's distance along the aim and its mid-height, where autoaim aimed (z in 1/16 cell; 0 and 0
-   * without a target).
+   * weapon that fired (0 none, a fist's strike included: it is no shot; 1 the rifle, 2 the launcher), its aim target's
+   * creature index (−1 for none), the launcher shell's projectile slot (−1 for the rifle), and in shotAt
+   * (SHOT_X..SHOT_TARGET_Z) the shooter's x, y and eye z, the target's distance along the aim and its mid-height, where
+   * autoaim aimed (z in 1/16 cell; 0 and 0 without a target).
    */
   shotWeapon: 0 | 1 | 2;
   shotTarget: number;
@@ -416,7 +424,7 @@ function damageCreature(a: ActorState, i: number, dmg: number, bodies: Body[]): 
 
 /**
  * The player's kills: the creatures in state dead. Every death is one (only damageCreature kills, and only the
- * player's rifle and shells call it), and cState is encoded, so the count needs no state of its own and a restore
+ * player's rifle, shells and fist call it), and cState is encoded, so the count needs no state of its own and a restore
  * restores it. n byte reads; no allocation.
  */
 export function killCount(a: ActorState): number {
@@ -605,12 +613,30 @@ function aimTarget(a: ActorState, g: WorldGrid, p: Body): number {
 /**
  * Selects a weapon (0 = no change), on a live tick after the walk (sim/state.ts step 1). The rifle takes over a
  * launcher left under LAUNCHER_AMMO rounds, which cannot fire: the tick before ended with its last shell (whose own
- * frame draws the kick), or a restore left it so. Then the launcher is selected only with LAUNCHER_AMMO rounds or
- * more, so a press of 2 under that is refused and the weapon in hand stays; nothing switches back to it.
+ * frame draws the kick), or a restore left it so. Then the rifle and the fist are selected at any ammo, and the
+ * launcher only with LAUNCHER_AMMO rounds or more, so a press of 2 under that is refused and the weapon in hand stays;
+ * nothing switches back to it, and only a press picks the fist.
  */
 export function selectWeapon(a: ActorState, weapon: number): void {
   if (a.weapon === 2 && a.ammo < LAUNCHER_AMMO) a.weapon = 1;
-  if (weapon === 1 || (weapon === 2 && a.ammo >= LAUNCHER_AMMO)) a.weapon = weapon;
+  if (weapon === 1 || weapon === 3 || (weapon === 2 && a.ammo >= LAUNCHER_AMMO)) a.weapon = weapon;
+}
+
+/**
+ * The fist's strike (playerFire, weapon 3, past the gate the guns share): the shared cooldown at FIST_PERIOD_TICKS and
+ * the strike bit set, whether the blow lands or not; the blow lands at once on the aim target (aimTarget, the rifle's)
+ * when it stands within FIST_REACH along the aim, for FIST_DAMAGE. No ammo, no shot report, no muzzle light, no noise:
+ * a creature it hurts is alerted all the same (damageCreature). The yaw is read from its holder, as in playerFire.
+ */
+function strike(a: ActorState, g: WorldGrid, p: Body, aim: { readonly yaw: SimYaw }, bodies: Body[]): void {
+  a.fireCooldown = FIST_PERIOD_TICKS;
+  a.struck = 1;
+  a.sc[0] = aim.yaw;
+  detSinCosIn(a.sc, BAM_TURN);
+  const target = aimTarget(a, g, p);
+  if (target < 0) return;
+  const b = a.cBody[target] as Body;
+  if ((b.x - p.x) * (a.sc[1] ?? 0) + (b.y - p.y) * (a.sc[0] ?? 0) <= FIST_REACH) damageCreature(a, target, FIST_DAMAGE, bodies);
 }
 
 /**
@@ -618,13 +644,19 @@ export function selectWeapon(a: ActorState, weapon: number): void {
  * there is ammo, and for the launcher a free projectile slot: with every slot
  * in use the launcher does not fire (no ammo spent, no cooldown, no report),
  * so a held fire tries again next tick. Returns 1 when it fired, with this
- * tick's shot report written (ActorState.shotWeapon..shotAt). The yaw is read
- * from its holder (the player): a uint32 passed to a call the JIT does not
- * inline is boxed.
+ * tick's shot report written (ActorState.shotWeapon..shotAt); a gun's shot
+ * clears the strike bit. With the fist (weapon 3) it strikes instead, at any
+ * ammo, and returns 0: a strike is no shot, so it lights no muzzle. The yaw is
+ * read from its holder (the player): a uint32 passed to a call the JIT does
+ * not inline is boxed.
  */
 export function playerFire(a: ActorState, world: World, p: Body, aim: { readonly yaw: SimYaw }, fire: number, bodies: Body[]): 0 | 1 {
   if (a.fireCooldown > 0) a.fireCooldown -= 1;
   if (fire !== 1 || a.fireCooldown > 0 || a.health <= 0) return 0;
+  if (a.weapon === 3) {
+    strike(a, world.grid, p, aim, bodies);
+    return 0;
+  }
   const rifle = a.weapon === 1;
   const cost = rifle ? RIFLE_AMMO : LAUNCHER_AMMO;
   if (a.ammo < cost) return 0;
@@ -647,6 +679,7 @@ export function playerFire(a: ActorState, world: World, p: Body, aim: { readonly
   }
   a.ammo -= cost;
   a.fireCooldown = rifle ? RIFLE_PERIOD_TICKS : LAUNCHER_PERIOD_TICKS;
+  a.struck = 0;
   // The report: where autoaim aimed, before a kill takes the target out of `bodies` (its body keeps its place).
   a.shotWeapon = a.weapon;
   a.shotTarget = target;
@@ -961,11 +994,11 @@ export function fillPickupView(a: ActorState, world: World, v: PickupView): void
 // keeps its point, and decodeActors copies it.
 
 /**
- * The combat header: health, armor, ammo, fire cooldown (int32), weapon (u8 @16), immortal mode (u8 @17, 0 or 1; 0 when
- * never toggled, so a state from before it reads as off), the refill count and the strike bit (u16 @18: the count in
- * bits 0-8, at most REFILL_TICKS and 0 while ammo is above 0, the strike bit at bit 9, bits 10-15 reserved and 0; all 0
- * until the player runs dry or strikes, so a state from before them restores with neither), creature and pickup counts
- * (u32 @20, @24).
+ * The combat header: health, armor, ammo, fire cooldown (int32), weapon (u8 @16, 1-3), immortal mode (u8 @17, 0 or 1;
+ * 0 when never toggled, so a state from before it reads as off), the refill count and the strike bit (u16 @18: the
+ * count in bits 0-8, at most REFILL_TICKS and 0 while ammo is above 0, the strike bit at bit 9, bits 10-15 reserved and
+ * 0; all 0 until the player runs dry or strikes, so a state from before them restores with neither), creature and
+ * pickup counts (u32 @20, @24).
  */
 export const ACTOR_HEADER_BYTES = 28;
 const REFILL_AT = 18;
@@ -1027,7 +1060,7 @@ export function encodeActors(a: ActorState, v: DataView, o: number): number {
 export function checkActors(a: ActorState, v: DataView, o: number): string | null {
   const weapon = v.getUint8(o + 16);
   if (v.getUint32(o + 20, true) !== a.n || v.getUint32(o + 24, true) !== a.nPickups) return 'actor counts differ';
-  if (weapon !== 1 && weapon !== 2) return 'bad weapon';
+  if (weapon < 1 || weapon > 3) return 'bad weapon';
   const ammo = v.getInt32(o + 8, true);
   const refill = v.getUint16(o + REFILL_AT, true);
   const count = refill & REFILL_COUNT;
@@ -1058,7 +1091,8 @@ export function decodeActors(a: ActorState, v: DataView, o: number, player: Body
   a.armor = v.getInt32(o + 4, true);
   a.ammo = v.getInt32(o + 8, true);
   a.fireCooldown = v.getInt32(o + 12, true);
-  a.weapon = v.getUint8(o + 16) === 2 ? 2 : 1;
+  const weapon = v.getUint8(o + 16);
+  a.weapon = weapon === 2 || weapon === 3 ? weapon : 1;
   a.immortal = v.getUint8(o + 17) === 1 ? 1 : 0;
   const refill = v.getUint16(o + REFILL_AT, true);
   a.refillT = refill & REFILL_COUNT;
