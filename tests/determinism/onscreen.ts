@@ -30,7 +30,7 @@ import { fovFor } from '../../src/core/layout/solve.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { createProjection } from '../../src/core/render/projection.ts';
 import { createShotRecord, IMPACT_TICKS, recordShots, RecordKind, SHOT_RING, TRACE_TICKS } from '../../src/core/render/shot-record.ts';
-import { expandReplay } from '../../src/core/replay/format.ts';
+import { expandReplay, type Replay } from '../../src/core/replay/format.ts';
 import { sessionForReplay, type RunOptions } from '../../src/core/replay/run.ts';
 import { projectileId } from '../../src/core/sim/actors.ts';
 import { createSim, simHash, stepSim } from '../../src/core/sim/state.ts';
@@ -89,12 +89,17 @@ export interface OnScreen {
   headOnly: number;
   /** Rifle shot typesets at ages 0..TRACE_TICKS − 1 where no trace cell showed, only an impact cell. */
   impactOnly: number;
+  /** Rifle shot typesets at ages 0..TRACE_TICKS − 1 whose muzzle cell held the trace with the fist in hand (weapon 3). */
+  withFist: number;
   readonly failures: string[];
 }
 
-/** Runs `name` at `layout` (its header's by default) at a cadence, checking every frame; the counts and up to 20 failures. */
-export function onScreen(name: string, every: number, phase: number, layout?: RunOptions['layout']): OnScreen {
-  const rp = readReplay(name);
+/**
+ * Runs `name` at `layout` (its header's by default) at a cadence, checking every frame; the counts and up to 20
+ * failures. `stream`, when given, is run in place of the committed replay `name` (on its header's level and seed).
+ */
+export function onScreen(name: string, every: number, phase: number, layout?: RunOptions['layout'], stream?: Replay): OnScreen {
+  const rp = stream ?? readReplay(name);
   const text = level(rp.header.level);
   const s = sessionForReplay(rp, text, { name, ...(layout === undefined ? {} : { layout }) });
   const lv = parseLevel(text);
@@ -106,7 +111,7 @@ export function onScreen(name: string, every: number, phase: number, layout?: Ru
   const M = proj.M;
   const intents = expandReplay(rp);
   const marks = new Set(aimMarkCells(cols, rows).map(([c, r]) => `${c},${r}`));
-  const out: OnScreen = { cols, rows, rifle: 0, launcher: 0, ageTypesets: new Map(), traced: new Map(), impactCells: 0, streakFrames: 0, heads: 0, headOnly: 0, impactOnly: 0, failures: [] };
+  const out: OnScreen = { cols, rows, rifle: 0, launcher: 0, ageTypesets: new Map(), traced: new Map(), impactCells: 0, streakFrames: 0, heads: 0, headOnly: 0, impactOnly: 0, withFist: 0, failures: [] };
   const fail = (m: string): void => {
     if (out.failures.length < 20) out.failures.push(m);
   };
@@ -202,7 +207,10 @@ export function onScreen(name: string, every: number, phase: number, layout?: Ru
         if (age >= 0 && age < TRACE_TICKS) {
           out.ageTypesets.set(tick, (out.ageTypesets.get(tick) ?? 0) + 1);
           const mt = ovAt(cols >> 1, m);
-          if (mt.role === Role.shotTrace && mt.glyph === TRACE_GLYPH) out.traced.set(tick, (out.traced.get(tick) ?? 0) + 1);
+          if (mt.role === Role.shotTrace && mt.glyph === TRACE_GLYPH) {
+            out.traced.set(tick, (out.traced.get(tick) ?? 0) + 1);
+            if (sim.act.weapon === 3) out.withFist++;
+          }
           else fail(`${what}, age ${age}: its muzzle cell (${cols >> 1}, ${m}) holds role ${mt.role}`);
           // Shown: a cell on its segment, or (a hit or a wall) one of its impact cells, wins the composite.
           const [x1, y1] = screen(ex, ey, ez);
@@ -252,7 +260,7 @@ export function onScreen(name: string, every: number, phase: number, layout?: Ru
       }
       if (!segmentCells(cols / 2, m, x1, y1).some(([c, r]) => shown(c, r) && ovAt(c, r).role === Role.shotTrace)) {
         const headShown = headCells.some(([c, r]) => inGrid(c, r));
-        if (rows > SHORT_GRID_ROWS) fail(`${name} at ${T}: shell ${k} shows no streak cell`);
+        if (rows > SHORT_GRID_ROWS) fail(`${name} at ${T}: shell ${k} shows no streak cell${headShown ? ' (its head shows)' : ''}`);
         else if (!headShown) fail(`${name} at ${T}: shell ${k} shows neither a streak cell nor its head`);
         else out.headOnly++;
       }
