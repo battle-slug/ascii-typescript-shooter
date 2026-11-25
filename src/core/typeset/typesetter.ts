@@ -63,8 +63,8 @@ export interface Typesetter {
 
 /**
  * The overlay passes' input for one typeset, filled by the Session from sim state that is already encoded (the
- * selected weapon, the shared fire cooldown, the muzzle count) and from its shot record (in the snapshot), so a
- * re-render or a restore draws the same frame:
+ * selected weapon, the shared fire cooldown, the muzzle count, the strike bit) and from its shot record (in the
+ * snapshot), so a re-render or a restore draws the same frame:
  * - weapon: the selected weapon, 1 the rifle, 2 the launcher or 3 the fist; 0 draws none (the dev bakeoff);
  * - sinceShot: frames since the weapon's own shot or strike, the kick's index (typeset/weapon.ts WEAPON_KICK); −1 for
  *   none (the weapon at rest, WEAPON_REST);

@@ -13,6 +13,7 @@
 // - a gun selected after a strike is lowered by the cooldown left above its
 //   period, as after any swap, and never kicks for the strike; back to the
 //   fist before a gun's shot, the strike's own frames go on;
+// - a strike draws no shot trace or impact mark: it is no shot;
 // - a dead player's fist rests, the strike on its death tick included;
 // - every pose shows at 60 Hz, at 30 Hz and at a 3-tick catch-up.
 // The pose is read whole: the overlay outside its edge marks and shot cells
@@ -163,6 +164,25 @@ describe('a strike’s frames: from the strike bit and the shared cooldown', () 
     expect(near.state().actors[0]!.state).toBe('dead');
     expect([...a.values()]).toEqual([...b.values()]);
     expect([...a.values()].filter((d) => d.pose === 'blow').length).toBe(3 * BLOW);
+  });
+
+  it('a strike draws no trace and no impact: no shot texel on any frame of strikes that land and miss; control: one rifle shot down the same room draws its trace and impact', () => {
+    const shotTexels = (x: Session): number => {
+      let k = 0;
+      for (let i = 0; i < x.overlay.gpu.length; i += TEXEL_BYTES) if (SHOT_ROLES.has(x.overlay.gpu[i + ROLE]!)) k++;
+      return k;
+    };
+    const s = session(roomText(['gunner 2.4 3.5 0']));
+    for (let t = 1; t <= 3 * FIST_PERIOD_TICKS; t++) {
+      s.step(STRIKE, { render: 'every' });
+      expect(shotTexels(s), `tick ${t}`).toBe(0);
+      expect(s.state().player.shot, `tick ${t}`).toBe(0);
+    }
+    expect(s.state().actors[0]!.state, 'struck twice: dead').toBe('dead');
+    const rifle = session(roomText());
+    rifle.step(FIRE, { render: 'every' });
+    expect(rifle.state().player.shot).toBe(1);
+    expect(shotTexels(rifle)).toBeGreaterThan(0);
   });
 
   it('after a launcher shot, then 3: the fist lowered by the whole cooldown left, rising a row a tick to rest, never in a blow or recoil; then its strikes’ frames', () => {

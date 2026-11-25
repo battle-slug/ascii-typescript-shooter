@@ -73,7 +73,7 @@ function writes(): { take(): { label: number; status: number }; stop(): void } {
  * The longest readout the dev HUD shows: a dead player (health no lower than 1 less the largest hit, a spit: a dead player
  * takes no more damage), full armor and ammo, the launcher and all three keys.
  */
-const LONGEST_HUD = hudText({ x: 0, y: 0, z: 0, yaw: 0, yawDeg: 0, health: 1 - SPIT_DAMAGE, armor: ARMOR_MAX, ammo: AMMO_MAX, weapon: 2, keys: Tag.key1 | Tag.key2 | Tag.key3, alive: false, immortal: false, fireCooldown: 0, refill: 0, shot: 0, kills: 0 });
+const LONGEST_HUD = hudText({ x: 0, y: 0, z: 0, yaw: 0, yawDeg: 0, health: 1 - SPIT_DAMAGE, armor: ARMOR_MAX, ammo: AMMO_MAX, weapon: 2, keys: Tag.key1 | Tag.key2 | Tag.key3, alive: false, immortal: false, fireCooldown: 0, refill: 0, shot: 0, struck: false, kills: 0 });
 
 describe('the label and its announcement', () => {
   const cleanups: (() => void)[] = [];

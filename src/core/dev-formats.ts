@@ -75,7 +75,7 @@ function summarise(sim: Sim): SimSummary {
     seed: sim.seed,
     player: {
       x: b.x, y: b.y, z: b.z, yaw: sim.player.yaw, yawDeg: (sim.player.yaw * 360) / BAM_TURN, health: a.health, armor: a.armor, ammo: a.ammo, weapon: a.weapon, keys: sim.keys,
-      alive: a.health > 0, immortal: a.immortal === 1, fireCooldown: a.fireCooldown, refill: a.refillT, shot: a.shotWeapon, kills: killCount(a),
+      alive: a.health > 0, immortal: a.immortal === 1, fireCooldown: a.fireCooldown, refill: a.refillT, shot: a.shotWeapon, struck: a.struck === 1, kills: killCount(a),
     },
     movers: sim.world.movers.map((m) => {
       const c = m.cells[0] ?? 0;
