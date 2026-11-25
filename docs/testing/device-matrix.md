@@ -92,7 +92,7 @@ Browser CI runs Chromium and WebKit only, where `tests/gl/dialog.browser.test.ts
 - [ ] With the copy fallback open (on a page with no Clipboard API: docs/testing/copy-as-text.md), switching to another window and back leaves the text box on top, its text still selected; Escape closes it, and the game stays paused under the `Paused` dialog.
 - [ ] With the dialog up, Shift+C copies the frame behind it (the copy message appears at the top).
 
-## Firefox by hand: immortal mode, the weapon, the aim mark and the trace
+## Firefox by hand: immortal mode, the weapon, the aim mark, the trace and the hit cues
 
 Browser and e2e CI run Chromium and WebKit only (`tests/e2e/`, `docs/testing/e2e.md`). In Firefox these are checked by hand, before each stage gate and after any change to `src/core/input/controls.ts`, `src/web/ui/immortal.ts` or the overlay passes (`src/core/typeset/weapon.ts`, `aim.ts`, `shots.ts`). Use a dev or preview build on the desktop, as above.
 
@@ -103,5 +103,11 @@ Browser and e2e CI run Chromium and WebKit only (`tests/e2e/`, `docs/testing/e2e
 - [ ] The aim mark's two cells sit either side of the view's centre on every frame, playing, paused, behind the dialog and after the player dies, and a creature's body passing behind them never hides them (a creature's letter, a projectile or a pickup on a mark cell still shows there).
 - [ ] Every Space press that fires shows a trace from the weapon's top towards where the shot went, then a small impact mark at a wall or beside the creature hit (a far shot, with no hit or wall within 40 cells, fades out and leaves none); a launcher shot shows a streak to its shell all through its flight.
 - [ ] Shift+C copies a frame holding the weapon and the aim mark.
+
+Revised before Stage 2, on 2026-11-24, at the user's request: the creatures' art and the two hit cues, also checked in Firefox by hand, and after any change to `src/core/typeset/actor-pass.ts`, `src/core/render/hit-record.ts`, `src/web/gl/shader.ts` or `src/web/gl/renderer.ts`:
+
+- [ ] Walking up to the lit-room gunner, it grows from its letter alone into a figure with a head (its letter), arms and legs, and its legs alternate while it walks.
+- [ ] A rifle hit turns the creature red for a moment, in its pain pose, near and far (a far one's letter turns red); a launcher kill stays where it fell, red, for a moment, then vanishes.
+- [ ] With immortal mode on, each hit the player takes turns the black edge of the view and the margins dark red for a moment, never over a glyph; `HP` stays put.
 
 Note the Firefox version and the OS in the stage gate notes.
