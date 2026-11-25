@@ -62,6 +62,7 @@ import type { FrameJSON } from './cells/annotate.ts';
 import { createCellBuffer, createOverlayBuffer, type CellBuffer, type CellView, type OverlayBuffer, type OverlayView } from './cells/buffer.ts';
 import type { PlaneHashes } from './cells/planes.ts';
 import { toClipboardText, type GoldenHeader } from './cells/text.ts';
+import { ammoStateOf } from './input/status.ts';
 import { governorNThr } from './layout/flash-area.ts';
 import { presetDpr, presetLayout } from './layout/presets.ts';
 import { fovFor, layoutError, solveLayout, type Layout, type LayoutRequest } from './layout/solve.ts';
@@ -284,6 +285,13 @@ export interface Session {
    * page can read it on every upload.
    */
   readonly kills: number;
+  /**
+   * The out-of-ammo signal's state (core/input/status.ts ammoStateOf): one integer from the encoded player, its
+   * health, ammo, weapon and refill count, so a restore restores it. 0 while the signal is off (LAUNCHER_AMMO + 1
+   * rounds or more); low at 1 to LAUNCHER_AMMO; out at 0 with a gun or the fist in hand, with the seconds to the
+   * refill; dead. No allocation, so the page can read it on every upload.
+   */
+  readonly ammoState: number;
   /**
    * The frame border shows a player hit: a hit landed within the last BORDER_TICKS ticks (render/hit-record.ts),
    * immortal mode's included. No allocation, so the page can read it on every upload.
@@ -555,6 +563,10 @@ export function createSession(cfg: SessionConfig): Session {
     },
     get kills() {
       return killCount(sim.act);
+    },
+    get ammoState() {
+      const a = sim.act;
+      return ammoStateOf(a.health > 0, a.ammo, a.weapon, a.refillT);
     },
     get hurtBorder() {
       return borderOn(hits, sim.tick);
