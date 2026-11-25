@@ -12,7 +12,8 @@
 //   the generator keeps L and h and reports the chroma it had to drop.
 // - hurt (family 9, after the two species) is the hit cues' family, outside the
 //   bands: each shade has one job (HURT_*_SHADE below), and every threat preset
-//   lists it the same, so no option changes it (R9, R10).
+//   lists it the same, so no threat preset changes it (the mono row and the
+//   ?cvd= rows still draw it as they draw every entry; R9, R10).
 // - SIGNAL_WHITE (the warning cell's ground) is the marker family's white entry.
 
 import { PALETTE_FAMILIES, type PaletteFamily } from '../cells/roles.ts';
