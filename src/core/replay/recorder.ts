@@ -10,8 +10,9 @@
 //   and a run that toggles them replays the same sim.
 // - mark() puts a `# mark <note>` at the current tick; notes are printable
 //   ASCII, at most MARK_NOTE_MAX characters.
-// - Every TickIntent field is kept, the immortal toggle too: a run that toggles
-//   is offered as intent=v2 text, any other as v1 (replay/format.ts).
+// - Every TickIntent field is kept, the immortal toggle and weapon 3 too: a run
+//   that selects the fist is offered as intent=v3 text, one that toggles but
+//   never selects it as v2, any other as v1 (replay/format.ts).
 
 import { optionPairs, type RenderOptions } from '../options.ts';
 import type { TickIntent } from '../sim/input.ts';
@@ -93,7 +94,7 @@ export function createIntentRecorder(capacity: number = REPLAY_MAX_TICKS): Inten
           turnBam: turn[t] ?? 0,
           fire: small[o + 2] as 0 | 1,
           use: small[o + 3] as 0 | 1,
-          weapon: small[o + 4] as 0 | 1 | 2,
+          weapon: small[o + 4] as 0 | 1 | 2 | 3,
           toggleImmortal: small[o + 5] as 0 | 1,
         });
       }

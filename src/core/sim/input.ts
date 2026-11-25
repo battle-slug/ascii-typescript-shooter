@@ -18,12 +18,14 @@
 import { KEY_TURN_BAM_PER_TICK } from '../tuning.ts';
 
 /**
- * The TickIntent schema versions (`intent=` in replay headers, replay/format.ts): v1 the six fields; v2 added
- * toggleImmortal. A replay is written v2 only when some tick toggles, so every other stream stays v1.
+ * The TickIntent schema versions (`intent=` in replay headers, replay/format.ts), each the one before it plus one thing:
+ * v1 the six fields; v2 added toggleImmortal; v3 added weapon 3, the fist. A replay is written at the lowest version that
+ * holds it: v3 only when some tick selects the fist, v2 only when some tick toggles, so every other stream stays v1.
  */
-export const INTENT_VERSIONS = Object.freeze(['v1', 'v2'] as const);
+export const INTENT_VERSIONS = Object.freeze(['v1', 'v2', 'v3'] as const);
+export type IntentVersion = (typeof INTENT_VERSIONS)[number];
 /** The current TickIntent schema version. */
-export const INTENT_VERSION = 'v2';
+export const INTENT_VERSION = 'v3';
 
 export interface TickIntent {
   readonly move: -1 | 0 | 1;

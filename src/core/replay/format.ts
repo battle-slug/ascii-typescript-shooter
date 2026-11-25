@@ -7,7 +7,7 @@
 //   0 1 4194304 1 0 0 x30
 //
 // Grammar (fixed): line 1 is the header (keys in any order, each once; format=
-// must match this build, intent= is one it reads, v1 or v2; build= is
+// must match this build, intent= is one it reads, v1, v2 or v3; build= is
 // informational). Every later line is either a `#` comment, a `# mark <note>`
 // (recorded at the current tick), or 6 canonical integers separated by single
 // spaces with an optional ` xN` repeat (1 ≤ N ≤ REPLAY_MAX_TICKS). Only
@@ -17,17 +17,22 @@
 //
 // intent=v2 adds a seventh field, toggleImmortal, before the xN: written ` 1`
 // on a toggling tick's line and left out at 0 (so `0` is no valid seventh
-// field), and accepted only under v2: under v1 a seventh field fails its line.
-// The writer says v2, with REPLAY_COLUMNS_COMMENT_V2, only when some tick
-// toggles; every other stream is written v1, byte for byte as before. So a
-// build that reads only v1 rejects a toggling file at line 1, never silently,
-// and a `#` comment never carries a toggle.
+// field), and accepted under v2 and v3: under v1 a seventh field fails its
+// line. intent=v3 is v2 plus weapon 3, the fist: the weapon field takes 0 to
+// 3, and under v1 and v2 a line that selects 3 fails ('weapon 3 needs
+// intent=v3'). The writer says the lowest version that holds the stream: v3,
+// with REPLAY_COLUMNS_COMMENT_V2 (its columns are v2's), only when some tick
+// selects weapon 3; else v2, with that comment, only when some tick toggles;
+// every other stream is written v1, byte for byte as before. So a build that
+// reads only v1 rejects a toggling file at line 1, and one that reads only v1
+// and v2 a file with the fist in it, never silently; and a `#` comment never
+// carries a toggle.
 //
 // The parser is a trust boundary: it returns { ok: false, line, reason } and
 // never throws, never evaluates input, and never keys an object by an input string.
 
 import { INT32_MAX, INT32_MIN } from '../math/angle.ts';
-import { INTENT_VERSION, INTENT_VERSIONS, type TickIntent } from '../sim/input.ts';
+import { INTENT_VERSIONS, type IntentVersion, type TickIntent } from '../sim/input.ts';
 
 export const REPLAY_FORMAT_VERSION = 'v1';
 /** 1 hour at 60 ticks/s. Also the largest xN. */
@@ -38,7 +43,7 @@ export const REPLAY_MAX_HEADER = 256;
 export const REPLAY_MAX_CHARS = 8 * 1024 * 1024;
 
 export const REPLAY_COLUMNS_COMMENT = '# move strafe turnBam fire use weapon  [xN repeats]';
-/** The columns comment of a stream that toggles immortal mode (intent=v2). */
+/** The columns comment of a stream that toggles immortal mode (intent=v2), or selects the fist (intent=v3, whose columns are v2's). */
 export const REPLAY_COLUMNS_COMMENT_V2 = '# move strafe turnBam fire use weapon [toggleImmortal]  [xN repeats]';
 
 export interface ReplayOption {
@@ -88,7 +93,7 @@ const RE_BUILD = /^[0-9A-Za-z._-]{1,64}$/;
 const RE_UINT = /^(?:0|[1-9][0-9]{0,9})$/;
 const RE_OPTION = /^([A-Za-z][A-Za-z0-9]{0,31}):(0|[1-9][0-9]{0,5})$/;
 const RE_INT = '(0|-?[1-9][0-9]{0,9})';
-const RE_TICK = new RegExp(`^${RE_INT} ${RE_INT} ${RE_INT} ([01]) ([01]) ([012])(?: (1))?(?: x([1-9][0-9]{0,5}))?$`);
+const RE_TICK = new RegExp(`^${RE_INT} ${RE_INT} ${RE_INT} ([01]) ([01]) ([0-3])(?: (1))?(?: x([1-9][0-9]{0,5}))?$`);
 const RE_MARK = /^# mark(?: (.*))?$/;
 
 const HEADER_KEYS = ['format', 'intent', 'level', 'seed', 'layout', 'options', 'build'] as const;
@@ -107,10 +112,11 @@ function parseOptions(value: string): ReplayOption[] {
   return options;
 }
 
-/** The header, and whether its intent= is v2 (the seventh field allowed). */
+/** The header, and what its intent= allows in the body: the seventh field, toggleImmortal (v2 and v3), and weapon 3, the fist (v3). */
 interface ParsedHeader {
   readonly header: ReplayHeader;
-  readonly v2: boolean;
+  readonly toggle: boolean;
+  readonly fist: boolean;
 }
 
 function parseHeader(line: string): ParsedHeader {
@@ -140,24 +146,28 @@ function parseHeader(line: string): ParsedHeader {
   const optionsText = values.get('options');
   const buildText = values.get('build');
   if (buildText !== undefined && !RE_BUILD.test(buildText)) throw new Reject(1, 'bad build id');
-  return { header: { level, seed, layout, options: optionsText === undefined ? [] : parseOptions(optionsText), build: buildText ?? null }, v2: intent === 'v2' };
+  const header = { level, seed, layout, options: optionsText === undefined ? [] : parseOptions(optionsText), build: buildText ?? null };
+  // Each version is the one before it plus one thing: v2 the seventh field, v3 weapon 3.
+  return { header, toggle: intent !== 'v1', fist: intent === 'v3' };
 }
 
 function inRange(v: number, lo: number, hi: number): boolean {
   return v >= lo && v <= hi;
 }
 
-function parseTickLine(line: string, lineNo: number, v2: boolean): ReplayRun {
+function parseTickLine(line: string, lineNo: number, h: ParsedHeader): ReplayRun {
   const m = RE_TICK.exec(line);
   // Under v1 a seventh field fails the line as it always did.
-  if (m === null || (!v2 && m[7] !== undefined)) throw new Reject(lineNo, v2 ? 'expected 6 integers, an optional 1 (toggleImmortal) and an optional xN' : 'expected 6 integers and an optional xN');
+  if (m === null || (!h.toggle && m[7] !== undefined)) throw new Reject(lineNo, h.toggle ? 'expected 6 integers, an optional 1 (toggleImmortal) and an optional xN' : 'expected 6 integers and an optional xN');
   const move = Number(m[1]);
   const strafe = Number(m[2]);
   const turnBam = Number(m[3]);
+  const weapon = Number(m[6]);
   const count = m[8] === undefined ? 1 : Number(m[8]);
   if (!inRange(move, -1, 1)) throw new Reject(lineNo, 'move must be -1, 0 or 1');
   if (!inRange(strafe, -1, 1)) throw new Reject(lineNo, 'strafe must be -1, 0 or 1');
   if (!inRange(turnBam, INT32_MIN, INT32_MAX)) throw new Reject(lineNo, 'turnBam must be an Int32');
+  if (weapon === 3 && !h.fist) throw new Reject(lineNo, 'weapon 3 needs intent=v3');
   if (count > REPLAY_MAX_TICKS) throw new Reject(lineNo, `xN must be at most ${REPLAY_MAX_TICKS}`);
   const intent: TickIntent = {
     move: move as -1 | 0 | 1,
@@ -165,7 +175,7 @@ function parseTickLine(line: string, lineNo: number, v2: boolean): ReplayRun {
     turnBam,
     fire: Number(m[4]) as 0 | 1,
     use: Number(m[5]) as 0 | 1,
-    weapon: Number(m[6]) as 0 | 1 | 2,
+    weapon: weapon as 0 | 1 | 2 | 3,
     // Always set, as takeIntent sets it: 1 on a toggling line, else 0.
     toggleImmortal: m[7] === undefined ? 0 : 1,
   };
@@ -178,7 +188,7 @@ function parseOrReject(text: string): Replay {
   if (lines.length > 1 && lines.at(-1) === '') lines.pop();
   const first = lines[0] ?? '';
   if (!RE_PRINTABLE.test(first)) throw new Reject(1, 'non-printable or non-ASCII character');
-  const { header, v2 } = parseHeader(first);
+  const parsed = parseHeader(first);
   const runs: ReplayRun[] = [];
   const marks: ReplayMark[] = [];
   let ticks = 0;
@@ -193,12 +203,12 @@ function parseOrReject(text: string): Replay {
       if (mark !== null) marks.push({ tick: ticks, note: mark[1] ?? '' });
       continue;
     }
-    const run = parseTickLine(line, lineNo, v2);
+    const run = parseTickLine(line, lineNo, parsed);
     ticks += run.count;
     if (ticks > REPLAY_MAX_TICKS) throw new Reject(lineNo, `replay longer than ${REPLAY_MAX_TICKS} ticks`);
     runs.push(run);
   }
-  return { header, runs, marks, ticks };
+  return { header: parsed.header, runs, marks, ticks };
 }
 
 export function parseReplay(text: string): ReplayParse {
@@ -212,17 +222,24 @@ export function parseReplay(text: string): ReplayParse {
 
 const intentLine = (x: TickIntent): string => `${x.move} ${x.strafe} ${x.turnBam} ${x.fire} ${x.use} ${x.weapon}${x.toggleImmortal === 1 ? ' 1' : ''}`;
 
+/** The lowest intent= version that holds the runs: v3 when a tick selects weapon 3, the fist; else v2 when one toggles immortal mode; else v1. */
+function intentVersion(runs: readonly ReplayRun[]): IntentVersion {
+  if (runs.some((run) => run.intent.weapon === 3)) return 'v3';
+  return runs.some((run) => run.intent.toggleImmortal === 1) ? 'v2' : 'v1';
+}
+
 /**
- * Writes the canonical text: header, the columns comment, runs, with marks at their ticks. A stream that toggles immortal
- * mode is written intent=v2; any other, v1, the lowest version that holds it.
+ * Writes the canonical text: header, the columns comment, runs, with marks at their ticks, at the lowest intent= version
+ * that holds the stream: v3 when it selects the fist, v2 when it toggles immortal mode (each with v2's columns comment),
+ * any other v1.
  */
 export function serializeReplay(r: Replay): string {
   const h = r.header;
-  const v2 = r.runs.some((run) => run.intent.toggleImmortal === 1);
-  const head = [`#replay format=${REPLAY_FORMAT_VERSION}`, `intent=${v2 ? INTENT_VERSION : INTENT_VERSIONS[0]}`, `level=${h.level}`, `seed=${h.seed}`, `layout=${h.layout}`];
+  const version = intentVersion(r.runs);
+  const head = [`#replay format=${REPLAY_FORMAT_VERSION}`, `intent=${version}`, `level=${h.level}`, `seed=${h.seed}`, `layout=${h.layout}`];
   if (h.options.length > 0) head.push(`options=${h.options.map((o) => `${o.key}:${o.value}`).join(',')}`);
   if (h.build !== null) head.push(`build=${h.build}`);
-  const out = [head.join(' '), v2 ? REPLAY_COLUMNS_COMMENT_V2 : REPLAY_COLUMNS_COMMENT];
+  const out = [head.join(' '), version === 'v1' ? REPLAY_COLUMNS_COMMENT : REPLAY_COLUMNS_COMMENT_V2];
   const marks = [...r.marks].sort((a, b) => a.tick - b.tick);
   let m = 0;
   let tick = 0;
