@@ -8,8 +8,10 @@
 // fake rAF timestamps through core/sim/loop.ts pace() at the tier's display
 // period: per tick a Session step with render 'none' (and the sim phase time
 // and the fired-warning ids read); per typeset render(), the options (the
-// palette sync), the cell and overlay texels (the upload) and the degrade
-// latch fed; per present the pan read (the draw); and every frame the warning
+// palette sync), the cell and overlay texels (the upload), the getters the
+// upload reads for the page (the frame border, immortal mode, the kill count
+// and the ammo signal's state) and the degrade latch fed; per present the pan
+// read (the draw); and every frame the warning
 // ids (the ?perf=1 warning log). Intents come from a replay, looped. No
 // clock is injected (main.ts passes one only with ?perf=1).
 //
@@ -183,6 +185,8 @@ async function runCase(file: string, tier: 60 | 120 | 30, layouts: readonly stri
       session.render();
       const o = session.options;
       sink[0] = (sink[0] ?? 0) + (session.phaseMs[PhaseIndex.typeset] ?? 0) + (o.mono ? 1 : 0) + session.frame('cells').gpu.length + session.overlay.gpu.length;
+      // The page's per-upload getters: the frame border, immortal mode's label, the kill counter and the ammo signal.
+      sink[0] = (sink[0] ?? 0) + (session.hurtBorder ? 1 : 0) + (session.immortal ? 1 : 0) + session.kills + session.ammoState;
       feedWork(latch, t, 1, budget, false, session.activeWarnings > 0);
       if (inject > 0) junk[0] = new Array<number>(inject >> 3).fill(0);
     }

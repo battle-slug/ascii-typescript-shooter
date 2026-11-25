@@ -41,6 +41,12 @@
 //   line (ui/immortal.ts) mount in #view at boot, after the legend, and show
 //   the Session's mode on every frame uploaded (uploadCurrent), so they follow
 //   the sim, never the keydown; the text screen hides them with the shell.
+// - The kill counter and the out-of-ammo signal (ui/status.ts, their text
+//   core/input/status.ts): mounted in #view at boot, after immortal mode's,
+//   in every build; the counter reads KILLS 0 from the mount, and
+//   uploadCurrent shows the Session's kills and ammo state on every frame
+//   uploaded. They lift above #hint while it shows (its ResizeObserver), and
+//   the text screen hides them with the shell.
 // - The frame border (R15's margins turn red for a moment when the player is
 //   hit): uploadCurrent gives the renderer the Session's hurtBorder with every
 //   frame uploaded, so the rAF frame, a layout or option change, a degrade
@@ -128,6 +134,7 @@ import { mountCopy, presentedFrame } from './ui/copy.ts';
 import { mountDialog, type DialogUi } from './ui/dialog.ts';
 import { mountImmortal } from './ui/immortal.ts';
 import { legendGroups, mountLegend, playerEntries } from './ui/legend.ts';
+import { mountStatus } from './ui/status.ts';
 import { readUrlOptions } from './url.ts';
 import { watchVisibility } from './visibility.ts';
 
@@ -187,6 +194,8 @@ function boot(): void {
   if (legend !== null) mountLegend(legend, keyGroups);
   // Immortal mode's label and status line, over the 3D view: uploadCurrent shows the Session's mode.
   const immortalUi = mountImmortal(view ?? document.body);
+  // The kill counter and the out-of-ammo signal, in the view's bottom corners (above #hint while it shows): uploadCurrent shows the Session's kills and ammo state.
+  const statusUi = mountStatus(view ?? document.body, hint);
 
   // ---------------------------------------------------------------------------
   // The Session (created at the first layout) and the perf recorder
@@ -205,13 +214,17 @@ function boot(): void {
   /** The next frame's work time is not representative (a resume, a layout change). */
   let disturbed = true;
 
-  /** Uploads the Session's current frame, and shows its frame border (no DOM) and its immortal mode (a DOM write only when it changed). */
+  /**
+   * Uploads the Session's current frame, and shows its frame border (no DOM), its immortal mode, its kills and its ammo
+   * state (each a DOM write only when it changed).
+   */
   function uploadCurrent(): void {
     if (session === null) return;
     syncPalette(renderer, session.options);
     renderer.upload(session.frame('cells').gpu, session.overlay.gpu);
     renderer.setBorder(session.hurtBorder);
     immortalUi.show(session.immortal);
+    statusUi.show(session.kills, session.ammoState);
     if (__DEV_TOOLS__ && hud !== null) hud(session);
   }
 

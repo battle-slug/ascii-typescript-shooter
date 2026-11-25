@@ -8,13 +8,17 @@
 // Each check screenshots four strips along the canvas's edges (each side's
 // letterbox and band, and one cell further in; page.ts rgbAt) and holds every
 // pixel that the page's own UI does not cover (the dev HUD, the IMMORTAL
-// label, the dialog's box) to the CPU mirror of the twin's frame
+// label, the kill counter, the out-of-ammo signal while it shows, the
+// dialog's box) to the CPU mirror of the twin's frame
 // (render/frag-mirror.ts) drawn with the border off:
 // - with the border off, the screen is that mirror: black where it is black
 //   (max channel ≤ 20), and its ink's colour where it draws ink;
 // - with it on, each band pixel the mirror draws black reads red (R ≥ 90,
 //   R − G ≥ 40, R − B ≥ 40), each pixel it draws as ink keeps its ink's colour
 //   (the border never paints a glyph), and outside the band nothing changes.
+// The labels' boxes are among those left out, by id; the kill counter shows
+// from boot, its border 4 px in, inside the bottom strip's band. The control:
+// with its box not left out, the check fails, on that box's pixels only.
 // Which ticks show it comes from the stream's own hits, not the hit record: a
 // Node Session runs the idle stream and lists the player's hits (a hitscan
 // hit in state().hits, or a drop in health and armor: a spit or a shell; the
@@ -43,6 +47,8 @@ import { IDLE_INTENT } from '../../src/core/sim/input.ts';
 import { PLAYER_MAX_HEALTH } from '../../src/core/tuning.ts';
 import { paletteTexture } from '../../src/core/typeset/palette.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
+import { IMMORTAL_ID } from '../../src/web/ui/immortal.ts';
+import { AMMO_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 import { idle, intent, startAndSetup } from './keys.ts';
 import { LEVEL, stateOf, useBrowser, type Game, type Look } from './page.ts';
 
@@ -69,6 +75,9 @@ const IDLE = ((ticks: number): { readonly hits: readonly number[]; readonly deat
   }
   return { hits, death };
 })(900);
+
+/** The page's labels over the view: IMMORTAL, the kill counter and the out-of-ammo signal. */
+const LABEL_IDS = [IMMORTAL_ID, KILLS_ID, AMMO_ID];
 
 /** The border shows on tick t: a hit landed on one of the BORDER_TICKS ticks to t. */
 const borderAt = (t: number): boolean => IDLE.hits.some((h) => h <= t && t - h < BORDER_TICKS);
@@ -136,6 +145,25 @@ function uiBoxes(g: Game): Promise<Box[]> {
 }
 
 const covered = (ui: readonly Box[], x: number, y: number): boolean => ui.some((b) => x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1);
+const sameBox = (a: Box, b: Box): boolean => a.x0 === b.x0 && a.y0 === b.y0 && a.x1 === b.x1 && a.y1 === b.y1;
+
+/**
+ * The page's labels over the view that are shown, by id, in device px as uiBoxes gives them: IMMORTAL (top right, while
+ * the mode is on), the kill counter (bottom left, always) and the out-of-ammo signal (bottom right, at 5 rounds or
+ * fewer). The counter's border sits 4 px in, inside the bottom strip's band, so the check must leave its pixels out.
+ */
+function labelBoxes(g: Game): Promise<Record<string, Box>> {
+  return g.page.evaluate((ids) => {
+    const out: Record<string, { x0: number; y0: number; x1: number; y1: number }> = {};
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      const r = el?.getClientRects()[0];
+      if (r === undefined) continue;
+      out[id] = { x0: Math.floor(r.left), y0: Math.floor(r.top), x1: Math.ceil(r.right), y1: Math.ceil(r.bottom) };
+    }
+    return out;
+  }, LABEL_IDS);
+}
 
 /** The mirror of the twin's current frame over `r` with the border off, in the colour row: RGBA per pixel, row-major. */
 function mirrorOff(g: Game, r: Rect): Uint8Array {
@@ -172,17 +200,14 @@ interface StripCheck {
   outside: number;
   bad: number;
   readonly examples: string[];
+  /** Every pixel that broke its rule, [x, y]. */
+  readonly badAt: [number, number][];
 }
 
-/**
- * The strips on screen against the mirror of the twin's frame with the border off, the border `on` or not (the
- * header's rules), after the page's frame is checked to be the twin's.
- */
-async function expectBand(g: Game, on: boolean, what: string): Promise<void> {
-  await g.expectTwinFrame(what);
+/** The strips on screen against the mirror of the twin's frame with the border off, the border `on` or not, outside the boxes `ui` (the header's rules). */
+async function checkBand(g: Game, on: boolean, ui: readonly Box[]): Promise<StripCheck> {
   const L = g.layout;
-  const ui = await uiBoxes(g);
-  const c: StripCheck = { ground: 0, ink: 0, outside: 0, bad: 0, examples: [] };
+  const c: StripCheck = { ground: 0, ink: 0, outside: 0, bad: 0, examples: [], badAt: [] };
   for (const r of strips(L)) {
     const screen = await g.rgbAt(r.x, r.y, r.w, r.h);
     const m = mirrorOff(g, r);
@@ -211,13 +236,30 @@ async function expectBand(g: Game, on: boolean, what: string): Promise<void> {
         }
         if (!ok) {
           c.bad++;
+          c.badAt.push([x, y]);
           if (c.examples.length < 5) c.examples.push(`(${x}, ${y}) ${band ? 'band' : 'inside'}: mirror ${mm.join(',')}, screen ${s.join(',')}`);
         }
       }
     }
   }
+  return c;
+}
+
+/**
+ * The strips on screen against the mirror of the twin's frame with the border off, the border `on` or not (the
+ * header's rules), after the page's frame is checked to be the twin's; every element painted over the canvas is left
+ * out, the labels named among them.
+ */
+async function expectBand(g: Game, on: boolean, what: string): Promise<void> {
+  await g.expectTwinFrame(what);
+  const L = g.layout;
+  const ui = await uiBoxes(g);
+  const labels = await labelBoxes(g);
+  expect(Object.keys(labels), `${what}: the kill counter shows`).toContain(KILLS_ID);
+  for (const [id, b] of Object.entries(labels)) expect(ui.some((u) => sameBox(u, b)), `${what}: #${id}'s box ${JSON.stringify(b)} left out`).toBe(true);
+  const c = await checkBand(g, on, ui);
   expect(c.bad, `${what}: the band ${on ? 'red over its black pixels only' : 'black'}, ink kept, nothing else changed (${c.ground} band pixels black without the border, ${c.ink} ink, ${c.outside} outside): ${c.examples.join('; ')}`).toBe(0);
-  // Not vacuous: most of the band is seen (the HUD and the label cover a little of it), and so is ink inside it.
+  // Not vacuous: most of the band is seen (the HUD and the labels cover a little of it), and so is ink inside it.
   const band = strips(L).reduce((n, r) => {
     let k = 0;
     for (let j = 0; j < r.h; j++) for (let i = 0; i < r.w; i++) if (inBand(L, r.x + i, r.y + j)) k++;
@@ -226,6 +268,16 @@ async function expectBand(g: Game, on: boolean, what: string): Promise<void> {
   expect(c.ground, `${what}: the band pixels checked (of ${band}, the strips' corners counted twice)`).toBeGreaterThan(band * 0.8);
   expect(c.ink, `${what}: ink pixels inside the band, kept`).toBeGreaterThanOrEqual(100);
   expect(c.outside, `${what}: pixels checked beyond the band`).toBeGreaterThan(0);
+}
+
+/** The control: the same check with the kill counter's box not left out fails, on pixels of that box only. */
+async function expectCounterSeen(g: Game, on: boolean, what: string): Promise<void> {
+  const ui = await uiBoxes(g);
+  const k = (await labelBoxes(g))[KILLS_ID];
+  if (k === undefined) throw new Error(`${what}: no kill counter`);
+  const c = await checkBand(g, on, ui.filter((b) => !sameBox(b, k)));
+  expect(c.bad, `${what}: the counter ${JSON.stringify(k)} unmasked breaks the band's rules`).toBeGreaterThan(0);
+  expect(c.badAt.filter(([x, y]) => !(x >= k.x0 && x < k.x1 && y >= k.y0 && y < k.y1)), `${what}: on the counter's pixels only`).toEqual([]);
 }
 
 /** Resolves after `frames` animation frames and at least `ms` of the page's time: the interval between two looks at a still page (the page's own clock, no timer). */
@@ -267,6 +319,7 @@ describe('the frame border on a player hit, on the built page', () => {
       const v = await idleTick(g, t);
       if (t === 16) expect(stateOf(v).hits, "tick 16: gunner 1's hit lands").toEqual([1]);
       if (t === 15 || t === 16 || t === 31 || t === 32) await expectBand(g, v.hurtBorder, `tick ${t}`);
+      if (t === 15 || t === 16) await expectCounterSeen(g, v.hurtBorder, `the control, tick ${t}`);
     }
   });
 
