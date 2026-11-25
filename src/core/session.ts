@@ -18,7 +18,9 @@
 //   degrade step, the flash governor, the actor pass's state between frames,
 //   the shot record, the hit record), as deterministic bytes; restore()
 //   validates before it changes anything, and a run on from it is the
-//   uninterrupted run, frame for frame.
+//   uninterrupted run, frame for frame. Restored into another grid, it is a
+//   layout change at the snapshot's tick, and the run on is that layout
+//   change's, byte for byte.
 // - The flash governor (render/flash-governor.ts) scales the sim's LightEvents
 //   before every typeset, advanced by the ticks since the last one; it lives
 //   for the session, so a layout change keeps its envelope.
@@ -379,11 +381,15 @@ function checkIntent(x: TickIntent, i: number): void {
  * section is the actor pass's state between frames (typeset/actor-pass.ts
  * encodeActorRender: the crowd's sticky offsets, the approach and pickup-form
  * latches, the art's size list) behind the grid it was typeset on (u16 cols,
- * rows, M). Restored into another grid, the latches carry and the sticky
- * offsets and the size list start afresh, as on a layout change; the shot
- * record (render/shot-record.ts encodeShotRecord) holds world points and the
- * hit record (render/hit-record.ts encodeHitRecord: u32 player, u32 n, n × u32
- * creature ticks) ticks, so both are kept. Version 3 added the render section;
+ * rows, M). Restored into another grid, the snapshot is a layout change at its
+ * tick: the latches carry, the sticky offsets and the size list start afresh,
+ * the restore's typeset latches them on the new grid as the layout change's
+ * typeset does, and the session keeps all that typeset leaves, the governor
+ * advanced by the untypeset ticks too, so the run on from it is the layout
+ * change's, byte for byte. The shot record (render/shot-record.ts
+ * encodeShotRecord) holds world points and the hit record
+ * (render/hit-record.ts encodeHitRecord: u32 player, u32 n, n × u32 creature
+ * ticks) ticks, so both are kept. Version 3 added the render section;
  * version 4 the governor's area budget and fall spacing; version 5 the shot
  * record; version 6 the hit record, the size list and the shot record's 96
  * entries. A restore takes its own version only.
@@ -446,7 +452,7 @@ export function createSession(cfg: SessionConfig): Session {
       const proj = createProjection(next.cols, next.rows, fovFor(next));
       const c = createCaster(proj);
       built = { caster: c, typesetter: createTypesetter(c, viewCaps), buf: createCellBuffer({ cols: next.cols, rows: next.rows, M: proj.M }), overlay: createOverlayBuffer(next.cols, next.rows) };
-      // The BANDS latches persist across layout changes; only the bearing-keyed sticky offsets reset.
+      // The BANDS latches persist across layout changes; only the bearing-keyed sticky offsets and the size list reset.
       carryActorRender(typesetter.actors, built.typesetter.actors);
     } catch (err) {
       throw new SessionError(`bad layout: ${err instanceof Error ? err.message : String(err)}`);
@@ -702,12 +708,18 @@ export function createSession(cfg: SessionConfig): Session {
       optionsView = null;
       untypeset = waiting;
       render();
-      // That typeset only shows the restored state: the render state goes back to
-      // the snapshot's, so the next typeset continues from it as the source would.
-      untypeset = waiting;
-      if (governor !== null) decodeGovernor(governor, gv);
-      decodeActorRender(typesetter.actors, ar);
-      if (!sameGrid) resetActorRender(typesetter.actors);
+      // On the snapshot's own grid that typeset only shows the restored state: the
+      // render state goes back to the snapshot's, so the next typeset continues
+      // from it as the source would. On another grid it is the typeset of a layout
+      // change at this tick, and the session keeps all it leaves, as a layout
+      // change does: the size list and the sticky offsets it latched afresh, the
+      // latches it moved, the governor advanced by the untypeset ticks. So the run
+      // on is that layout change's, byte for byte.
+      if (sameGrid) {
+        untypeset = waiting;
+        if (governor !== null) decodeGovernor(governor, gv);
+        decodeActorRender(typesetter.actors, ar);
+      }
     },
     state: () => summarise(sim),
     simHash: () => simHash(sim),

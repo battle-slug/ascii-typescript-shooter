@@ -52,13 +52,17 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   hit record (`src/core/render/hit-record.ts`: each creature's and the
   player's last hit tick, 8 + 4n bytes for n creatures). A restore re-renders
   the frame of the snapshot tick, and the run on from it is the uninterrupted
-  run's, frame for frame (`tests/session/snapshot.test.ts`); restored into
-  another grid, the snapshot's latches carry and the sticky offsets and the
-  size list start afresh, as after a layout change, whatever the session held
-  before, and the shot record (world points) and the hit record (ticks) are
-  kept. Another version, versions 4 and 5 included, is rejected
-  (`'unsupported snapshot version'`, naming both versions), and so is a bad
-  shot record (`'snapshot has a bad shot record'`) or hit record
+  run's, frame for frame (`tests/session/snapshot.test.ts`). Restored into
+  another grid, whatever the session held before, the snapshot is a layout
+  change at its tick: its latches carry, the sticky offsets and the size list
+  start afresh, the restore's typeset latches them on the new grid as the
+  layout change's typeset does, and the session keeps all that typeset leaves,
+  the flash governor advanced by the snapshot's untypeset ticks too, so the run
+  on from it is the layout change's, byte for byte
+  (`tests/session/restore-grid.test.ts`); the shot record (world points) and
+  the hit record (ticks) are kept. Another version, versions 4 and 5 included,
+  is rejected (`'unsupported snapshot version'`, naming both versions), and so
+  is a bad shot record (`'snapshot has a bad shot record'`) or hit record
   (`'snapshot has a bad hit record'`: another length, or another creature
   count than the level's).
 - **The shot record** (`src/core/render/shot-record.ts`): the player's last 96
