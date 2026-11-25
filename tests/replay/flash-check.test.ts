@@ -41,15 +41,34 @@ import { expandReplay } from '../../src/core/replay/format.ts';
 import { createSession } from '../../src/core/session.ts';
 import { simYaw } from '../../src/core/math/angle.ts';
 import { castFrame, createCaster } from '../../src/core/render/caster.ts';
-import { AlertState, createActorView, createHurtView, HURT_NONE, Species, type WorldGrid } from '../../src/core/render/contracts.ts';
+import { AlertState, createActorView, createHurtView, createShotView, HURT_NONE, Species, type WorldGrid } from '../../src/core/render/contracts.ts';
+import { HURT_TICKS } from '../../src/core/render/hit-record.ts';
 import { createProjection, renderYawFor } from '../../src/core/render/projection.ts';
 import { PAL_W, PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { SPECIES_LETTERS } from '../../src/core/typeset/classes.ts';
 import { CREATURE_ART, LETTER_MARK, POSE_COUNT, Pose, SLOT_ROWS, STRIDE, type CreatureArt } from '../../src/core/typeset/creature-art.ts';
 import { BORDER_FG, COLOR_RGB, CVD_KINDS, Family, HURT_FG0, HURT_TINT, HURT_WARN, SHADES, SIGNAL_WHITE, THREAT_FG0, THREAT_PRESETS } from '../../src/core/typeset/palette.gen.ts';
 import { cvdRow, paletteTexture } from '../../src/core/typeset/palette.ts';
-import { createTypesetter, typesetFrame } from '../../src/core/typeset/typesetter.ts';
-import { CREATURE_BRIGHT_LIGHT, CREATURE_HEIGHT, CREATURE_RADIUS, EYE_HEIGHT, FLASH_AREA_CSS_PX2, FLASH_DELTA, FLASH_FAIL_TRANSITIONS, FLASH_WARN_TRANSITIONS, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, FOG_STEPS_PER_CELL, MAX_RANGE, TICK_HZ, WARN_MAX, FLASH_CONCURRENT_TICKS } from '../../src/core/tuning.ts';
+import { createTypesetter, typesetFrame, type OverlayFrame } from '../../src/core/typeset/typesetter.ts';
+import {
+  CREATURE_BRIGHT_LIGHT,
+  CREATURE_HEIGHT,
+  CREATURE_RADIUS,
+  EYE_HEIGHT,
+  FIST_PERIOD_TICKS,
+  FIST_REACH,
+  FLASH_AREA_CSS_PX2,
+  FLASH_DELTA,
+  FLASH_FAIL_TRANSITIONS,
+  FLASH_WARN_TRANSITIONS,
+  FLASH_WINDOW_CSS_H,
+  FLASH_WINDOW_CSS_W,
+  FOG_STEPS_PER_CELL,
+  MAX_RANGE,
+  TICK_HZ,
+  WARN_MAX,
+  FLASH_CONCURRENT_TICKS,
+} from '../../src/core/tuning.ts';
 import { creatureVisibility, foggedLight, visShade } from '../../src/core/typeset/visibility.ts';
 import { level, replay } from '../determinism/shared.ts';
 import { drawnRows } from '../palette/views.ts';
@@ -399,6 +418,62 @@ describe('the shot trace on DPR-1 monitors', () => {
     expect(b.verdict, JSON.stringify(b)).toBe('FAIL');
     expect(b.maxPerSecond).toBeGreaterThan(FLASH_FAIL_TRANSITIONS);
     expect(b.maxPerSecond).toBe(brightPerSecond);
+  }, 120_000);
+});
+
+// The dry run (tools/bots/dry-run.ts; origin R24, at the user's request: drops, the rifle taking over the launcher,
+// the refill, a fist) on the same monitors, at gain 1, the gain the gate judges it at (npm run flash: its swaps move
+// the weapon art's footprint, which only the headroom gain counts, and the gate takes that gain on the stress replay
+// alone). Its swaps, the fist's strikes, its kills' drops and their take, its shells and the refill's shots PASS at
+// N_thr 9, 3 and 1 within the stress replay's per-second bound there. Observed with each shot cell a reverse-video
+// `#`, as above, the same frames count more (a FAIL at N_thr 1): its traces and impacts are in the judged frames.
+describe('the dry run on DPR-1 monitors', () => {
+  const DRY = replay('dry-run');
+  const DRY_TEXT = level(DRY.header.level);
+  const SHOT_ROLES = new Set<number>([Role.shotTrace, Role.shotImpact]);
+
+  it.each([
+    [3840, 2160, 9, 0, 0, 'PASS', 2],
+    [7680, 4320, 3, 0, 0, 'WARN', 4],
+    [15360, 8640, 1, 2, 44, 'FAIL', 16],
+  ] as const)('%i×%i at DPR 1 (N_thr %i): the dry run PASSes at gain 1 (%i/s, %i transitions); with each shot cell a reverse-video `#` it is a %s (%i/s)', (devW, devH, nThr, perSecond, transitions, brightVerdict, brightPerSecond) => {
+    const opts = optionsFromPairs(DRY.header.options);
+    if (!opts.ok) throw new Error(opts.reason);
+    const s = createSession({ level: DRY_TEXT, seed: DRY.header.seed, name: 'dry-run', options: opts.options, layout: { devW, devH } });
+    expect(s.layoutName).toBe('custom');
+    const area = flashArea(s.layout, presetDpr(s.layoutName));
+    expect(area.nThr).toBe(nThr);
+    const real = createFlashCheck({ palette: 'frame', area });
+    const bright = createFlashCheck({ palette: 'frame', area });
+    const twin = createOverlayBuffer(s.layout.cols, s.layout.rows);
+    let shotCells = 0;
+    const observe = (ov: OverlayView): void => {
+      const v = s.frame('cells');
+      observeFlashFrame(real, v, ov);
+      twin.gpu.set(ov.gpu);
+      for (let o = 0; o < twin.gpu.length; o += TEXEL_BYTES) {
+        if (!SHOT_ROLES.has(twin.gpu[o + ROLE]!)) continue;
+        shotCells++;
+        twin.gpu[o + GLYPH] = HASH;
+        twin.gpu[o + FLAGS] = twin.gpu[o + FLAGS]! | Flag.reverse;
+      }
+      observeFlashFrame(bright, v, twin);
+    };
+    observe(s.overlay);
+    for (const x of expandReplay(DRY)) {
+      s.step(x, { render: 'every' });
+      observe(s.overlay);
+    }
+    const r = flashReport(real);
+    const b = flashReport(bright);
+    expect(r.frames).toBe(DRY.ticks + 1);
+    expect(shotCells).toBeGreaterThan(1000);
+    expect(r.verdict, JSON.stringify(r)).toBe('PASS');
+    expect(r.maxPerSecond, JSON.stringify(r)).toBe(perSecond);
+    expect(r.transitions, JSON.stringify(r)).toBe(transitions);
+    expect(b.verdict, JSON.stringify(b)).toBe(brightVerdict);
+    expect(b.maxPerSecond).toBe(brightPerSecond);
+    expect(b.maxPerSecond).toBeGreaterThan(r.maxPerSecond);
   }, 120_000);
 });
 
@@ -1076,6 +1151,111 @@ describe('creature cells cannot flash in place, end to end', () => {
       expect(rep.maxPerSecond).toBeGreaterThan(FLASH_FAIL_TRANSITIONS);
     }
     expect(r.swung.get('?cvd=p')!.length, 'cells that swung by FLASH_DELTA').toBeGreaterThan(0);
+  }, 60_000);
+
+  // Sustained punching (R9, R14; origin R24, at the user's request: a fist): a gunner stands at punch range, PUNCH
+  // cells straight ahead (a chasing creature stops 0.65 off the player, and the fist reaches FIST_REACH), so it is
+  // drawn at the 16-row slot, and is struck every FIST_PERIOD_TICKS: its HurtView age, scripted as the Session's
+  // fillHurtView fills it for a blow on each strike's tick, runs 0 to HURT_TICKS − 1, then none, so the tint and the
+  // pain pose run HURT_TICKS on and the rest of the period off (its walk frame, in its own colour). The overlay draws
+  // the fist's strike every period meanwhile (its blow, its recoil, its rest: typeset/weapon.ts WEAPON_KICK). On every
+  // frame the gunner shows its slot's art in that pose and colour; and in every row, with the rule on and with every
+  // cell's identity 0 ('none'), PASS with 0 transitions, no cell swinging by FLASH_DELTA. Its own control: the
+  // tint drawn in hurt shade 0 (#813939) swings the letter's cells by FLASH_DELTA on each blow and its end, 2
+  // transitions a strike: 6 a second in every row, a WARN, which is all a 20-tick rhythm can make (FAIL takes more
+  // than FLASH_FAIL_TRANSITIONS), where the tint as drawn makes none.
+  const PUNCH = 0.6;
+  interface PunchRun {
+    readonly reports: Map<string, FlashReport>;
+    readonly swung: Map<string, number[]>;
+    readonly absent: string;
+    readonly hitFrames: number;
+  }
+  function punchRun(plant?: (buf: CellBuffer) => void): PunchRun {
+    const caster = createCaster(PROJ);
+    const ts = createTypesetter(caster);
+    const grid = scene();
+    const buf = createCellBuffer({ cols: MCOLS, rows: MROWS, M: PROJ.M });
+    const ov = createOverlayBuffer(MCOLS, MROWS);
+    const v = createActorView();
+    const hv = createHurtView(1);
+    const view: OverlayFrame = { weapon: 3, sinceShot: -1, wait: 0, aim: 1, shots: createShotView(0) };
+    const checks = new Map<string, FlashCheck>();
+    for (const row of DRAWN) for (const id of IDENTITIES) checks.set(`${row.name} ${id}`, createFlashCheck({ palette: 'frame', area: AREA, identity: id }));
+    const lo = new Map(DRAWN.map((r) => [r.name, new Float64Array(MCOLS * MROWS).fill(Infinity)]));
+    const hi = new Map(DRAWN.map((r) => [r.name, new Float64Array(MCOLS * MROWS).fill(-Infinity)]));
+    const art = CREATURE_ART[Species.hitscan]![SLOT_ROWS.indexOf(16)]!;
+    const x = EYE.x + PUNCH;
+    let absent = '';
+    let hitFrames = 0;
+    for (let t = 0; t <= TICKS; t++) {
+      castFrame(caster, grid, POSE_EYE, RY, MAX_RANGE);
+      const age = t % FIST_PERIOD_TICKS;
+      const hit = age < HURT_TICKS;
+      if (hit) hitFrames++;
+      [v.x[0], v.y[0], v.z[0], v.radius[0], v.height[0]] = [x, EYE.y, 0, CREATURE_RADIUS, BODY_H];
+      [v.species[0], v.alert[0], v.entity[0], v.warn[0]] = [Species.hitscan, AlertState.alerted, 1, 0];
+      v.count = 1;
+      hv.age.fill(HURT_NONE);
+      if (hit) hv.age[1] = age;
+      view.sinceShot = age;
+      typesetFrame(ts, caster, grid, POSE_EYE, RY, [], 0, t, 0, buf, 0, 0, v, undefined, undefined, undefined, ov, view, hv);
+      if (absent === '') {
+        const bad = artMismatch(buf, 1, art, hit ? Pose.pain : parity(x, EYE.y) === 0 ? Pose.walkA : Pose.walkB);
+        if (bad !== '') absent = `tick ${t}: ${bad}`;
+        const want = hit ? HURT_TINT : Family.threatA * SHADES + 3;
+        for (let k = 0; k < buf.entity.length && absent === ''; k++) {
+          const role = buf.gpu[k * TEXEL_BYTES + ROLE];
+          if (buf.entity[k] === 1 && (role === Role.creatureLetter || role === Role.creatureBody) && buf.gpu[k * TEXEL_BYTES + FG] !== want) absent = `tick ${t}: fg ${buf.gpu[k * TEXEL_BYTES + FG]}, not ${want}`;
+        }
+      }
+      if (plant !== undefined && hit) plant(buf);
+      for (const row of DRAWN) {
+        setFrameMeta(buf, MCOLS, MROWS, PROJ.M, RY.col0, RY.frac, t, 0, optionBits(withOptions(DEFAULT_RENDER_OPTIONS, row.options)));
+        for (const id of IDENTITIES) observeFlashFrame(checks.get(`${row.name} ${id}`)!, buf, ov);
+        const L = checks.get(`${row.name} none`)!.L;
+        const l = lo.get(row.name)!;
+        const h = hi.get(row.name)!;
+        for (let k = 0; k < MCOLS * MROWS; k++) {
+          if (L[k]! < l[k]!) l[k] = L[k]!;
+          if (L[k]! > h[k]!) h[k] = L[k]!;
+        }
+      }
+    }
+    const reports = new Map([...checks].map(([k, c]) => [k, flashReport(c)]));
+    const swung = new Map(DRAWN.map((r) => [r.name, Array.from({ length: MCOLS * MROWS }, (_, k) => k).filter((k) => hi.get(r.name)![k]! - lo.get(r.name)![k]! >= FLASH_DELTA)]));
+    return { reports, swung, absent, hitFrames };
+  }
+
+  it(`sustained punching: a gunner ${PUNCH} cells ahead, at the 16-row slot, struck every FIST_PERIOD_TICKS while the fist strikes: its art in the tint and its pain pose for HURT_TICKS of each strike, its walk frame in its own colour for the rest; in every row, with the rule on and every cell's identity 0, PASS with 0 transitions, no cell swinging by FLASH_DELTA`, () => {
+    expect(PUNCH).toBeLessThanOrEqual(FIST_REACH);
+    expect(rowsAt(PUNCH)).toBeGreaterThan(SLOT_ROWS.at(-1)!);
+    const r = punchRun();
+    expect(r.absent, 'every frame shows the gunner as its blow picks').toBe('');
+    expect(r.hitFrames, 'frames in a blow’s tint').toBe(Array.from({ length: TICKS + 1 }, (_, t) => t % FIST_PERIOD_TICKS).filter((age) => age < HURT_TICKS).length);
+    expect(r.hitFrames).toBeGreaterThan(TICKS / 2);
+    for (const [k, rep] of r.reports) {
+      expect(rep.frames, k).toBe(TICKS + 1);
+      expect(rep.verdict, `${k}: ${JSON.stringify(rep)}`).toBe('PASS');
+      expect(rep.transitions, `${k}: ${JSON.stringify(rep)}`).toBe(0);
+    }
+    for (const [k, cells] of r.swung) expect(cells, k).toEqual([]);
+  }, 60_000);
+
+  it('sustained punching, the control: the tint in hurt shade 0 (#813939) makes 2 transitions a strike in every row, 6 a second (WARN), where the tint as drawn makes none', () => {
+    const dark = (buf: CellBuffer): void => {
+      for (let k = 0; k < buf.entity.length; k++) {
+        const role = buf.gpu[k * TEXEL_BYTES + ROLE];
+        if (buf.entity[k] === 1 && (role === Role.creatureLetter || role === Role.creatureBody)) buf.gpu[k * TEXEL_BYTES + FG] = BORDER_FG;
+      }
+    };
+    const r = punchRun(dark);
+    for (const [k, rep] of r.reports) {
+      expect(rep.verdict, `${k}: ${JSON.stringify(rep)}`).toBe('WARN');
+      expect(rep.maxPerSecond, k).toBe((2 * TICK_HZ) / FIST_PERIOD_TICKS);
+      expect(rep.transitions, k).toBeGreaterThan(0);
+    }
+    for (const [k, cells] of r.swung) expect(cells.length, k).toBeGreaterThan(0);
   }, 60_000);
 });
 
