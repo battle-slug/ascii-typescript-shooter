@@ -11,12 +11,13 @@
 //   9 holds to 39), at 60 Hz and at both 30 Hz phases; in the entity plane meanwhile, and vanish-check takes it as
 //   dead. A kill on the player's death tick, and a shell's kill after the player died (shells fly on), hold the same.
 //   The player's health is set through a restore (an edited snapshot), as the sim tests set it on a bare sim;
-// - the replays: crowd-alert's hits on id2 at 2, 8 and 14 and its kill at 32, by tick; the hit-red property on
-//   crowd-alert and weapon-switch at pixel4a-landscape (each survivor hit's creature red on each of its next
-//   HURT_TICKS frames on screen and on none after unless hit again; each killed creature drawn on every frame before
-//   its M on which it stands in view, and on none after); and the threats first: on every frame of the firing replays
-//   that holds a dying row, no live letter, warning or projectile has lost a cell to it (the frame of a twin restored
-//   with the kills taken out of its hit record, so with no dying row, holds them the same).
+// - the replays: crowd-alert's hits on id2 at 2, 8 and 14 and its kill at 32, by tick; the dry run's two fist blows
+//   on id3 at 580 and 600, the second its kill, by tick; the hit-red property on crowd-alert, the dry run (its rifle
+//   hits, its shell's kill and its fist's blows) and weapon-switch at pixel4a-landscape (each survivor hit's creature
+//   red on each of its next HURT_TICKS frames on screen and on none after unless hit again; each killed creature drawn
+//   on every frame before its M on which it stands in view, and on none after); and the threats first: on every frame
+//   of the firing replays that holds a dying row, no live letter, warning or projectile has lost a cell to it (the
+//   frame of a twin restored with the kills taken out of its hit record, so with no dying row, holds them the same).
 // A creature "in view" is found here from the sim, not from the frame: its bearing inside the view by its radius and
 // a column, and a clear line of sight from the eye to its mid-height (sim/los.ts).
 
@@ -482,9 +483,33 @@ describe('the replays', () => {
     for (let t = m; t <= last; t++) expect(id2(t).size, `tick ${t}`).toBe(0);
   }, REPLAY_TIMEOUT_MS);
 
-  it.each(['crowd-alert', 'weapon-switch'])('%s at pixel4a-landscape, the hit-red property: each survivor hit’s creature is red on each of its next HURT_TICKS frames it is drawn on (and on its hit’s frame), and on none after unless hit again; each killed creature is drawn, red, on every frame before its M it stands in view on, and never from M', (name) => {
+  it('the dry run (pixel4a-portrait; tools/bots/dry-run.ts): the fist’s two blows on the dim-room gunner (id3) at 580 and 600, as the player walks into it: red on its first blow’s frame and the HURT_TICKS after, not red again until the second, its kill, which holds it in pain whenever it stands in view before 620, and nothing draws it from 620', () => {
+    const { hits, looks, inViewAt, species, last } = replayLooks('dry-run', PORTRAIT);
+    expect(hits.filter((h) => h.id === 3).map((h) => [h.tick, h.kill])).toEqual([[580, false], [600, true]]);
+    const id3 = (t: number): Map<string, Look> => looks.get(t)?.get(3) ?? new Map();
+    expect(id3(579).size, 'before the first blow: drawn').toBeGreaterThan(0);
+    expect(anyTinted(id3(579)), 'before the first blow: not red').toBe(false);
+    for (let t = 580; t < 580 + HURT_TICKS; t++) expect(allTinted(id3(t)), `tick ${t}`).toBe(true);
+    for (let t = 580 + HURT_TICKS; t < 600; t++) {
+      expect(id3(t).size, `tick ${t}: drawn`).toBeGreaterThan(0);
+      expect(anyTinted(id3(t)), `tick ${t}: not red`).toBe(false);
+    }
+    const m = holdEnd(600);
+    expect(m).toBe(620);
+    const held: number[] = [];
+    for (let t = 600; t < m; t++) {
+      if (inViewAt.get(t)!.has(3)) expect(id3(t).size, `tick ${t}: in view, held`).toBeGreaterThan(0);
+      if (id3(t).size === 0) continue;
+      held.push(t);
+      expect(allTinted(id3(t)) && inPain(id3(t), species(3)), `tick ${t}: red, in pain`).toBe(true);
+    }
+    expect(held[0], 'on the kill’s frame').toBe(600);
+    for (let t = m; t <= last; t++) expect(id3(t).size, `tick ${t}`).toBe(0);
+  }, REPLAY_TIMEOUT_MS);
+
+  it.each(['crowd-alert', 'dry-run', 'weapon-switch'])('%s at pixel4a-landscape, the hit-red property: each survivor hit’s creature is red on each of its next HURT_TICKS frames it is drawn on (and on its hit’s frame), and on none after unless hit again; each killed creature is drawn, red, on every frame before its M it stands in view on, and never from M', (name) => {
     const { hits, looks, inViewAt, species, last } = replayLooks(name, LANDSCAPE);
-    expect(hits.length).toBe({ 'crowd-alert': 18, 'weapon-switch': 4 }[name]);
+    expect(hits.length).toBe({ 'crowd-alert': 18, 'dry-run': 19, 'weapon-switch': 4 }[name]);
     const cells = (id: number, t: number): Map<string, Look> => looks.get(t)?.get(id) ?? new Map();
     const bad: string[] = [];
     let redFrames = 0;
@@ -526,7 +551,7 @@ describe('the replays', () => {
   // snapshot with the kills' stamps taken out of its hit record (so no dying row) draws every live letter, warning
   // and projectile exactly where, and as, the frame does.
   describe.each(gateLayouts([PORTRAIT, LANDSCAPE]))('at %s: no live letter, warning or projectile loses a cell to a dying row', (layout) => {
-    it.each(['crowd-alert', 'stress-arena', 'weapon-switch'])('%s', (name) => {
+    it.each(['crowd-alert', 'dry-run', 'stress-arena', 'weapon-switch'])('%s', (name) => {
       const rp = replay(name);
       const text = level(rp.header.level);
       const s = sessionForReplay(rp, text, { name, layout });

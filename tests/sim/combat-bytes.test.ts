@@ -12,9 +12,10 @@
 // checkActors refuses any other value ('bad combat state', 'bad creature i
 // state'), and decodeSimInto then leaves the sim untouched. decodeActors
 // restores them, so a state round-trips, and a state from before them (the
-// bytes 0) restores with no count, no strike and no drop taken. In all 8
-// committed replays they are 0 in every state, so encodeSim, simHash and every
-// committed sim column are unchanged.
+// bytes 0) restores with no count, no strike and no drop taken. In the 8
+// replays committed before them they are 0 in every state, so encodeSim,
+// simHash and each of those sim columns are unchanged; the dry run
+// (tests/replays/dry-run.replay.txt), committed with them, sets each.
 //
 // The tests set ActorState's fields by hand, so they pin the bytes whatever
 // sets the fields.
@@ -31,7 +32,7 @@ import { level } from '../render/scene.ts';
 
 const FIRE: TickIntent = { ...IDLE_INTENT, fire: 1 };
 
-/** The committed replays (tests/replays/): none runs dry, strikes or comes within take range of a death point. */
+/** The replays committed before the bytes (tests/replays/): none runs dry, strikes or comes within take range of a death point. */
 const REPLAYS = ['crowd-alert', 'door-use', 'lift-ride', 'stress-arena', 'turn-sweep', 'walk-route', 'warn-at-tick-100', 'weapon-switch'] as const;
 
 /** Two gunners on the player's aim line in a room 12 by 3 cells inside (tests/sim/actors.test.ts's rifle room). */
@@ -192,7 +193,7 @@ describe('the refusals: checkActors names each, and decodeSimInto leaves the sim
   });
 });
 
-describe('in all 8 committed replays', () => {
+describe('in the 8 replays committed before them', () => {
   /** The OR of the combat header's @18-19 and every creature's @37 in one encoded state. */
   function scan(s: Sim, bytes: Uint8Array): number {
     const h = header(s);
@@ -230,5 +231,36 @@ describe('in all 8 committed replays', () => {
     }
     expect(states).toBe(rp.ticks + 1);
     expect(set).toBe(0);
+  });
+
+  it('the dry run, committed with them (tools/bots/dry-run.ts), sets each, and its bytes are the sim’s on every tick: the count on the ticks it is dry, the strike bit from its first strike to its next rifle shot, and the dim-room gunner’s drop taken from its kill on', { timeout: REPLAY_TIMEOUT_MS }, () => {
+    const rp = replay('dry-run');
+    const parsed = parseLevel(levelText(rp.header.level));
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const s = createSim(parsed.level, rp.header.seed);
+    const ticks = { dry: 0, counted: 0, struck: [] as number[], taken: [] as number[] };
+    let cleared = -1;
+    let clearedBy = 0;
+    let kill = -1;
+    for (const x of expandReplay(rp)) {
+      stepSim(s, x);
+      const bytes = encodeSim(s);
+      const u16 = new DataView(bytes.buffer).getUint16(header(s) + 18, true);
+      expect([u16 & 0x1ff, u16 >> 9, bytes[creatureByteOffset(s, 2) + 37]], `tick ${s.tick}`).toEqual([s.act.refillT, s.act.struck, s.act.cDrop[2]]);
+      if (s.act.ammo === 0) ticks.dry++;
+      if (s.act.refillT > 0) ticks.counted++;
+      if (s.act.struck === 1) ticks.struck.push(s.tick);
+      else if (ticks.struck.length > 0 && cleared < 0) [cleared, clearedBy] = [s.tick, s.act.shotWeapon];
+      if (s.act.cDrop[2] === 1) ticks.taken.push(s.tick);
+      if (kill < 0 && s.act.cState[2] === CreatureState.dead) kill = s.tick;
+    }
+    // The count is above 0 on every dry tick: a live player's spend's tick counts 1, and the refill's lands with rounds.
+    expect(ticks.counted).toBe(ticks.dry);
+    expect(ticks.dry).toBeGreaterThan(REFILL_TICKS);
+    const [first, last] = [ticks.struck[0]!, ticks.struck.at(-1)!];
+    expect(ticks.struck).toEqual(Array.from({ length: last - first + 1 }, (_, k) => first + k));
+    expect([cleared, clearedBy], 'cleared by the rifle’s shot').toEqual([last + 1, 1]);
+    expect(kill).toBeGreaterThan(first);
+    expect(ticks.taken).toEqual(Array.from({ length: rp.ticks - kill + 1 }, (_, k) => kill + k));
   });
 });

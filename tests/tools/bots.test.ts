@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { CROWD_BOT, recordCrowdAlert } from '../../tools/bots/crowd-alert.ts';
+import { DRY_BOT, recordDryRun } from '../../tools/bots/dry-run.ts';
 import { recordStressArena, STRESS_BOT } from '../../tools/bots/stress-arena.ts';
 import { replayPath } from '../../tools/lib/files.ts';
 
@@ -24,9 +25,14 @@ describe('tools/bots', () => {
     expect(recordStressArena({ ...STRESS_BOT, turnFactor: 1 })).not.toBe(committed('stress-arena'));
   }, 30_000);
 
-  it('--check exits 0 and says so in JSON', () => {
-    const tool = fileURLToPath(new URL('../../tools/bots/crowd-alert.ts', import.meta.url));
+  it('dry-run: the bot reproduces the committed replay; its doorway point moved by 0.1 does not', () => {
+    expect(recordDryRun()).toBe(committed('dry-run'));
+    expect(recordDryRun({ ...DRY_BOT, door: [DRY_BOT.door[0], DRY_BOT.door[1] - 0.1] })).not.toBe(committed('dry-run'));
+  }, 30_000);
+
+  it.each(['crowd-alert', 'dry-run'])('%s: --check exits 0 and says so in JSON', (name) => {
+    const tool = fileURLToPath(new URL(`../../tools/bots/${name}.ts`, import.meta.url));
     const out = execFileSync(process.execPath, [tool, '--check', '--json'], { encoding: 'utf8' });
-    expect(JSON.parse(out)).toEqual({ ok: true, replay: 'crowd-alert', identical: true });
+    expect(JSON.parse(out)).toEqual({ ok: true, replay: name, identical: true });
   }, 30_000);
 });

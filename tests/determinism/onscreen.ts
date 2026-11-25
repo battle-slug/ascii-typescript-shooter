@@ -1,6 +1,6 @@
 // The shot trace and impact marks on screen (typeset/shots.ts; the user's "the
 // trace of player's shot should also be shown every time the player shoots"):
-// every shot of the three firing replays, at the 60 Hz tier (a typeset a
+// every shot of the four firing replays, at the 60 Hz tier (a typeset a
 // tick, through Session tick()) and at 30 Hz (2 ticks a typeset, through the
 // batch path) at both phases, on a replay's header layout or another layout.
 // A cell counts as shown only where it wins the layer composite (overlayWins):
@@ -38,8 +38,10 @@ import { EYE_HEIGHT, MAX_RANGE, PLAYER_RADIUS, RIFLE_PERIOD_TICKS } from '../../
 import { aimMarkCells } from '../../src/core/typeset/aim.ts';
 import { level, replay as readReplay } from './shared.ts';
 
-/** The replays that fire: the rifle in all three, the launcher in weapon-switch. */
-export const FIRING = ['crowd-alert', 'stress-arena', 'weapon-switch'] as const;
+/** The replays that fire: the rifle in all four, the launcher in the dry run and weapon-switch. */
+export const FIRING = ['crowd-alert', 'dry-run', 'stress-arena', 'weapon-switch'] as const;
+/** The launcher's shots per replay that fires it. */
+const SHELLS: Readonly<Record<string, number>> = { 'dry-run': 9, 'weapon-switch': 2 };
 export const CADENCES = [
   { label: '60 Hz', every: 1, phase: 0 },
   { label: '30 Hz, the typesets on even ticks', every: 2, phase: 0 },
@@ -272,13 +274,14 @@ export function onScreen(name: string, every: number, phase: number, layout?: Ru
 
 /**
  * The on-screen checks of one run: no failure, every rifle trace in exactly TRACE_TICKS typesets a tick apart (2 at the
- * 2-tick cadence) with its muzzle cell each time, impacts checked, and weapon-switch's two launcher shots and their flight.
+ * 2-tick cadence) with its muzzle cell each time, impacts checked, and the launcher's shots and their flight (the dry
+ * run's nine, weapon-switch's two; none in the other replays).
  */
 export function expectOnScreen(name: string, every: number, phase: number, layout?: RunOptions['layout']): OnScreen {
   const r = onScreen(name, every, phase, layout);
   expect(r.failures).toEqual([]);
   expect(r.rifle).toBeGreaterThan(0);
-  if (name === 'weapon-switch') expect(r.launcher).toBe(2);
+  expect(r.launcher).toBe(SHELLS[name] ?? 0);
   // A trace is in exactly TRACE_TICKS typesets a tick apart, and in exactly 2 at the 2-tick cadence.
   expect(r.ageTypesets.size).toBe(r.rifle);
   for (const [tick, n] of r.ageTypesets) {
@@ -286,7 +289,7 @@ export function expectOnScreen(name: string, every: number, phase: number, layou
     expect(r.traced.get(tick), `the shot of ${tick}`).toBe(n);
   }
   expect(r.impactCells).toBeGreaterThan(r.rifle);
-  if (name === 'weapon-switch') {
+  if (name in SHELLS) {
     expect(r.streakFrames).toBeGreaterThan(every === 1 ? 40 : 20);
     expect(r.heads).toBeGreaterThan(0);
   }

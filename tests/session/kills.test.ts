@@ -28,9 +28,10 @@ const open = (name: string): Session => {
   return sessionForReplay(rp, level(rp.header.level), { name });
 };
 
-/** Each committed replay's kills: its kill ticks, in order (every one the rifle's). */
+/** Each committed replay's kills: its kill ticks, in order (the rifle's, but the dry run's first two: a shell's and the fist's). */
 const KILLS: Readonly<Record<string, readonly number[]>> = {
   'crowd-alert': [32, 56, 121, 497],
+  'dry-run': [39, 600, 650, 993],
   'stress-arena': [31, 61, 97, 121, 157, 181, 205, 241, 289, 319, 355, 403],
   'weapon-switch': [46],
 };

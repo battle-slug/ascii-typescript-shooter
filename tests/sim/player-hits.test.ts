@@ -13,8 +13,10 @@
 //   decodeSimInto clears it; encodeSim never writes it, so simHash and every
 //   committed hash stay.
 // - On the committed replays it is non-zero on exactly the ticks health or armor
-//   fell (no replay toggles immortal mode or lets the player die), and never
-//   below hitN; with the mode on from tick 0, stress-arena counts the same hits.
+//   fell (no replay lets the player die), and never below hitN; the dry run
+//   alone turns immortal mode on (tools/bots/dry-run.ts), and while it is on its
+//   hits count and health and armor never fall; with the mode on from tick 0,
+//   stress-arena counts the same hits.
 //
 // The controls: the death test's twin at full health keeps counting after the
 // tick the other dies; and the never-encoded test sets the count to a value no
@@ -52,18 +54,19 @@ const SOURCES: readonly (readonly [string, () => Level, number])[] = [
   ['a spawner’s projectile', () => corridor(12, ['player 6.5 2.5 180', 'spawner 2.5 2.5 0']), SPAWNER_PERIOD_TICKS + Math.ceil(5 / SPAWNER_SPEED)],
 ];
 
-/** One tick after stepSim: its tick, this tick's count, health and armor, and hitN. */
+/** One tick after stepSim: its tick, this tick's count, health and armor, hitN, and whether immortal mode is on. */
 interface Tick {
   readonly tick: number;
   readonly hurt: number;
   readonly health: number;
   readonly armor: number;
   readonly hitN: number;
+  readonly immortal: boolean;
 }
 function trace(s: Sim, intents: readonly TickIntent[]): Tick[] {
   return intents.map((i) => {
     stepSim(s, i);
-    return { tick: s.tick, hurt: s.act.hurtN, health: s.act.health, armor: s.act.armor, hitN: s.act.hitN };
+    return { tick: s.tick, hurt: s.act.hurtN, health: s.act.health, armor: s.act.armor, hitN: s.act.hitN, immortal: s.act.immortal === 1 };
   });
 }
 const idle = (n: number, toggleFirst = false): TickIntent[] => Array.from({ length: n }, (_, t) => (toggleFirst && t === 0 ? TOGGLE : IDLE_INTENT));
@@ -134,16 +137,23 @@ describe('hurtN: this tick’s hits that landed on the player', () => {
 });
 
 describe('hurtN on the committed replays', () => {
-  /** Every replay's hits on the player (1 to 3 a tick), counted independently before hurtN existed: every damagePlayer call on a live player. */
-  const HITS: Readonly<Record<string, number>> = { 'crowd-alert': 5, 'door-use': 12, 'lift-ride': 8, 'stress-arena': 19, 'turn-sweep': 9, 'walk-route': 9, 'warn-at-tick-100': 6, 'weapon-switch': 3 };
+  /**
+   * Every replay's hits on the player (1 to 3 a tick), counted independently before hurtN existed: every damagePlayer
+   * call on a live player. The dry run's (tools/bots/dry-run.ts), recorded with hurtN, land while immortal mode is on.
+   */
+  const HITS: Readonly<Record<string, number>> = { 'crowd-alert': 5, 'door-use': 12, 'dry-run': 21, 'lift-ride': 8, 'stress-arena': 19, 'turn-sweep': 9, 'walk-route': 9, 'warn-at-tick-100': 6, 'weapon-switch': 3 };
 
-  it.each(REPLAY_NAMES)('%s: non-zero on exactly the ticks health or armor fell, never below hitN, and the replay’s every hit counted', (name) => {
+  it.each(REPLAY_NAMES)('%s: non-zero on exactly the ticks health or armor fell, or immortal mode kept them, never below hitN, and the replay’s every hit counted', (name) => {
     const rp = replay(name);
     const lv = parseLevel(levelText(rp.header.level));
     if (!lv.ok) throw new Error(lv.reason);
     const ks = trace(createSim(lv.level, rp.header.seed), expandReplay(rp));
     expect(ks.every((k) => k.health > 0), 'nobody dies in a replay').toBe(true);
-    expect(counted(ks)).toEqual(fell(ks));
+    // Only the dry run turns immortal mode on: while it is on, health and armor never fall, and the hits still count.
+    expect(ks.some((k) => k.immortal), 'immortal mode').toBe(name === 'dry-run');
+    const mortal = (ts: readonly number[]): number[] => ts.filter((t) => !ks[t - 1]!.immortal);
+    expect(mortal(counted(ks))).toEqual(fell(ks));
+    expect(mortal(fell(ks))).toEqual(fell(ks));
     expect(ks.filter((k) => k.hurt < k.hitN).map((k) => k.tick)).toEqual([]);
     expect(ks.reduce((n, k) => n + k.hurt, 0)).toBe(HITS[name]);
   });

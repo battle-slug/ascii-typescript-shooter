@@ -14,10 +14,33 @@ import { describe, expect, it } from 'vitest';
 import { cellIndex, FLAGS, GLYPH, overlayIndex, ROLE, TEXEL_BYTES, type CellView } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
+import { AMMO_DEAD, AMMO_LOW, AMMO_OFF, AMMO_OUT, AMMO_OUT_FIST } from '../../src/core/input/status.ts';
 import { isClosed } from '../../src/core/render/contracts.ts';
+import { expandReplay, serializeReplay } from '../../src/core/replay/format.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
 import type { Session } from '../../src/core/session.ts';
-import { CREATURE_RADIUS, GUNNER_DAMAGE, GUNNER_SPEED, LAUNCHER_AMMO, LIFT_SPEED, PLAYER_RADIUS, RIFLE_AMMO, RIFLE_PERIOD_TICKS, SPITTER_SPEED, WARN_MAX, WARN_TICKS } from '../../src/core/tuning.ts';
+import {
+  AMMO_DROP,
+  CREATURE_RADIUS,
+  FIST_DAMAGE,
+  FIST_PERIOD_TICKS,
+  GUNNER_DAMAGE,
+  GUNNER_HEALTH,
+  GUNNER_SPEED,
+  LAUNCHER_AMMO,
+  LIFT_SPEED,
+  PLAYER_RADIUS,
+  PLAYER_START_AMMO,
+  REFILL_AMMO,
+  REFILL_TICKS,
+  RIFLE_AMMO,
+  RIFLE_DAMAGE,
+  RIFLE_PERIOD_TICKS,
+  SPITTER_HEALTH,
+  SPITTER_SPEED,
+  WARN_MAX,
+  WARN_TICKS,
+} from '../../src/core/tuning.ts';
 import { aimMarkCells } from '../../src/core/typeset/aim.ts';
 import { WEAPON_PIECES, weaponSize } from '../../src/core/typeset/weapon.ts';
 import { CADENCES, expectOnScreen, FIRING } from './onscreen.ts';
@@ -62,7 +85,7 @@ const overlapsCell = (x: number, y: number, r: number, cx: number, cy: number): 
 };
 
 it('the replays are committed', () => {
-  expect(NAMES).toEqual(['crowd-alert', 'door-use', 'lift-ride', 'stress-arena', 'turn-sweep', 'walk-route', 'warn-at-tick-100', 'weapon-switch']);
+  expect(NAMES).toEqual(['crowd-alert', 'door-use', 'dry-run', 'lift-ride', 'stress-arena', 'turn-sweep', 'walk-route', 'warn-at-tick-100', 'weapon-switch']);
 });
 
 describe('stress-arena', () => {
@@ -522,10 +545,194 @@ describe('weapon-switch', () => {
   });
 });
 
+// The dry run (tools/bots/dry-run.ts; origin R24, at the user's request: ammo that killed creatures drop, the out-of-
+// ammo signal, the rifle taking over a launcher that cannot fire, a slow refill at 0 and a fist): the one committed
+// stream through those paths. Immortal mode is on from tick 1, so no hit ends it. In order: three rifle shots, nine
+// shells (the first kills the lit-room spitter: a kill by the player's shell), the rifle taking over at 2 rounds, two
+// rounds to 0, a refused 2, the fist walked to the dim-room gunner (two blows while walking, the second a kill, its
+// drop taken), ten rounds to 0, the refill REFILL_TICKS later, its five rounds, and the refill counting again.
+describe('dry-run', () => {
+  /** Per tick, tick 0 included: what the sim says (state()) and the page's getters read. */
+  interface DryTick {
+    readonly ammo: number;
+    readonly weapon: number;
+    readonly shot: number;
+    readonly struck: boolean;
+    readonly cooldown: number;
+    readonly refill: number;
+    readonly immortal: boolean;
+    readonly alive: boolean;
+    readonly x: number;
+    readonly y: number;
+    /** Every creature's health and state, by id. */
+    readonly health: ReadonlyMap<number, number>;
+    readonly dead: ReadonlySet<number>;
+    /** The creatures whose drop lies untaken (state().pickups' `from`). */
+    readonly drops: ReadonlySet<number>;
+    /** The player's shells in flight. */
+    readonly shells: number;
+    readonly kills: number;
+    readonly ammoState: number;
+  }
+  const ticks: DryTick[] = [];
+  const record = (s: Session): void => {
+    const st = s.state();
+    const p = st.player;
+    ticks[s.tick] = {
+      ammo: p.ammo,
+      weapon: p.weapon,
+      shot: p.shot,
+      struck: p.struck,
+      cooldown: p.fireCooldown,
+      refill: p.refill,
+      immortal: p.immortal,
+      alive: p.alive,
+      x: p.x,
+      y: p.y,
+      health: new Map(st.actors.map((a) => [a.id, a.health])),
+      dead: new Set(st.actors.filter((a) => a.state === 'dead').map((a) => a.id)),
+      drops: new Set(st.pickups.flatMap((k) => (k.from === undefined ? [] : [k.from]))),
+      shells: st.projectiles.filter((q) => q.fromPlayer).length,
+      kills: s.kills,
+      ammoState: s.ammoState,
+    };
+  };
+  const at = (t: number): DryTick => {
+    if (ticks.length === 0) {
+      const rp = readReplay('dry-run');
+      record(runReplay(rp, level(rp.header.level), { to: 0 }).session);
+      run('dry-run', record);
+    }
+    return ticks[t]!;
+  };
+  const RP = readReplay('dry-run');
+  const INTENTS = expandReplay(RP);
+  const LAST = RP.ticks;
+  const all = (): number[] => Array.from({ length: LAST + 1 }, (_, t) => t);
+  /** The ticks a shot of `weapon` (1 the rifle, 2 the launcher) or a strike (3) happened on. */
+  const attacks = (weapon: 1 | 2 | 3): number[] => all().filter((t) => (weapon === 3 ? t > 0 && at(t).struck && at(t).cooldown === FIST_PERIOD_TICKS : at(t).shot === weapon));
+  /** The lit-room spitter (entity 2) and the dim-room gunner (entity 3), the level's second and third creatures. */
+  const SPITTER = 2;
+  const GUNNER = 3;
+  /** The tick a creature's health first reads 0 or less, or -1. */
+  const deathOf = (id: number): number => all().findIndex((t) => at(t).dead.has(id));
+
+  it('1,061 ticks on the test level, seed 42, pixel4a-portrait, written intent=v3 (it selects the fist); immortal from tick 1 to 1059 and off on its last two ticks, alive on every tick', () => {
+    expect(RP.ticks).toBe(1061);
+    expect(RP.header).toMatchObject({ level: 'typesetter-test', seed: 42, layout: 'pixel4a-portrait' });
+    expect(serializeReplay(RP).split('\n')[0]).toContain(' intent=v3 ');
+    for (const t of all()) {
+      expect(at(t).immortal, `tick ${t}`).toBe(t >= 1 && t <= 1059);
+      expect(at(t).alive, `tick ${t}`).toBe(true);
+    }
+  });
+
+  it('three rifle shots at the lit-room spitter (PLAYER_START_AMMO to 47), then 2 and nine launcher shells (47 to 2); the first shell kills the spitter on a tick with no shot or strike, as a shell of the player’s stops', () => {
+    const rifle = attacks(1);
+    const shells = attacks(2);
+    expect(shells).toHaveLength(9);
+    expect(rifle.filter((t) => t < shells[0]!)).toEqual([2, 8, 14]);
+    expect(at(0).ammo).toBe(PLAYER_START_AMMO);
+    expect(at(14).ammo).toBe(PLAYER_START_AMMO - 3 * RIFLE_AMMO);
+    expect(at(14).health.get(SPITTER)).toBe(SPITTER_HEALTH - 3 * RIFLE_DAMAGE);
+    expect(INTENTS[14]!.weapon, 'tick 15: 2').toBe(2);
+    expect(at(15).weapon).toBe(2);
+    expect(at(shells.at(-1)!).ammo).toBe(PLAYER_START_AMMO - 3 * RIFLE_AMMO - 9 * LAUNCHER_AMMO);
+    for (const [i, t] of shells.entries()) expect(at(t).ammo, `shell ${i + 1}`).toBe(at(t - 1).ammo - LAUNCHER_AMMO);
+    // The first shell flies; the spitter dies before the second, on a tick of no shot or strike, as a shell stops.
+    const death = deathOf(SPITTER);
+    expect(death).toBeGreaterThan(shells[0]!);
+    expect(death).toBeLessThan(shells[1]!);
+    expect([at(death).shot, at(death).struck]).toEqual([0, false]);
+    expect(at(death).shells).toBe(at(death - 1).shells - 1);
+    expect(at(death).kills).toBe(1);
+  });
+
+  it('the rifle takes over the launcher on the tick after its last shell, with no weapon pressed; two more rounds leave 0; 2 pressed at 0 is refused', () => {
+    const last = attacks(2).at(-1)!;
+    expect(at(last).weapon, 'the launcher’s last shot').toBe(2);
+    expect(at(last).ammo).toBeLessThan(LAUNCHER_AMMO);
+    expect(INTENTS[last]!.weapon, `tick ${last + 1}: nothing pressed`).toBe(0);
+    expect(at(last + 1).weapon).toBe(1);
+    const two = attacks(1).filter((t) => t > last).slice(0, 2);
+    expect(at(two[1]!).ammo).toBe(0);
+    for (let t = last + 1; t <= two[1]!; t++) expect(at(t).weapon, `tick ${t}`).toBe(1);
+    // The next tick presses 2, at 0 rounds: refused, the rifle stays in hand.
+    expect(INTENTS[two[1]!]!.weapon).toBe(2);
+    expect(at(two[1]! + 1)).toMatchObject({ ammo: 0, weapon: 1 });
+  });
+
+  it('the fist: 3 selects it at 0 rounds; it strikes every FIST_PERIOD_TICKS while the player walks, out of reach a miss; two blows of FIST_DAMAGE land on the dim-room gunner on ticks the player walked, the second a kill, and on that tick its drop (AMMO_DROP) is taken: the stream’s one drop taken', () => {
+    const press = INTENTS.findIndex((x) => x.weapon === 3) + 1;
+    expect(at(press)).toMatchObject({ weapon: 3, ammo: 0 });
+    const strikes = attacks(3);
+    expect(strikes.length).toBe(4);
+    for (let k = 1; k < strikes.length; k++) expect(strikes[k]! - strikes[k - 1]!, `strike ${k + 1}`).toBe(FIST_PERIOD_TICKS);
+    const health = (t: number): number => at(t).health.get(GUNNER)!;
+    const blows = strikes.filter((t) => health(t) < health(t - 1));
+    expect(blows).toEqual(strikes.slice(2));
+    expect(blows.map((t) => [health(t - 1), health(t)])).toEqual([
+      [GUNNER_HEALTH, GUNNER_HEALTH - FIST_DAMAGE],
+      [GUNNER_HEALTH - FIST_DAMAGE, GUNNER_HEALTH - 2 * FIST_DAMAGE],
+    ]);
+    expect(GUNNER_HEALTH - 2 * FIST_DAMAGE).toBe(0);
+    // Its health falls on the blows' ticks alone; the player walked on every tick from the press to the kill.
+    for (let t = press; t <= blows[1]!; t++) {
+      if (!blows.includes(t)) expect(health(t), `tick ${t}`).toBe(health(t - 1));
+      if (t > press) expect(Math.hypot(at(t).x - at(t - 1).x, at(t).y - at(t - 1).y), `tick ${t}: the player walked`).toBeGreaterThan(0);
+    }
+    for (const t of strikes) expect([INTENTS[t - 1]!.move, INTENTS[t - 1]!.fire], `strike on ${t}`).toEqual([1, 1]);
+    const kill = blows[1]!;
+    expect(deathOf(GUNNER)).toBe(kill);
+    expect(at(kill)).toMatchObject({ ammo: AMMO_DROP, weapon: 3, shot: 0 });
+    expect(at(kill - 1).ammo).toBe(0);
+    expect(at(kill).drops.has(GUNNER), 'taken on the kill’s tick').toBe(false);
+    // No other drop is ever taken: every other dead creature's lies on the floor from its death to the end.
+    for (const t of all()) for (const id of at(t).dead) if (id !== GUNNER) expect(at(t).drops.has(id), `tick ${t}: creature ${id}’s drop`).toBe(true);
+  });
+
+  it('then 1 and ten rifle rounds to 0; REFILL_TICKS ticks at 0 rounds, the refill count 1 on the spend’s tick up to REFILL_TICKS; REFILL_AMMO rounds on the next; five rounds to 0 and the count runs again to the end', () => {
+    const kill = deathOf(GUNNER);
+    expect(INTENTS[kill]!.weapon, `tick ${kill + 1}: 1`).toBe(1);
+    expect(at(kill + 1).weapon).toBe(1);
+    const after = attacks(1).filter((t) => t > kill);
+    expect(after).toHaveLength(10 + REFILL_AMMO);
+    const dry = after[9]!;
+    expect(at(dry).ammo).toBe(0);
+    for (const [k, t] of after.slice(0, 10).entries()) expect(at(t).ammo, `round ${k + 1}`).toBe(AMMO_DROP - (k + 1) * RIFLE_AMMO);
+    // The refill: the states after dry..dry + REFILL_TICKS − 1 hold 0 rounds, with no fire held; the one after holds REFILL_AMMO.
+    for (let t = dry; t < dry + REFILL_TICKS; t++) {
+      expect([at(t).ammo, at(t).refill], `tick ${t}`).toEqual([0, t - dry + 1]);
+      if (t > dry) expect(INTENTS[t - 1]!.fire, `tick ${t}`).toBe(0);
+    }
+    expect([at(dry + REFILL_TICKS).ammo, at(dry + REFILL_TICKS).refill]).toEqual([REFILL_AMMO, 0]);
+    expect(after.slice(10)[0]).toBe(dry + REFILL_TICKS + 1);
+    const out = after.at(-1)!;
+    expect(at(out).ammo).toBe(0);
+    for (let t = out; t <= LAST; t++) expect([at(t).ammo, at(t).refill], `tick ${t}`).toEqual([0, t - out + 1]);
+  });
+
+  it('kills: the spitter by a shell, the gunner by the fist, two more by the rifle; Session.kills is the dead count on every tick', () => {
+    for (const t of all()) expect(at(t).kills, `tick ${t}`).toBe(at(t).dead.size);
+    const deaths = [...at(LAST).dead].map((id) => [id, deathOf(id)] as const).sort((a, b) => a[1] - b[1]);
+    expect(deaths.map(([id]) => id).slice(0, 2)).toEqual([SPITTER, GUNNER]);
+    expect(deaths).toHaveLength(4);
+    for (const [id, t] of deaths.slice(2)) expect([at(t).shot, at(t).health.get(id)! <= 0], `creature ${id} on ${t}`).toEqual([1, true]);
+  });
+
+  it('the out-of-ammo signal’s state (Session.ammoState) runs its whole table along it: off; low after the switch; out with a gun; out with the fist; off from the drop; low and out on the ten rounds; low from the refill; out again; never dead', () => {
+    const kind = (t: number): number => (at(t).ammoState >= AMMO_LOW ? at(t).ammoState : at(t).ammoState & ~7);
+    const runs: number[] = [];
+    for (const t of all()) if (runs.at(-1) !== kind(t)) runs.push(kind(t));
+    expect(runs).toEqual([AMMO_OFF, AMMO_LOW, AMMO_OUT, AMMO_OUT_FIST, AMMO_OFF, AMMO_LOW, AMMO_OUT, AMMO_LOW, AMMO_OUT]);
+    expect(all().some((t) => at(t).ammoState === AMMO_DEAD)).toBe(false);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // The shot trace and impact marks on screen (tests/determinism/onscreen.ts;
 // the user's "the trace of player's shot should also be shown every time the
-// player shoots"): every shot of the three firing replays at their header
+// player shoots"): every shot of the four firing replays at their header
 // layout, at 60 Hz and at 30 Hz at both phases, judged by what the layer
 // composite shows. onscreen.shared.test.ts runs the same checks at a
 // landscape preset and on a 9-row grid.

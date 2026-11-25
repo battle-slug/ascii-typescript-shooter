@@ -425,11 +425,17 @@ describe('state().pickups lists the drops not yet taken', () => {
   });
 });
 
-describe('in the 8 committed replays', () => {
-  /** Kills per replay (every one the rifle's): no player comes within the take radius of a death point. */
-  const KILLS: Readonly<Record<string, number>> = { 'crowd-alert': 4, 'stress-arena': 12, 'weapon-switch': 1 };
+describe('in the committed replays', () => {
+  /** Kills per replay (the rifle's, but the dry run's shell kill and fist kill). */
+  const KILLS: Readonly<Record<string, number>> = { 'crowd-alert': 4, 'dry-run': 4, 'stress-arena': 12, 'weapon-switch': 1 };
+  /**
+   * The drops taken, by creature index: the dry run's fist kill's alone (tools/bots/dry-run.ts walks the player on into
+   * the dim-room gunner, its third creature, as the blows land). No other player comes within the take radius of a
+   * death point.
+   */
+  const TAKEN: Readonly<Record<string, readonly number[]>> = { 'dry-run': [2] };
 
-  it.each(REPLAY_NAMES)('%s: every death leaves its drop at the point the creature fell, and none is taken', { timeout: REPLAY_TIMEOUT_MS }, (name) => {
+  it.each(REPLAY_NAMES)('%s: every death leaves its drop at the point the creature fell, and none is taken but the dry run’s fist kill’s', { timeout: REPLAY_TIMEOUT_MS }, (name) => {
     const rp = replay(name);
     const s = createSim(parse(levelText(rp.header.level)), rp.header.seed);
     const fell: ([number, number] | null)[] = Array.from({ length: s.act.n }, () => null);
@@ -440,7 +446,9 @@ describe('in the 8 committed replays', () => {
     }
     const dead = fell.flatMap((p, i) => (p === null ? [] : [i]));
     expect(dead).toHaveLength(KILLS[name] ?? 0);
-    expect(drops(s)).toEqual(dead);
+    const taken = TAKEN[name] ?? [];
+    expect(drops(s)).toEqual(dead.filter((i) => !taken.includes(i)));
+    expect(dead.filter((i) => s.act.cDrop[i] === 1)).toEqual(taken);
     for (const i of dead) expect(dropAt(s, i), `creature ${i}`).toEqual(fell[i]);
   });
 });

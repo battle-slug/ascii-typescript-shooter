@@ -9,7 +9,7 @@
 // body fits, and nothing falls. A future cause of a creature's death would
 // have to tell the count apart before it lands, and these tests fail until it
 // does:
-// - behavioural: on every tick of the 8 committed replays, and of scripted
+// - behavioural: on every tick of the committed replays, and of scripted
 //   streams that put spawner shells, spits and a gunner's shots through live
 //   creatures, hold a door open on one, carry one on a lift and punch two, a
 //   creature's health falls only by the player's shots and blows of that tick:
@@ -119,21 +119,26 @@ describe('behavioural: a creature’s health falls only by the player’s shots 
     for (const c of dead(s)) expect(s.act.cHealth[c]).toBeLessThanOrEqual(0);
   });
 
-  it('the committed replays’ falls: the rifle’s hits, and no shell hit or blow among them (the scripted streams below have them)', () => {
+  it('the committed replays’ falls: the rifle’s hits, and no shell hit or blow among them but the dry run’s one shell kill and two blows (the scripted streams below have more)', () => {
     let rifle = 0;
-    let shell = 0;
-    let fist = 0;
+    const others = { shell: 0, fist: 0 };
+    let dry: Falls = NONE();
     for (const name of REPLAY_NAMES) {
       const rp = replay(name);
       const parsed = parseLevel(levelText(rp.header.level));
       if (!parsed.ok) throw new Error(parsed.reason);
       const f = playerFalls(createSim(parsed.level, rp.header.seed), expandReplay(rp));
       rifle += f.rifle;
-      shell += f.shell;
-      fist += f.fist;
+      if (name === 'dry-run') dry = f;
+      else {
+        others.shell += f.shell;
+        others.fist += f.fist;
+      }
     }
     expect(rifle).toBeGreaterThan(50);
-    expect([shell, fist]).toEqual([0, 0]);
+    expect(others).toEqual({ shell: 0, fist: 0 });
+    // tools/bots/dry-run.ts: the launcher's first shell kills the lit-room spitter, and the fist's two blows the dim-room gunner.
+    expect([dry.shell, dry.fist]).toEqual([1, 2]);
   }, REPLAY_TIMEOUT_MS);
 
   /** A room 20 by 3 cells inside (x 1-20, y 1-3) with `things`. */
