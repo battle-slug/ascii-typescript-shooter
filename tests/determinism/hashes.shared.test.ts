@@ -39,4 +39,17 @@ describe('a mismatch against the committed set', () => {
     const msg = await divergenceMessage(name, replay, LEVEL, hashes, tampered, false);
     expect(msg).toBe(`${await engine()}: first divergence: tick 50, layer fg`);
   });
+
+  it('the dry run’s set too (tools/bots/dry-run.ts): a sim hash tampered on its shell’s kill (tick 39) is named, before a frame layer tampered later', async () => {
+    const name = 'dry-run';
+    const replay = readReplay(name);
+    const { hashes } = runReplay(replay, LEVEL, { name, to: 60 });
+    const committed = HASHES.get(name)!;
+    const tampered = committed
+      .replace(/^( {4}\[39, )"[0-9a-f]{8}"/m, '$1"00000000"')
+      .replace(/^( {4}\[45, "[0-9a-f]{8}", )"[0-9a-f]{8}"/m, '$1"00000000"');
+    expect(tampered).not.toBe(committed);
+    expect(await divergenceMessage(name, replay, LEVEL, hashes, committed, false)).toMatch(/first divergence: tick 61, layer length$/);
+    expect(await divergenceMessage(name, replay, LEVEL, hashes, tampered, false)).toBe(`${await engine()}: first divergence: tick 39, layer sim`);
+  });
 });
