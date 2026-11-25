@@ -14,6 +14,9 @@
 // - The copy fallback opens in #view, covering it, and its Escape closes it
 //   only; the ?record=1 bar mounts in #view at the first layout and the
 //   ?bakeoff=1 bar at Start, both above the strip.
+// - ?bakeoff=1 has no creatures and the player keeps its 50 rounds: once the
+//   run has started, the kill counter reads KILLS 0 and the out-of-ammo
+//   signal is hidden, its status line silent.
 // - The fallback keeps the focus while it is open, and when it closes over
 //   the start or pause dialog (its Escape, or a slow write's late success)
 //   the dialog's button takes the focus back (ui/dialog.ts focus, called
@@ -24,11 +27,13 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { COPY_GIVE_UP_MS } from '../../src/core/input/copy.ts';
 import type { LegendEntry } from '../../src/core/input/legend.ts';
+import { killsText } from '../../src/core/input/status.ts';
 import { TRIAL_UI_ID } from '../../src/web/font-trial.ts';
 import { REPLAY_UI_ID } from '../../src/web/replay-ui.ts';
 import { COPY_FALLBACK_ID } from '../../src/web/ui/copy.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { legendGroups, type LegendGroup } from '../../src/web/ui/legend.ts';
+import { AMMO_ID, AMMO_STATUS_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 import { mountPage, type PageLayout } from './page.ts';
 
 /** The run's params, as main.ts reads them (dev and preview builds; the browser tests are dev builds). */
@@ -150,6 +155,11 @@ describe('main.ts on the page', () => {
     // Paused again, so no rAF loop runs on after the file.
     await userEvent.keyboard('{Escape}');
     expect(byId(DIALOG_ID)?.style.display, 'paused').toBe('flex');
+  });
+
+  it('?bakeoff=1 has no creatures and the player its 50 rounds: after the run started, the kill counter reads KILLS 0, the ammo signal is hidden and its status line has said nothing', () => {
+    expect([byId(KILLS_ID)?.parentElement, byId(AMMO_ID)?.parentElement]).toEqual([page.view, page.view]);
+    expect([byId(KILLS_ID)?.textContent, byId(AMMO_ID)?.hidden, byId(AMMO_STATUS_ID)?.textContent]).toEqual([killsText(0), true, '']);
   });
 
   it("the copy fallback closing over the pause dialog gives its button the focus back: after a slow write's late success, and after the fallback's Escape", async () => {

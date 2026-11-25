@@ -91,6 +91,27 @@ describe('tools/alloc-check.ts', () => {
     expect(r.code).toBe(1);
   }, 120_000);
 
+  // main.ts's uploadCurrent runs on every typeset; alloc-check's typeset branch must read each Session getter it reads
+  // (the palette sync's options, the cells and overlay texels, the frame border, immortal mode, the kill count and the
+  // ammo signal's state), so an allocating getter fails the gate, not only its own heap test.
+  it("reads on every typeset each Session getter main.ts's uploadCurrent reads; a getter it misses is caught (the control)", () => {
+    const main = readFileSync(fileURLToPath(new URL('../../src/web/main.ts', import.meta.url)), 'utf8');
+    const alloc = readFileSync(ALLOC, 'utf8');
+    /** The `session.<name>` reads in the text between `from` and the first `to` after it. */
+    const readsIn = (src: string, from: string, to: string): string[] => {
+      const i = src.indexOf(from);
+      const j = src.indexOf(to, i + from.length);
+      if (i < 0 || j < 0) throw new Error(`no ${JSON.stringify(from)} … ${JSON.stringify(to)}`);
+      return [...new Set([...src.slice(i, j).matchAll(/\bsession\.(\w+)/g)].map((m) => m[1] ?? ''))].sort();
+    };
+    const upload = readsIn(main, 'function uploadCurrent(): void {', '\n  }\n');
+    const typeset = readsIn(alloc, 'if (r.typeset) {', '\n    }\n');
+    expect(upload).toEqual(['ammoState', 'frame', 'hurtBorder', 'immortal', 'kills', 'options', 'overlay']);
+    expect(upload.filter((g) => !typeset.includes(g)), `alloc-check's typeset reads ${typeset.join(', ')}`).toEqual([]);
+    // The control: a getter uploadCurrent read that alloc-check does not.
+    expect([...upload, 'planeHashes'].filter((g) => !typeset.includes(g))).toEqual(['planeHashes']);
+  });
+
   it('runs the CI matrix by default: both replays at every tier, the weapon-range stream, plus a layout change to the tallest preset', () => {
     expect(CASES.map((c) => `${c.replay}@${c.tier}`)).toEqual([...TIERS.map((t) => `stress-arena@${t}`), ...TIERS.map((t) => `crowd-alert@${t}`), 'weapon-range@60', 'stress-arena@60']);
     const last = CASES[CASES.length - 1]!;

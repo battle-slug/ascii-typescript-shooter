@@ -20,10 +20,13 @@
 //   a `pause` event valued by its bit, and the page's verdict names it. Until
 //   the first one the run has no voiding event (the control), and a reason
 //   already set logs nothing more (a pagehide while hidden).
+// - The recorder's bar, fixed at the top right from Start, never meets the
+//   kill counter or the out-of-ammo signal in the view's bottom corners.
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { PLAYER_LEGEND, playerLegend, type LegendEntry } from '../../src/core/input/legend.ts';
+import { AMMO_OUT, ammoText } from '../../src/core/input/status.ts';
 import { LAYOUT_PRESETS } from '../../src/core/layout/presets.ts';
 import { solveLayout } from '../../src/core/layout/solve.ts';
 import { evaluateRun, voidsRun, type PerfEvent } from '../../src/core/perf/stats.ts';
@@ -32,6 +35,7 @@ import type { GlyphHook } from '../../src/web/agent-hook.ts';
 import { COPY_FALLBACK_ID } from '../../src/web/ui/copy.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { legendGroups, mountLegend, type LegendGroup } from '../../src/web/ui/legend.ts';
+import { AMMO_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 import { mountPage, type PageLayout } from './page.ts';
 
 /** The run's params, as main.ts reads them (dev and preview builds; the browser tests are dev builds). */
@@ -165,6 +169,28 @@ describe('main.ts with ?perf=1: every pause from Start on voids the run', () => 
     expect(hook().clock.paused).toBe(false);
     expect(voiding()).toEqual([]);
     expect(pauseReasons()).toEqual([]);
+  });
+
+  it('the recorder bar, fixed at the top right, never meets the kill counter or the ammo signal at the bottom (the signal with its longest text)', () => {
+    // The bar (perf/recorder.ts mountRecorderUi): fixed on the body, its buttons the export's.
+    const bar = [...document.body.children].find((el): el is HTMLElement => el instanceof HTMLDivElement && el !== page.shell && [...el.querySelectorAll('button')].some((b) => b.textContent === 'copy perf'));
+    if (bar === undefined) throw new Error('no recorder bar');
+    const ammo = document.getElementById(AMMO_ID);
+    const kills = document.getElementById(KILLS_ID);
+    if (ammo === null || kills === null) throw new Error('no labels');
+    const meets = (a: DOMRect, b: DOMRect): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    // The signal as it shows out of ammo with a gun in hand (it is hidden at the run's 50 rounds), then put back.
+    const was = { hidden: ammo.hidden, text: ammo.textContent };
+    ammo.hidden = false;
+    ammo.textContent = ammoText(AMMO_OUT + 5);
+    try {
+      const b = rect(bar);
+      expect(b.top, 'at the top').toBeLessThan(rect(page.view).top + 40);
+      for (const el of [kills, ammo]) expect(meets(b, rect(el)), `${el.id} ${JSON.stringify(rect(el))}, the bar ${JSON.stringify(b)}`).toBe(false);
+    } finally {
+      ammo.hidden = was.hidden;
+      ammo.textContent = was.text;
+    }
   });
 
   it('the copy fallback opening mid-run (Pause.modal) logs a pause, and the verdict names it', async () => {
