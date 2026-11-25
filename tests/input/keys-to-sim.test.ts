@@ -9,7 +9,7 @@
 //   the keys must give (state() and simHash(), exactly), and the binding's
 //   named effect: the step along the facing, the strafe, the turn, the
 //   rifle's shots and its hit on gunner 1, the door, the weapons and the
-//   cooldown they share, immortal mode.
+//   cooldown they share, the fist's strike, immortal mode.
 // - Negative controls in every case: the same script with each key replaced
 //   by KeyQ (no game key), and with no key at all, gives the idle twin, and the
 //   named effect fails there. Plain I, Shift+I as a key repeat, Shift+I
@@ -30,7 +30,7 @@ import { expandReplay, parseReplay } from '../../src/core/replay/format.ts';
 import type { Session, SimSummary } from '../../src/core/session.ts';
 import { IDLE_INTENT, takeIntent, type TickIntent } from '../../src/core/sim/input.ts';
 import {
-  DOOR_SPEED, GUNNER_DAMAGE, GUNNER_HEALTH, KEY_TURN_BAM_PER_TICK as K, LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS, PLAYER_MAX_HEALTH, PLAYER_START_AMMO,
+  DOOR_SPEED, FIST_PERIOD_TICKS, GUNNER_DAMAGE, GUNNER_HEALTH, KEY_TURN_BAM_PER_TICK as K, LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS, PLAYER_MAX_HEALTH, PLAYER_START_AMMO,
   PLAYER_WALK_PER_TICK as WALK, RIFLE_AMMO, RIFLE_DAMAGE, RIFLE_PERIOD_TICKS, SPIT_DAMAGE,
 } from '../../src/core/tuning.ts';
 
@@ -237,6 +237,28 @@ const CASES: readonly Case[] = [
     script: [...tap('Digit2'), frame(), ...tap('Digit1'), frame()],
     want: [intent({ weapon: 2 }), intent({ weapon: 1 })],
     effect: (r) => expect(r.states.map((s) => s.player.weapon)).toEqual([2, 1]),
+  },
+  {
+    name: '3 selects the fist on the next tick, from the rifle and from the launcher, and 1 the rifle again',
+    script: [...tap('Digit3'), frame(), ...tap('Digit2'), frame(), ...tap('Digit3'), frame(), ...tap('Digit1'), frame()],
+    want: [intent({ weapon: 3 }), intent({ weapon: 2 }), intent({ weapon: 3 }), intent({ weapon: 1 })],
+    effect: (r) => expect(r.states.map((s) => s.player.weapon)).toEqual([3, 2, 3, 1]),
+  },
+  {
+    name: '3, then Space held: the fist strikes on the first Space tick and again FIST_PERIOD_TICKS later, spending no ammo, the strike bit set',
+    script: [...tap('Digit3'), frame(), down('Space'), ...frames(FIST_PERIOD_TICKS + 1), up('Space')],
+    want: [intent({ weapon: 3 }), ...Array<TickIntent>(FIST_PERIOD_TICKS + 1).fill(FIRE)],
+    effect(r) {
+      expect(r.states.map((s) => s.player.ammo), 'no ammo spent').toEqual(Array<number>(FIST_PERIOD_TICKS + 2).fill(PLAYER_START_AMMO));
+      expect(at(r, 2).player, 'the first strike').toMatchObject({ weapon: 3, fireCooldown: FIST_PERIOD_TICKS, struck: true });
+      expect(at(r, 2 + FIST_PERIOD_TICKS).player.fireCooldown, 'the next strike').toBe(FIST_PERIOD_TICKS);
+    },
+  },
+  {
+    name: '3 and Space in one tick: the fist strikes on that tick, spending no ammo',
+    script: hold(['Digit3', 'Space'], 1),
+    want: [intent({ weapon: 3, fire: 1 })],
+    effect: (r) => expect(at(r, 1).player).toMatchObject({ weapon: 3, ammo: PLAYER_START_AMMO, fireCooldown: FIST_PERIOD_TICKS, struck: true }),
   },
   {
     name: 'after 2 and a launcher shot, 1 with Space held fires the rifle first 40 ticks after the launcher (the shared cooldown)',

@@ -683,6 +683,21 @@ describe('the key list', () => {
     });
   }
 
+  it('names the fist in both states: 3 fist right after 1/2 weapon, as the strip does (the user asked for a melee attack; the dialog is where a player learns the keys)', () => {
+    const { rig, strip } = withStrip(PLAIN);
+    for (const state of ['start', 'paused'] as const) {
+      if (state === 'paused') {
+        rig.ui.resume();
+        rig.ui.pause();
+      }
+      const keys = listed();
+      expect(keys.slice(keys.indexOf('1/2 weapon'), keys.indexOf('1/2 weapon') + 2), state).toEqual(['1/2 weapon', '3 fist']);
+      expect(keys.filter((t) => t.endsWith(' fist')), state).toEqual(['3 fist']);
+    }
+    const stripped = stripItems(strip, 'player');
+    expect(stripped.slice(stripped.indexOf('1/2 weapon'), stripped.indexOf('1/2 weapon') + 2)).toEqual(['1/2 weapon', '3 fist']);
+  });
+
   it('negative control: a list built from another table fails the same check (a stale action, or the ?bakeoff=1 table)', () => {
     const stale = PLAYER_LEGEND.map((e) => (e.action === 'use' ? { ...e, action: 'open' } : e));
     const { strip } = withStrip(PLAIN, stale);

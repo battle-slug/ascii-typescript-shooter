@@ -132,9 +132,9 @@ describe('Shift+I', () => {
 });
 
 describe('the keyboard takes game keys only while the game runs', () => {
-  const GAME_KEYS = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyE', 'Digit1', 'Digit2', 'KeyI'];
+  const GAME_KEYS = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyE', 'Digit1', 'Digit2', 'Digit3', 'KeyI'];
 
-  it('while paused, no game key latches or loses its default, and a keyup still releases; running again, keys count', () => {
+  it('while paused, no game key latches or loses its default, and a keyup still releases; running again, keys count, and each of them is a game key there (the control)', () => {
     let running = true;
     const { c } = mount(() => running);
     expect(key(window, 'keydown', 'KeyW'), 'running: a game key prevents its default').toBe(true);
@@ -153,6 +153,14 @@ describe('the keyboard takes game keys only while the game runs', () => {
     running = true;
     expect(key(document.body, 'keydown', 'Space')).toBe(true);
     expect(c.pending).toEqual({ held: Button.Fire, pressed: Button.Fire, weapon: 0, immortal: 0 });
+    // The control: running, every key above is a game key, its keydown and keyup prevented, so none passed the paused
+    // check by being no game key at all; 3 latches the fist.
+    for (const code of GAME_KEYS) {
+      expect(key(document.body, 'keydown', code), `${code} down while running`).toBe(true);
+      expect(key(document.body, 'keyup', code), `${code} up while running`).toBe(true);
+    }
+    expect(key(document.body, 'keydown', 'Digit3')).toBe(true);
+    expect(c.pending.weapon).toBe(3);
   });
 
   it('a game key aimed at a form field or a button latches nothing and keeps its default; a key held on the page is released by its keyup there', () => {

@@ -9,13 +9,14 @@
 //   CSS size, at most 3 rows of the measured grid, whatever the browser's
 //   chrome leaves of the screen. Under 600 CSS px wide its text is 10 px in
 //   compact lines (index.html: line-height 1.1, no row gap, 1 px vertical
-//   padding, key boxes with side borders only), so on a portrait phone its ten
-//   entries take three lines, 35 CSS px; on a 320 px phone, narrower than the
-//   device matrix, 9 px in tight key boxes, three lines, 31.67 px (negative
-//   controls: without the compaction they take 3 lines and more than 3 rows on
-//   both; 12 px keys take more than 3 rows on a 360 px phone). No layout preset
-//   is 560 to 599 CSS px wide: the landscape presets start at 667 px and the
-//   portrait presets end at 414 px.
+//   padding, key boxes with side borders only), so on a portrait phone its
+//   eleven entries take three lines, 35 CSS px; on a 320 px phone, narrower
+//   than the device matrix, 9 px in tight key boxes, three lines, 31.67 px
+//   (negative controls: without the compaction they take 3 lines and more
+//   than 3 rows on both; 12 px keys take more than 3 rows on a 360 px phone,
+//   in 3 lines in Chromium and 4 in WebKit). No layout preset is 560 to 599
+//   CSS px wide: the landscape presets start at 667 px and the portrait
+//   presets end at 414 px.
 // - Off the presets the bound is in CSS px: at most 36 on any view 320 CSS px
 //   wide or more (two lines of 12 px, or three compact lines of 10 px), and
 //   from 280 px (the folded Fold, the floor) to 319 px at most 4 lines and 48
@@ -28,10 +29,10 @@
 //   is under 12 CSS px it costs more rows than on a preset: 6 CSS px rows at
 //   scale 1 on a 2x landscape phone under about 600 CSS px wide, where the
 //   strip's two lines are compact, 24 CSS px, so 4 rows at 568x320 (the
-//   controls: even at the 9 px floor its ten entries take two lines and more
-//   than 3 rows there, and with the compaction under 560 px only, as it was,
-//   two lines of 12 px, 6 rows); 8 CSS px rows at scale 1 on a 1.5-dpr phone,
-//   so 4 or 5 rows, and on the folded Fold at dpr 3 (scale 2), so 4.
+//   controls: even at the 9 px floor its eleven entries take two lines and
+//   more than 3 rows there, and with the compaction under 560 px only, as it
+//   was, two lines of 12 px, 6 rows); 8 CSS px rows at scale 1 on a 1.5-dpr
+//   phone, so 4 or 5 rows, and on the folded Fold at dpr 3 (scale 2), so 4.
 // - No key box's top or bottom edge crosses into the next line: in the compact
 //   lines the key boxes have no top or bottom border, so where they meet the
 //   next line's (by at most 1 px: 12 px boxes at an 11 px pitch, half a pixel
@@ -63,7 +64,7 @@
 //   by the same double-click, and the copy is left to the browser).
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { page as browserPage, userEvent } from 'vitest/browser';
+import { page as browserPage, server, userEvent } from 'vitest/browser';
 import { createControls, dropControls, releaseControls } from '../../src/core/input/controls.ts';
 import { PLAYER_LEGEND, playerLegend, type LegendEntry } from '../../src/core/input/legend.ts';
 import { LAYOUT_PRESETS, type LayoutPreset } from '../../src/core/layout/presets.ts';
@@ -199,7 +200,7 @@ describe('the strip', () => {
     expect(list?.getAttribute('aria-label')).toBe(LEGEND_LABEL);
     expect(LEGEND_LABEL).toBe('Controls');
     expect(list?.getAttribute('role'), 'a list, even under list-style: none (Safari)').toBe('list');
-    expect(items(host).map((li) => li.textContent)).toEqual(['W/Up forward', 'S/Down back', 'A/D strafe', 'Left/Right turn', 'Space fire', 'E use', '1/2 weapon', 'Shift+I immortal', 'Shift+C copy', 'Esc pause']);
+    expect(items(host).map((li) => li.textContent)).toEqual(['W/Up forward', 'S/Down back', 'A/D strafe', 'Left/Right turn', 'Space fire', 'E use', '1/2 weapon', '3 fist', 'Shift+I immortal', 'Shift+C copy', 'Esc pause']);
     expect(items(host).map((li) => [...li.querySelectorAll('kbd')].map((k) => k.textContent))).toEqual(PLAYER_LEGEND.map((e) => e.keys.map((k) => k.label)));
     expect(items(host).map((li) => li.dataset['group'])).toEqual(PLAYER_LEGEND.map(() => 'player'));
   });
@@ -328,7 +329,7 @@ describe("what it costs the 3D view: production's strip at most 3 rows of the me
 
   /**
    * Phones narrower than the device matrix, whose narrowest is 360 CSS px: 320 px wide, the iPhone SE of 2016 and an iPhone 12
-   * to 14 in Display Zoom, at dpr 2 and 3. Under 360 px the strip's text is 9 px in tight key boxes (index.html), so its ten
+   * to 14 in Display Zoom, at dpr 2 and 3. Under 360 px the strip's text is 9 px in tight key boxes (index.html), so its eleven
    * entries take three compact lines, 31.67 CSS px, and at most 3 rows (negative control below: without the compaction, more).
    */
   const NARROWER: readonly LayoutPreset[] = [
@@ -345,7 +346,7 @@ describe("what it costs the 3D view: production's strip at most 3 rows of the me
   const NARROW = LAYOUT_PRESETS['motog7play-portrait'];
   const P320 = NARROWER[0];
 
-  it('negative control: without the compaction (line-height 1.25, a 2 px row gap, 2 px padding, full key boxes) the ten entries take 3 lines and more than 3 rows: 45.5 CSS px on a 360 px phone, 41.75 on a 320 px phone', async () => {
+  it('negative control: without the compaction (line-height 1.25, a 2 px row gap, 2 px padding, full key boxes) the eleven entries take 3 lines and more than 3 rows: 45.5 CSS px on a 360 px phone, 41.75 on a 320 px phone', async () => {
     if (NARROW === undefined || P320 === undefined) throw new Error('no 360 or 320 px phone');
     const at360 = await stripAt(NARROW, PRODUCTION, UNCOMPACT);
     const at320 = await stripAt(P320, PRODUCTION, UNCOMPACT);
@@ -356,10 +357,11 @@ describe("what it costs the 3D view: production's strip at most 3 rows of the me
     expect(rowsTaken(P320, at320.px).most).toBeGreaterThan(MAX_ROWS);
   });
 
-  it('negative control: on a 360 px phone, 12 px keys take 3 lines and more than 3 rows', async () => {
+  it('negative control: on a 360 px phone, 12 px keys take more than 3 rows: the eleven entries in 3 lines in Chromium, 41.56 CSS px, and 4 in WebKit, 54.75 px', async () => {
     if (NARROW === undefined) throw new Error('no motog7play-portrait');
     const { px, lines } = await stripAt(NARROW, PRODUCTION, { 'font-size': '12px' });
-    expect(lines).toBe(3);
+    // The engines set the monospace text at different widths, so the eleven entries wrap into 3 lines in one and 4 in the other.
+    expect([lines, px]).toEqual(server.browser === 'webkit' ? [4, expect.closeTo(54.75, 1)] : [3, expect.closeTo(41.56, 1)]);
     expect(rowsTaken(NARROW, px).most).toBeGreaterThan(MAX_ROWS);
   });
 
@@ -493,10 +495,10 @@ describe("what it costs the 3D view: production's strip at most 3 rows of the me
   });
 
   /**
-   * The scale-1 class, where no legible strip of the ten entries fits 3 rows: a 2x landscape phone under about 600 CSS px wide
+   * The scale-1 class, where no legible strip of the eleven entries fits 3 rows: a 2x landscape phone under about 600 CSS px wide
    * (the iPhone SE of 2016 at 568x320), whose grid is at scale 1, so its rows are 6 CSS px; three of them are 18 px. Under 600
    * CSS px the strip's lines are compact (index.html), so there it takes two lines of 10 px, 24 CSS px, and costs 4 rows (the
-   * controls below: even at the 9 px floor the ten entries take two lines there, more than 3 rows; with the compaction under 560
+   * controls below: even at the 9 px floor the eleven entries take two lines there, more than 3 rows; with the compaction under 560
    * px only, as it was, two lines of 12 px, 36 CSS px, 6 rows): reported to the user (docs/agents.md).
    */
   const SCALE_1: LayoutPreset = { devW: 1136, devH: 640, dpr: 2, label: 'iPhone SE (2016), landscape' };
@@ -518,7 +520,7 @@ describe("what it costs the 3D view: production's strip at most 3 rows of the me
     expect(await expectRows(SCALE_1, SCALE_1_ROWS)).toBe(SCALE_1_LINES);
   });
 
-  it(`control: at ${cssSize(SCALE_1)}, even text at the ${MIN_FONT_PX} px floor takes ${SCALE_1_LINES} lines of the ten entries, more than ${MAX_ROWS} rows`, async () => {
+  it(`control: at ${cssSize(SCALE_1)}, even text at the ${MIN_FONT_PX} px floor takes ${SCALE_1_LINES} lines of the eleven entries, more than ${MAX_ROWS} rows`, async () => {
     const { px, lines } = await stripAt(SCALE_1, PRODUCTION, { 'font-size': `${MIN_FONT_PX}px` });
     expect(lines).toBe(SCALE_1_LINES);
     expect(rowsTaken(SCALE_1, px).most).toBeGreaterThan(MAX_ROWS);
@@ -552,8 +554,8 @@ describe("what it costs the 3D view: production's strip at most 3 rows of the me
     ];
 
     for (const [id, p] of Object.entries(LAYOUT_PRESETS)) {
-      it(`${id} (${cssSize(p)}): in every run, the dev and preview strip takes at most ${DEV_MAX_ROWS} rows`, async () => {
-        for (const [run, r] of DEV_RUNS) await expectRows(p, DEV_MAX_ROWS, legendGroups(r), run);
+      it(`${id} (${cssSize(p)}): in every run, the dev and preview strip takes at most ${DEV_MAX_ROWS} rows, in at most ${DEV_MAX_ROWS} lines`, async () => {
+        for (const [run, r] of DEV_RUNS) expect(await expectRows(p, DEV_MAX_ROWS, legendGroups(r), run), run).toBeLessThanOrEqual(DEV_MAX_ROWS);
       });
     }
 

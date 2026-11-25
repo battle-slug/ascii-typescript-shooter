@@ -21,6 +21,7 @@ describe('the bindings', () => {
     expect(KEY_WEAPONS.map((k) => [k.code, k.weapon])).toEqual([
       ['Digit1', 1],
       ['Digit2', 2],
+      ['Digit3', 3],
     ]);
     for (const table of [KEY_BUTTONS, KEY_WEAPONS]) {
       expect(Object.isFrozen(table)).toBe(true);
@@ -50,8 +51,8 @@ describe('the bindings', () => {
     }
     // KeyI is a game key, with or without its Shift: its default is prevented while playing, as W's is.
     expect(isGameKey(IMMORTAL_KEY.code)).toBe(true);
-    // Own codes only: an Object.prototype name is no key.
-    for (const code of ['KeyQ', 'KeyC', 'KeyJ', 'KeyK', 'Escape', 'Enter', 'Tab', 'ShiftLeft', 'F6', 'toString', 'constructor', '__proto__', '']) expect(isGameKey(code), code).toBe(false);
+    // Own codes only: an Object.prototype name is no key; no digit past 3 picks anything.
+    for (const code of ['KeyQ', 'KeyC', 'KeyJ', 'KeyK', 'Escape', 'Enter', 'Tab', 'ShiftLeft', 'F6', 'Digit0', 'Digit4', 'Digit9', 'Numpad3', 'toString', 'constructor', '__proto__', '']) expect(isGameKey(code), code).toBe(false);
   });
 });
 
@@ -86,7 +87,7 @@ describe('keyboard', () => {
     }
   });
 
-  it('Space fires, E uses, 1 and 2 select a weapon', () => {
+  it('Space fires, E uses, 1, 2 and 3 select a weapon: 3 the fist; the last press before a tick wins', () => {
     const c = createControls();
     keyDown(c, 'Space', false);
     keyDown(c, 'KeyE', false);
@@ -94,6 +95,19 @@ describe('keyboard', () => {
     expect(takeIntent(c.pending, true)).toEqual({ ...IDLE_INTENT, fire: 1, use: 1, weapon: 2 });
     keyDown(c, 'Digit1', false);
     expect(takeIntent(c.pending, true).weapon).toBe(1);
+    expect(keyDown(c, 'Digit3', false)).toBe(true);
+    expect(c.pending).toEqual({ ...createPendingInput(), held: Button.Fire | Button.Use, weapon: 3 });
+    expect(c.keys, 'a weapon key is never held').toEqual(['Space', 'KeyE']);
+    expect(takeIntent(c.pending, true)).toEqual({ ...IDLE_INTENT, fire: 1, use: 1, weapon: 3 });
+    expect(keyUp(c, 'Digit3'), 'its keyup is a game key and releases nothing').toBe(true);
+    keyDown(c, 'Digit3', false);
+    keyDown(c, 'Digit1', false);
+    expect(takeIntent(c.pending, true).weapon, '3 then 1 before a tick: the rifle').toBe(1);
+    keyDown(c, 'Digit2', false);
+    keyDown(c, 'Digit3', false);
+    expect(takeIntent(c.pending, true).weapon, '2 then 3 before a tick: the fist').toBe(3);
+    expect(keyDown(c, 'Digit3', true), 'a repeat').toBe(true);
+    expect(takeIntent(c.pending, true).weapon, 'a repeat latches nothing').toBe(0);
   });
 
   it('Shift+I latches a toggle for the next first tick and holds nothing; plain I is a game key that latches nothing', () => {
@@ -122,11 +136,13 @@ describe('keyboard', () => {
     expect([after(1), after(2), after(3)]).toEqual([1, 0, 1]);
   });
 
-  it('Shift changes no other key: Shift+W moves like W, Shift+Space fires, Shift+2 picks weapon 2, Shift+E uses', () => {
+  it('Shift changes no other key: Shift+W moves like W, Shift+Space fires, Shift+2 picks weapon 2, Shift+3 the fist, Shift+E uses', () => {
     for (const shift of [false, true]) {
       const c = createControls();
       for (const code of ['KeyW', 'Space', 'Digit2', 'KeyE']) keyDown(c, code, false, shift);
       expect(takeIntent(c.pending, true), `shift ${shift}`).toEqual({ ...IDLE_INTENT, move: 1, fire: 1, weapon: 2, use: 1 });
+      expect(keyDown(c, 'Digit3', false, shift), `shift ${shift}`).toBe(true);
+      expect(takeIntent(c.pending, true), `shift ${shift}`).toEqual({ ...IDLE_INTENT, move: 1, fire: 1, weapon: 3, use: 1 });
     }
   });
 
