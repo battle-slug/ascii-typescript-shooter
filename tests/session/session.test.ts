@@ -152,6 +152,7 @@ describe('step', () => {
     expect(() => s.step([TURN, { ...IDLE_INTENT, move: 2 } as unknown as TickIntent])).toThrow(SessionError);
     expect(() => s.step({ ...IDLE_INTENT, turnBam: 2 ** 31 })).toThrow(/turnBam/);
     expect(() => s.step({ ...IDLE_INTENT, weapon: 1.5 } as unknown as TickIntent)).toThrow(/weapon/);
+    for (const bad of [4, -1, '3', null]) expect(() => s.step({ ...IDLE_INTENT, weapon: bad } as unknown as TickIntent), String(bad)).toThrow('intent 0: weapon must be 0, 1, 2 or 3');
     for (const bad of [2, -1, '1', true, null]) expect(() => s.step({ ...IDLE_INTENT, toggleImmortal: bad } as unknown as TickIntent), String(bad)).toThrow('intent 0: toggleImmortal must be 0 or 1');
     expect(() => s.step([IDLE_INTENT, { ...IDLE_INTENT, toggleImmortal: 2 } as unknown as TickIntent])).toThrow('intent 1: toggleImmortal must be 0 or 1');
     expect(s.tick).toBe(0);
@@ -159,6 +160,16 @@ describe('step', () => {
     const { toggleImmortal: _, ...old } = IDLE_INTENT;
     s.step([old as TickIntent, intent({ toggleImmortal: 0 }), intent({ toggleImmortal: 1 })]);
     expect(s.tick).toBe(3);
+  });
+
+  it('takes weapon 3, the fist, as an intent: the summary’s weapon is 3 from that tick, and 1 and 2 pick the guns again', () => {
+    const s = open();
+    s.step(intent({ weapon: 3 }));
+    expect(s.state().player.weapon).toBe(3);
+    s.step([intent({ weapon: 2 }), intent({ weapon: 3 })]);
+    expect(s.state().player.weapon).toBe(3);
+    s.step(intent({ weapon: 1 }));
+    expect(s.state().player.weapon).toBe(1);
   });
 });
 

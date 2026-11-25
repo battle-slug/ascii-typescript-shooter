@@ -4,6 +4,8 @@
 // - a hit: every cell of its creature in the tint (HURT_TINT) from the hit's frame through age HURT_TICKS − 1, none
 //   at HURT_TICKS, in bright and in dim light; a creature unaware until hit shows alerted, uppercase and red on the
 //   hit's own frame (the hit alerts it); held fire keeps it red; at 30 Hz a hit spans 6 typesets at either phase;
+// - a fist blow (weapon 3, origin R24) the same: stamped on its strike's own tick (the HurtView's age 0 there) and red
+//   for HURT_TICKS, a strike that lands no blow red never; a killing blow held as any kill, its drop where it fell;
 // - a kill: the creature drawn where it fell, in its pain pose, in the tint and uppercase, on every typeset at a tick
 //   t < M and on none from M, M the first multiple of SIZE_EPOCH_TICKS at or after kill + HURT_TICKS (a kill on tick
 //   9 holds to 39), at 60 Hz and at both 30 Hz phases; in the entity plane meanwhile, and vanish-check takes it as
@@ -25,8 +27,9 @@ import { createSession } from '../../src/core/dev-formats.ts';
 import { fovFor } from '../../src/core/layout/solve.ts';
 import { BAM_TURN } from '../../src/core/math/angle.ts';
 import { parseLevel, type Level } from '../../src/core/level/format.ts';
+import { createHurtView } from '../../src/core/render/contracts.ts';
+import { createHitRecord, fillHurtView, hitBeforeTick, HURT_TICKS, recordHits } from '../../src/core/render/hit-record.ts';
 import { createProjection, type Projection } from '../../src/core/render/projection.ts';
-import { createHitRecord, hitBeforeTick, HURT_TICKS, recordHits } from '../../src/core/render/hit-record.ts';
 import { expandReplay } from '../../src/core/replay/format.ts';
 import { sessionForReplay } from '../../src/core/replay/run.ts';
 import { createVanishCheck, observeVanishFrame } from '../../src/core/replay/vanish-check.ts';
@@ -35,7 +38,7 @@ import { CreatureState } from '../../src/core/sim/actors.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { lineOfSight, LOS_SLOTS, LOS_X0, LOS_X1, LOS_Y0, LOS_Y1, LOS_Z0, LOS_Z1 } from '../../src/core/sim/los.ts';
 import { createSim, encodeSim, stepSim, type Sim } from '../../src/core/sim/state.ts';
-import { CREATURE_RADIUS, EYE_HEIGHT, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
+import { AMMO_DROP, CREATURE_RADIUS, EYE_HEIGHT, FIST_DAMAGE, FIST_REACH, PLAYER_START_AMMO, RIFLE_PERIOD_TICKS, SPITTER_HEALTH } from '../../src/core/tuning.ts';
 import { SPECIES_LETTERS } from '../../src/core/typeset/classes.ts';
 import { CREATURE_ART, LETTER_MARK, Pose as ArtPose, SIZE_EPOCH_TICKS } from '../../src/core/typeset/creature-art.ts';
 import { Family, HURT_TINT, HURT_WARN, SHADES } from '../../src/core/typeset/palette.gen.ts';
@@ -238,6 +241,92 @@ describe('a rifle hit, through the Session (R9)', () => {
       if (allTinted(cellsOf(x.frame('cells'), 1))) red.push(x.tick);
     });
     expect(red, `phase ${phase}`).toEqual(Array.from({ length: 6 }, (_, k) => 1 + (1 - phase) + 2 * k));
+  });
+});
+
+describe('a fist blow, through the Session (R9)', () => {
+  // The blow lands on its strike's own tick, as the rifle's shot does, and lowers the creature's health, which is what
+  // the hit record sees. A spitter (its wind-up has no warning letter) `d` cells ahead, facing away: unaware until
+  // struck. Within FIST_REACH it is drawn large, standing on the view's bottom edge.
+  const STRIKE = intent({ weapon: 3, fire: 1 });
+  const ahead = (d: number): string[] => ['player 1.5 3.5 0', `spitter ${(1.5 + d).toFixed(3)} 3.5 0`];
+  const NEAR = FIST_REACH - 0.1;
+
+  it(`a blow stamps the creature in the hit record on its own tick, its HurtView age 0 on that frame; every cell of it is in the tint from that frame through age HURT_TICKS − 1 (${HURT_TICKS - 1}), and none at HURT_TICKS`, () => {
+    const text = roomText(5, ahead(NEAR));
+    const sim = createSim(parsed(text), 1);
+    const r = createHitRecord(sim.act.n);
+    const hv = createHurtView(sim.act.n);
+    hitBeforeTick(r, sim);
+    stepSim(sim, STRIKE);
+    recordHits(r, sim);
+    expect([sim.tick, r.creature[0], sim.act.cHealth[0]]).toEqual([1, 1, SPITTER_HEALTH - FIST_DAMAGE]);
+    fillHurtView(r, sim, sim.tick, hv);
+    expect([hv.age[1], hv.count]).toEqual([0, 0]);
+    const s = sessionWith(text);
+    expect(anyTinted(cellsOf(s.frame('cells'), 1)), 'before the blow').toBe(false);
+    s.step(STRIKE);
+    expect(s.state().actors[0]!.health, 'the blow').toBe(SPITTER_HEALTH - FIST_DAMAGE);
+    const hit = s.tick;
+    const looks = new Map<number, Map<string, Look>>([[hit, cellsOf(s.frame('cells'), 1)]]);
+    while (s.tick < hit + HURT_TICKS + 2) {
+      s.step(IDLE_INTENT);
+      looks.set(s.tick, cellsOf(s.frame('cells'), 1));
+    }
+    for (let t = hit; t < hit + HURT_TICKS; t++) expect(allTinted(looks.get(t)!), `age ${t - hit}: every cell in the tint`).toBe(true);
+    for (const t of [hit + HURT_TICKS, hit + HURT_TICKS + 1]) {
+      expect(looks.get(t)!.size, `age ${t - hit}: drawn`).toBeGreaterThan(0);
+      expect(anyTinted(looks.get(t)!), `age ${t - hit}: the tint gone`).toBe(false);
+    }
+  });
+
+  it('control: a strike that lands no blow (the creature a tenth past FIST_REACH) stamps nothing and turns nothing red; it stays unaware', () => {
+    const text = roomText(5, ahead(FIST_REACH + 0.1));
+    const { hits } = hitsOf(parsed(text), 1, [STRIKE, ...Array<TickIntent>(HURT_TICKS + 2).fill(IDLE_INTENT)]);
+    expect(hits).toEqual([]);
+    const s = sessionWith(text);
+    play(s, [STRIKE, ...Array<TickIntent>(HURT_TICKS + 2).fill(IDLE_INTENT)], { every: 1, phase: 0 }, (x) => {
+      const cells = cellsOf(x.frame('cells'), 1);
+      expect(cells.size, `tick ${x.tick}: drawn`).toBeGreaterThan(0);
+      expect(anyTinted(cells), `tick ${x.tick}`).toBe(false);
+    });
+    expect(s.state().actors[0]).toMatchObject({ health: SPITTER_HEALTH, state: 'unaware' });
+  });
+
+  it.each(CADENCES)('a killing blow: a dying row from its tick, drawn where it fell, in its pain pose and the tint, on every typeset before M and none from M; its drop lies there, and walked over, it is taken ($label)', ({ every, phase }) => {
+    const text = roomText(5, ahead(NEAR));
+    const sim = createSim(parsed(text), 1);
+    sim.act.cHealth[0] = FIST_DAMAGE;
+    const r = createHitRecord(sim.act.n);
+    const hv = createHurtView(sim.act.n);
+    hitBeforeTick(r, sim);
+    stepSim(sim, STRIKE);
+    recordHits(r, sim);
+    fillHurtView(r, sim, sim.tick, hv);
+    expect(sim.act.cState[0]).toBe(CreatureState.dead);
+    expect([hv.count, hv.entity[0], hv.killAge[0], hv.x[0], hv.y[0]]).toEqual([1, 1, 0, sim.act.cBody[0]!.x, sim.act.cBody[0]!.y]);
+    const m = holdEnd(1);
+    const s = sessionWith(text, (bare) => {
+      bare.act.cHealth[0] = FIST_DAMAGE;
+    });
+    const shown: number[] = [];
+    const typeset: number[] = [];
+    const bad: string[] = [];
+    play(s, [STRIKE, ...Array<TickIntent>(m + SIZE_EPOCH_TICKS).fill(IDLE_INTENT)], { every, phase }, (x) => {
+      if (x.tick < 1) return;
+      typeset.push(x.tick);
+      const cells = cellsOf(x.frame('cells'), 1);
+      if (cells.size === 0) return;
+      shown.push(x.tick);
+      if (!allTinted(cells) || !inPain(cells, 1)) bad.push(`tick ${x.tick}: ${[...cells.values()].map((c) => `${c.glyph}${c.fg}`).join(' ')}`);
+    });
+    expect(shown, 'drawn on every typeset before M, and on none from it').toEqual(typeset.filter((t) => t < m));
+    expect(bad).toEqual([]);
+    const drop = s.state().pickups.find((p) => p.from === 1);
+    expect(drop).toMatchObject({ kind: 'ammo', taken: false, x: sim.act.cBody[0]!.x, y: sim.act.cBody[0]!.y });
+    for (let k = 0; k < 30 && s.state().player.ammo === PLAYER_START_AMMO; k++) s.step(intent({ move: 1 }));
+    expect(s.state().player.ammo).toBe(PLAYER_START_AMMO + AMMO_DROP);
+    expect(s.state().pickups.some((p) => p.from === 1)).toBe(false);
   });
 });
 

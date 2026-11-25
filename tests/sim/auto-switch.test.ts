@@ -6,9 +6,10 @@
 //   rifle at the start of the next live tick: the tick after the shell that
 //   left it short (never the shell's own tick, whose frame draws the
 //   launcher's kick), or the first tick after a restore;
-// - a press of 2 with fewer than LAUNCHER_AMMO rounds is refused: the rifle
-//   stays in hand;
+// - a press of 2 with fewer than LAUNCHER_AMMO rounds is refused: the rifle,
+//   or the fist (3), stays in hand;
 // - it never switches back: 2 works again, pressed, from LAUNCHER_AMMO rounds;
+// - it never picks the fist, and 3 is taken at any ammo, from either gun;
 // - a full projectile pool is no reason to switch: the launcher stays and
 //   fires when a slot frees (tests/sim/shot-report.test.ts);
 // - a dead player's weapon never changes (a dead player skips steps 0 to 3).
@@ -23,12 +24,13 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../../src/core/level/format.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createSim, decodeSimInto, encodeSim, stepSim, type Sim } from '../../src/core/sim/state.ts';
-import { LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS, PLAYER_START_AMMO, REFILL_AMMO, REFILL_TICKS, RIFLE_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
+import { FIST_PERIOD_TICKS, LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS, PLAYER_START_AMMO, REFILL_AMMO, REFILL_TICKS, RIFLE_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { level } from '../render/scene.ts';
 
 const intent = (o: Partial<TickIntent>): TickIntent => ({ ...IDLE_INTENT, ...o });
 const FIRE = intent({ fire: 1 });
 const TWO = intent({ weapon: 2 });
+const FIST = intent({ weapon: 3 });
 
 /** A room 12 by 3 cells inside with only the player, at its west end facing east: every shot flies to the east wall. */
 const ROOM: Level = (() => {
@@ -132,6 +134,55 @@ describe('a press of 2 under LAUNCHER_AMMO rounds is refused', () => {
     expect(trace(s, 1, () => TWO)[0]).toMatchObject({ weapon: 2, ammo: LAUNCHER_AMMO });
     expect(trace(s, 1, () => FIRE)[0]).toMatchObject({ weapon: 2, ammo: 0, cooldown: LAUNCHER_PERIOD_TICKS });
     expect(trace(s, 1, () => FIRE)[0]).toMatchObject({ weapon: 1, ammo: 0, cooldown: LAUNCHER_PERIOD_TICKS - 1 });
+  });
+
+  it.each([LAUNCHER_AMMO - 1, 0])('from the fist, at %i rounds: the fist stays in hand, on the press’s tick and while 2 is held', (rounds) => {
+    const s = spentTo(rounds);
+    expect(trace(s, 1, () => FIST)[0]).toMatchObject({ weapon: 3, ammo: rounds });
+    const rows = trace(s, 100, () => TWO);
+    expect(rows.every((r) => r.weapon === 3 && r.ammo === rounds && r.cooldown === 0)).toBe(true);
+  });
+
+  it('from the fist at 0 rounds, 2 and fire on one tick: the press is refused, so the fist strikes; control: at LAUNCHER_AMMO the press is taken and the launcher fires', () => {
+    const s = spentTo(0);
+    trace(s, 1, () => FIST);
+    expect(trace(s, 1, () => intent({ weapon: 2, fire: 1 }))[0]).toMatchObject({ weapon: 3, ammo: 0, cooldown: FIST_PERIOD_TICKS });
+    expect(s.act.struck).toBe(1);
+    const full = spentTo(LAUNCHER_AMMO);
+    trace(full, 1, () => FIST);
+    expect(trace(full, 1, () => intent({ weapon: 2, fire: 1 }))[0]).toMatchObject({ weapon: 2, ammo: 0, cooldown: LAUNCHER_PERIOD_TICKS });
+  });
+});
+
+describe('3, the fist, is taken at any ammo, from either gun, and never by the switch', () => {
+  it.each([PLAYER_START_AMMO, LAUNCHER_AMMO - 1, 0])('from the rifle at %i rounds, and back to the rifle', (rounds) => {
+    const s = createSim(ROOM, 1);
+    s.act.ammo = rounds;
+    expect(trace(s, 1, () => FIST)[0]).toMatchObject({ weapon: 3, ammo: rounds });
+    expect(trace(s, 1, () => intent({ weapon: 1 }))[0]).toMatchObject({ weapon: 1, ammo: rounds });
+  });
+
+  it('from the launcher, and back to it with LAUNCHER_AMMO rounds or more', () => {
+    const s = createSim(ROOM, 1);
+    expect(trace(s, 1, () => TWO)[0]).toMatchObject({ weapon: 2 });
+    expect(trace(s, 1, () => FIST)[0]).toMatchObject({ weapon: 3 });
+    expect(trace(s, 1, () => TWO)[0]).toMatchObject({ weapon: 2 });
+  });
+
+  it('the fist at 0 rounds stays the fist through the refill: its LAUNCHER_AMMO rounds pick nothing', () => {
+    const s = createSim(ROOM, 1);
+    s.act.ammo = 0;
+    const rows = trace(s, REFILL_TICKS + 60, (k) => (k === 0 ? FIST : IDLE_INTENT));
+    expect(rows.some((r) => r.ammo === REFILL_AMMO)).toBe(true);
+    expect(rows.every((r) => r.weapon === 3)).toBe(true);
+  });
+
+  it('a launcher left under LAUNCHER_AMMO rounds becomes the rifle, never the fist, even with the fist picked before', () => {
+    const s = createSim(ROOM, 1);
+    trace(s, 1, () => FIST);
+    s.act.weapon = 2;
+    s.act.ammo = LAUNCHER_AMMO - 1;
+    expect(trace(s, 1, () => IDLE_INTENT)[0]).toMatchObject({ weapon: 1, ammo: LAUNCHER_AMMO - 1 });
   });
 });
 

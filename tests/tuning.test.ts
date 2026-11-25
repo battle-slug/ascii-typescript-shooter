@@ -23,6 +23,11 @@ describe('tuning', () => {
     expect(T.REFILL_AMMO).toBe(5);
   });
 
+  it('pins the fist as settled for the playtest: a strike every 20 ticks, 10 a blow, a reach of 1 cell along the aim; so a gunner falls to 2 blows and a spitter to 3', () => {
+    expect([T.FIST_PERIOD_TICKS, T.FIST_DAMAGE, T.FIST_REACH]).toEqual([20, 10, 1]);
+    expect([Math.ceil(T.GUNNER_HEALTH / T.FIST_DAMAGE), Math.ceil(T.SPITTER_HEALTH / T.FIST_DAMAGE)]).toEqual([2, 3]);
+  });
+
   it('a refill brings at most a launcher shot of rounds, so the out-of-ammo signal never blinks off', () => {
     expect(
       T.REFILL_AMMO,
