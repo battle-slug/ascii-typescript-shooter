@@ -448,11 +448,11 @@ for (const r of DRAWN) {
       });
     }
 
-    if (r.name === 'colour' || r.name === 'mono') {
-      it('hurt’s L increases strictly by shade (the mono row and the tone ladder order shades by it)', () => {
-        expect(hurtLadder(r)).toEqual([]);
-      });
-    }
+    // In every row, not only colour and mono (whose order the mono row and the tone ladder read): a simulation can
+    // darken one shade past the next (the negative control below breaks it under ?cvd=p alone).
+    it('hurt’s L increases strictly by shade, as this row draws it (the mono row and the tone ladder order shades by it)', () => {
+      expect(hurtLadder(r)).toEqual([]);
+    });
 
     it('every hurt shade stays under RED_HOT (0.75)', () => {
       expect(hurtRed(r, RED_HOT)).toEqual([]);
@@ -561,6 +561,10 @@ describe('hurt rules: negative controls', () => {
       "protan preset: threatB's body band spans 0.0981 > 0.095",
       "tritan preset: threatB's body band spans 0.0981 > 0.095",
     ]);
+  });
+
+  it('hurt.2 planted grey (C 0) at its L FAILS the ladder under ?cvd=p alone: colour, mono and the presets still rise, protan darkens the tint below it', () => {
+    expect(drawnRows(plant(HURT, { 2: { C: 0 } })).flatMap((r) => hurtLadder(r))).toEqual(['?cvd=p: hurt.3 L 0.7037 ≤ hurt.2 L 0.7444']);
   });
 
   it('hurt.1 planted at species shade 0’s L (0.725) FAILS the mono warning rule', () => {
