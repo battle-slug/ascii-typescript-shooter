@@ -6,14 +6,15 @@
 // derived, never encoded: damageCreature writes them, and decodeActors from
 // the decoded bodies, 0 for a live creature) while cState is dead and cDrop 0.
 //
-// takePickups takes it as it takes an ammo pickup, after the level pickups:
-// within PLAYER_RADIUS + PICKUP_RADIUS of the live player, in 2D; skipped at
-// AMMO_MAX, so it stays on the floor; below it, clamped to AMMO_MAX; then
-// cDrop is 1. It can be taken from the kill's own tick (step 9, after a kill
-// in step 3 or 5), and it never expires. A drop in a shut door's cell waits
-// for the door: a dead body does not hold a door open, and the take radius
-// reaches a point just inside one. state().pickups lists the drops not yet
-// taken, after the level pickups, so agents can find ammo.
+// takePickups takes it as it takes an ammo pickup, after the level pickups
+// and in creature order, so at the cap the earlier one is taken: within
+// PLAYER_RADIUS + PICKUP_RADIUS of the live player, in 2D (on a lift too);
+// skipped at AMMO_MAX, so it stays on the floor; below it, clamped to
+// AMMO_MAX; then cDrop is 1. It can be taken from the kill's own tick (step
+// 9, after a kill in step 3 or 5), and it never expires. A drop in a shut
+// door's cell waits for the door: a dead body does not hold a door open, and
+// the take radius reaches a point just inside one. state().pickups lists the
+// drops not yet taken, after the level pickups, so agents can find ammo.
 //
 // Some cases place a creature or the player by hand, and set a creature's
 // health, the player's health or ammo, to script a kill or a take at a chosen
@@ -30,6 +31,7 @@ import { isSolid, useCell } from '../../src/core/sim/world.ts';
 import {
   AMMO_DROP,
   AMMO_MAX,
+  AMMO_PICKUP,
   GUNNER_HEALTH,
   LAUNCHER_AMMO,
   MAX_PROJECTILES,
@@ -39,6 +41,7 @@ import {
   RIFLE_AMMO,
   RIFLE_DAMAGE,
   RIFLE_PERIOD_TICKS,
+  STEP_HEIGHT,
   WARN_TICKS,
 } from '../../src/core/tuning.ts';
 import { level as levelText, replay, REPLAY_NAMES, REPLAY_TIMEOUT_MS } from '../determinism/shared.ts';
@@ -52,10 +55,10 @@ const run = (s: Sim, n: number, i: TickIntent = IDLE_INTENT): void => {
 };
 const TAKE = PLAYER_RADIUS + PICKUP_RADIUS;
 
-/** Level text: the plan's '#' cells solid, the rest floor 0 and ceiling digit 8, with `tags` when given. */
-function text(plan: readonly string[], things: readonly string[], tags?: readonly string[]): string {
+/** Level text: the plan's '#' cells solid, the rest ceiling digit 8 and floor 0 unless `floor` is given, with `tags` when given. */
+function text(plan: readonly string[], things: readonly string[], tags?: readonly string[], floor?: readonly string[]): string {
   const fill = (d: string): string[] => plan.map((row) => [...row].map((c) => (c === '#' ? '0' : d)).join(''));
-  return ['#level format=v1 id=t', '[plan]', ...plan, '[floor]', ...fill('0'), '[ceil]', ...fill('8'), ...(tags === undefined ? [] : ['[tags]', ...tags]), '[things]', ...things, ''].join('\n');
+  return ['#level format=v1 id=t', '[plan]', ...plan, '[floor]', ...(floor ?? fill('0')), '[ceil]', ...fill('8'), ...(tags === undefined ? [] : ['[tags]', ...tags]), '[things]', ...things, ''].join('\n');
 }
 function parse(t: string): Level {
   const r = parseLevel(t);
@@ -195,6 +198,35 @@ describe('the take', () => {
     expect(s.act.ammo).toBe(ammo + 2 * AMMO_DROP);
   });
 
+  /** Puts gunner i at (x, y) at 1 health on the tick the rifle is ready, and shoots it there. */
+  function shootAt(s: Sim, i: number, x: number, y: number): void {
+    while (s.act.fireCooldown > 1) stepSim(s, IDLE_INTENT);
+    const b = s.act.cBody[i]!;
+    b.x = x;
+    b.y = y;
+    s.act.cHealth[i] = 1;
+    stepSim(s, FIRE);
+    if (s.act.cState[i] !== CreatureState.dead) throw new Error(`gunner ${i} should be dead`);
+  }
+
+  it('the level pickups first, then the drops in creature order: at the cap the earlier is taken and the later stays', () => {
+    // A level ammo pickup with a drop on it, AMMO_PICKUP - 5 rounds short of AMMO_MAX: the pickup fills the ammo.
+    const s = createSim(room(3, ['player 1.5 2.5 0', 'ammo 5.5 2.5', 'gunner 8.5 2.5 0']), 1);
+    shootAt(s, 0, 5.5, 2.5);
+    s.act.ammo = AMMO_MAX - AMMO_PICKUP + 5;
+    for (let t = 0; t < 200 && s.act.kTaken[0] === 0; t++) stepSim(s, WALK);
+    expect([s.act.ammo, s.act.kTaken[0], s.act.cDrop[0]]).toEqual([AMMO_MAX, 1, 0]);
+    expect(drops(s)).toEqual([0]);
+    // Two drops at one spot, 5 rounds short: the first creature's fills the ammo, and the second's stays.
+    const t = createSim(room(3, ['player 1.5 2.5 0', 'gunner 8.5 2.5 0', 'gunner 10.5 2.5 0']), 1);
+    shootAt(t, 0, 5.5, 2.5);
+    shootAt(t, 1, 5.5, 2.5);
+    t.act.ammo = AMMO_MAX - 5;
+    expect(walkUntilTaken(t, 0)).toBeGreaterThan(0);
+    expect([t.act.ammo, t.act.cDrop[0], t.act.cDrop[1]]).toEqual([AMMO_MAX, 1, 0]);
+    expect(drops(t)).toEqual([1]);
+  });
+
   it.each([
     ['the rifle', 1, RIFLE_AMMO],
     ['a shell', 2, LAUNCHER_AMMO],
@@ -270,6 +302,48 @@ describe('a shut door holds a drop in its cell', () => {
     stepSim(s, intent({ use: 1 }));
     expect(isSolid(g, door)).toBe(false);
     expect([s.act.ammo, s.act.cDrop[0]]).toEqual([ammo + AMMO_DROP, 1]);
+  });
+});
+
+describe('a drop on a lift', () => {
+  /** The corridor with a lift at x = 7 instead of a door: its floor digit 2 at rest, too high to climb, lowered to 0. */
+  const lifted = (): Level =>
+    parse(
+      text(
+        ['#'.repeat(15), `#${'.'.repeat(13)}#`, '#'.repeat(15)],
+        ['player 2.5 1.5 0', 'gunner 11.5 1.5 0'],
+        ['.'.repeat(15), `${'.'.repeat(7)}~${'.'.repeat(7)}`, '.'.repeat(15)],
+        ['0'.repeat(15), `0${'0'.repeat(6)}2${'0'.repeat(6)}0`, '0'.repeat(15)],
+      ),
+    );
+
+  it('a gunner killed on the lowered lift: the lift rises back without it, and the drop is taken in 2D from the floor beside it', () => {
+    const s = createSim(lifted(), 1);
+    const g = s.world.grid;
+    const lift = g.w + 7;
+    const top = g.floorH[lift]!;
+    expect(top).toBeGreaterThan(STEP_HEIGHT);
+    useCell(s.world, lift, 0);
+    for (let t = 0; t < 40 && g.floorH[lift] !== 0; t++) stepSim(s, IDLE_INTENT);
+    expect(g.floorH[lift]).toBe(0);
+    const b = s.act.cBody[0]!;
+    b.x = 7.1;
+    b.y = 1.5;
+    b.z = 0;
+    s.act.cHealth[0] = 1;
+    stepSim(s, FIRE);
+    expect(s.act.cState[0]).toBe(CreatureState.dead);
+    expect(dropAt(s, 0)).toEqual([7.1, 1.5]);
+    // A dead body neither holds nor rides a lift: it rises back to its top, the body left at 0.
+    for (let t = 0; t < 400 && g.floorH[lift] !== top; t++) stepSim(s, IDLE_INTENT);
+    expect(g.floorH[lift]).toBe(top);
+    expect(b.z).toBe(0);
+    // The player walks up to the raised lift, a step too high to climb: within the take radius in 2D, it takes the drop.
+    const ammo = s.act.ammo;
+    expect(walkUntilTaken(s, 0)).toBeGreaterThan(0);
+    expect(s.player.body.x).toBeLessThan(7 - PLAYER_RADIUS + 1e-9);
+    expect(s.player.body.z).toBe(0);
+    expect(s.act.ammo).toBe(ammo + AMMO_DROP);
   });
 });
 
