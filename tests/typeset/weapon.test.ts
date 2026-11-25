@@ -3,6 +3,7 @@
 // the bottom centre, sized to the grid, kicked inside its fixed footprint
 // after a shot and lowered while the shared cooldown is above its period.
 
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { LAUNCHER_ART } from '../../src/core/art/weapons/launcher.ts';
 import { RIFLE_ART } from '../../src/core/art/weapons/rifle.ts';
@@ -29,6 +30,30 @@ const TINY = 3;
 const NONE = -1;
 const glyphOf = (ch: string): number => ch.charCodeAt(0) - 0x20;
 const ART = [null, RIFLE_ART, LAUNCHER_ART] as const;
+/** A size's stored rows (one string, a row a line) padded back to the widest with as many spaces on each side (tests/art/weapons.test.ts holds the art to that rule). */
+function artRows(text: string): string[] {
+  const rows = text.split('\n');
+  const w = Math.max(...rows.map((row) => row.length));
+  return rows.map((row) => ' '.repeat((w - row.length) / 2) + row + ' '.repeat((w - row.length) / 2));
+}
+
+/**
+ * The frozen fixture (tests/fixtures/weapon/pieces.json): every compiled piece of the rifle and the launcher, h, w and
+ * its glyph, fg and top planes, taken from the pieces compiled from the art stored as padded rows, before it was stored
+ * as one trimmed string a size. A glyph row shows each cell's glyph as its character (ASCII 0x20 + glyph), an fg row
+ * each cell's fg as one hex digit (a weapon paints in the scenery families, fg 0-15). It is never regenerated from the
+ * code it checks.
+ */
+interface FixturePiece {
+  readonly weapon: number;
+  readonly size: string;
+  readonly h: number;
+  readonly w: number;
+  readonly glyph: readonly string[];
+  readonly fg: readonly string[];
+  readonly top: readonly number[];
+}
+const FIXTURE: readonly FixturePiece[] = (JSON.parse(readFileSync(new URL('../fixtures/weapon/pieces.json', import.meta.url), 'utf8')) as { pieces: FixturePiece[] }).pieces;
 
 const NO_SHOTS = createShotView(0);
 const frame = (weapon: 0 | 1 | 2, o: Partial<OverlayFrame> = {}): OverlayFrame => ({ weapon, sinceShot: -1, wait: 0, aim: 0, shots: NO_SHOTS, ...o });
@@ -78,17 +103,18 @@ describe('the compiled art', () => {
       ['tiny', 4, 12],
     ]);
     for (const [i, s] of WEAPON_SIZES.entries()) {
-      expect(s.h).toBe(Math.max(RIFLE_ART[SIZE_NAMES[i]!].length, LAUNCHER_ART[SIZE_NAMES[i]!].length));
-      expect(s.w).toBe(Math.max(RIFLE_ART[SIZE_NAMES[i]!][0]!.length, LAUNCHER_ART[SIZE_NAMES[i]!][0]!.length));
+      const both = [artRows(RIFLE_ART[SIZE_NAMES[i]!]), artRows(LAUNCHER_ART[SIZE_NAMES[i]!])];
+      expect(s.h).toBe(Math.max(...both.map((rows) => rows.length)));
+      expect(s.w).toBe(Math.max(...both.map((rows) => rows[0]!.length)));
     }
   });
 
-  it('each piece is its art: glyph = ASCII − 0x20, the paint, and each column’s top ink row', () => {
+  it('each piece is its art padded back: glyph = ASCII − 0x20, the paint, and each column’s top ink row', () => {
     expect(WEAPON_PIECES[0]).toEqual([]);
     for (const weapon of [1, 2] as const) {
       const family = weapon === 1 ? Family.metal : Family.tech;
       for (const [i, name] of SIZE_NAMES.entries()) {
-        const rows = ART[weapon][name];
+        const rows = artRows(ART[weapon][name]);
         const p = WEAPON_PIECES[weapon]![i]!;
         expect([p.h, p.w]).toEqual([rows.length, rows[0]!.length]);
         for (let r = 0; r < p.h; r++) {
@@ -101,6 +127,20 @@ describe('the compiled art', () => {
         }
         for (let c = 0; c < p.w; c++) expect(p.top[c]).toBe(rows.findIndex((row) => row[c] !== ' '));
       }
+    }
+  });
+
+  it('every piece of the rifle and the launcher equals the frozen fixture: h, w, and its glyph, fg and top planes, byte for byte', () => {
+    expect(FIXTURE.map((f) => `${f.weapon} ${f.size}`)).toEqual([1, 2].flatMap((weapon) => SIZE_NAMES.map((name) => `${weapon} ${name}`)));
+    for (const f of FIXTURE) {
+      const p = WEAPON_PIECES[f.weapon]![SIZE_NAMES.indexOf(f.size as (typeof SIZE_NAMES)[number])]!;
+      const at = `weapon ${f.weapon} ${f.size}`;
+      expect([p.h, p.w], at).toEqual([f.h, f.w]);
+      expect(f.glyph.map((row) => row.length), at).toEqual(Array<number>(f.h).fill(f.w));
+      expect(f.fg.map((row) => row.length), at).toEqual(Array<number>(f.h).fill(f.w));
+      expect(p.glyph, `${at} glyph`).toEqual(Uint8Array.from(f.glyph.join(''), (ch) => glyphOf(ch)));
+      expect(p.fg, `${at} fg`).toEqual(Uint8Array.from(f.fg.join(''), (ch) => parseInt(ch, 16)));
+      expect(p.top, `${at} top`).toEqual(Uint8Array.from(f.top));
     }
   });
 
