@@ -2,8 +2,11 @@
 // Everything here is sim state in typed arrays, sized at level load, so a tick
 // allocates nothing. sim/state.ts calls it in this order each tick:
 //
-//   1. playerFire: the selected weapon fires while fire is held, once per
-//      period, if there is ammo. Weapon 1 (rapid-fire hitscan) damages the
+//   1. selectWeapon, then playerFire. The rifle takes over a launcher left
+//      under LAUNCHER_AMMO rounds, which cannot fire, on the tick after its
+//      last shell; a press of 2 under LAUNCHER_AMMO is refused, and nothing
+//      switches back. Then the selected weapon fires while fire is held, once
+//      per period, if there is ammo. Weapon 1 (rapid-fire hitscan) damages the
 //      nearest creature on the aim line that the player can see; weapon 2
 //      launches a projectile (aimed vertically at that creature, if any), and
 //      only into a free projectile slot: with every slot in use it does not
@@ -45,6 +48,9 @@
 //      their caps), keys always; a key sets its Tag bit in sim.keys. Then the
 //      dead creatures' drops, each AMMO_DROP rounds taken as an ammo pickup
 //      is, and held while a shut door is over one.
+//   8. stepRefill: a live player out of ammo counts the ticks, and
+//      REFILL_TICKS after ammo first read 0 gets REFILL_AMMO rounds, again
+//      while it stays dry. Any ammo ends the count; a dead player's stops.
 //
 // Damage: armor takes 1/ARMOR_ABSORB_DIVISOR of a hit (floored) while it lasts.
 // A creature at 0 health is dead: it leaves the ActorView and sim.bodies, and
@@ -110,6 +116,7 @@ import {
   PROJECTILE_RADIUS,
   PROJECTILE_STEP,
   PROJECTILE_TTL_TICKS,
+  REFILL_AMMO,
   REFILL_TICKS,
   RIFLE_AMMO,
   RIFLE_DAMAGE,
@@ -584,9 +591,15 @@ function aimTarget(a: ActorState, g: WorldGrid, p: Body): number {
   return best;
 }
 
-/** Selects a weapon (0 = no change). */
+/**
+ * Selects a weapon (0 = no change), on a live tick after the walk (sim/state.ts step 1). The rifle takes over a
+ * launcher left under LAUNCHER_AMMO rounds, which cannot fire: the tick before ended with its last shell (whose own
+ * frame draws the kick), or a restore left it so. Then the launcher is selected only with LAUNCHER_AMMO rounds or
+ * more, so a press of 2 under that is refused and the weapon in hand stays; nothing switches back to it.
+ */
 export function selectWeapon(a: ActorState, weapon: number): void {
-  if (weapon === 1 || weapon === 2) a.weapon = weapon;
+  if (a.weapon === 2 && a.ammo < LAUNCHER_AMMO) a.weapon = 1;
+  if (weapon === 1 || (weapon === 2 && a.ammo >= LAUNCHER_AMMO)) a.weapon = weapon;
 }
 
 /**
@@ -825,6 +838,22 @@ export function takePickups(a: ActorState, g: WorldGrid, p: Body, keys: number):
     a.cDrop[i] = 1;
   }
   return keys;
+}
+
+/**
+ * The slow refill, after the pickups (sim/state.ts step 9b): a live player out of ammo counts the ticks (refillT), and
+ * REFILL_TICKS ticks after ammo first read 0 gets REFILL_AMMO rounds, counting again while it stays dry. The spend's
+ * own tick counts 1, so the state after it holds 0 rounds for REFILL_TICKS ticks, and held fire shoots the first
+ * refilled round on the tick after they land. Any ammo ends the count (a pickup or a drop taken this tick, the refill
+ * itself); a dead player's count stops where it was.
+ */
+export function stepRefill(a: ActorState): void {
+  if (a.health <= 0) return;
+  if (a.ammo > 0) a.refillT = 0;
+  else if (a.refillT >= REFILL_TICKS) {
+    a.ammo = REFILL_AMMO;
+    a.refillT = 0;
+  } else a.refillT += 1;
 }
 
 // ---------------------------------------------------------------------------

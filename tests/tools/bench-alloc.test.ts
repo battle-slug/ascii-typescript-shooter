@@ -100,8 +100,9 @@ describe('tools/alloc-check.ts', () => {
     expect(Math.max(...rows)).toBeGreaterThan(MAX_ACTORS);
   });
 
-  // Every shot of the replays above falls in the warm-up (their players run out of ammo or die), so this case is the
-  // one that measures a shot: both weapons, the swaps, the lowered rifle and every phase of the trace and impact marks.
+  // Looped, the replays above measure only the slow refill's rifle shots (stress-arena's; crowd-alert's player dies
+  // before its refill is due: the case below), so this case is the one that measures both weapons, the swaps, the
+  // lowered rifle and every phase of the trace and impact marks.
   it('the weapon-range case: a stream outside tests/replays, on the creature-free alloc-range level, that fires both weapons in every loop of the measured window', () => {
     const c = CASES.find((x) => x.replay === 'weapon-range')!;
     expect(c).toMatchObject({ tier: 60, layouts: [], file: 'tests/fixtures/alloc/weapon-range.replay.txt' });

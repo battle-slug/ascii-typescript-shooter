@@ -13,7 +13,10 @@
 // footprint, which that gain counts as transitions where lit surfaces sit
 // behind it. A kick moves the art inside its fixed footprint, so the rifle's
 // fire adds none (typeset/weapon.ts; tests/determinism/replays.shared.test.ts
-// pins the replay's weapon field at 0).
+// pins the replay's weapon field at 0). Holding the rifle throughout, it never
+// meets the automatic switch either, the rifle taking over a launcher left
+// under LAUNCHER_AMMO rounds (sim/actors.ts selectWeapon): neither a swap nor
+// that switch ever happens in it.
 //
 // Usage: node tools/bots/stress-arena.ts [--out <file>] [--check] [--json]
 // Exit codes: 0 written, or (--check) identical; 1 (--check) different; 2 usage.

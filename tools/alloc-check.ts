@@ -18,12 +18,16 @@
 // one typeset every second vsync, re-presenting between; 30: 2 ticks per
 // typeset); the weapon-range stream (tests/fixtures/alloc, on the
 // creature-free levels/alloc-range.txt) at 60, the one case whose measured
-// window holds shots, as every shot of the two replays falls in the warm-up
-// (their players run out of ammo or die): both weapons, the swaps, the
-// lowered rifle, a far, a wall and a launcher shot every 480 ticks, and every
-// phase of their traces and impact marks; plus a layout change
-// (LAYOUT_CHANGE) during the warm-up: portrait to landscape to the tallest
-// preset, whose view outgrows 64 rows.
+// window holds both weapons' shots: the swaps, the lowered rifle, a far, a
+// wall and a launcher shot every 480 ticks, and every phase of their traces
+// and impact marks; plus a layout change (LAYOUT_CHANGE) during the warm-up:
+// portrait to landscape to the tallest preset, whose view outgrows 64 rows.
+// Looped, the two replays' players hold fire until they run out of ammo:
+// stress-arena's runs dry and lives, so its measured windows hold the rifle
+// shots of the slow refill (sim/actors.ts stepRefill: REFILL_AMMO rounds each
+// time it has been dry REFILL_TICKS), at every tier; crowd-alert's dies before
+// its refill is due, so all its shots fall in the warm-up
+// (tests/tools/bench-alloc.test.ts).
 //
 // Each case: WARMUP_FRAMES typesets, gc() twice, then a PerformanceObserver on
 // gc entries over MEASURED_FRAMES typesets (measureAlloc, which

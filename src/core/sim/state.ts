@@ -11,8 +11,10 @@
 //      tick with 1 after one with 0, as use is): first in the tick, so every
 //      hit later in it (steps 5 and 7) already sees the new mode; a dead
 //      player's toggle does nothing;
-//   1. stepPlayer: turn by intent.turnBam, then walk and strafe; intent.weapon
-//      selects a weapon;
+//   1. stepPlayer: turn by intent.turnBam, then walk and strafe; then the
+//      weapon (sim/actors.ts selectWeapon): the rifle takes over a launcher
+//      left under LAUNCHER_AMMO rounds, which cannot fire, and intent.weapon
+//      selects one, the launcher only from LAUNCHER_AMMO rounds;
 //   2. use, edge-triggered (a tick with use = 1 after one with use = 0): the
 //      first switch, door or lift within USE_REACH along the new yaw;
 //   3. the player's weapon fires (damage and deaths resolve here);
@@ -28,6 +30,10 @@
 //   8. projectile spawners (sim/actors.ts stepSpawners), for the tick about to begin;
 //   9. pickups, then the drops killed creatures leave (a kill in step 3 or 5
 //      can be taken here, on its own tick; a shut door holds one in its cell);
+//  9b. the slow refill (sim/actors.ts stepRefill): a live player out of ammo
+//      counts the ticks, and REFILL_TICKS after ammo first read 0 gets
+//      REFILL_AMMO rounds; any ammo, step 9's included, ends the count, and a
+//      dead player's stops where it was;
 //  10. the muzzle light fades or, on a shot, relights (sim/lights.ts); then the
 //      tick count advances, the tick's LightEvents are emitted, and the
 //      ActorView, ProjectileView and PickupView are filled.
@@ -66,6 +72,7 @@ import {
   selectWeapon,
   stepCreatures,
   stepProjectiles,
+  stepRefill,
   stepSpawners,
   takePickups,
   type ActorState,
@@ -193,6 +200,7 @@ export function stepSim(sim: Sim, intent: TickIntent): void {
   stepCreatures(act, sim.world, pl.body);
   stepSpawners(act, sim.world, pl.body, sim.tick + 1);
   sim.keys = takePickups(act, sim.world.grid, pl.body, sim.keys);
+  stepRefill(act);
   stepMuzzle(sim.lights, fired);
   sim.tick += 1;
   emitLights(sim.lights, sim, pl.body);
