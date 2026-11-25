@@ -5,17 +5,22 @@
 // its envelope persists across layout changes.
 
 import { describe, expect, it } from 'vitest';
-import { renderYawFor, createProjection } from '../../src/core/render/projection.ts';
+import { bearingOf, renderYawFor, createProjection, type Projection } from '../../src/core/render/projection.ts';
 import { castFrame, createCaster } from '../../src/core/render/caster.ts';
 import { createLightPass, lightFrame } from '../../src/core/typeset/light.ts';
 import { level } from './scene.ts';
-import { createFlashGovernor, decodeGovernor, encodeGovernor, FALL_GAP_TICKS, governLights, predictedCells, type FlashGovernor } from '../../src/core/render/flash-governor.ts';
+import { cellsAt, createFlashGovernor, decodeGovernor, encodeGovernor, FALL_GAP_TICKS, governLights, predictedCells, type FlashGovernor } from '../../src/core/render/flash-governor.ts';
 import { cellLuminance, headroomGain, N_THR_MIN } from '../../src/core/replay/flash-check.ts';
 import { Family } from '../../src/core/typeset/palette.gen.ts';
 import { TONE_FG, TONE_GLYPH } from '../../src/core/typeset/tone.ts';
 import { LightKind, type LightEvent, type LightKindId } from '../../src/core/sim/lights.ts';
 import { simYaw } from '../../src/core/math/angle.ts';
+import { FALLOFF } from '../../src/core/math/trig-table.gen.ts';
+import { presetLayout } from '../../src/core/layout/presets.ts';
+import { fovFor } from '../../src/core/layout/solve.ts';
+import type { Pose } from '../../src/core/render/contracts.ts';
 import {
+  FALLOFF_SIZE,
   FLASH_CONCURRENT_TICKS,
   FLASH_DELTA,
   FLASH_FAIL_TRANSITIONS,
@@ -33,6 +38,7 @@ import {
   MUZZLE_INTENSITY,
   MUZZLE_RADIUS,
   MUZZLE_TICKS,
+  NEAR,
   POINT_LIGHT_RADIUS,
   RIFLE_PERIOD_TICKS,
   TICK_HZ,
@@ -111,6 +117,133 @@ describe('predicted area', () => {
     const far = predictedCells(v.proj, v.pose, v.col0, POSE.x + 60, POSE.y, 2, 255);
     expect(far).toBeGreaterThan(0);
     expect(far).toBeLessThan(N_THR_MIN);
+  });
+});
+
+describe('predicted area through a slot (the frame path: doubles cross calls in a Float64Array, never as arguments)', () => {
+  /**
+   * The estimate as predictedCells computed it from its seven arguments before its x, y, radius and change moved into
+   * a slot, kept verbatim as this property's reference.
+   */
+  function reference(proj: Projection, pose: Pose, col0: number, x: number, y: number, radius: number, delta: number): number {
+    let idx = -1;
+    for (let i = 0; i < FALLOFF_SIZE; i++) {
+      if ((FALLOFF[i] ?? 0) * delta <= 255 * (FLASH_LIGHT_DELTA - 1)) break;
+      idx = i;
+    }
+    if (idx < 0 || !(radius > 0)) return 0;
+    const r2 = (radius * radius * (idx + 1)) / FALLOFF_SIZE;
+    const vx = x - pose.x;
+    const vy = y - pose.y;
+    const d2 = vx * vx + vy * vy;
+    if (d2 <= r2) return proj.N * proj.rows;
+    const rowsPerRad = proj.Fs / 4;
+    let cells = 0;
+    for (let j = 0; j < proj.N; j++) {
+      const g = 2 * bearingOf(proj, col0, j);
+      const dx = proj.dir[2 * g] ?? 0;
+      const dy = proj.dir[2 * g + 1] ?? 0;
+      const s = vx * dx + vy * dy;
+      if (s <= 0) continue;
+      const e2 = d2 - s * s;
+      if (e2 > r2) continue;
+      const h = Math.sqrt(r2 - e2);
+      const t = s - h > NEAR ? s - h : NEAR;
+      const n = Math.ceil((2 * h * rowsPerRad) / t) + 1;
+      cells += n < proj.rows ? n : proj.rows;
+    }
+    return cells;
+  }
+
+  /** Real grids (a portrait, landscapes, a desktop and the shortest) and the two this file draws on. */
+  const PROJS: readonly Projection[] = [
+    ...['pixel4a-portrait', 'iphone11-landscape', 'a51-landscape', 'desktop-2560', 'iphone11-portrait'].map((id) => {
+      const L = presetLayout(id)!;
+      return createProjection(L.cols, L.rows, fovFor(L));
+    }),
+    PROJ,
+    WIDE,
+  ];
+
+  interface Input {
+    readonly proj: Projection;
+    readonly pose: Pose;
+    readonly col0: number;
+    readonly x: number;
+    readonly y: number;
+    readonly radius: number;
+    readonly delta: number;
+  }
+
+  /**
+   * 10,000 seeded inputs: lights at the eye, down the view (on its centre ray or off to a side), and anywhere around it
+   * (behind and beside it too); every light radius, with none and a bad one; changes up, small, zero and negative.
+   */
+  const INPUTS: readonly Input[] = (() => {
+    let seed = 20261125;
+    const rnd = (): number => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 2 ** 32;
+    const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)]!;
+    const out: Input[] = [];
+    for (let i = 0; i < 10_000; i++) {
+      const proj = PROJS[i % PROJS.length]!;
+      const pose = { x: 1 + rnd() * 38, y: 1 + rnd() * 30, eyeZ: 10 / 16 };
+      const col0 = renderYawFor(proj, simYaw(Math.floor(rnd() * 2 ** 32) >>> 0)).col0;
+      // The view's centre ray, for lights in front of the eye.
+      const g = 2 * bearingOf(proj, col0, proj.N >> 1);
+      const fx = proj.dir[2 * g]!;
+      const fy = proj.dir[2 * g + 1]!;
+      let x: number;
+      let y: number;
+      const where = rnd();
+      if (where < 0.15) {
+        x = pose.x + (2 * rnd() - 1) * 0.5;
+        y = pose.y + (2 * rnd() - 1) * 0.5;
+      } else if (where < 0.7) {
+        const along = 0.5 + rnd() * 45;
+        const side = (2 * rnd() - 1) * along;
+        x = pose.x + along * fx - side * fy;
+        y = pose.y + along * fy + side * fx;
+      } else {
+        x = pose.x + (2 * rnd() - 1) * 70;
+        y = pose.y + (2 * rnd() - 1) * 70;
+      }
+      const radius = pick([MUZZLE_RADIUS, LAMP_RADIUS, POINT_LIGHT_RADIUS, 0.5 + rnd() * 11, 1 + rnd(), 0, NaN, -2]);
+      const delta = pick([MUZZLE_INTENSITY, GLOW_INTENSITY, 255, LAMP_INTENSITY - LAMP_DIM_INTENSITY, rnd() * 255, 1 + rnd() * 4, rnd() * 0.01, 0, -rnd() * 40]);
+      out.push({ proj, pose, col0, x, y, radius, delta });
+    }
+    return out;
+  })();
+
+  const want = INPUTS.map((a) => reference(a.proj, a.pose, a.col0, a.x, a.y, a.radius, a.delta));
+
+  it('the inputs reach every outcome: the whole view, no cell, and part of the view, hundreds of times each', () => {
+    const whole = INPUTS.filter((a, i) => want[i] === a.proj.N * a.proj.rows).length;
+    const none = want.filter((c) => c === 0).length;
+    expect(whole).toBeGreaterThan(500);
+    expect(none).toBeGreaterThan(500);
+    expect(INPUTS.length - whole - none).toBeGreaterThan(2000);
+  });
+
+  it('predictedCells (x, y, radius and change as arguments) agrees with the reference on the 10,000 inputs', () => {
+    const bad = INPUTS.flatMap((a, i) => {
+      const got = predictedCells(a.proj, a.pose, a.col0, a.x, a.y, a.radius, a.delta);
+      return got === want[i] ? [] : [JSON.stringify({ i, got, want: want[i] })];
+    });
+    expect(bad, bad.slice(0, 3).join('\n')).toEqual([]);
+  });
+
+  it('cellsAt (x, y, radius and change in at[0..3]) agrees with the reference on the 10,000 inputs, and leaves the slot as it found it', () => {
+    const at = new Float64Array(4);
+    const bad = INPUTS.flatMap((a, i) => {
+      at[0] = a.x;
+      at[1] = a.y;
+      at[2] = a.radius;
+      at[3] = a.delta;
+      const got = cellsAt(a.proj, a.pose, a.col0, at);
+      const kept = Object.is(at[0], a.x) && Object.is(at[1], a.y) && Object.is(at[2], a.radius) && Object.is(at[3], a.delta);
+      return got === want[i] && kept ? [] : [JSON.stringify({ i, got, want: want[i], kept })];
+    });
+    expect(bad, bad.slice(0, 3).join('\n')).toEqual([]);
   });
 });
 
