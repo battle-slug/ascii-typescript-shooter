@@ -1,6 +1,8 @@
 // The dist checks (plan: "Size (origin R21) and build", "Security and supply
 // chain"): the production dist/index.html has the agent hook, the perf recorder
-// and the debug context loss compiled out, and carries the Spleen BSD-2 notice.
+// and the debug context loss compiled out, ships none of the Session's dev-only
+// formats (the golden and annotated frames and the sim summary, which it never
+// reads: the plan's page-size follow-up), and carries the Spleen BSD-2 notice.
 // Builds production and preview into temporary directories, removed with the
 // module lists beside them when the file finishes (as tests/e2e/setup.ts
 // removes its own); the preview build is the control (it must contain what
@@ -21,9 +23,10 @@ import { FONT_CREDITS } from '../../src/core/font/credits.ts';
 import { DIALOG_TEXT } from '../../src/core/input/dialog.ts';
 import { IMMORTAL_LABEL, immortalMessage } from '../../src/core/input/immortal.ts';
 import { PLAYER_LEGEND } from '../../src/core/input/legend.ts';
+import { createSession } from '../../src/core/session.ts';
 import { CVD_RGB, ENTRIES } from '../../src/core/typeset/palette.gen.ts';
 import { stampCsp } from '../../tools/csp.ts';
-import { BANNED, checkCsp, checkDist, FORBIDDEN, REQUIRED } from '../../tools/dist-check.ts';
+import { BANNED, checkCsp, checkDist, DEV_FORMAT_MARKS, FORBIDDEN, REQUIRED } from '../../tools/dist-check.ts';
 
 /** The ?cvd= rows' creature entries under each simulation, as the minifier prints them (dev and preview only). */
 const CVD_MARKS = [0, 1, 2].map((k) => [...CVD_RGB.subarray((k * ENTRIES + 28) * 3, (k * ENTRIES + 40) * 3)].join(','));
@@ -43,6 +46,7 @@ const IMMORTAL_IDS = ['glyph-immortal', 'glyph-immortal-status'];
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VITE = join(ROOT, 'node_modules/vite/bin/vite.js');
+const LEVEL = readFileSync(join(ROOT, 'levels/typesetter-test.txt'), 'utf8');
 
 /** The temporary builds' directories (each with a module list beside it, <dir>.modules.json: tools/vite-modules.ts). */
 const builds: string[] = [];
@@ -108,9 +112,17 @@ describe('checkCsp', () => {
 
 describe('checkDist', () => {
   it('forbids the dev-only strings and requires the font notice', () => {
-    expect(FORBIDDEN).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK]));
+    expect(FORBIDDEN).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK, ...DEV_FORMAT_MARKS]));
     expect(REQUIRED).toEqual(expect.arrayContaining(['Frederic Cambus', 'THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS']));
     for (const r of REQUIRED) expect(FONT_CREDITS.replace(/\s+/g, ' ')).toContain(r);
+  });
+
+  it("the dev formats' marks are their own output: the golden frame's first header key, the annotated frame's format and a field of the sim summary", () => {
+    const s = createSession({ level: LEVEL, seed: 0, layout: 'pixel4a-portrait' });
+    const [golden, annotated, summary] = DEV_FORMAT_MARKS;
+    expect(s.frame('golden').split('\n')[0]?.split(' ')[0]?.split('=')[0]).toBe(golden);
+    expect(s.frame('annotated').format).toBe(annotated);
+    expect(Object.keys(s.state())).toContain(summary);
   });
 
   it('reports each forbidden string present and each required one missing', () => {
@@ -211,6 +223,13 @@ describe('the built page', () => {
     expect(checkCsp(preview)).toEqual({ ok: true, errors: [] });
   });
 
+  it("production ships no golden, annotated or summary code: none of the Session's dev formats' marks; preview (the control) carries each", () => {
+    for (const mark of DEV_FORMAT_MARKS) {
+      expect(production.includes(mark), mark).toBe(false);
+      expect(preview.includes(mark), mark).toBe(true);
+    }
+  });
+
   it('production: the ?cvd= debug rows are compiled out; preview (the control) carries them', () => {
     for (const mark of CVD_MARKS) {
       expect(production.includes(mark), mark).toBe(false);
@@ -220,7 +239,7 @@ describe('the built page', () => {
 
   it('preview (the control): the dev tools are in the bundle, and still nothing banned', () => {
     const r = checkDist(preview);
-    expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK]));
+    expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK, ...DEV_FORMAT_MARKS]));
     expect(r.banned).toEqual([]);
     expect(r.missing).toEqual([]);
   });

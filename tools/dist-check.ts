@@ -3,7 +3,9 @@
 // WEBGL_lose_context, the perf recorder's export format, the debug health
 // readout's and the ?record=1 export bar's element ids, the font-trial
 // harness's bar id, log format and bakeoff level, the key legend's dev group
-// (its Shift+L action, 'context loss'), an unreplaced __DEV_TOOLS__),
+// (its Shift+L action, 'context loss'), an unreplaced __DEV_TOOLS__), nor the
+// Session's dev-only formats (DEV_FORMAT_MARKS: the golden frame, the
+// annotated frame and the sim summary, which production never reads),
 // nor what no page may ever ship (BANNED: pointer lock, mouse look or a hidden
 // cursor, since the game is keyboard-only, and "doom" in any case, since it is
 // an original game), and must carry the full Spleen BSD-2 notice (font/credits.ts),
@@ -21,8 +23,16 @@ import { resolve } from 'node:path';
 import { emit, parseArgs, runTool, ToolError } from './lib/cli.ts';
 import { ROOT } from './lib/files.ts';
 
-/** The dev and preview tools: never in production (the preview build, the control, carries them). */
-export const FORBIDDEN = Object.freeze(['__glyph', 'WEBGL_lose_context', '__DEV_TOOLS__', 'perf-v1', 'glyph-debug-hud', 'glyph-replay-ui', 'glyph-trial-ui', 'font-trial-v1', 'id=bakeoff', 'context loss']);
+/**
+ * One string each of the Session's dev-only formats, which production never reads (main.ts reads the frame as
+ * 'cells', the copy path as 'text'): the golden frame's first header key (core/cells/text.ts serializeFrame), the
+ * annotated frame's format (core/cells/annotate.ts annotateFrame) and a field of the sim summary (Session.state()).
+ * The plane hashes have no string of their own.
+ */
+export const DEV_FORMAT_MARKS = Object.freeze(['frame-format', 'annotated-v1', 'warnQueue']);
+
+/** The dev and preview tools, and the Session's dev formats: never in production (the preview build, the control, carries them). */
+export const FORBIDDEN = Object.freeze(['__glyph', 'WEBGL_lose_context', '__DEV_TOOLS__', 'perf-v1', 'glyph-debug-hud', 'glyph-replay-ui', 'glyph-trial-ui', 'font-trial-v1', 'id=bakeoff', 'context loss', ...DEV_FORMAT_MARKS]);
 
 /** A string no page may ship, in any build, by the name a report gives it. */
 export interface Banned {
