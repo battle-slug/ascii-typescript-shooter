@@ -22,10 +22,13 @@
 // - After each test, every page it opened has logged no CSP violation and no
 //   uncaught error, from before its boot on. allowCsp() and allowErrors() take
 //   the ones a test planted and checked (the boot controls, and a WebKit
-//   screenshot's violation: see inkAt).
+//   screenshot's violation: see rgbAt).
 // - It reads only through read(), frameText(), layout() and the Session's
-//   getters (overlay, frame('cells'), simHash(), planeHashes()), never the
-//   Session's mutators; it steps only through the agent's clock.
+//   getters (overlay, frame('cells'), hurtBorder, simHash(), planeHashes()),
+//   never the Session's mutators; it steps only through the agent's clock.
+// - Screenshots (rgbAt, and inkAt over it): a region of the composited page,
+//   the canvas with whatever the page's UI paints over it, decoded in the page
+//   to R, G and B per pixel.
 // - The aim mark at every step: in 'start' and 'paused' (expectDialog) and after
 //   every advance, both cells of the mark hold Role.aim with its glyph, and the
 //   frame text shows that glyph wherever the composite gives the mark the cell
@@ -163,6 +166,8 @@ export interface Look {
   readonly overlay: readonly number[];
   readonly scene: readonly number[];
   readonly text: string;
+  /** Session.hurtBorder: the frame border shows a player hit (main.ts sets the renderer's border from it on every upload). */
+  readonly hurtBorder: boolean;
 }
 
 interface LookData {
@@ -189,6 +194,7 @@ function lookInPage(step: { readonly ticks: number; readonly intent: TickIntent 
       overlay: Array.from(s.overlay.gpu),
       scene: Array.from(f.gpu),
       text: g.frameText(),
+      hurtBorder: s.hurtBorder,
     },
   };
 }
@@ -340,6 +346,8 @@ export interface Game {
    * ink, 0 for black, row-major. Decoded in the page (createImageBitmap and a 2D canvas), so no PNG decoder is needed.
    */
   inkAt(x: number, y: number, w: number, h: number): Promise<Uint8Array>;
+  /** The same screenshot's colours, decoded as inkAt's are: R, G and B for each pixel, row-major (3·w·h bytes). */
+  rgbAt(x: number, y: number, w: number, h: number): Promise<Uint8Array>;
 }
 
 class GamePage implements Game {
@@ -534,6 +542,13 @@ class GamePage implements Game {
   }
 
   async inkAt(x: number, y: number, w: number, h: number): Promise<Uint8Array> {
+    const rgb = await this.rgbAt(x, y, w, h);
+    const ink = new Uint8Array(w * h);
+    for (let i = 0; i < ink.length; i++) ink[i] = Math.max(rgb[i * 3] ?? 0, rgb[i * 3 + 1] ?? 0, rgb[i * 3 + 2] ?? 0) > INK_MIN ? 1 : 0;
+    return ink;
+  }
+
+  async rgbAt(x: number, y: number, w: number, h: number): Promise<Uint8Array> {
     const canvas = await this.page.evaluate(() => {
       const r = document.querySelector('#stage canvas')?.getBoundingClientRect();
       return r === undefined ? null : { x: r.x, y: r.y, w: r.width, h: r.height, dpr: window.devicePixelRatio };
@@ -550,8 +565,9 @@ class GamePage implements Game {
       await expect.poll(async () => (await this.csp()).slice(logged), { timeout: 5000 }).toEqual([{ directive: 'style-src-elem', blocked: 'inline', sample: '' }]);
       this.allowCsp(1);
     }
-    const ink = await this.page.evaluate(
-      async ({ b64, w, h, min }) => {
+    // The PNG decoded in the page, its RGB handed back as base64 (one byte a channel, no alpha: the canvas is opaque).
+    const rgb = await this.page.evaluate(
+      async ({ b64, w, h }) => {
         const bin = atob(b64);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -563,13 +579,21 @@ class GamePage implements Game {
         if (ctx === null) throw new Error('no 2d context');
         ctx.drawImage(bmp, 0, 0);
         const d = ctx.getImageData(0, 0, w, h).data;
-        let out = '';
-        for (let i = 0; i < w * h; i++) out += Math.max(d[i * 4] ?? 0, d[i * 4 + 1] ?? 0, d[i * 4 + 2] ?? 0) > min ? '1' : '0';
-        return out;
+        const out = new Uint8Array(w * h * 3);
+        for (let i = 0; i < w * h; i++) {
+          out[i * 3] = d[i * 4] ?? 0;
+          out[i * 3 + 1] = d[i * 4 + 1] ?? 0;
+          out[i * 3 + 2] = d[i * 4 + 2] ?? 0;
+        }
+        let s = '';
+        for (let i = 0; i < out.length; i += 0x2000) s += String.fromCharCode(...out.subarray(i, i + 0x2000));
+        return btoa(s);
       },
-      { b64: png.toString('base64'), w, h, min: INK_MIN },
+      { b64: png.toString('base64'), w, h },
     );
-    return Uint8Array.from(ink, (ch) => (ch === '1' ? 1 : 0));
+    const out = new Uint8Array(Buffer.from(rgb, 'base64'));
+    expect(out.length, 'the screenshot decoded: 3 bytes a pixel').toBe(w * h * 3);
+    return out;
   }
 
   /** The check after each test: no CSP violation but those a test vouched for, and no uncaught page error. */
