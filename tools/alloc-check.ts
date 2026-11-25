@@ -22,8 +22,18 @@
 // creature-free levels/alloc-range.txt) at 60, the one case whose measured
 // window holds both weapons' shots: the swaps, the lowered rifle, a far, a
 // wall and a launcher shot every 480 ticks, and every phase of their traces
-// and impact marks; plus a layout change (LAYOUT_CHANGE) during the warm-up:
-// portrait to landscape to the tallest preset, whose view outgrows 64 rows.
+// and impact marks; the dry-arena stream (tests/fixtures/alloc, on
+// levels/stress-arena.txt) at 60, whose measured window holds the fist's
+// strikes and the swaps to it and back, the slow refill's rounds landing and
+// the rifle's shots of them, and the drops of the arena's 12 kills on the
+// floor on every tick (sim/actors.ts; the stress replay holds the drops and
+// the refill's shots, but no strike); plus a layout change (LAYOUT_CHANGE)
+// during the warm-up: portrait to landscape to the tallest preset, whose view
+// outgrows 64 rows. No case's measured window holds a live creature beside a
+// live player, or a walking player: the chase, the separation, a creature's
+// claim and the player's walk allocate today (the test level's dry run,
+// tests/replays/dry-run.replay.txt, looped, shows it), paths outside the
+// check's reach so far.
 // Looped, the two replays' players hold fire until they run out of ammo:
 // stress-arena's runs dry and lives, so its measured windows hold the rifle
 // shots of the slow refill (sim/actors.ts stepRefill: REFILL_AMMO rounds each
@@ -86,10 +96,17 @@ export interface AllocCase {
  */
 export const WEAPON_RANGE: AllocCase = { replay: 'weapon-range', tier: 60, layouts: [], file: 'tests/fixtures/alloc/weapon-range.replay.txt' };
 
+/**
+ * The dry-arena stream: 7,690 ticks, never wrapping, on the stress arena, its creatures dead before the window and
+ * their drops on the floor, its player still and immortal, striking with the fist and firing the refill's rounds.
+ */
+export const DRY_ARENA: AllocCase = { replay: 'dry-arena', tier: 60, layouts: [], file: 'tests/fixtures/alloc/dry-arena.replay.txt' };
+
 /** The CI matrix. */
 export const CASES: readonly AllocCase[] = [
   ...['stress-arena', 'crowd-alert'].flatMap((replay) => TIERS.map((tier) => ({ replay, tier, layouts: [] }))),
   WEAPON_RANGE,
+  DRY_ARENA,
   { replay: 'stress-arena', tier: 60, layouts: LAYOUT_CHANGE },
 ];
 

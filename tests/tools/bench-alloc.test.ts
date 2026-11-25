@@ -16,8 +16,9 @@ import { MAX_ACTORS } from '../../src/core/render/contracts.ts';
 import { createShotRecord, recordShots, RecordKind } from '../../src/core/render/shot-record.ts';
 import { expandReplay, parseReplay } from '../../src/core/replay/format.ts';
 import { createLoopState, pace } from '../../src/core/sim/loop.ts';
+import { CreatureState } from '../../src/core/sim/actors.ts';
 import { createSim, stepSim } from '../../src/core/sim/state.ts';
-import { REFILL_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
+import { FIST_PERIOD_TICKS, REFILL_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { CASES, HEAP_GROWTH_LIMIT, LAYOUT_CHANGE, MEASURED_FRAMES, TIERS, WARMUP_FRAMES } from '../../tools/alloc-check.ts';
 
 const BENCH = fileURLToPath(new URL('../../tools/bench.ts', import.meta.url));
@@ -112,8 +113,8 @@ describe('tools/alloc-check.ts', () => {
     expect([...upload, 'planeHashes'].filter((g) => !typeset.includes(g))).toEqual(['planeHashes']);
   });
 
-  it('runs the CI matrix by default: both replays at every tier, the weapon-range stream, plus a layout change to the tallest preset', () => {
-    expect(CASES.map((c) => `${c.replay}@${c.tier}`)).toEqual([...TIERS.map((t) => `stress-arena@${t}`), ...TIERS.map((t) => `crowd-alert@${t}`), 'weapon-range@60', 'stress-arena@60']);
+  it('runs the CI matrix by default: both replays at every tier, the weapon-range and dry-arena streams, plus a layout change to the tallest preset', () => {
+    expect(CASES.map((c) => `${c.replay}@${c.tier}`)).toEqual([...TIERS.map((t) => `stress-arena@${t}`), ...TIERS.map((t) => `crowd-alert@${t}`), 'weapon-range@60', 'dry-arena@60', 'stress-arena@60']);
     const last = CASES[CASES.length - 1]!;
     expect(last.layouts).toEqual(LAYOUT_CHANGE);
     const rows = LAYOUT_PRESET_IDS.map((id) => presetLayout(id)!.rows);
@@ -232,6 +233,75 @@ describe('tools/alloc-check.ts', () => {
     expect(death).toBeLessThan(windows[0]![0]);
     for (const [first, last] of windows) expect(crowd.shot.slice(first, last + 1).every((w) => w === 0)).toBe(true);
   }, 120_000);
+
+  // The dry-arena case (origin R24, at the user's request: drops, the slow refill, a fist): a stream outside
+  // tests/replays on levels/stress-arena.txt. Its first 900 ticks are the stress replay's with immortal mode toggled
+  // on with the first, so its creatures die there as in the replay, all before the window, and leave their drops, and
+  // its player, standing still, lives; then the rifle held to 0; then 600-tick loops of the fist striking and the
+  // rifle firing the refill's rounds. 7,690 ticks, never wrapping within warm-up and window (one tick a typeset at
+  // 60). No creature lives and the player never walks in its window: chasing, separation, a creature's claim and the
+  // player's walk allocate today (the test level's dry run, looped, shows it), so the case keeps to the new paths.
+  it('the dry-arena case: a stream outside tests/replays on the stress arena, its creatures dead before the measured window and their drops on the floor, its player still and immortal, striking with the fist and firing the refill’s rounds in every loop of the window', () => {
+    const c = CASES.find((x) => x.replay === 'dry-arena')!;
+    expect(c).toMatchObject({ tier: 60, layouts: [], file: 'tests/fixtures/alloc/dry-arena.replay.txt' });
+    const path = fileURLToPath(new URL(`../../${c.file}`, import.meta.url));
+    const rp = parseReplay(readFileSync(path, 'utf8'));
+    if (!rp.ok) throw new Error(rp.reason);
+    expect(rp.replay.header.level).toBe('stress-arena');
+    const stress = parseReplay(readFileSync(join(REPLAYS, 'stress-arena.replay.txt'), 'utf8'));
+    if (!stress.ok) throw new Error(stress.reason);
+    const intents = expandReplay(rp.replay);
+    expect(intents.length).toBe(7690);
+    expect(intents.length).toBeGreaterThanOrEqual(WARMUP_FRAMES + MEASURED_FRAMES);
+    // The stress replay's ticks, immortal mode toggled on with the first.
+    const own = expandReplay(stress.replay);
+    expect(intents.slice(0, own.length)).toEqual(own.map((x, k) => ({ ...x, toggleImmortal: k === 0 ? 1 : 0 })));
+    const lv = parseLevel(readFileSync(fileURLToPath(new URL('../../levels/stress-arena.txt', import.meta.url)), 'utf8'));
+    if (!lv.ok) throw new Error(lv.reason);
+    const sim = createSim(lv.level, rp.replay.header.seed);
+    const a = sim.act;
+    const window = { strikes: 0, refills: 0, shots: 0, swaps: 0, lowered: 0 };
+    let weapon = a.weapon;
+    let x = 0;
+    let y = 0;
+    for (let t = 1; t <= intents.length; t++) {
+      const ammo = a.ammo;
+      stepSim(sim, intents[t - 1]!);
+      expect(a.immortal, `tick ${t}`).toBe(1);
+      const inWindow = t > WARMUP_FRAMES && t <= WARMUP_FRAMES + MEASURED_FRAMES;
+      if (t === WARMUP_FRAMES) {
+        // Every creature dead, every drop on the floor, from before the window to its end.
+        expect([...a.cState].every((st) => st === CreatureState.dead)).toBe(true);
+        expect([...a.cDrop].every((d) => d === 0)).toBe(true);
+        [x, y] = [sim.player.body.x, sim.player.body.y];
+      }
+      if (!inWindow) {
+        weapon = a.weapon;
+        continue;
+      }
+      expect([[...a.cDrop].every((d) => d === 0), sim.player.body.x, sim.player.body.y], `tick ${t}: the drops on the floor, the player still`).toEqual([true, x, y]);
+      if (a.weapon === 3 && a.struck === 1 && a.fireCooldown === FIST_PERIOD_TICKS) window.strikes++;
+      // Every round in the window is the refill's: ammo rises only by REFILL_AMMO, from 0, and only the rifle fires.
+      if (a.ammo > ammo) {
+        expect([t, ammo, a.ammo]).toEqual([t, 0, REFILL_AMMO]);
+        window.refills++;
+      }
+      if (a.shotWeapon !== 0) {
+        expect(a.shotWeapon, `tick ${t}`).toBe(1);
+        window.shots++;
+      }
+      if (a.weapon !== weapon) window.swaps++;
+      if (a.weapon === 3 && a.struck === 0 && a.fireCooldown > 0) window.lowered++;
+      weapon = a.weapon;
+    }
+    // 3,000 measured ticks hold 5 whole loops of 600: 6 strikes each, and a refill or two.
+    expect(window.strikes).toBeGreaterThanOrEqual(5 * 6);
+    expect(window.refills).toBeGreaterThanOrEqual(8);
+    expect(window.shots).toBeGreaterThanOrEqual((window.refills - 1) * REFILL_AMMO);
+    expect(window.shots).toBeLessThanOrEqual((window.refills + 1) * REFILL_AMMO);
+    expect(window.swaps).toBeGreaterThanOrEqual(2 * 5);
+    expect(window.lowered, 'the fist lowered after a rifle shot').toBeGreaterThan(0);
+  });
 
   it('rejects a bad tier (exit 2)', () => {
     expect(exec(['--expose-gc', ALLOC, '--tier', '75', '--json']).code).toBe(2);
