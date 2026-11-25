@@ -104,6 +104,7 @@ import {
   PROJECTILE_RADIUS,
   PROJECTILE_STEP,
   PROJECTILE_TTL_TICKS,
+  REFILL_TICKS,
   RIFLE_AMMO,
   RIFLE_DAMAGE,
   RIFLE_PERIOD_TICKS,
@@ -158,6 +159,10 @@ export interface ActorState {
   fireCooldown: number;
   /** Immortal mode: 1 while on (sim/state.ts toggles it), when no hit lowers health or armor. Off at every start. */
   immortal: 0 | 1;
+  /** The refill count: ticks the live player has been out of ammo, 0 to REFILL_TICKS; 0 whenever ammo is above 0. */
+  refillT: number;
+  /** The strike bit: 1 while the player's last attack was the fist's strike, 0 after a gun's shot. */
+  struck: 0 | 1;
 
   /** Creatures, by index (the level's gunner and spitter things in order). */
   readonly n: number;
@@ -169,6 +174,8 @@ export interface ActorState {
   readonly cFaceY: Float64Array;
   readonly cHealth: Int32Array;
   readonly cState: Uint8Array;
+  /** 1 once the ammo a dead creature dropped where it fell is taken; only a dead creature's can be. */
+  readonly cDrop: Uint8Array;
   /** Ticks into the wind-up while attacking. */
   readonly cAttackT: Int32Array;
   readonly cCooldown: Int32Array;
@@ -261,6 +268,8 @@ export function createActorState(level: Level, world: World, warnTicks: number =
     weapon: 1,
     fireCooldown: 0,
     immortal: 0,
+    refillT: 0,
+    struck: 0,
     n,
     cSpecies: new Uint8Array(n),
     cId: new Uint16Array(n),
@@ -269,6 +278,7 @@ export function createActorState(level: Level, world: World, warnTicks: number =
     cFaceY: new Float64Array(n),
     cHealth: new Int32Array(n),
     cState: new Uint8Array(n),
+    cDrop: new Uint8Array(n),
     cAttackT: new Int32Array(n),
     cCooldown: new Int32Array(n),
     cSees: new Uint8Array(n),
@@ -865,12 +875,20 @@ export function fillPickupView(a: ActorState, world: World, v: PickupView): void
 
 /**
  * The combat header: health, armor, ammo, fire cooldown (int32), weapon (u8 @16), immortal mode (u8 @17, 0 or 1; 0 when
- * never toggled, so a state from before it reads as off), creature and pickup counts (u32 @20, @24).
+ * never toggled, so a state from before it reads as off), the refill count and the strike bit (u16 @18: the count in
+ * bits 0-8, at most REFILL_TICKS and 0 while ammo is above 0, the strike bit at bit 9, bits 10-15 reserved and 0; all 0
+ * until the player runs dry or strikes, so a state from before them restores with neither), creature and pickup counts
+ * (u32 @20, @24).
  */
 export const ACTOR_HEADER_BYTES = 28;
-/** Per creature: x, y, z (f64), health, cooldown, wind-up tick (i32), state (u8). */
+const REFILL_AT = 18;
+const STRUCK_SHIFT = 9;
+const REFILL_COUNT = (1 << STRUCK_SHIFT) - 1;
+/** Per creature: x, y, z (f64), health, cooldown, wind-up tick (i32), state (u8 @36), drop taken (u8 @37). */
 export const CREATURE_BYTES = 40;
 export const CREATURE_STATE_AT = 36;
+/** Drop taken: 1 once a dead creature's dropped ammo is taken, never on a live one; 0 from before it, so the drop is there. */
+export const CREATURE_DROP_AT = 37;
 /** Per projectile slot: alive, fromPlayer (u8), ttl, damage (i32), x, y, z, vx, vy, vz (f64). */
 const PROJECTILE_BYTES = 64;
 
@@ -884,6 +902,7 @@ export function encodeActors(a: ActorState, v: DataView, o: number): number {
   v.setInt32(o + 12, a.fireCooldown, true);
   v.setUint8(o + 16, a.weapon);
   v.setUint8(o + 17, a.immortal);
+  v.setUint16(o + REFILL_AT, a.refillT | (a.struck << STRUCK_SHIFT), true);
   v.setUint32(o + 20, a.n, true);
   v.setUint32(o + 24, a.nPickups, true);
   o += ACTOR_HEADER_BYTES;
@@ -896,6 +915,7 @@ export function encodeActors(a: ActorState, v: DataView, o: number): number {
     v.setInt32(o + 28, a.cCooldown[i] ?? 0, true);
     v.setInt32(o + 32, a.cAttackT[i] ?? 0, true);
     v.setUint8(o + CREATURE_STATE_AT, a.cState[i] ?? 0);
+    v.setUint8(o + CREATURE_DROP_AT, a.cDrop[i] ?? 0);
   }
   o = encodeWarn(a.warn, v, o);
   for (let k = 0; k < MAX_PROJECTILES; k++, o += PROJECTILE_BYTES) {
@@ -921,12 +941,18 @@ export function checkActors(a: ActorState, v: DataView, o: number): string | nul
   const weapon = v.getUint8(o + 16);
   if (v.getUint32(o + 20, true) !== a.n || v.getUint32(o + 24, true) !== a.nPickups) return 'actor counts differ';
   if (weapon !== 1 && weapon !== 2) return 'bad weapon';
-  if (v.getInt32(o + 4, true) < 0 || v.getInt32(o + 8, true) < 0 || v.getInt32(o + 12, true) < 0 || v.getUint8(o + 17) > 1) return 'bad combat state';
+  const ammo = v.getInt32(o + 8, true);
+  const refill = v.getUint16(o + REFILL_AT, true);
+  const count = refill & REFILL_COUNT;
+  if (v.getInt32(o + 4, true) < 0 || ammo < 0 || v.getInt32(o + 12, true) < 0 || v.getUint8(o + 17) > 1) return 'bad combat state';
+  if (refill >> STRUCK_SHIFT > 1 || count > REFILL_TICKS || (count > 0 && ammo > 0)) return 'bad combat state';
   o += ACTOR_HEADER_BYTES;
   const c0 = o;
   for (let i = 0; i < a.n; i++, o += CREATURE_BYTES) {
     if (!Number.isFinite(v.getFloat64(o, true)) || !Number.isFinite(v.getFloat64(o + 8, true)) || !Number.isFinite(v.getFloat64(o + 16, true))) return `bad creature ${i} position`;
-    if (v.getUint8(o + CREATURE_STATE_AT) > CreatureState.dead || v.getInt32(o + 28, true) < 0 || v.getInt32(o + 32, true) < 0) return `bad creature ${i} state`;
+    const st = v.getUint8(o + CREATURE_STATE_AT);
+    if (st > CreatureState.dead || v.getInt32(o + 28, true) < 0 || v.getInt32(o + 32, true) < 0) return `bad creature ${i} state`;
+    if (v.getUint8(o + CREATURE_DROP_AT) > (st === CreatureState.dead ? 1 : 0)) return `bad creature ${i} state`;
   }
   const warnBad = checkWarn(a.warn, v, o, (i) => v.getUint8(c0 + i * CREATURE_BYTES + CREATURE_STATE_AT) === CreatureState.dead);
   if (warnBad !== null) return warnBad;
@@ -947,6 +973,9 @@ export function decodeActors(a: ActorState, v: DataView, o: number, player: Body
   a.fireCooldown = v.getInt32(o + 12, true);
   a.weapon = v.getUint8(o + 16) === 2 ? 2 : 1;
   a.immortal = v.getUint8(o + 17) === 1 ? 1 : 0;
+  const refill = v.getUint16(o + REFILL_AT, true);
+  a.refillT = refill & REFILL_COUNT;
+  a.struck = refill >> STRUCK_SHIFT === 1 ? 1 : 0;
   o += ACTOR_HEADER_BYTES;
   bodies.length = 0;
   bodies.push(player);
@@ -959,6 +988,7 @@ export function decodeActors(a: ActorState, v: DataView, o: number, player: Body
     a.cCooldown[i] = v.getInt32(o + 28, true);
     a.cAttackT[i] = v.getInt32(o + 32, true);
     a.cState[i] = v.getUint8(o + CREATURE_STATE_AT);
+    a.cDrop[i] = v.getUint8(o + CREATURE_DROP_AT);
     if (a.cState[i] !== CreatureState.dead) bodies.push(b);
   }
   o = decodeWarn(a.warn, v, o);
