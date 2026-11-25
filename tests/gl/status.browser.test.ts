@@ -18,7 +18,8 @@
 // - Both paint over the stage (z-index 15) and under the dialog (20), the
 //   bottom dev bars (25) and the copy fallback (30); the text screen hides them
 //   with the shell. Every colour they draw is neutral, R, G and B within 8 of
-//   each other, so never red (negative control: #f00 is caught).
+//   each other, so never red (negative control: #f00 is caught), and no
+//   palette row reaches them (mono, the threat presets, the ?cvd= views).
 // - show(kills, state) writes only on a change: one text write per change,
 //   none per frame (a MutationObserver counts them; negative control: writing
 //   the same text again counts).
@@ -156,11 +157,12 @@ function writes(ids: readonly string[]): { take(): Record<string, { text: number
       log.length = 0;
       return out;
     },
-    /** The texts written to `id`, in order (each child-list write's new text). */
+    /** The texts written to `id` since the last take() or texts(), in order (each child-list write's new text); every record so far is then consumed. */
     texts(id: string) {
       sync();
       const el = byId(id);
       const out = log.filter((r) => r.type === 'childList' && el.contains(r.target)).map((r) => [...r.addedNodes].map((n) => n.textContent ?? '').join(''));
+      log.length = 0;
       return out;
     },
     stop: () => mo.disconnect(),
@@ -681,7 +683,7 @@ describe("main.ts shows the Session's kills and ammo state (?agent=1&lockstep=1)
     }
   });
 
-  it('LOW AMMO at 5 rounds and OUT OF AMMO at 0, each on its own frame, with the status line saying each once; the counter unchanged', () => {
+  it('LOW AMMO at 5 rounds and OUT OF AMMO at 0, each on its own frame, with the status line saying each once; with fire held through the refill the box never hides and nothing more is said; the counter unchanged', () => {
     const g = hook();
     const w = writes([AMMO_ID, AMMO_STATUS_ID]);
     try {
@@ -702,9 +704,43 @@ describe("main.ts shows the Session's kills and ammo state (?agent=1&lockstep=1)
       expect(seen.map(([, st]) => st), ticks.join(' ')).toEqual([AMMO_LOW, AMMO_OUT + 5]);
       expect(w.texts(AMMO_STATUS_ID)).toEqual(ruleSays([AMMO_LOW, AMMO_OUT + 5]));
       expect(byId(KILLS_ID).textContent).toBe(killsText(g.session?.kills ?? -1));
+      // Fire held on through the countdown, the refill (REFILL_AMMO rounds: low again) and their shots to 0: the box never
+      // hides, its text follows every state on its frame, and the status line says nothing more.
+      const hides = new MutationObserver(() => {});
+      hides.observe(byId(AMMO_ID), { attributes: true, attributeFilter: ['hidden'] });
+      const states: number[] = [];
+      for (let k = 0; k < 340; k++) {
+        expect(g.clock.advance(1, FIRE)).toBe(1);
+        const st = g.session?.ammoState ?? -1;
+        expect([shown(byId(AMMO_ID)), byId(AMMO_ID).textContent], `tick ${g.session?.tick}, state ${st}`).toEqual([true, ammoText(st)]);
+        if (st !== states.at(-1)) states.push(st);
+      }
+      expect(states, 'the countdown, the refill to low, out again').toEqual([AMMO_OUT + 5, AMMO_OUT + 4, AMMO_OUT + 3, AMMO_OUT + 2, AMMO_OUT + 1, AMMO_LOW, AMMO_OUT + 5]);
+      expect(hides.takeRecords(), 'never hidden').toEqual([]);
+      hides.disconnect();
+      expect(w.texts(AMMO_STATUS_ID), 'no further message').toEqual([]);
     } finally {
       w.stop();
     }
+  });
+
+  it("no palette row reaches them: through mono, every threat preset and every ?cvd= simulation (F6, F9, F10: main.ts's option path) the labels keep the same neutral colours", () => {
+    const key = (code: string): boolean => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true }));
+    const colours = (): string[][] => [KILLS_ID, AMMO_ID, IMMORTAL_ID].map((id) => coloursOf(byId(id)));
+    expect(shown(byId(AMMO_ID)), 'the signal shows').toBe(true);
+    const before = colours();
+    for (const c of before.flat()) expect(neutral(c), c).toBe(true);
+    const seen = new Set<string>();
+    for (const [code, steps] of [['F6', 2], ['F9', 4], ['F10', 4]] as const) {
+      for (let i = 0; i < steps; i++) {
+        key(code);
+        const o = hook().session?.options;
+        seen.add(JSON.stringify([o?.mono, o?.threatPreset, o?.cvd]));
+        expect(colours(), `${code}, step ${i + 1}: ${JSON.stringify(o)}`).toEqual(before);
+      }
+    }
+    expect(seen.size, 'every row stepped through').toBe(2 + 4 + 4 - 2);
+    expect(hook().session?.options).toMatchObject({ mono: false, threatPreset: 'default', cvd: null });
   });
 
   it('the labels sit above #hint while it shows (fewer than 40 columns), follow its text when it re-wraps at a width that keeps the grid, and are 4 px in again once it hides', async () => {
