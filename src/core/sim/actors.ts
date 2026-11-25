@@ -964,8 +964,12 @@ export function fillProjectileView(a: ActorState, v: ProjectileView): void {
 }
 
 /**
- * Writes the pickups still in the world into the PickupView (index order), on the floor under each: its height comes
- * through floorUnderIn's slot (a.floorAt), so no double crosses a call.
+ * Writes the pickups still in the world into the PickupView: the level's (index order), then the dead creatures'
+ * drops not yet taken (creature order), each an ammo row at the point its creature fell (dX, dY) whose entity
+ * continues the pickup range (pickupId(nPickups + i)), so the actor pass draws it as level ammo. Every row stands on
+ * the live floor under it (a lift's as it moves), its height through floorUnderIn's slot (a.floorAt), so no double
+ * crosses a call. A drop under a shut door stays in the view; the depth clip hides it. sim/state.ts sizes the view
+ * for every level pickup and every creature's drop at once.
  */
 export function fillPickupView(a: ActorState, world: World, v: PickupView): void {
   const f = a.floorAt;
@@ -982,6 +986,19 @@ export function fillPickupView(a: ActorState, world: World, v: PickupView): void
     v.z[k] = floorUnderIn(world, f) / 16;
     v.kind[k] = (a.kKind[j] ?? PickupKind.health) as PickupKindId;
     v.entity[k] = pickupId(a, j);
+    k++;
+  }
+  for (let i = 0; i < a.n && k < v.capacity; i++) {
+    if (a.cState[i] !== CreatureState.dead || a.cDrop[i] === 1) continue;
+    const x = a.dX[i] ?? 0;
+    const y = a.dY[i] ?? 0;
+    v.x[k] = x;
+    v.y[k] = y;
+    f[0] = x;
+    f[1] = y;
+    v.z[k] = floorUnderIn(world, f) / 16;
+    v.kind[k] = PickupKind.ammo;
+    v.entity[k] = pickupId(a, a.nPickups + i);
     k++;
   }
   v.count = k;

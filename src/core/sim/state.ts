@@ -111,7 +111,7 @@ export interface Sim {
    * creatures, derived from the sim state each tick; never encoded.
    */
   readonly actors: ActorView;
-  /** The live projectiles with their world-space history, and the pickups still in the world (derived, never encoded). */
+  /** The live projectiles with their world-space history, and the pickups still in the world, the drops kills left among them (derived, never encoded). */
   readonly projectiles: ProjectileView;
   readonly pickups: PickupView;
   /** Scratch [sin, cos] for the use ray. */
@@ -166,7 +166,9 @@ export function createSim(level: Level, seed: number, test: SimTestOverrides = {
     act,
     actors: createActorView(Math.max(MAX_ACTORS, act.n)),
     projectiles: createProjectileView(MAX_PROJECTILES),
-    pickups: createPickupView(act.nPickups),
+    // Every level pickup and every creature's drop at once: none is ever left out, and the typesetter's pickup-form
+    // latch, sized from it (session.ts), never grows.
+    pickups: createPickupView(act.nPickups + act.n),
     sc: new Float64Array(2),
   };
   refreshFlow(act, world, player.body);

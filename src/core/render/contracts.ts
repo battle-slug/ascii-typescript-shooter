@@ -241,7 +241,9 @@ export function createActorView(capacity: number = MAX_ACTORS): ActorView {
 // ---------------------------------------------------------------------------
 // ProjectileView and PickupView (task 1.5; plan: "Actor channel"): the
 // projectiles and pickups the sim fills each tick and the actor pass draws.
-// Positions in cells, z in cells (the sim's 1/16 cell divided by 16).
+// A killed creature's drop is a pickup row of kind ammo (sim/actors.ts
+// fillPickupView). Positions in cells, z in cells (the sim's 1/16 cell divided
+// by 16).
 
 /** World positions a projectile row holds behind its head (TRAIL_POSITIONS). */
 export const TRAIL_SLOTS = TRAIL_POSITIONS;
