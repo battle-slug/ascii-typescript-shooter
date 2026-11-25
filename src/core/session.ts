@@ -14,11 +14,12 @@
 //   degrade step and content hashes.
 // - The dev formats (core/dev-formats.ts DEV_FORMATS: the golden and annotated
 //   frames, the plane hashes and state()'s summary) come in SessionConfig,
-//   since the production page never reads them (the plan's page-size
-//   follow-up). Without them each throws SessionError; the copy text, the
-//   cells, snapshots, the sim hash and every getter are the same either way.
-//   Tests, tools and the dev and preview builds make their Sessions with them
-//   (dev-formats.ts createSession).
+//   since the production page never reads them: main.ts passes them only
+//   behind __DEV_TOOLS__, so production bundles none of their code (the
+//   plan's page-size follow-up). Without them each throws SessionError; the
+//   copy text, the cells, snapshots, the sim hash and every getter are the
+//   same either way. Tests, tools and the dev and preview builds make their
+//   Sessions with them (dev-formats.ts createSession).
 // - setOptions and setLayout re-render at the current tick and never touch the
 //   sim. The degradation latch is off here: the degrade step is set explicitly.
 // - snapshot() is the sim state (sim/state.ts) plus the render state (options,
@@ -117,7 +118,8 @@ export interface SessionConfig {
   /**
    * The dev formats (core/dev-formats.ts DEV_FORMATS), which frame('golden'),
    * frame('annotated'), planeHashes() and state() read through; without them
-   * each throws SessionError. The production page never reads them.
+   * each throws SessionError. The production page never reads them, and
+   * main.ts passes them only behind __DEV_TOOLS__.
    */
   readonly devFormats?: DevFormats;
 }

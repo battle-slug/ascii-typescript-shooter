@@ -69,7 +69,8 @@ export interface GoldenHeader {
   readonly lut: string;
 }
 
-const DEFAULT_HEADER: GoldenHeader = Object.freeze({
+// A pure call, so a page that never writes a golden frame (production: core/dev-formats.ts) drops it.
+const DEFAULT_HEADER: GoldenHeader = /* @__PURE__ */ Object.freeze({
   replay: '-',
   seed: 0,
   layout: '-',

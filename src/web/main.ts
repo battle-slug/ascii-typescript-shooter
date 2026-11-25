@@ -4,6 +4,12 @@
 // - The game runs through core/session.ts, like the goldens and the tools:
 //   each tick takes one TickIntent and steps the Session; a typeset frame is
 //   uploaded to the GPU sink. The Session is created at the first layout.
+// - The Session's dev formats (core/dev-formats.ts: the golden and annotated
+//   frames, the plane hashes and state()'s summary) are passed only behind
+//   __DEV_TOOLS__. The page reads its frame as 'cells' and copy reads 'text';
+//   state()'s readers, the agent hook and the debug health readout, are
+//   dev-only. So a production build bundles none of the formats' code (the
+//   plan's page-size follow-up), and its Session throws SessionError for each.
 // - One rAF chain, owned here and gated by core/sim/pause.ts: only setPause()
 //   cancels or requests it, and every resume primes the pacing loop.
 // - The start and pause dialog (ui/dialog.ts) owns Pause.user. It opens at
@@ -279,7 +285,7 @@ function boot(): void {
     disturbed = true;
     if (session === null) {
       try {
-        session = createSession({ level, seed: 0, layout: next, options, ...(url.perf ? { now: () => performance.now() } : {}), ...(bakeoff !== null ? { probe: bakeoff.probe } : {}), devFormats: DEV_FORMATS });
+        session = createSession({ level, seed: 0, layout: next, options, ...(url.perf ? { now: () => performance.now() } : {}), ...(bakeoff !== null ? { probe: bakeoff.probe } : {}), ...(__DEV_TOOLS__ ? { devFormats: DEV_FORMATS } : {}) });
       } catch (err) {
         if (app !== null) app.textContent = err instanceof SessionError ? err.message : String(err);
         return;

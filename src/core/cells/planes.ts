@@ -8,7 +8,8 @@ import { cellIndex, FG, Flag, FLAGS, GLYPH, ROLE, type CellView, type OverlayVie
 import { forEachTexel, SEMANTIC_REVERSE } from './text.ts';
 import { FNV1A32_OFFSET, FNV1A32_PRIME } from '../math/hash.ts';
 
-export const PLANES = Object.freeze(['glyph', 'fg', 'semantic', 'entity', 'depth'] as const);
+// A pure call, so a page that never hashes a frame (production: core/dev-formats.ts) drops it.
+export const PLANES = /* @__PURE__ */ Object.freeze(['glyph', 'fg', 'semantic', 'entity', 'depth'] as const);
 export type PlaneName = (typeof PLANES)[number];
 export type PlaneHashes = { readonly [K in PlaneName]: number };
 

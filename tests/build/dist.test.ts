@@ -43,6 +43,8 @@ const DIALOG_ID = 'glyph-dialog';
 const DEV_LEGEND_MARK = 'context loss';
 /** src/web/ui/immortal.ts IMMORTAL_ID and IMMORTAL_STATUS_ID: immortal mode's label and status line (production UI). */
 const IMMORTAL_IDS = ['glyph-immortal', 'glyph-immortal-status'];
+/** src/core/session.ts: the SessionError a Session made without the dev formats throws for each (tests/session/dev-formats.test.ts). */
+const DEV_FORMATS_REFUSAL = 'needs the dev formats';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VITE = join(ROOT, 'node_modules/vite/bin/vite.js');
@@ -228,6 +230,8 @@ describe('the built page', () => {
       expect(production.includes(mark), mark).toBe(false);
       expect(preview.includes(mark), mark).toBe(true);
     }
+    // What production's Session does instead (core/session.ts): it refuses each, by SessionError.
+    expect(production).toContain(DEV_FORMATS_REFUSAL);
   });
 
   it('production: the ?cvd= debug rows are compiled out; preview (the control) carries them', () => {

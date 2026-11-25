@@ -46,7 +46,13 @@ export interface FrameJSON {
   readonly entities: readonly EntityJSON[];
 }
 
-const ROLE_NAMES: readonly RoleName[] = (Object.keys(Role) as RoleName[]).sort((a, b) => Role[a] - Role[b]);
+/** The role names in Role order. */
+function roleNames(): RoleName[] {
+  return (Object.keys(Role) as RoleName[]).sort((a, b) => Role[a] - Role[b]);
+}
+
+// A pure call, so a page that never annotates a frame (production: core/dev-formats.ts) drops it.
+const ROLE_NAMES: readonly RoleName[] = /* @__PURE__ */ roleNames();
 
 export const fgName = (fg: number): string => `${fg >> 2}.${fg & 3}`;
 

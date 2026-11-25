@@ -7,7 +7,13 @@
 // - Tests, tools, the browser harness and the dev and preview builds read
 //   them. The production page never does: main.ts reads the frame as 'cells',
 //   the copy path reads 'text', and state()'s readers (the debug HUD and the
-//   agent hook) are dev-only.
+//   agent hook) are dev-only. So main.ts passes DEV_FORMATS only behind
+//   __DEV_TOOLS__, and a production build bundles none of this module and
+//   none of the formats it reads (tests/build/dist.test.ts; tools/dist-check.ts
+//   DEV_FORMAT_MARKS). Its constants are pure calls, as are the role names of
+//   cells/annotate.ts, the plane list of cells/planes.ts and the default
+//   golden header of cells/text.ts, so a page where nothing reads them drops
+//   them. Core never reads the flag.
 // - createSession here is core/session.ts createSession with them: every test,
 //   tool and helper that reads them makes its Session through it (replay/run.ts,
 //   tools/play.ts, the bots, web/harness.ts, the tests). The formats only read
@@ -16,7 +22,7 @@
 
 import { annotateFrame } from './cells/annotate.ts';
 import { planeHashes } from './cells/planes.ts';
-import { serializeFrame } from './cells/text.ts';
+import { serializeFrame, type GoldenHeader } from './cells/text.ts';
 import { GEN_HASH as FONT_HASH } from './font/glyphs.gen.ts';
 import { BAM_TURN } from './math/angle.ts';
 import { fnv1a32, hex32 } from './math/hash.ts';
@@ -87,17 +93,23 @@ function ascii(s: string): Uint8Array {
   return out;
 }
 
+/** The content hashes golden headers name. */
+function contentHashes(): Readonly<Pick<GoldenHeader, 'font' | 'ramp' | 'palette' | 'tuning' | 'lut'>> {
+  return Object.freeze({
+    font: FONT_HASH,
+    ramp: RAMP_HASH,
+    palette: hex32(fnv1a32(paletteTexture())),
+    tuning: hex32(fnv1a32(ascii(JSON.stringify(TUNING)))),
+    lut: '-',
+  });
+}
+
+// Pure calls, so a production build, where nothing reads them, drops them.
 /** Content hashes for golden headers; lut is '-' until typeset/edge-lut.ts exists (Stage 2). */
-export const CONTENT_HASHES = Object.freeze({
-  font: FONT_HASH,
-  ramp: RAMP_HASH,
-  palette: hex32(fnv1a32(paletteTexture())),
-  tuning: hex32(fnv1a32(ascii(JSON.stringify(TUNING)))),
-  lut: '-',
-});
+export const CONTENT_HASHES = /* @__PURE__ */ contentHashes();
 
 /** The Session's dev formats (core/session.ts DevFormats). */
-export const DEV_FORMATS: DevFormats = Object.freeze<DevFormats>({
+export const DEV_FORMATS: DevFormats = /* @__PURE__ */ Object.freeze<DevFormats>({
   golden: (cells, overlay, run) => serializeFrame(cells, { overlay, header: { ...run, ...CONTENT_HASHES } }),
   annotated: annotateFrame,
   planeHashes,
