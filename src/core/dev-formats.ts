@@ -28,7 +28,7 @@ import { BAM_TURN } from './math/angle.ts';
 import { fnv1a32, hex32 } from './math/hash.ts';
 import { Species } from './render/contracts.ts';
 import { createSession as createBareSession, type ActorSummary, type DevFormats, type PickupSummary, type ProjectileSummary, type Session, type SessionConfig, type SimSummary, type WarningSummary } from './session.ts';
-import { CreatureState, PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
+import { CreatureState, killCount, PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
 import type { Sim } from './sim/state.ts';
 import { NO_SLOT } from './sim/warn.ts';
 import { TUNING } from './tuning.ts';
@@ -75,7 +75,7 @@ function summarise(sim: Sim): SimSummary {
     seed: sim.seed,
     player: {
       x: b.x, y: b.y, z: b.z, yaw: sim.player.yaw, yawDeg: (sim.player.yaw * 360) / BAM_TURN, health: a.health, armor: a.armor, ammo: a.ammo, weapon: a.weapon, keys: sim.keys,
-      alive: a.health > 0, immortal: a.immortal === 1, fireCooldown: a.fireCooldown,
+      alive: a.health > 0, immortal: a.immortal === 1, fireCooldown: a.fireCooldown, refill: a.refillT, shot: a.shotWeapon, kills: killCount(a),
     },
     movers: sim.world.movers.map((m) => {
       const c = m.cells[0] ?? 0;

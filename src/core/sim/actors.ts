@@ -414,6 +414,17 @@ function damageCreature(a: ActorState, i: number, dmg: number, bodies: Body[]): 
   } else if (a.cState[i] === CreatureState.unaware) a.cState[i] = CreatureState.alerted;
 }
 
+/**
+ * The player's kills: the creatures in state dead. Every death is one (only damageCreature kills, and only the
+ * player's rifle and shells call it), and cState is encoded, so the count needs no state of its own and a restore
+ * restores it. n byte reads; no allocation.
+ */
+export function killCount(a: ActorState): number {
+  let k = 0;
+  for (let i = 0; i < a.n; i++) if (a.cState[i] === CreatureState.dead) k++;
+  return k;
+}
+
 /** A gunshot at (x, y): unaware creatures within NOISE_RANGE are alerted. */
 function noise(a: ActorState, x: number, y: number): void {
   const r2 = NOISE_RANGE * NOISE_RANGE;

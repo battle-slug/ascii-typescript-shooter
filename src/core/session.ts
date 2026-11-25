@@ -74,7 +74,7 @@ import { createFlashGovernor, decodeGovernor, encodeGovernor, governLights, type
 import { borderOn, createHitRecord, decodeHitRecord, encodeHitRecord, fillHurtView, hitBeforeTick, recordHits } from './render/hit-record.ts';
 import { createProjection, renderYawOf } from './render/projection.ts';
 import { createShotRecord, decodeShotRecord, encodeShotRecord, fillShotView, recordShots, SHOT_VIEW_ROWS } from './render/shot-record.ts';
-import type { PICKUP_NAMES } from './sim/actors.ts';
+import { killCount, type PICKUP_NAMES } from './sim/actors.ts';
 import type { TickIntent } from './sim/input.ts';
 import { poseInto } from './sim/player.ts';
 import { activeWarnIds, activeWarnings, firedWarnIds } from './sim/warn.ts';
@@ -183,6 +183,15 @@ export interface PlayerSummary {
   readonly immortal: boolean;
   /** Ticks until the weapon may fire again; shared by both weapons, so a switch keeps the last shot's recovery. */
   readonly fireCooldown: number;
+  /**
+   * The refill count (sim/actors.ts stepRefill): the ticks the live player has been out of ammo, 1 on the tick the
+   * last round goes, up to REFILL_TICKS on the tick before REFILL_AMMO rounds land; 0 with rounds, and kept once dead.
+   */
+  readonly refill: number;
+  /** This tick's shot (the sim's shot report): 0 none, 1 the rifle, 2 the launcher. */
+  readonly shot: 0 | 1 | 2;
+  /** The creatures killed (Session.kills). */
+  readonly kills: number;
 }
 
 /** A stand-in creature (sim/actors.ts). Its id is its entity id in the frame. */
@@ -267,6 +276,12 @@ export interface Session {
   readonly activeWarnings: number;
   /** Immortal mode is on (no allocation, unlike state(), so the page can read it every frame). */
   readonly immortal: boolean;
+  /**
+   * The creatures killed: those in state dead, every one the player's kill (sim/actors.ts killCount). Counted from
+   * the encoded sim state, so a restore restores it and nothing within a session resets it; no allocation, so the
+   * page can read it on every upload.
+   */
+  readonly kills: number;
   /**
    * The frame border shows a player hit: a hit landed within the last BORDER_TICKS ticks (render/hit-record.ts),
    * immortal mode's included. No allocation, so the page can read it on every upload.
@@ -535,6 +550,9 @@ export function createSession(cfg: SessionConfig): Session {
     },
     get immortal() {
       return sim.act.immortal === 1;
+    },
+    get kills() {
+      return killCount(sim.act);
     },
     get hurtBorder() {
       return borderOn(hits, sim.tick);
