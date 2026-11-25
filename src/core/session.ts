@@ -220,12 +220,15 @@ export interface WarningSummary {
   readonly slot: number;
 }
 
+/** A pickup: a level's (listed taken or not), or ammo a killed creature dropped where it fell (listed until taken). */
 export interface PickupSummary {
   readonly id: number;
   readonly kind: (typeof PICKUP_NAMES)[number];
   readonly x: number;
   readonly y: number;
   readonly taken: boolean;
+  /** A drop's: the id of the creature that dropped it. A level pickup has none. */
+  readonly from?: number;
 }
 
 /** Debug truth for agents: what the sim knows, not what the frame shows. */

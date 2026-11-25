@@ -28,7 +28,7 @@ import { BAM_TURN } from './math/angle.ts';
 import { fnv1a32, hex32 } from './math/hash.ts';
 import { Species } from './render/contracts.ts';
 import { createSession as createBareSession, type ActorSummary, type DevFormats, type PickupSummary, type ProjectileSummary, type Session, type SessionConfig, type SimSummary, type WarningSummary } from './session.ts';
-import { PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
+import { CreatureState, PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
 import type { Sim } from './sim/state.ts';
 import { NO_SLOT } from './sim/warn.ts';
 import { TUNING } from './tuning.ts';
@@ -66,6 +66,10 @@ function summarise(sim: Sim): SimSummary {
   }
   const pickups: PickupSummary[] = [];
   for (let k = 0; k < a.nPickups; k++) pickups.push({ id: pickupId(a, k), kind: PICKUP_NAMES[a.kKind[k] ?? 0] ?? 'health', x: a.kX[k] ?? 0, y: a.kY[k] ?? 0, taken: a.kTaken[k] === 1 });
+  // The drops not yet taken, by creature, their entity ids continuing the pickups'.
+  for (let i = 0; i < a.n; i++) {
+    if (a.cState[i] === CreatureState.dead && a.cDrop[i] === 0) pickups.push({ id: pickupId(a, a.nPickups + i), kind: 'ammo', x: a.dX[i] ?? 0, y: a.dY[i] ?? 0, taken: false, from: a.cId[i] ?? 0 });
+  }
   return {
     tick: sim.tick,
     seed: sim.seed,

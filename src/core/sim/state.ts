@@ -26,7 +26,8 @@
 //      cancels and shots free their slots, the FIFO head is granted; the
 //      shots land) and separation;
 //   8. projectile spawners (sim/actors.ts stepSpawners), for the tick about to begin;
-//   9. pickups;
+//   9. pickups, then the drops killed creatures leave (a kill in step 3 or 5
+//      can be taken here, on its own tick; a shut door holds one in its cell);
 //  10. the muzzle light fades or, on a shot, relights (sim/lights.ts); then the
 //      tick count advances, the tick's LightEvents are emitted, and the
 //      ActorView, ProjectileView and PickupView are filled.
@@ -191,7 +192,7 @@ export function stepSim(sim: Sim, intent: TickIntent): void {
   if (sim.tick % FLOW_REFRESH_TICKS === 0) refreshFlow(act, sim.world, pl.body);
   stepCreatures(act, sim.world, pl.body);
   stepSpawners(act, sim.world, pl.body, sim.tick + 1);
-  sim.keys = takePickups(act, pl.body, sim.keys);
+  sim.keys = takePickups(act, sim.world.grid, pl.body, sim.keys);
   stepMuzzle(sim.lights, fired);
   sim.tick += 1;
   emitLights(sim.lights, sim, pl.body);

@@ -42,11 +42,15 @@
 //      along its facing every SPAWNER_PERIOD_TICKS (staggered), while it sees
 //      the live player within SPAWNER_RANGE. Spawners hold no state.
 //   7. takePickups: health, ammo and armor when the player can use them (up to
-//      their caps), keys always; a key sets its Tag bit in sim.keys.
+//      their caps), keys always; a key sets its Tag bit in sim.keys. Then the
+//      dead creatures' drops, each AMMO_DROP rounds taken as an ammo pickup
+//      is, and held while a shut door is over one.
 //
 // Damage: armor takes 1/ARMOR_ABSORB_DIVISOR of a hit (floored) while it lasts.
-// A creature at 0 health is dead: it leaves the ActorView and sim.bodies. A
-// player at 0 health is dead: sim/state.ts stops moving, using and firing.
+// A creature at 0 health is dead: it leaves the ActorView and sim.bodies, and
+// its drop lies where it fell, whatever killed it, until the player takes it
+// (it never expires; cDrop marks it taken). A player at 0 health is dead:
+// sim/state.ts stops moving, using and firing.
 // In immortal mode (ActorState.immortal, toggled by sim/state.ts) a hit on the
 // player lowers neither health nor armor, so the player cannot die, but it
 // still lands: a projectile is consumed and a gunner's hit recorded in hitBy.
@@ -68,14 +72,16 @@
 // record (render/hit-record.ts) reads it after every tick (the frame border).
 //
 // Entity ids: creature k is 1 + k; projectile slot s is 1 + n + s; pickup j is
-// 1 + n + MAX_PROJECTILES + j (n = creatures). The ActorView rows are the live
-// creatures in index order.
+// 1 + n + MAX_PROJECTILES + j (n = creatures), and creature k's drop continues
+// that range as pickup nPickups + k. The ActorView rows are the live creatures
+// in index order.
 
 import type { Level } from '../level/format.ts';
 import { BAM_TURN, type SimYaw } from '../math/angle.ts';
 import { detSinCos, detSinCosIn } from '../math/detrig.ts';
-import { AlertState, PickupKind, Species, Tag, TRAIL_SLOTS, type ActorView, type PickupKindId, type PickupView, type ProjectileView, type SpeciesId, type WorldGrid } from '../render/contracts.ts';
+import { AlertState, isClosed, PickupKind, Species, Tag, TRAIL_SLOTS, type ActorView, type PickupKindId, type PickupView, type ProjectileView, type SpeciesId, type WorldGrid } from '../render/contracts.ts';
 import {
+  AMMO_DROP,
   AMMO_MAX,
   AMMO_PICKUP,
   ARMOR_ABSORB_DIVISOR,
@@ -176,6 +182,13 @@ export interface ActorState {
   readonly cState: Uint8Array;
   /** 1 once the ammo a dead creature dropped where it fell is taken; only a dead creature's can be. */
   readonly cDrop: Uint8Array;
+  /**
+   * Where each dead creature fell, its drop's point: the body's x and y at death, 0 while alive (derived, never
+   * encoded: damageCreature writes them, and decodeActors from the decoded bodies). Copies, so the drop's readers
+   * every tick take them from typed arrays.
+   */
+  readonly dX: Float64Array;
+  readonly dY: Float64Array;
   /** Ticks into the wind-up while attacking. */
   readonly cAttackT: Int32Array;
   readonly cCooldown: Int32Array;
@@ -281,6 +294,8 @@ export function createActorState(level: Level, world: World, warnTicks: number =
     cHealth: new Int32Array(n),
     cState: new Uint8Array(n),
     cDrop: new Uint8Array(n),
+    dX: new Float64Array(n),
+    dY: new Float64Array(n),
     cAttackT: new Int32Array(n),
     cCooldown: new Int32Array(n),
     cSees: new Uint8Array(n),
@@ -374,15 +389,21 @@ function removeBody(bodies: Body[], b: Body): void {
   bodies.length = w;
 }
 
-/** Hurts creature i (alerting it); at 0 health it is dead and leaves `bodies`. */
+/**
+ * Hurts creature i (alerting it); at 0 health it is dead and leaves `bodies`, and its drop lies where it fell (dX,
+ * dY), whatever killed it.
+ */
 function damageCreature(a: ActorState, i: number, dmg: number, bodies: Body[]): void {
   if (a.cState[i] === CreatureState.dead) return;
   const h = (a.cHealth[i] ?? 0) - dmg;
   a.cHealth[i] = h;
   if (h <= 0) {
+    const b = a.cBody[i] as Body;
     a.cState[i] = CreatureState.dead;
     a.cAttackT[i] = 0;
-    removeBody(bodies, a.cBody[i] as Body);
+    a.dX[i] = b.x;
+    a.dY[i] = b.y;
+    removeBody(bodies, b);
   } else if (a.cState[i] === CreatureState.unaware) a.cState[i] = CreatureState.alerted;
 }
 
@@ -761,8 +782,13 @@ export function stepCreatures(a: ActorState, world: World, p: Body): void {
 // ---------------------------------------------------------------------------
 // Pickups
 
-/** Takes the pickups the player touches and can use; returns the key bits after. */
-export function takePickups(a: ActorState, p: Body, keys: number): number {
+/**
+ * Takes the pickups the player touches and can use, then the dead creatures' drops (index order), each as an ammo
+ * pickup: AMMO_DROP rounds, left on the floor at AMMO_MAX, and left too while its cell is closed (a shut door over
+ * it: a dead body does not hold a door, and the take radius reaches a point just inside one). Returns the key bits
+ * after.
+ */
+export function takePickups(a: ActorState, g: WorldGrid, p: Body, keys: number): number {
   if (a.health <= 0) return keys;
   const r = p.radius + PICKUP_RADIUS;
   for (let k = 0; k < a.nPickups; k++) {
@@ -787,6 +813,16 @@ export function takePickups(a: ActorState, p: Body, keys: number): number {
         keys |= KEY_BIT[a.kKind[k] ?? 0] ?? 0;
     }
     a.kTaken[k] = 1;
+  }
+  for (let i = 0; i < a.n; i++) {
+    if (a.cState[i] !== CreatureState.dead || a.cDrop[i] === 1 || a.ammo >= AMMO_MAX) continue;
+    const x = a.dX[i] ?? 0;
+    const y = a.dY[i] ?? 0;
+    const dx = x - p.x;
+    const dy = y - p.y;
+    if (dx * dx + dy * dy >= r * r || isClosed(g, Math.floor(y) * g.w + Math.floor(x))) continue;
+    a.ammo = Math.min(AMMO_MAX, a.ammo + AMMO_DROP);
+    a.cDrop[i] = 1;
   }
   return keys;
 }
@@ -881,7 +917,8 @@ export function fillPickupView(a: ActorState, world: World, v: PickupView): void
 // ---------------------------------------------------------------------------
 // Snapshot bytes (sim/state.ts appends them after the grid). The derived
 // fields (hitBy, the shot report and hurtN) are never written; decodeActors
-// clears them.
+// clears them. Nor are the drops' points (dX, dY): a dead creature's body
+// keeps its point, and decodeActors copies it.
 
 /**
  * The combat header: health, armor, ammo, fire cooldown (int32), weapon (u8 @16), immortal mode (u8 @17, 0 or 1; 0 when
@@ -999,7 +1036,10 @@ export function decodeActors(a: ActorState, v: DataView, o: number, player: Body
     a.cAttackT[i] = v.getInt32(o + 32, true);
     a.cState[i] = v.getUint8(o + CREATURE_STATE_AT);
     a.cDrop[i] = v.getUint8(o + CREATURE_DROP_AT);
-    if (a.cState[i] !== CreatureState.dead) bodies.push(b);
+    const dead = a.cState[i] === CreatureState.dead;
+    a.dX[i] = dead ? b.x : 0;
+    a.dY[i] = dead ? b.y : 0;
+    if (!dead) bodies.push(b);
   }
   o = decodeWarn(a.warn, v, o);
   a.hitN = 0;
