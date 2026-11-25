@@ -19,7 +19,10 @@
 // The kill: Space held from tick 8 hits gunner 1 on ticks 8, 14, 20 and 26,
 // and the fourth kills it. It stays drawn where it fell, red, uppercase and in
 // pain, on every typeset before M, the first multiple of SIZE_EPOCH_TICKS at
-// or after the kill + HURT_TICKS (40), and is gone from M.
+// or after the kill + HURT_TICKS (40), and is gone from M. Where it fell is
+// where its last live typeset (tick 25) drew it: the shot kills it before it
+// steps on tick 26, so every typeset of the hold draws exactly tick 25's cells
+// (one outline per slot: only the pose changes).
 // Mono (?mono=1, honoured in every build): the same hit darkens its body's ink
 // to the tint's grey for those 12 ticks, at least 20 below tick 7's, and its
 // warning letter's ink to a hit warning's grey while the warning lasts; back
@@ -246,16 +249,24 @@ describe('a creature hit turns red, on the built page', () => {
     let health = GUNNER_HEALTH;
     let kill = 0;
     let gone = 0;
+    /** Its last live typeset: where it stood and the cells it was drawn in. */
+    let stood: { readonly x: number; readonly y: number; readonly at: readonly (readonly [number, number])[] } | null = null;
     for (let t = HIT; gone < 3; t++) {
       const v = await g.advanceKeys(FIRE);
       expect(v.read.tick).toBe(t);
       const a = gunnerOf(stateOf(v));
       if (a.health < health) hits.push(t);
       health = a.health;
-      if (kill === 0 && a.state === 'dead') kill = t;
+      if (kill === 0 && a.state === 'dead') {
+        kill = t;
+        expect({ x: a.x, y: a.y }, `tick ${t}: killed before it steps, it fell where it stood on tick ${t - 1}`).toEqual({ x: stood?.x, y: stood?.y });
+      }
       const m = kill === 0 ? Infinity : Math.ceil((kill + HURT_TICKS) / SIZE_EPOCH_TICKS) * SIZE_EPOCH_TICKS;
       if (t < m) {
         expect(expectRed(v, `tick ${t}${kill === 0 ? '' : ', dying'}`), `tick ${t}: dying, pain`).toBe(kill === 0 && a.state === 'attacking' ? Pose.attack : Pose.pain);
+        const { at } = entityCells(v, GUNNER);
+        if (kill === 0) stood = { x: a.x, y: a.y, at };
+        else expect(at, `tick ${t}: dying, drawn where it fell: tick ${kill - 1}'s cells`).toEqual(stood?.at);
         if (t === m - 1) {
           await g.expectTwinFrame(`tick ${t}: the hold's last typeset`);
           expect((await onScreen(g, v)).body.redness, `tick ${t}: its body's mean R − G on screen`).toBeGreaterThanOrEqual(base.body.redness + 30);
