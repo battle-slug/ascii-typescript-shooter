@@ -78,11 +78,13 @@
 //      world-space history, projected every frame. Both are self-lit
 //      (projectile family, fixed shades), depth-clipped, and never drawn inside
 //      the player's radius;
-//    - a pickup is `{+}` (a key's door glyph for a key: `{!}`, `{?}`, `{&}`) when
-//      its projected width reaches PICKUP_FORM_ENTER columns, and `$` again
-//      below PICKUP_FORM_EXIT (BANDS.pickupForm, keyed by entity), at its
-//      projected centre, each cell depth-clipped. The visibility rule's pickup
-//      floor applies: in total darkness, dim within D_CLOSE and hidden beyond.
+//    - a pickup is its symbol in braces when its projected width reaches
+//      PICKUP_FORM_ENTER columns: `{+}` for health and armor, ammo's own
+//      `{=}` (AMMO_MID), a key's door glyph for a key (`{!}`, `{?}`, `{&}`);
+//      and `$`, whatever its kind, again below PICKUP_FORM_EXIT
+//      (BANDS.pickupForm, keyed by entity), at its projected centre, each
+//      cell depth-clipped. The visibility rule's pickup floor applies: in
+//      total darkness, dim within D_CLOSE and hidden beyond.
 //    Then claimProbes (task 0.3, dev only): the font-trial harness's glyphs
 //    (render/contracts.ts ProbeView), each at its world point's projection
 //    plus a cell offset, at its role's priority, depth-clipped unless
@@ -186,8 +188,15 @@ const TRAIL_UP = glyphOf('/');
 const PICKUP_OPEN = glyphOf('{');
 const PICKUP_CLOSE = glyphOf('}');
 const PICKUP_ONE = glyphOf('$');
-/** The symbol inside a pickup's braces, by PickupKind: `+`, or a key's door glyph. */
-const PICKUP_MID = Uint8Array.of(glyphOf('+'), glyphOf('+'), glyphOf('+'), glyphOf('!'), glyphOf('?'), glyphOf('&'));
+/**
+ * The symbol inside an ammo pickup's braces, so ammo has a look of its own (R3): the door's `=`, the pickup role's
+ * second sanctioned share (cells/roles.ts). This is the one place it is set. Its fallback is `:`, shared ink no role
+ * owns, should `{=}` and `{+}` not read apart on a phone (docs/testing/device-protocol.md, trial 8): the swap is this
+ * line, and the tests, which read this constant, hold for either.
+ */
+export const AMMO_MID = '=';
+/** The symbol inside a pickup's braces, by PickupKind: `+` for health and armor, AMMO_MID for ammo, a key's door glyph. */
+const PICKUP_MID = Uint8Array.of(glyphOf('+'), glyphOf(AMMO_MID), glyphOf('+'), glyphOf('!'), glyphOf('?'), glyphOf('&'));
 const PICKUP_FAMILY = Uint8Array.of(Family.pickup, Family.pickup, Family.pickup, Family.keyA, Family.keyB, Family.keyC);
 /** Self-lit projectile shades: the head at full brightness, the trail one below. */
 const HEAD_FG = Family.projectile * SHADES + SHADES - 1;
@@ -253,7 +262,7 @@ export interface ActorPass {
   xDir: Int8Array;
   /** BANDS.approach, by projectile entity: last frame's latch and this frame's. */
   readonly approach: Latch;
-  /** BANDS.pickupForm (1 = `{+}`), by pickup entity. */
+  /** BANDS.pickupForm (1 = the symbol in braces, 0 = `$`), by pickup entity. */
   readonly pickupForm: Latch;
   /**
    * The size latch: the art's size, by creature entity (0 the letter alone, 1..SLOT_COUNT a slot index + 1,

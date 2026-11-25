@@ -131,9 +131,10 @@ export interface RoleRule {
   /** Every glyph this role may draw (the R3 lint's ALLOW[role]). */
   readonly glyphs: string;
   /**
-   * The reserved glyphs this role owns: no other role may draw them, with one
-   * sanctioned share (a key pickup shows its door's key glyph, `{!}`). Empty for
-   * a shared role.
+   * The reserved glyphs this role owns: no other role may draw them, with two
+   * sanctioned shares, each a pickup's symbol inside its braces: a key pickup
+   * shows its door's key glyph (`{!}`), and an ammo pickup the door's `=`
+   * (`{=}`). Empty for a shared role.
    */
   readonly owns: string;
   /** Palette families (placeholder names until task 1.2). */
@@ -198,7 +199,8 @@ export const ROLE_RULES = Object.freeze({
   creatureBody: rule(Role.creatureBody, 6, { glyphs: CREATURE_INK_BAND, families: CREATURE, floor: Floor.creature }),
   projectileHead: rule(Role.projectileHead, 2, { glyphs: '*@', owns: '*@', families: ['projectile'], floor: Floor.selfLit }),
   projectileTrail: rule(Role.projectileTrail, 4, { glyphs: '-/|\\', families: ['projectile'], floor: Floor.selfLit }),
-  pickup: rule(Role.pickup, 7, { glyphs: `{}$${KEY_GLYPHS}${SHARED_INK}`, owns: '{}$', families: ['pickup', ...KEYS], floor: Floor.pickup }),
+  // Inside its braces a pickup may show a key's door glyph, or the door's `=` for ammo (`{=}`): the two sanctioned shares.
+  pickup: rule(Role.pickup, 7, { glyphs: `{}$${KEY_GLYPHS}=${SHARED_INK}`, owns: '{}$', families: ['pickup', ...KEYS], floor: Floor.pickup }),
   marker: rule(Role.marker, 5, { glyphs: '><', owns: '><', families: ['marker'], floor: Floor.selfLit }),
   outline: rule(Role.outline, 9, { glyphs: ' ' }),
   debris: rule(Role.debris, 10, { glyphs: GLYPH_POOLS.splatter, families: ['splatter'] }),
