@@ -12,10 +12,11 @@
 // far, the pickup family, the BANDS.pickupForm hysteresis keyed by its entity. It is drawn from the kill tick, under
 // the dying hold (R9): the dying creature claims at body priority, which beats the pickup's, so until M (the first
 // multiple of SIZE_EPOCH_TICKS at or after kill + HURT_TICKS) the drop shows only in the figure's holes, and from M
-// whole, its cells unchanged while the camera holds still. A shut door hides one in its cell (the depth clip) while the
-// view still lists it; the door opened, it is drawn again. Its latch entry is render state in the snapshot: a twin
-// restored at every tick of a drop stream draws the same frame, and with the latch emptied it draws `$` where the
-// band kept `{=}`.
+// whole, its cells unchanged while the camera holds still. In place a drop's cells change only on the kill's typeset,
+// on a size epoch inside the hold (the held figure re-sized), at M and on the take (R14), so a kill with no epoch in
+// its hold leaves each cell one rise. A shut door hides one in its cell (the depth clip) while the view still lists
+// it; the door opened, it is drawn again. Its latch entry is render state in the snapshot: a twin restored at every
+// tick of a drop stream draws the same frame, and with the latch emptied it draws `$` where the band kept `{=}`.
 //
 // Some cases script a kill on a bare sim (a creature's health set to one shot's damage, or a creature placed by hand),
 // and a session starts from that state through a restore of an edited snapshot.
@@ -38,7 +39,7 @@ import { floorUnder, MoverPhase, useCell } from '../../src/core/sim/world.ts';
 import { AMMO_DROP, EYE_HEIGHT, MAX_PROJECTILES, MAX_RANGE, PICKUP_RADIUS, PLAYER_RADIUS, RIFLE_DAMAGE, STEP_HEIGHT, USE_REACH } from '../../src/core/tuning.ts';
 import { AMMO_MID } from '../../src/core/typeset/actor-pass.ts';
 import { findR3Violation } from '../../src/core/typeset/classes.ts';
-import { SIZE_EPOCH_TICKS } from '../../src/core/typeset/creature-art.ts';
+import { SIZE_EPOCH_TICKS, SIZE_EPOCH_WINDOW } from '../../src/core/typeset/creature-art.ts';
 import { Family, SHADES } from '../../src/core/typeset/palette.gen.ts';
 import { createTypesetter, typesetFrame } from '../../src/core/typeset/typesetter.ts';
 import { level as levelText } from '../determinism/shared.ts';
@@ -400,6 +401,79 @@ describe('under the dying hold (R9): the dying creature’s cells win until M, t
       expect(shown.size, `tick ${t}`).toBe(0);
       for (const k of cells.keys()) expect(h.creature.get(t)!.has(k), `tick ${t}, ${k}`).toBe(true);
     }
+  });
+});
+
+describe('in place, a drop’s cells change only on its kill’s tick, a size epoch of its hold, M and its take (R14)', () => {
+  // With the camera still, whether a cell shows the drop, and its look, can change only where something else in the
+  // frame does: the kill's own typeset (the drop appears in the figure's holes), a size epoch inside the dying hold
+  // (the held figure takes its new size there: typeset/creature-art.ts, at most 3 a second), M (the figure goes), and
+  // the take. A kill whose hold holds no epoch (one on tick 1: M is 20) leaves each cell one rise, then one look to the
+  // last frame.
+  const isEpoch = (t: number): boolean => t % SIZE_EPOCH_TICKS < SIZE_EPOCH_WINDOW;
+  /** An unaware gunner facing away `d` cells ahead in the room, one shot from death. */
+  const ahead = (d: number): { text: string; edit: (b: Sim) => void } => ({
+    text: roomText(18, 3, ['player 1.5 2.5 0', `gunner ${(1.5 + d).toFixed(3)} 2.5 0`]),
+    edit: (b) => {
+      b.act.cHealth[0] = RIFLE_DAMAGE;
+    },
+  });
+  /** The corridor's gunner, latched at its spawn 9 cells ahead, moved to 4.6 cells on tick 8 and one shot from death: its size lags until the epoch of tick 20. */
+  const lagging = {
+    text: corridor('.'),
+    edit: (b: Sim): void => {
+      run(b, 8);
+      b.act.cBody[0]!.x = 7.1;
+      b.act.cHealth[0] = 1;
+    },
+  };
+  it.each([
+    { name: 'far, 12 cells, killed on tick 1', ...ahead(12), kill: 1, form: '$' },
+    { name: 'near, 5 cells, killed on tick 1', ...ahead(5), kill: 1, form: NEAR_FORM },
+    { name: 'in the holes, 3 cells, killed on tick 1', ...ahead(3), kill: 1, form: NEAR_FORM },
+    { name: 'far, 12 cells, killed on tick 9 (M 40)', ...ahead(12), kill: 9, form: '$' },
+    { name: 'in the holes, 3 cells, killed on tick 9', ...ahead(3), kill: 9, form: NEAR_FORM },
+    { name: 'its size lagging, 4.6 cells, killed on tick 9: the held figure re-sized at the epoch of tick 20 changes a drop cell, whole again at M', ...lagging, kill: 9, form: NEAR_FORM },
+  ])('$name: with the camera still for 300 ticks, each change of a drop cell lands on the kill tick, an epoch inside the hold or M; from M one look to the last frame; the take, the player walking, ends it', ({ text: t, edit, kill, form }) => {
+    const s = sessionWith(t, edit);
+    const id = dropId(createSim(parsed(t), 1), 0);
+    const m = holdEnd(kill);
+    const look = (c: Look): string => `${c.glyph} ${c.fg} ${c.role} ${c.flags}`;
+    let prev = new Map<string, string>();
+    const changed = new Set<number>();
+    /** Per cell: the ticks it shows the drop, and its looks from M. */
+    const runs = new Map<string, { ticks: number[]; looks: Set<string> }>();
+    while (s.tick < kill + 300) {
+      s.step(s.tick + 1 === kill ? FIRE : IDLE_INTENT, { render: 'every' });
+      if (s.tick === kill) expect(s.state().actors[0]!.state, 'the kill').toBe('dead');
+      const cur = new Map([...cellsOf(s.frame('cells'), id)].map(([key, c]) => [key, look(c)] as const));
+      for (const key of new Set([...prev.keys(), ...cur.keys()])) if (prev.get(key) !== cur.get(key)) changed.add(s.tick);
+      for (const [key, l] of cur) {
+        const e = runs.get(key) ?? { ticks: [], looks: new Set<string>() };
+        e.ticks.push(s.tick);
+        if (s.tick >= m) e.looks.add(l);
+        runs.set(key, e);
+      }
+      prev = cur;
+    }
+    const last = s.tick;
+    expect(textOf(cellsOf(s.frame('cells'), id))).toBe(form);
+    expect([...changed].filter((x) => !(x === kill || x === m || (x > kill && x < m && isEpoch(x)))), 'changes off the kill, the epochs and M').toEqual([]);
+    if (t === lagging.text) expect([...changed].filter((x) => x > kill && x < m), 'the re-size at the epoch').toEqual([SIZE_EPOCH_TICKS]);
+    expect(runs.size, 'the cells it draws').toBe(form.length);
+    for (const [key, e] of runs) {
+      expect(e.looks.size, `${key}: one look from M`).toBe(1);
+      expect(e.ticks.filter((x) => x >= m), `${key}: from M on every frame`).toEqual(Array.from({ length: last - m + 1 }, (_, k) => m + k));
+      if (kill === 1) expect(e.ticks, `${key}: one rise, then shown to the last frame`).toEqual(Array.from({ length: last - e.ticks[0]! + 1 }, (_, k) => e.ticks[0]! + k));
+    }
+    // The take: the player walks to it, and the take tick's own frame no longer draws it.
+    let taken = -1;
+    for (let k = 0; k < 400 && taken < 0; k++) {
+      s.step(WALK, { render: 'every' });
+      if (!s.state().pickups.some((p) => p.id === id)) taken = s.tick;
+    }
+    expect(taken, 'taken').toBeGreaterThan(0);
+    expect(cellsOf(s.frame('cells'), id).size).toBe(0);
   });
 });
 
