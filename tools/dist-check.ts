@@ -9,7 +9,8 @@
 // nor what no page may ever ship (BANNED: pointer lock, mouse look or a hidden
 // cursor, since the game is keyboard-only, and "doom" in any case, since it is
 // an original game), and must carry the full Spleen BSD-2 notice (font/credits.ts),
-// so a single-file distribution keeps it. Its CSP (stamped by tools/csp.ts) is
+// so a single-file distribution keeps it, and the kill counter and the
+// out-of-ammo signal (STATUS_MARKS), production UI. Its CSP (stamped by tools/csp.ts) is
 // checked from the page itself: the hashes recomputed from every inline script
 // and style are exactly the policy's, one policy meta precedes them all, and
 // nothing is 'unsafe-*'.
@@ -58,13 +59,24 @@ export const BANNED: readonly Banned[] = Object.freeze([
   { id: 'doom', re: /doom/i },
 ]);
 
-export const REQUIRED = Object.freeze([
+/** The Spleen BSD-2 notice (font/credits.ts), which a single-file distribution must carry. */
+export const NOTICE = Object.freeze([
   'Frederic Cambus',
   'glyphs modified',
   'Redistributions in binary form must reproduce the above copyright',
   'THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS',
   'POSSIBILITY OF SUCH DAMAGE',
 ]);
+
+/**
+ * The kill counter and the out-of-ammo signal, production UI in every build (src/web/ui/status.ts, its text
+ * core/input/status.ts): the three ids and the labels' words. A production page without them, a mount left behind
+ * __DEV_TOOLS__, fails here as well as in the browser.
+ */
+export const STATUS_MARKS = Object.freeze(['glyph-kills', 'glyph-ammo', 'glyph-ammo-status', 'KILLS', 'OUT OF AMMO', 'LOW AMMO']);
+
+/** What every production page must carry: the font notice and the labels. */
+export const REQUIRED = Object.freeze([...NOTICE, ...STATUS_MARKS]);
 
 export interface DistCheck {
   readonly ok: boolean;
@@ -144,7 +156,7 @@ function main(argv: readonly string[]): number {
     args.json,
     { ok: true, file, clean, forbidden: r.forbidden, banned: r.banned, missing: r.missing, csp: csp.errors },
     clean
-      ? `dist-check: ${file} is clean, carries the font notice, and its CSP hashes match the page`
+      ? `dist-check: ${file} is clean, carries the font notice and the labels, and its CSP hashes match the page`
       : [
           `dist-check: ${file}`,
           ...r.forbidden.map((s) => `  forbidden: ${s}`),
