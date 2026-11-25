@@ -4,6 +4,8 @@
 //   drifted one fails here before it fails a build;
 // - the list is the planned one: each module it names is mutated, the ids are unique, and
 //   each mutant names an e2e test file that exists;
+// - the red cues' mutants (R15's border, R9's tint and dying hold) are all
+//   there, and each of the cues' seven e2e tests must catch one at least;
 // - the transform plugin replaces the one occurrence in its module only, and
 //   fails the build when the string occurs 0 or 2 times, or when the module was
 //   never transformed (not in the bundle);
@@ -61,10 +63,25 @@ describe('the e2e mutants', () => {
       shotRecord: count('src/core/render/shot-record.ts'),
       typesetter: count('src/core/typeset/typesetter.ts'),
       immortalUi: count('src/web/ui/immortal.ts'),
-    }).toEqual({ controls: 7, actors: 1, main: 3, devices: 1, dialogRules: 1, dialogUi: 2, copy: 1, weapon: 1, session: 4, shotRecord: 2, typesetter: 1, immortalUi: 1 });
-    expect(MUTANTS).toHaveLength(25);
+      shader: count('src/web/gl/shader.ts'),
+      actorPass: count('src/core/typeset/actor-pass.ts'),
+    }).toEqual({ controls: 7, actors: 3, main: 4, devices: 1, dialogRules: 1, dialogUi: 2, copy: 1, weapon: 1, session: 7, shotRecord: 2, typesetter: 1, immortalUi: 1, shader: 1, actorPass: 2 });
+    expect(MUTANTS).toHaveLength(34);
     // frame()'s own first-tick flag, apart from the keyboard tick it shares with the agent's 'keys' (the rAF-loop test).
     expect(MUTANTS.find((m) => m.find === 'keyboardTick(i === 0)')).toMatchObject({ file: 'src/web/main.ts', replace: 'keyboardTick(false)', test: { file: 'frame-loop.e2e.test.ts' } });
+  });
+
+  it("the red cues' mutants (R9's tint and dying hold, R15's border): the border's getter both ways, its upload, the band's ink rule, the sim's count of a hit and immortal mode's, the tick's record, the tint and the hold, one for each of the two cues' e2e tests at least", () => {
+    const red = MUTANTS.filter((m) => m.test.file === 'hurt-border.e2e.test.ts' || m.test.file === 'hurt-creature.e2e.test.ts');
+    expect(red.map((m) => m.id).sort()).toEqual(['band-over-ink', 'border-off', 'border-on', 'border-unset', 'immortal-unhurt', 'no-dying', 'no-hits', 'no-hurt', 'tint-species']);
+    // The four border tests and the three creature tests: each catches one at least.
+    expect(new Set(red.filter((m) => m.test.file === 'hurt-border.e2e.test.ts').map((m) => m.test.title)).size, 'the border tests').toBe(4);
+    expect(new Set(red.filter((m) => m.test.file === 'hurt-creature.e2e.test.ts').map((m) => m.test.title)).size, 'the creature tests').toBe(3);
+    // The band over ink, not every pixel: only inside the band while it shows does ink keep the ground.
+    expect(red.find((m) => m.id === 'band-over-ink')).toMatchObject({ file: 'src/web/gl/shader.ts', find: 'if (!ink && !reverse) return;' });
+    expect(red.find((m) => m.id === 'band-over-ink')?.replace).toContain('uBorder != 0');
+    // recordHits dropped from tick() only, which every lockstep and rAF step runs: the batch loop keeps its own.
+    expect(red.find((m) => m.id === 'no-hits')).toMatchObject({ file: 'src/core/session.ts', replace: 'untypeset += 1;' });
   });
 
   it('the plugin replaces the one occurrence in its module, and leaves every other module alone', () => {

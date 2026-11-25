@@ -282,13 +282,11 @@ describe('a creature hit turns red, on the built page', () => {
     for (let t = HIT; t < HIT + HURT_TICKS; t++) {
       const v = await g.advanceKeys(t === HIT ? FIRE : IDLE_INTENT);
       expect(v.read.tick).toBe(t);
-      if (t === HIT) {
-        expect(gunnerOf(stateOf(v)).health, 'tick 8: the hit').toBe(GUNNER_HEALTH - RIFLE_DAMAGE);
-        await g.expectTwinFrame('mono, tick 8');
-      }
+      if (t === HIT) expect(gunnerOf(stateOf(v)).health, 'tick 8: the hit').toBe(GUNNER_HEALTH - RIFLE_DAMAGE);
       const now = await onScreen(g, v);
       expect(now.body.grey, `tick ${t}: its body's mean grey on screen, against tick 7's ${base.body.grey.toFixed(1)}`).toBeLessThanOrEqual(base.body.grey - 20);
       if (gunnerOf(stateOf(v)).state === 'attacking') expect(now.letter.grey, `tick ${t}: its warning letter's ink, against tick 7's ${base.letter.grey.toFixed(1)}`).toBeLessThanOrEqual(base.letter.grey - 20);
+      if (t === HIT) await g.expectTwinFrame('mono, tick 8');
     }
     const v20 = await g.advanceKeys(IDLE_INTENT);
     expect(v20.read.tick).toBe(HIT + HURT_TICKS);

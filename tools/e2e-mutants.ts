@@ -66,6 +66,32 @@ const T = Object.freeze({
   death: { file: 'death.e2e.test.ts', title: 'idle, the player dies on tick 683: the rifle at rest and the aim mark stay, behind the pause dialog, after the resume and a tick later' },
   boot: { file: 'boot.e2e.test.ts', title: 'no text screen, window.__glyph, the start dialog at tick 0 with the clock stopped, the grid inside the canvas, the aim mark, no CSP violation' },
   frame: { file: 'frame-loop.e2e.test.ts', title: 'after Start the page runs its own ticks: Shift+I turns immortal mode on and shows the IMMORTAL label, 2 selects the launcher, and a tap of Space fires it' },
+  border: {
+    file: 'hurt-border.e2e.test.ts',
+    title: "idle: black through tick 15; gunner 1's hit on tick 16 turns the band red over its black pixels only, ink kept and nothing else changed; red to tick 31, then black on tick 32",
+  },
+  borderImmortal: { file: 'hurt-border.e2e.test.ts', title: "immortal mode (Shift+I first): gunner 1's hit on tick 16 lowers nothing, and the band is red" },
+  borderPaused: {
+    file: 'hurt-border.e2e.test.ts',
+    title: "paused on tick 20 (Esc): no tick runs, the band stays red under the dialog's backdrop, dimmed and unchanged across 10 screenshots; resumed, the count runs on: black on tick 32",
+  },
+  borderDead: {
+    file: 'hurt-border.e2e.test.ts',
+    title: "dead (the idle stream's death, by a spit): the killing hit turns the band red, black BORDER_TICKS ticks later, and no later tick turns it red",
+  },
+  tint: {
+    file: 'hurt-creature.e2e.test.ts',
+    title:
+      "ArrowLeft for 7 ticks, then a tap of Space: gunner 1, hit on tick 8 (20 to 15), is red for HURT_TICKS ticks in its attack pose, then its pain pose, its warning letter in a hit warning's ink, its body's pixels redder by 30 or more; back on tick 20; the frames the twin's",
+  },
+  kill: {
+    file: 'hurt-creature.e2e.test.ts',
+    title: 'Space held after 7 ticks of ArrowLeft: hits on ticks 8, 14, 20 and 26 kill gunner 1, which stays drawn where it fell, red and in pain, on every typeset before M (40), and is gone from M',
+  },
+  tintMono: {
+    file: 'hurt-creature.e2e.test.ts',
+    title: "mono (?mono=1): the same hit darkens gunner 1's body to the tint's grey for HURT_TICKS ticks, and its warning letter's ink to a hit warning's grey while the warning lasts; back on tick 20",
+  },
 });
 
 /** The planned mutants: one exact string each, and the test that must catch it. */
@@ -151,6 +177,38 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
   },
   { id: 'no-aim', file: 'src/core/typeset/typesetter.ts', find: 'drawAim(overlay, view);', replace: '', breaks: 'no aim mark', test: T.boot },
   { id: 'label-hidden', file: 'src/web/ui/immortal.ts', find: 'hidden = !on', replace: 'hidden = true', breaks: 'the IMMORTAL label never shows', test: T.immortal },
+  // The red cues: R15's frame border on a player hit, and R9's tint and dying hold on a hit creature.
+  { id: 'border-off', file: SESSION, find: 'return borderOn(hits, sim.tick);', replace: 'return false;', breaks: 'Session.hurtBorder never holds: no border', test: T.border },
+  { id: 'border-on', file: SESSION, find: 'return borderOn(hits, sim.tick);', replace: 'return true;', breaks: 'Session.hurtBorder always holds: the border never ends', test: T.borderDead },
+  { id: 'border-unset', file: 'src/web/main.ts', find: 'renderer.setBorder(session.hurtBorder);', replace: 'renderer.setBorder(false);', breaks: 'the page never shows the border it is told', test: T.borderPaused },
+  {
+    id: 'band-over-ink',
+    file: 'src/web/gl/shader.ts',
+    find: 'if (!ink && !reverse) return;',
+    // Inside the band while it shows, ink keeps the ground the band painted: the band covers glyphs (reverse grounds still win).
+    replace: 'if (!reverse && (!ink || (uBorder != 0 && (px < b || py < b || px >= uGrid.x * uCell.x - b || py >= uGrid.y * uCell.y - b)))) return;',
+    breaks: "the band paints over the glyphs' ink",
+    test: T.border,
+  },
+  { id: 'no-hurt', file: 'src/core/sim/actors.ts', find: 'a.hurtN += 1;', replace: '', breaks: "the player's landed hits never counted: no border", test: T.border },
+  {
+    id: 'immortal-unhurt',
+    file: 'src/core/sim/actors.ts',
+    find: 'a.hurtN += 1;\n  if (a.immortal === 1) return;',
+    replace: 'if (a.immortal === 1) return;\n  a.hurtN += 1;',
+    breaks: "immortal mode's hits never counted, though they land: no border while immortal",
+    test: T.borderImmortal,
+  },
+  { id: 'no-hits', file: SESSION, find: 'recordHits(hits, sim);\n    untypeset += 1;', replace: 'untypeset += 1;', breaks: "a tick's hits never recorded: no tint, no border", test: T.tintMono },
+  {
+    id: 'tint-species',
+    file: 'src/core/typeset/actor-pass.ts',
+    find: 'const fg = cue === CUE_NONE ? (SPECIES_FG0[sp] ?? 0) + visShade(vis) : HURT_TINT;',
+    replace: 'const fg = (SPECIES_FG0[sp] ?? 0) + visShade(vis);',
+    breaks: "a hit creature in its species' colour, not the tint",
+    test: T.tint,
+  },
+  { id: 'no-dying', file: 'src/core/typeset/actor-pass.ts', find: 'for (let k = 0; k < hurt.count; k++) {', replace: 'for (let k = 0; k < 0; k++) {', breaks: 'a killed creature never held: the dying rows skipped', test: T.kill },
 ].map((m) => Object.freeze(m)));
 
 /** A Vite plugin that applies `m` to its module (before the TypeScript transform), failing the build unless the string occurs once there and the module is bundled. */
