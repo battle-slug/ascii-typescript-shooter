@@ -7,7 +7,8 @@
 //   GL flags of the browser project) and open() gives each test its own context
 //   and page: 1280x720 CSS px at dpr 1, ?agent=1&lockstep=1 (open({ lockstep:
 //   false }): ?agent=1 alone, so main.ts's rAF loop runs the ticks, for
-//   tests/e2e/frame-loop.e2e.test.ts) and no ?layout=, so the grid is the
+//   tests/e2e/frame-loop.e2e.test.ts; open({ mono: true }) adds ?mono=1, a
+//   safety option every build honours) and no ?layout=, so the grid is the
 //   measured one. (A preset keeps its own grid in any stage:
 //   pixel4a-landscape's 2340x1080 device px would leave the weapon's rows past
 //   this canvas, which shows only what fits.) open() waits for the Session and
@@ -42,8 +43,8 @@
 //   advance's last tick, or two shots in one advance, fail the step: every
 //   shot's first frame is checked, so a test advances one tick at a time
 //   around a shot.
-// - twin(): a Node Session on the page's level and seed 0 at the page's layout,
-//   stepped through every tick the page ran (the intents a test gave advance(),
+// - twin(): a Node Session on the page's level and seed 0 at the page's layout
+//   and with its URL's options, stepped through every tick the page ran (the intents a test gave advance(),
 //   and those it wants the keys to give advanceKeys()), one typeset a tick as
 //   lockstep steps it: its state, hash and frames are then the page's.
 
@@ -54,6 +55,7 @@ import { overlayWins } from '../../src/core/cells/buffer.ts';
 import { Role } from '../../src/core/cells/roles.ts';
 import type { DialogState } from '../../src/core/input/dialog.ts';
 import type { Layout } from '../../src/core/layout/solve.ts';
+import type { RenderOptions } from '../../src/core/options.ts';
 import { createShotView } from '../../src/core/render/contracts.ts';
 import { createSession, type Session, type SimSummary } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
@@ -111,6 +113,8 @@ export interface OpenOptions {
    * play, and advance() runs nothing (a blur or a hidden page then pauses, as in play).
    */
   readonly lockstep?: boolean;
+  /** ?mono=1 (a safety option, honoured in every build): the page draws in the mono palette row. The twins take it too. */
+  readonly mono?: boolean;
 }
 
 interface InitArgs {
@@ -165,6 +169,8 @@ export interface Look {
   readonly viewRow0: number;
   readonly overlay: readonly number[];
   readonly scene: readonly number[];
+  /** The scene's entity plane, one id per cell (stride as the scene's; 0: none): which actor claimed the cell. */
+  readonly entity: readonly number[];
   readonly text: string;
   /** Session.hurtBorder: the frame border shows a player hit (main.ts sets the renderer's border from it on every upload). */
   readonly hurtBorder: boolean;
@@ -193,6 +199,7 @@ function lookInPage(step: { readonly ticks: number; readonly intent: TickIntent 
       viewRow0: f.meta.viewRow0,
       overlay: Array.from(s.overlay.gpu),
       scene: Array.from(f.gpu),
+      entity: Array.from(f.entity),
       text: g.frameText(),
       hurtBorder: s.hurtBorder,
     },
@@ -361,11 +368,14 @@ class GamePage implements Game {
   private readonly errors: string[];
   private twinSession: Session | null = null;
   private twinAt = 0;
-  private constructor(context: BrowserContext, page: Page, layout: Layout, errors: string[]) {
+  /** The render options the page's URL turned on, which its twins take too (?mono=1). */
+  private readonly options: Partial<RenderOptions>;
+  private constructor(context: BrowserContext, page: Page, layout: Layout, errors: string[], options: Partial<RenderOptions>) {
     this.context = context;
     this.page = page;
     this.layout = layout;
     this.errors = errors;
+    this.options = options;
   }
 
   static async open(browser: Browser, o: OpenOptions): Promise<GamePage> {
@@ -375,13 +385,16 @@ class GamePage implements Game {
       const page = await context.newPage();
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
-      await page.goto(`${inject('e2eUrl')}?agent=1${o.lockstep === false ? '' : '&lockstep=1'}`);
+      await page.goto(`${inject('e2eUrl')}?agent=1${o.lockstep === false ? '' : '&lockstep=1'}${o.mono === true ? '&mono=1' : ''}`);
       await page.waitForFunction(() => window.__glyph?.session != null && document.querySelector('#stage[data-layout]') !== null, undefined, { timeout: 30_000 });
       const layout = await page.evaluate(() => window.__glyph?.layout() ?? null);
       if (layout === null) throw new Error('no layout after boot');
       expect(layout.rows * layout.cellH, 'the grid fits the canvas: rows').toBeLessThanOrEqual(layout.devH);
       expect(layout.cols * layout.cellW, 'the grid fits the canvas: columns').toBeLessThanOrEqual(layout.devW);
-      const g = new GamePage(context, page, layout, errors);
+      const options: Partial<RenderOptions> = o.mono === true ? { mono: true } : {};
+      const on = await page.evaluate(() => window.__glyph?.session?.options.mono ?? null);
+      expect(on, 'the Session draws in mono exactly when ?mono=1 asks').toBe(o.mono === true);
+      const g = new GamePage(context, page, layout, errors, options);
       await g.expectDialog('start');
       return g;
     } catch (err) {
@@ -494,7 +507,7 @@ class GamePage implements Game {
   }
 
   twin(): Session {
-    this.twinSession ??= createSession({ level: LEVEL, seed: 0, layout: this.layout });
+    this.twinSession ??= createSession({ level: LEVEL, seed: 0, layout: this.layout, options: this.options });
     if (this.twinAt < this.ran.length) {
       this.twinSession.step(this.ran.slice(this.twinAt), { render: 'every' });
       this.twinAt = this.ran.length;
@@ -521,7 +534,7 @@ class GamePage implements Game {
 
   expectCaptures(captures: readonly Capture[], what: string): void {
     // A twin of its own, stepped forward to each capture's tick in turn (the page's tick 0 is the twin's start).
-    const t = createSession({ level: LEVEL, seed: 0, layout: this.layout });
+    const t = createSession({ level: LEVEL, seed: 0, layout: this.layout, options: this.options });
     let at = 0;
     for (const c of [...captures].sort((a, b) => a.tick - b.tick)) {
       expect(c.tick, `${what}: a captured tick the page ran`).toBeLessThanOrEqual(this.ran.length);
