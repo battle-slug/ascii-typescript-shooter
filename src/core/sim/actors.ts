@@ -126,7 +126,7 @@ import {
 import { buildFlowField, createFlowField, FLOW_UNREACHED, flowStep, type FlowField } from './flow.ts';
 import { lineOfSight, LOS_SLOTS, LOS_X0, LOS_X1, LOS_Y0, LOS_Y1, LOS_Z0, LOS_Z1 } from './los.ts';
 import { checkWarn, createWarnState, decodeWarn, encodeWarn, leaveQueue, requestWarn, resolveWarnings, Warn, warnSlotOf, warnStateBytes, type WarnState } from './warn.ts';
-import { floorUnder, moveBody, type Body, type World } from './world.ts';
+import { floorUnder, floorUnderIn, moveBody, type Body, type World } from './world.ts';
 
 export const CreatureState = Object.freeze({
   unaware: 0,
@@ -242,6 +242,8 @@ export interface ActorState {
   /** Line-of-sight endpoints (sim/los.ts) and [sin, cos] scratch. */
   readonly los: Float64Array;
   readonly sc: Float64Array;
+  /** The pickup view's circle for sim/world.ts floorUnderIn: x, y and the radius. */
+  readonly floorAt: Float64Array;
 }
 
 /** Slots of ActorState.shotAt: the shooter's x, y and eye z, the target's distance along the aim, its mid-height. */
@@ -316,6 +318,7 @@ export function createActorState(level: Level, world: World, warnTicks: number =
     flow: createFlowField(world.grid.w, world.grid.h),
     los: new Float64Array(LOS_SLOTS),
     sc,
+    floorAt: new Float64Array(3),
   };
   creatures.forEach((t, k) => {
     const sp: SpeciesId = SPECIES_OF_KIND[t.kind as keyof typeof SPECIES_OF_KIND];
@@ -851,8 +854,13 @@ export function fillProjectileView(a: ActorState, v: ProjectileView): void {
   v.count = k;
 }
 
-/** Writes the pickups still in the world into the PickupView (index order), on the floor under each. */
+/**
+ * Writes the pickups still in the world into the PickupView (index order), on the floor under each: its height comes
+ * through floorUnderIn's slot (a.floorAt), so no double crosses a call.
+ */
 export function fillPickupView(a: ActorState, world: World, v: PickupView): void {
+  const f = a.floorAt;
+  f[2] = PICKUP_RADIUS;
   let k = 0;
   for (let j = 0; j < a.nPickups && k < v.capacity; j++) {
     if (a.kTaken[j] === 1) continue;
@@ -860,7 +868,9 @@ export function fillPickupView(a: ActorState, world: World, v: PickupView): void
     const y = a.kY[j] ?? 0;
     v.x[k] = x;
     v.y[k] = y;
-    v.z[k] = floorUnder(world, x, y, PICKUP_RADIUS) / 16;
+    f[0] = x;
+    f[1] = y;
+    v.z[k] = floorUnderIn(world, f) / 16;
     v.kind[k] = (a.kKind[j] ?? PickupKind.health) as PickupKindId;
     v.entity[k] = pickupId(a, j);
     k++;

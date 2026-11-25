@@ -345,6 +345,23 @@ function fitHeight(g: WorldGrid, x: number, y: number, r: number, z: number, hei
 
 /** The highest open floor under a circle (0 if it overlaps no open cell). */
 export function floorUnder(world: World, x: number, y: number, r: number): number {
+  FLOOR_AT[0] = x;
+  FLOOR_AT[1] = y;
+  FLOOR_AT[2] = r;
+  return floorUnderIn(world, FLOOR_AT);
+}
+
+/** floorUnder's circle, for callers that hold it as doubles. */
+const FLOOR_AT = new Float64Array(3);
+
+/**
+ * floorUnder with the circle's x, y and radius in f[0], f[1], f[2]: the form for code that runs every tick (the
+ * pickup view), since a double passed to a call the JIT does not inline is boxed. It only reads f.
+ */
+export function floorUnderIn(world: World, f: Float64Array): number {
+  const x = f[0] ?? 0;
+  const y = f[1] ?? 0;
+  const r = f[2] ?? 0;
   const g = world.grid;
   let top = 0;
   for (let cy = Math.floor(y - r); cy <= Math.floor(y + r); cy++) {
