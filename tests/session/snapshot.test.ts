@@ -25,9 +25,10 @@
 // next tick at some tick (a size its band or the epoch held). Its bytes
 // round-trip and a size past SLOT_COUNT is refused; a re-render keeps it. A
 // layout change starts it afresh: the new grid's typeset latches every creature
-// at once. A restore into another grid leaves it empty, as a layout change does
-// before its own typeset, so at every tick a restore there and a re-render are
-// the layout change, byte for byte.
+// at once. A restore into another grid is that layout change: its own typeset
+// latches the same sizes and the session keeps them, so at every tick the
+// restore is in the layout change's state, byte for byte (the run on from it:
+// tests/session/restore-grid.test.ts).
 //
 // The shot record: every step path records every shot (one intent at a time,
 // and a list at every render mode and cadence), as a bare sim beside the
@@ -468,11 +469,14 @@ describe('the render section', () => {
     expect(same(split(later.snapshot()).render, split(good).render), 'it round-trips').toBe(true);
     later.restore(snap);
     expect(same(later.snapshot(), snap), 'the session’s own round-trips').toBe(true);
-    // Into another grid it starts afresh with the sticky offsets; the BANDS latches carry.
+    // Into another grid it starts afresh with the sticky offsets, the BANDS latches carry, and the restore's typeset
+    // latches that grid's sizes, as the layout change there does.
     const other = open(CROWD, 'pixel4a-landscape').s;
     other.restore(snap);
     const moved = split(other.snapshot()).render;
-    expect(sizesOf(moved), 'the size list on another grid').toEqual([]);
+    s.setLayout('pixel4a-landscape');
+    expect(sizesOf(moved).length, 'the size list on another grid').toBeGreaterThan(0);
+    expect(same(moved, split(s.snapshot()).render), 'the layout change’s render state').toBe(true);
     expect(same(moved.subarray(0, 6), split(good).render.subarray(0, 6)), 'that grid’s own prefix').toBe(false);
     const h = later.simHash();
     const f = later.frame('golden');
@@ -504,7 +508,7 @@ describe('the render section', () => {
     }
   });
 
-  it('a layout change and a restore into that grid start the size list afresh (at 965, off the epoch): the layout change’s typeset latches the new grid’s sizes, not the old one’s; the restore leaves it empty, and a re-render brings it to the layout change’s state, byte for byte, tick by tick on', { timeout: 30_000 }, () => {
+  it('a layout change and a restore into that grid start the size list afresh (at 965, off the epoch): the layout change’s typeset latches the new grid’s sizes, not the old one’s, and so does the restore’s, which the session keeps: the restore draws the layout change’s frame and is in its state, byte for byte, tick by tick on', { timeout: 30_000 }, () => {
     const s = at(965);
     const snap = s.snapshot();
     const old = sizesOf(split(snap).render);
@@ -514,9 +518,9 @@ describe('the render section', () => {
     expect(afresh, 'the layout change’s sizes against the old grid’s').not.toEqual(old);
     const o = open(CROWD, 'pixel4a-landscape');
     o.s.restore(snap);
-    expect(sizesOf(split(o.s.snapshot()).render), 'restored into another grid').toEqual([]);
-    o.s.render();
-    expect(same(o.s.snapshot(), s.snapshot()), 'restored, then a re-render').toBe(true);
+    expect(sizesOf(split(o.s.snapshot()).render), 'restored into another grid').toEqual(afresh);
+    expect(o.s.frame('golden').replace(/layoutId=\d+/, ''), 'its frame').toBe(s.frame('golden').replace(/layoutId=\d+/, ''));
+    expect(same(o.s.snapshot(), s.snapshot()), 'restored into another grid: the layout change’s state').toBe(true);
     for (let t = 965; t < 965 + K; t++) {
       for (const x of [s, o.s]) x.step(o.intents[t]!, { render: 'every' });
       expect(same(o.s.snapshot(), s.snapshot()), `tick ${t + 1}`).toBe(true);
@@ -602,9 +606,7 @@ describe('weapon-switch: restore re-renders the uninterrupted frames, the launch
 interface OtherGrid {
   /** Ticks whose restore into the other grid drew another frame than the layout change. */
   readonly frames: number[];
-  /** Ticks whose restore left a size in the list. */
-  readonly notEmpty: number[];
-  /** Ticks whose restore, then a re-render, was not in the layout change's state, byte for byte. */
+  /** Ticks whose restore was not in the layout change's state, byte for byte. */
   readonly state: number[];
   /** Ticks with a size in the layout change's list. */
   readonly sized: number;
@@ -612,9 +614,9 @@ interface OtherGrid {
 
 /**
  * Every tick of a replay at pixel4a-portrait, its snapshot restored into pixel4a-landscape, against a layout change
- * at that tick (the snapshot restored on its own grid, then moved to the other): the restore's own typeset draws the
- * layout change's frame, and leaves the size list empty (the reset grid-keyed state, before any typeset on that grid);
- * a re-render then latches what the layout change's typeset latched, and the session is in its state, byte for byte.
+ * at that tick (the snapshot restored on its own grid, then moved to the other): the restore's own typeset is the
+ * layout change's, so it draws its frame and latches what it latched, the size list filled, and the session keeps
+ * that state: it is the layout change's, byte for byte. The run on from it: tests/session/restore-grid.test.ts.
  */
 function otherGrid(c: Case): OtherGrid {
   const { s, intents } = open(c);
@@ -622,7 +624,6 @@ function otherGrid(c: Case): OtherGrid {
   const restored = open(c, 'pixel4a-landscape').s;
   const golden = (x: Session): string => x.frame('golden').replace(/layoutId=\d+/, '');
   const frames: number[] = [];
-  const notEmpty: number[] = [];
   const state: number[] = [];
   let sized = 0;
   for (let t = 0; t < intents.length; t++) {
@@ -633,25 +634,22 @@ function otherGrid(c: Case): OtherGrid {
     moved.setLayout('pixel4a-landscape');
     restored.restore(snap);
     if (golden(restored) !== golden(moved)) frames.push(t + 1);
-    if (sizesOf(split(restored.snapshot()).render).length > 0) notEmpty.push(t + 1);
-    restored.render();
     const want = moved.snapshot();
     if (!same(restored.snapshot(), want)) state.push(t + 1);
     if (sizesOf(split(want).render).length > 0) sized++;
   }
-  return { frames, notEmpty, state, sized };
+  return { frames, state, sized };
 }
 
 describe.each([CROWD, STRESS, SWITCH])('$name: restored into another grid at every tick, as a layout change there', (c) => {
   let cached: OtherGrid | undefined;
   const other = (): OtherGrid => (cached ??= otherGrid(c));
 
-  it('the restore draws the layout change’s frame, and leaves the size list empty', () => {
+  it('the restore draws the layout change’s frame', () => {
     expect(other().frames, 'ticks whose frame differed').toEqual([]);
-    expect(other().notEmpty, 'ticks whose restore kept a size').toEqual([]);
   }, 120_000);
 
-  it('a re-render then brings it to the layout change’s state, byte for byte, the size list filled', () => {
+  it('the restore is in the layout change’s state, byte for byte, the size list filled', () => {
     expect(other().sized, 'ticks with a latched size').toBeGreaterThan(intents(c).length / 3);
     expect(other().state, 'ticks whose state differed').toEqual([]);
   }, 120_000);
