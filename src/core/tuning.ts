@@ -95,6 +95,11 @@ export const AMMO_MAX = 200;
 export const HEALTH_PICKUP = 25;
 export const AMMO_PICKUP = 20;
 export const ARMOR_PICKUP = 50;
+/** The rounds a killed creature leaves where it fell, taken as an ammo pickup is (up to the cap; at the cap they stay). */
+export const AMMO_DROP = 10;
+/** The slow refill: REFILL_AMMO rounds once the live player has been out of ammo for REFILL_TICKS (5 s of sim time). */
+export const REFILL_TICKS = 5 * TICK_HZ;
+export const REFILL_AMMO = 5;
 /** A pickup is taken when the player's circle comes within this of its centre. */
 export const PICKUP_RADIUS = 0.25;
 /** Weapon 1, the rapid-fire hitscan: ticks between shots, damage, ammo a shot. */
@@ -106,6 +111,13 @@ export const LAUNCHER_PERIOD_TICKS = 40;
 export const LAUNCHER_DAMAGE = 40;
 export const LAUNCHER_AMMO = 5;
 export const LAUNCHER_SPEED = 0.3;
+/**
+ * Weapon 3, the fist: ticks between strikes (on the cooldown the guns share), the damage of a blow, and how far along
+ * the aim a blow reaches, in cells. A strike costs no ammo.
+ */
+export const FIST_PERIOD_TICKS = 20;
+export const FIST_DAMAGE = 10;
+export const FIST_REACH = 1;
 /** Projectiles: collision radius, substep length, lifetime and the pool size. */
 export const PROJECTILE_RADIUS = 0.1;
 export const PROJECTILE_STEP = 0.1;
@@ -327,6 +339,9 @@ export const TUNING = Object.freeze({
   HEALTH_PICKUP,
   AMMO_PICKUP,
   ARMOR_PICKUP,
+  AMMO_DROP,
+  REFILL_TICKS,
+  REFILL_AMMO,
   PICKUP_RADIUS,
   RIFLE_PERIOD_TICKS,
   RIFLE_DAMAGE,
@@ -335,6 +350,9 @@ export const TUNING = Object.freeze({
   LAUNCHER_DAMAGE,
   LAUNCHER_AMMO,
   LAUNCHER_SPEED,
+  FIST_PERIOD_TICKS,
+  FIST_DAMAGE,
+  FIST_REACH,
   PROJECTILE_RADIUS,
   PROJECTILE_STEP,
   PROJECTILE_TTL_TICKS,

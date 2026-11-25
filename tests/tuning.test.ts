@@ -15,7 +15,19 @@ describe('tuning', () => {
   });
 
   it('keeps sim durations in whole ticks and BAM rates in whole units', () => {
-    for (const v of [T.WARN_TICKS, T.KEY_TURN_BAM_PER_TICK, T.MAX_TICKS_PER_FRAME, T.TIER30_MIN_TICKS]) expect(Number.isInteger(v)).toBe(true);
+    for (const v of [T.WARN_TICKS, T.KEY_TURN_BAM_PER_TICK, T.MAX_TICKS_PER_FRAME, T.TIER30_MIN_TICKS, T.FIST_PERIOD_TICKS, T.REFILL_TICKS]) expect(Number.isInteger(v)).toBe(true);
+  });
+
+  it('pins the slow refill the user asked for: REFILL_AMMO 5 rounds once the player has been out of ammo for 5 s of sim time', () => {
+    expect(T.REFILL_TICKS).toBe(5 * T.TICK_HZ);
+    expect(T.REFILL_AMMO).toBe(5);
+  });
+
+  it('a refill brings at most a launcher shot of rounds, so the out-of-ammo signal never blinks off', () => {
+    expect(
+      T.REFILL_AMMO,
+      'REFILL_AMMO <= LAUNCHER_AMMO: the signal shows LOW AMMO at 1 to LAUNCHER_AMMO rounds, so a refill turns OUT OF AMMO into LOW AMMO in place; more rounds would hide the box until the next shots bring LOW and OUT back, a blink every refill with fire held',
+    ).toBeLessThanOrEqual(T.LAUNCHER_AMMO);
   });
 
   it('TUNING collects every exported constant and is frozen', () => {
