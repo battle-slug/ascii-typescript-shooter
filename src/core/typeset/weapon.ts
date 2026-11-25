@@ -7,22 +7,28 @@
 //   A size is stored as one string, a row a line, each row without the spaces
 //   that centre it; compile pads every row back to the widest with as many
 //   blanks on each side. Paint: the rifle in the metal family, the launcher in
-//   tech; `: ; #` take shade 1, every other glyph shade 3 (fg = family·4 +
-//   shade); a blank fg 0.
+//   tech, the fist in wood; `: ; #` take shade 1, every other glyph shade 3
+//   (fg = family·4 + shade); a blank fg 0.
 // - The size (weaponSize): the first of large, medium, small and tiny within a
 //   third of the rows and 2/5 of the columns; failing those, tiny while its top
 //   row stays below the aim cells (9-11 rows); none on fewer rows, or under
-//   `#hint` (fewer than LAYOUT_HINT_COLS columns).
+//   `#hint` (fewer than LAYOUT_HINT_COLS columns). A size's box is the tallest
+//   and widest piece of every weapon at it (WEAPON_SIZES).
 // - The fixed footprint: in each column, every cell from its first ink row down
 //   to the bottom row is a weapon texel (a space there is an opaque blank: the
 //   shader draws non-ink pixels black), the cells above it are left to the
-//   scene. A kick of k rows (WEAPON_KICK, by frames since the shot) moves the
-//   art down inside that footprint, so the set of weapon cells never changes
-//   during a kick (the headroom flash check never sees a cell switch between
-//   the art and a lit surface). A lowered weapon (OverlayFrame.wait: the
-//   shared cooldown above the weapon's period, shown as a lower and raise) moves down
-//   by min(h − 2, wait) and lets the scene show above it, a subset of the
-//   footprint; its top 2 rows always show.
+//   scene. A kick of k rows (WEAPON_KICK, by frames since the shot or strike)
+//   moves the art down inside that footprint, so the set of weapon cells never
+//   changes during a kick (the headroom flash check never sees a cell switch
+//   between the art and a lit surface). With no kick the art sits WEAPON_REST
+//   rows down: the guns 0, the fist 1 (the top footprint cell of each column
+//   an opaque blank, a dark rim above its knuckles), so its blow can rise to
+//   the top, at full height, and its recoil drop 2 rows, all inside the one
+//   footprint. A
+//   lowered weapon (OverlayFrame.wait: the shared cooldown above the weapon's
+//   period, shown as a lower and raise) moves down by min(h − 2, wait) and
+//   lets the scene show above it, a subset of the footprint; its top 2 rows
+//   always show (the fist's: the blank above its knuckles, and the knuckles).
 // - Every texel is Role.weapon with Flag.overlay, never reverse or debug, and
 //   at gain 1 below FLASH_DELTA in every palette row (tests/typeset/weapon.test.ts).
 //
@@ -31,6 +37,7 @@
 // Allocation-free per frame: last frame's rectangle is cleared, then the piece
 // is copied. Module-level `const` only.
 
+import { FIST_ART } from '../art/weapons/fist.ts';
 import { LAUNCHER_ART } from '../art/weapons/launcher.ts';
 import { RIFLE_ART } from '../art/weapons/rifle.ts';
 import { FG, FLAGS, GLYPH, ROLE, TEXEL_BYTES, type OverlayBuffer } from '../cells/buffer.ts';
@@ -53,7 +60,7 @@ export interface WeaponPiece {
 
 export interface WeaponSize {
   readonly name: 'large' | 'medium' | 'small' | 'tiny';
-  /** The size's height, and the wider weapon's width at it. */
+  /** The size's height, and the widest weapon's width at it. */
   readonly h: number;
   readonly w: number;
 }
@@ -90,21 +97,39 @@ function compile(art: string, family: number): WeaponPiece {
 
 const compileAll = (art: Readonly<Record<WeaponSize['name'], string>>, family: number): readonly WeaponPiece[] => Object.freeze(SIZE_NAMES.map((s) => compile(art[s], family)));
 
-/** The compiled pieces by weapon id (1 the rifle, 2 the launcher; 0 has none) and size index (WEAPON_SIZES). */
-export const WEAPON_PIECES: readonly (readonly WeaponPiece[])[] = Object.freeze([Object.freeze([]), compileAll(RIFLE_ART, Family.metal), compileAll(LAUNCHER_ART, Family.tech)]);
+/** The compiled pieces by weapon id (1 the rifle, 2 the launcher, 3 the fist; 0 has none) and size index (WEAPON_SIZES). */
+export const WEAPON_PIECES: readonly (readonly WeaponPiece[])[] = Object.freeze([
+  Object.freeze([]),
+  compileAll(RIFLE_ART, Family.metal),
+  compileAll(LAUNCHER_ART, Family.tech),
+  compileAll(FIST_ART, Family.wood),
+]);
 
-/** The sizes, largest first: each (height, the wider weapon's width). */
+/** The sizes, largest first: each (height, the widest weapon's width), over every weapon's piece at it. */
 export const WEAPON_SIZES: readonly WeaponSize[] = Object.freeze(
   SIZE_NAMES.map((name, i) => {
-    const rifle = WEAPON_PIECES[1]?.[i];
-    const launcher = WEAPON_PIECES[2]?.[i];
-    return Object.freeze({ name, h: Math.max(rifle?.h ?? 0, launcher?.h ?? 0), w: Math.max(rifle?.w ?? 0, launcher?.w ?? 0) });
+    let h = 0;
+    let w = 0;
+    for (const pieces of WEAPON_PIECES) {
+      const p = pieces[i];
+      if (p === undefined) continue;
+      h = Math.max(h, p.h);
+      w = Math.max(w, p.w);
+    }
+    return Object.freeze({ name, h, w });
   }),
 );
 const TINY = SIZE_NAMES.length - 1;
 
-/** Rows the art moves down, by frames since the weapon's shot (index sinceShot; past the end, none). By weapon id. */
-export const WEAPON_KICK: readonly Uint8Array[] = Object.freeze([new Uint8Array(0), Uint8Array.of(1, 1), Uint8Array.of(2, 2, 1, 1)]);
+/**
+ * Rows the art moves down, by frames since the weapon's shot or strike (index sinceShot; past the end, or −1, it sits
+ * WEAPON_REST rows down). By weapon id. The fist: its blow at full height for 8 frames, then its recoil 2 rows down for
+ * 4; every pose lasts more than MAX_TICKS_PER_FRAME ticks of its FIST_PERIOD_TICKS (tuning.ts), so each shows on a
+ * frame of every strike.
+ */
+export const WEAPON_KICK: readonly Uint8Array[] = Object.freeze([new Uint8Array(0), Uint8Array.of(1, 1), Uint8Array.of(2, 2, 1, 1), Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2)]);
+/** Rows the art sits down when it does not kick, by weapon id: the guns 0, at the top of their footprint; the fist 1, so its blow can rise. */
+export const WEAPON_REST: Uint8Array = Uint8Array.of(0, 0, 0, 1);
 
 /** Every weapon texel's flags. */
 export const WEAPON_FLAGS = Flag.overlay;
@@ -131,8 +156,8 @@ const dropOf = (h: number, wait: number): number => (wait < h - 2 ? (wait > 0 ? 
 
 /**
  * The muzzle's row, where a shot leaves the drawn art (typeset/shots.ts): its top in the centre column cols >> 1,
- * rows − h + min(h − 2, f.wait) (every piece has ink at the top of its centre column; a kick blanks that cell but
- * keeps it the art's). The bottom edge, rows, when no art is drawn: no frame, weapon 0 or no size.
+ * rows − h + min(h − 2, f.wait) (every piece has ink at the top of its centre column; a kick, or the fist at rest,
+ * blanks that cell but keeps it the art's). The bottom edge, rows, when no art is drawn: no frame, weapon 0 or no size.
  */
 export function muzzleRow(cols: number, rows: number, f: Readonly<OverlayFrame> | null): number {
   if (f === null || f.weapon === 0) return rows;
@@ -149,9 +174,9 @@ export const createWeaponPass = (): WeaponPass => ({ drawn: new Int32Array(4) })
 
 /**
  * Clears last frame's weapon texels from `ov` and draws this frame's: the weapon `f.weapon` at weaponSize, at rows
- * rows − h.., columns (cols − w) >> 1.., kicked by WEAPON_KICK[weapon][f.sinceShot] and lowered by
- * min(h − 2, f.wait). Nothing when `f` is null, f.weapon is 0 (the dev bakeoff) or no size fits.
- * Only Role.weapon texels are cleared: the aim mark and the edge marks are never touched.
+ * rows − h.., columns (cols − w) >> 1.., kicked by WEAPON_KICK[weapon][f.sinceShot] (past its end, or −1,
+ * WEAPON_REST[weapon]) and lowered by min(h − 2, f.wait). Nothing when `f` is null, f.weapon is 0 (the dev bakeoff)
+ * or no size fits. Only Role.weapon texels are cleared: the aim mark and the edge marks are never touched.
  */
 export function drawWeapon(wp: WeaponPass, ov: OverlayBuffer, f: Readonly<OverlayFrame> | null): void {
   const gpu = ov.gpu;
@@ -175,7 +200,7 @@ export function drawWeapon(wp: WeaponPass, ov: OverlayBuffer, f: Readonly<Overla
   const p = WEAPON_PIECES[f.weapon]?.[size];
   if (p === undefined) return;
   const { h, w } = p;
-  const kick = WEAPON_KICK[f.weapon]?.[f.sinceShot] ?? 0;
+  const kick = WEAPON_KICK[f.weapon]?.[f.sinceShot] ?? WEAPON_REST[f.weapon] ?? 0;
   const drop = dropOf(h, f.wait);
   const r0 = ov.rows - h;
   const c0 = (cols - w) >> 1;

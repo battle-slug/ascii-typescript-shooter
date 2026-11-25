@@ -65,15 +65,16 @@ export interface Typesetter {
  * The overlay passes' input for one typeset, filled by the Session from sim state that is already encoded (the
  * selected weapon, the shared fire cooldown, the muzzle count) and from its shot record (in the snapshot), so a
  * re-render or a restore draws the same frame:
- * - weapon: the selected weapon, 1 the rifle or 2 the launcher; 0 draws none (the dev bakeoff);
- * - sinceShot: frames since the weapon's own shot, the kick's index (typeset/weapon.ts WEAPON_KICK); −1 for none;
+ * - weapon: the selected weapon, 1 the rifle, 2 the launcher or 3 the fist; 0 draws none (the dev bakeoff);
+ * - sinceShot: frames since the weapon's own shot or strike, the kick's index (typeset/weapon.ts WEAPON_KICK); −1 for
+ *   none (the weapon at rest, WEAPON_REST);
  * - wait: ticks of the shared fire cooldown above the selected weapon's period (lowered by up to h − 2 rows);
  * - aim: 1 draws the aim mark (typeset/aim.ts); 0 in the dev bakeoff, whose reticle stands in;
  * - shots: the player's recent shots for this typeset (render/shot-record.ts fillShotView), which the shot pass
  *   draws (typeset/shots.ts) with the frame's player shells.
  */
 export interface OverlayFrame {
-  weapon: 0 | 1 | 2;
+  weapon: 0 | 1 | 2 | 3;
   sinceShot: number;
   wait: number;
   aim: 0 | 1;
