@@ -15,8 +15,9 @@ import { parseLevel } from '../../src/core/level/format.ts';
 import { MAX_ACTORS } from '../../src/core/render/contracts.ts';
 import { createShotRecord, recordShots, RecordKind } from '../../src/core/render/shot-record.ts';
 import { expandReplay, parseReplay } from '../../src/core/replay/format.ts';
+import { createLoopState, pace } from '../../src/core/sim/loop.ts';
 import { createSim, stepSim } from '../../src/core/sim/state.ts';
-import { RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
+import { REFILL_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { CASES, HEAP_GROWTH_LIMIT, LAYOUT_CHANGE, MEASURED_FRAMES, TIERS, WARMUP_FRAMES } from '../../tools/alloc-check.ts';
 
 const BENCH = fileURLToPath(new URL('../../tools/bench.ts', import.meta.url));
@@ -149,6 +150,66 @@ describe('tools/alloc-check.ts', () => {
     expect(window.swaps).toBeGreaterThanOrEqual(12);
     expect(window.lowered).toBeGreaterThanOrEqual(6 * 25);
   });
+
+  // What the two replays' cases measure, looped as runCase loops them (one sim, intents[i % length]) and paced by its
+  // fake rAF clock at each tier: stress-arena's player holds fire until it runs dry, and lives, so the slow refill
+  // (sim/actors.ts stepRefill: REFILL_AMMO rounds each time it has been dry REFILL_TICKS) puts rifle shots in its
+  // measured windows at every tier; crowd-alert's player dies before its refill is due, so all its shots fall in the
+  // warm-up.
+  it('the stress-arena loop runs dry and lives: the refill puts its rifle shots in the measured window at every tier; crowd-alert’s player dies dry first, its windows shotless', () => {
+    /** The first and last sim tick of the measured window at `tier`, as runCase's rAF clock runs them through pace(). */
+    const windowOf = (tier: 60 | 120 | 30): readonly [number, number] => {
+      const loop = createLoopState();
+      const P = tier === 120 ? 1000 / 120 : 1000 / 60;
+      let ticks = 0;
+      let typesets = 0;
+      let first = -1;
+      for (let k = 1; typesets < WARMUP_FRAMES + MEASURED_FRAMES; k++) {
+        const r = pace(loop, 1000 + k * P, P, tier);
+        ticks += r.ticks;
+        if (r.typeset && ++typesets === WARMUP_FRAMES) first = ticks + 1;
+      }
+      return [first, ticks];
+    };
+    const windows = TIERS.map(windowOf);
+    expect(windows[TIERS.indexOf(60)]).toEqual([WARMUP_FRAMES + 1, WARMUP_FRAMES + MEASURED_FRAMES]);
+    const end = Math.max(...windows.map(([, last]) => last));
+    /** Per tick of the looped stream: the shot's weapon, the ammo and the health after it. */
+    const loopOf = (name: string): { shot: number[]; ammo: number[]; health: number[] } => {
+      const rp = parseReplay(readFileSync(join(REPLAYS, `${name}.replay.txt`), 'utf8'));
+      if (!rp.ok) throw new Error(rp.reason);
+      const lv = parseLevel(readFileSync(fileURLToPath(new URL(`../../levels/${rp.replay.header.level}.txt`, import.meta.url)), 'utf8'));
+      if (!lv.ok) throw new Error(lv.reason);
+      const intents = expandReplay(rp.replay);
+      const sim = createSim(lv.level, rp.replay.header.seed);
+      const out = { shot: [0], ammo: [sim.act.ammo], health: [sim.act.health] };
+      for (let t = 1; t <= end; t++) {
+        stepSim(sim, intents[(t - 1) % intents.length]!);
+        out.shot.push(sim.act.shotWeapon);
+        out.ammo.push(sim.act.ammo);
+        out.health.push(sim.act.health);
+      }
+      return out;
+    };
+    const stress = loopOf('stress-arena');
+    const dry = stress.ammo.indexOf(0);
+    expect(dry).toBeGreaterThan(0);
+    expect(dry).toBeLessThan(windows[0]![0]);
+    expect(stress.health.every((h) => h > 0)).toBe(true);
+    for (const [k, [first, last]] of windows.entries()) {
+      const shots = stress.shot.slice(first, last + 1).filter((w) => w !== 0);
+      expect(shots.length, `stress-arena at ${TIERS[k]}: shots in the window`).toBeGreaterThan(0);
+      expect(shots.every((w) => w === 1)).toBe(true);
+      // Every round shot there came from the refill: in the window ammo rises only by REFILL_AMMO, from 0.
+      for (let t = first; t <= last; t++) if (stress.ammo[t]! > stress.ammo[t - 1]!) expect([t, stress.ammo[t - 1], stress.ammo[t]]).toEqual([t, 0, REFILL_AMMO]);
+    }
+    const crowd = loopOf('crowd-alert');
+    const death = crowd.health.findIndex((h) => h <= 0);
+    expect(death).toBeGreaterThan(0);
+    expect(crowd.ammo[death]).toBe(0);
+    expect(death).toBeLessThan(windows[0]![0]);
+    for (const [first, last] of windows) expect(crowd.shot.slice(first, last + 1).every((w) => w === 0)).toBe(true);
+  }, 120_000);
 
   it('rejects a bad tier (exit 2)', () => {
     expect(exec(['--expose-gc', ALLOC, '--tier', '75', '--json']).code).toBe(2);

@@ -22,10 +22,11 @@ import { expandReplay, type Replay } from '../../src/core/replay/format.ts';
 import { sessionForReplay } from '../../src/core/replay/run.ts';
 import { createProbeView, createShotView } from '../../src/core/render/contracts.ts';
 import type { Session } from '../../src/core/session.ts';
-import type { TickIntent } from '../../src/core/sim/input.ts';
+import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
+import { LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS, PLAYER_START_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { aimMarkCells, drawAim } from '../../src/core/typeset/aim.ts';
 import type { OverlayFrame } from '../../src/core/typeset/typesetter.ts';
-import { createWeaponPass, drawWeapon, WEAPON_PIECES, weaponSize } from '../../src/core/typeset/weapon.ts';
+import { createWeaponPass, drawWeapon, WEAPON_KICK, WEAPON_PIECES, weaponSize } from '../../src/core/typeset/weapon.ts';
 import { level, REPLAY_TIMEOUT_MS, replay } from '../determinism/shared.ts';
 
 const LANDSCAPE = 'pixel4a-landscape';
@@ -289,6 +290,43 @@ describe('a dead player keeps the weapon and the mark', () => {
     s.step(early.slice(0, DEATH - 1), { render: 'every' });
     expect(s.state().player.alive).toBe(true);
     expect(poseOf(s).kick).toBe(1);
+  }, REPLAY_TIMEOUT_MS);
+});
+
+describe('the automatic switch draws as any switch does', () => {
+  // The shipped level, 2 and fire held from the start's rounds (tick 1 toggles immortal mode): the launcher's last
+  // shell leaves 0 rounds on tick 363 at today's tuning, and on the next tick the rifle takes over (sim/actors.ts
+  // selectWeapon) with the shared cooldown at LAUNCHER_PERIOD_TICKS - 1, so it is lowered by what is left above its
+  // own period, as the rifle selected after a launcher shot is.
+  const at = (k: number): TickIntent =>
+    k === 0 ? { ...IDLE_INTENT, toggleImmortal: 1 } : k === 1 ? { ...IDLE_INTENT, weapon: 2 } : { ...IDLE_INTENT, fire: 1 };
+  const LAST = 3 + (PLAYER_START_AMMO / LAUNCHER_AMMO - 1) * LAUNCHER_PERIOD_TICKS;
+
+  it('the launcher’s kick on its last shell’s frame; then the rifle, lowered by the cooldown left above its period, rising a row a tick to rest, whole with no rounds', () => {
+    const s = createSession({ level: TS_LEVEL, seed: 42, layout: 'pixel4a-portrait' });
+    const poses = new Map<number, Pose>();
+    const ammo = new Map<number, number>();
+    for (let k = 0; k < LAST + 60; k++) {
+      s.step(at(k), { render: 'every' });
+      if (s.tick >= LAST - 1) {
+        poses.set(s.tick, poseOf(s));
+        ammo.set(s.tick, s.state().player.ammo);
+      }
+    }
+    expect([ammo.get(LAST - 1), ammo.get(LAST)]).toEqual([LAUNCHER_AMMO, 0]);
+    expect(poses.get(LAST - 1)).toEqual({ weapon: 2, kick: 0, drop: 0 });
+    expect(poses.get(LAST)).toEqual({ weapon: 2, kick: WEAPON_KICK[2]![0], drop: 0 });
+    const h = WEAPON_PIECES[1]![weaponSize(s.layout.cols, s.layout.rows)]!.h;
+    const lowered: number[] = [];
+    for (let t = LAST + 1; t < LAST + 60; t++) {
+      const cooldown = Math.max(0, LAUNCHER_PERIOD_TICKS - (t - LAST));
+      expect(poses.get(t), `tick ${t}`).toEqual({ weapon: 1, kick: 0, drop: Math.min(h - 2, Math.max(0, cooldown - RIFLE_PERIOD_TICKS)) });
+      expect(ammo.get(t)).toBe(0);
+      if (poses.get(t)!.drop > 0) lowered.push(t);
+    }
+    // Lowered the most at first, rising to rest on the tick the cooldown reaches the rifle's period.
+    expect(poses.get(LAST + 1)!.drop).toBe(h - 2);
+    expect(lowered[lowered.length - 1]).toBe(LAST + LAUNCHER_PERIOD_TICKS - RIFLE_PERIOD_TICKS - 1);
   }, REPLAY_TIMEOUT_MS);
 });
 

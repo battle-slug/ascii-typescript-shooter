@@ -342,6 +342,24 @@ describe('a launcher shot with every projectile slot in use', () => {
     expect(s.act.cState[0]).not.toBe(CreatureState.unaware);
   });
 
+  // The launcher can fire here, rounds in hand, so it is no case for the automatic switch (sim/actors.ts
+  // selectWeapon): a full pool is a momentary refusal. 2 is pressed once and then fire held alone, so no press
+  // re-selects the launcher.
+  it('is no reason to switch: with 2 pressed once and fire held alone, the launcher stays through the refused ticks and fires once a slot frees', () => {
+    const s = crowded(true);
+    stepSim(s, LAUNCH);
+    for (let t = 2; t <= FREE_TICK; t++) {
+      stepSim(s, FIRE);
+      expect([s.act.weapon, s.act.ammo, s.act.fireCooldown], `tick ${t}`).toEqual([2, PLAYER_START_AMMO, 0]);
+    }
+    expect(report(s)).toEqual(EMPTY);
+    stepSim(s, FIRE);
+    expect([s.act.weapon, s.act.ammo, s.act.fireCooldown]).toEqual([2, PLAYER_START_AMMO - LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS]);
+    expect(report(s)).toMatchObject({ weapon: 2, slot: FREED });
+    for (let t = 0; t < LAUNCHER_PERIOD_TICKS; t++) stepSim(s, FIRE);
+    expect(s.act.weapon).toBe(2);
+  });
+
   it('controls: with a free slot the launcher fires on the first tick, and the rifle fires with the pool full', () => {
     const free = crowded(false);
     stepSim(free, LAUNCH);
