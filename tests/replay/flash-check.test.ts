@@ -347,6 +347,10 @@ describe('per-layout thresholds (revised in Stage 1 execution)', () => {
 // 15360 × 8640, where the creature art (R4) took the count from 76 to 39:
 // the Stage 1 placeholder's body cells made 36 in-place transitions there
 // (40 with them blanked), and the art's bodies make none (39 either way).
+// The kills' drops (origin R24) leave every presented run as it was, and move
+// only the control at 7680 × 4320, from 12/s to 11/s: a drop is an actor, which
+// the composite draws over the overlay's shot cells (cells/buffer.ts
+// overlayWins), so the control's `#` is hidden in the shot cells a drop covers.
 // runFlashCheck takes only a preset, so each drives its own session.
 describe('the shot trace on DPR-1 monitors', () => {
   const STRESS = replay('stress-arena');
@@ -355,7 +359,7 @@ describe('the shot trace on DPR-1 monitors', () => {
 
   it.each([
     [3840, 2160, 9, 0, 0, 7],
-    [7680, 4320, 3, 0, 0, 12],
+    [7680, 4320, 3, 0, 0, 11],
     [15360, 8640, 1, 2, 39, 16],
   ] as const)('%i×%i at DPR 1 (N_thr %i): the stress replay with its traces PASSes at gain 1 (%i/s, %i transitions); with each shot cell a reverse-video `#` it FAILs (%i/s)', (devW, devH, nThr, perSecond, transitions, brightPerSecond) => {
     const opts = optionsFromPairs(STRESS.header.options);
