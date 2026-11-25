@@ -3,10 +3,11 @@
 //
 // Pure: src/web/input/devices.ts translates DOM events into these calls.
 // - WASD move and strafe, the arrows turn (up and down move), Space fires, E
-//   uses, 1 and 2 pick a weapon, and Shift+I toggles immortal mode, by
-//   KeyboardEvent.code. The bindings are exported frozen data (KEY_BUTTONS,
-//   KEY_WEAPONS, IMMORTAL_KEY): the key legend (input/legend.ts) is generated
-//   from them, so it never disagrees.
+//   uses, 1, 2 and 3 pick a weapon (3 the fist, which Space strikes with),
+//   and Shift+I toggles immortal mode, by KeyboardEvent.code. The bindings
+//   are exported frozen data (KEY_BUTTONS, KEY_WEAPONS, IMMORTAL_KEY): the
+//   key legend (input/legend.ts) is generated from them, so it never
+//   disagrees.
 // - Shift+I latches the toggle (sim/input.ts toggleImmortal) and holds
 //   nothing; plain I latches nothing but is a game key, so its default is
 //   prevented while playing, as W's is. Shift changes no other key: Shift+W
@@ -34,11 +35,11 @@ export interface ButtonKey {
   readonly button: ButtonBit;
 }
 
-/** A game key that picks a weapon. */
+/** A game key that picks a weapon: 1 the rifle, 2 the launcher, 3 the fist. */
 export interface WeaponKey {
   /** KeyboardEvent.code. */
   readonly code: string;
-  readonly weapon: 1 | 2;
+  readonly weapon: 1 | 2 | 3;
 }
 
 /** The keys that drive a button, in the legend's order (a button's keys, then the next button's). */
@@ -57,11 +58,12 @@ export const KEY_BUTTONS: readonly ButtonKey[] = Object.freeze(
   ] as const).map(([code, button]): ButtonKey => Object.freeze({ code, button })),
 );
 
-/** The keys that pick a weapon. */
+/** The keys that pick a weapon, in the legend's order (the guns' keys, then the fist's). */
 export const KEY_WEAPONS: readonly WeaponKey[] = Object.freeze(
   ([
     ['Digit1', 1],
     ['Digit2', 2],
+    ['Digit3', 3],
   ] as const).map(([code, weapon]): WeaponKey => Object.freeze({ code, weapon })),
 );
 
@@ -70,7 +72,7 @@ export const IMMORTAL_KEY: { readonly code: string; readonly shift: boolean } = 
 
 /** The lookups: KeyboardEvent.code → button, and → weapon. */
 const BUTTON_OF: ReadonlyMap<string, ButtonBit> = new Map(KEY_BUTTONS.map((k) => [k.code, k.button]));
-const WEAPON_OF: ReadonlyMap<string, 1 | 2> = new Map(KEY_WEAPONS.map((k) => [k.code, k.weapon]));
+const WEAPON_OF: ReadonlyMap<string, 1 | 2 | 3> = new Map(KEY_WEAPONS.map((k) => [k.code, k.weapon]));
 
 export interface Controls {
   readonly pending: PendingInput;

@@ -11,9 +11,14 @@
 // - the pause key: dialog.ts PAUSE_KEY_CODE, Escape (isPauseKey).
 //
 // - Entries group pairs: A/D strafe (left, right), Left/Right turn, 1/2 weapon.
-//   A button with no key drops its entry, which the tests catch.
+//   The fist's key has an entry of its own after the guns', 3 fist, so the
+//   strip and the dialog name the melee attack (requirement R24's inventory,
+//   at the user's request) before the ammo runs out; a rebinding moves both
+//   entries, which take their keys from KEY_WEAPONS. Space stays "fire": it
+//   fires or strikes with the weapon in hand. A button with no key drops its
+//   entry, which the tests catch.
 // - Actions are short: Shift+C, which copies the view as text, is "copy". On a
-//   360 px phone the ten entries take three compact lines of the strip
+//   360 px phone the eleven entries take three compact lines of the strip
 //   (index.html), so production's strip takes at most 3 rows of the grid on
 //   every layout preset; a dev or preview build's, with its dev keys, at most
 //   5 (tests/gl/legend.browser.test.ts).
@@ -78,11 +83,19 @@ const BUTTON_ENTRIES: readonly (readonly [action: string, buttons: readonly Butt
 
 const buttonKeys = (buttons: readonly ButtonBit[]): LegendKey[] => buttons.flatMap((b) => KEY_BUTTONS.filter((k) => k.button === b).map((k) => legendKey(k.code)));
 
-/** The player's keys: the game keys (immortal mode's Shift+I after the weapons), then copy (the view as text: Shift+C, as isCopyShortcut wants) and pause (Esc). */
+/** The fist's weapon id (TickIntent.weapon 3): its key is listed as fist, the guns' keys as weapon. */
+const FIST = 3;
+const weaponKeys = (fist: boolean): LegendKey[] => KEY_WEAPONS.filter((k) => (k.weapon === FIST) === fist).map((k) => legendKey(k.code));
+
+/**
+ * The player's keys: the game keys (the guns' 1/2 weapon, then 3 fist, then immortal mode's Shift+I), then copy (the view as
+ * text: Shift+C, as isCopyShortcut wants) and pause (Esc).
+ */
 export const PLAYER_LEGEND: readonly LegendEntry[] = Object.freeze(
   [
     ...BUTTON_ENTRIES.map(([action, buttons]) => entry(action, buttonKeys(buttons))),
-    entry('weapon', KEY_WEAPONS.map((k) => legendKey(k.code))),
+    entry('weapon', weaponKeys(false)),
+    entry('fist', weaponKeys(true)),
     entry('immortal', [legendKey(IMMORTAL_KEY.code, IMMORTAL_KEY.shift)]),
     entry('copy', [legendKey(COPY_KEY_CODE, true)]),
     entry('pause', [legendKey(PAUSE_KEY_CODE)]),

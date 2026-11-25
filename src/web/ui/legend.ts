@@ -25,9 +25,10 @@
 //   text size is the page's (index.html #legend): 12 px, one or two lines;
 //   under 600 CSS px wide (a portrait phone, and a 568x320 phone at scale 1;
 //   no layout preset is 560 to 599 px wide) 10 px in compact lines, at most
-//   three (35 CSS px) for the ten entries, where three lines of 12 px would be
-//   53; under 360 px (a 320 px phone, narrower than the device matrix) 9 px in
-//   key boxes with no side padding (--legend-key-pad), three compact lines.
+//   three (35 CSS px) for the eleven entries, where three lines of 12 px
+//   would be 53; under 360 px (a 320 px phone, narrower than the device
+//   matrix) 9 px in key boxes with no side padding (--legend-key-pad), three
+//   compact lines.
 //   The compact lines have line-height 1.1, no row gap, 1 px vertical padding
 //   and key boxes with side borders only, so no key box's top or bottom edge
 //   crosses into the next line; index.html sets them through --legend-gap,
@@ -36,9 +37,9 @@
 //   #legend, keeps its full boxes and row gap. Where a grid row is under 12
 //   CSS px the strip costs more rows than on a preset: 6 CSS px rows at scale
 //   1 on a 2x landscape phone under 600 CSS px wide, so 4 rows at 568x320 for
-//   its two compact lines (24 CSS px), where 3 rows are 18 CSS px and the ten
-//   entries take two lines even at 9 px; 8 CSS px rows on a 1.5-dpr phone
-//   (scale 1) and the folded 280 px Fold (dpr 3), so 4 or 5 rows.
+//   its two compact lines (24 CSS px), where 3 rows are 18 CSS px and the
+//   eleven entries take two lines even at 9 px; 8 CSS px rows on a 1.5-dpr
+//   phone (scale 1) and the folded 280 px Fold (dpr 3), so 4 or 5 rows.
 // - user-select: none, so a stray double-click never selects a key name that
 //   Ctrl/Cmd+C would then copy instead of the frame. Nothing in it is
 //   focusable, so Tab never lands in it and Space (Fire) never presses it.
