@@ -14,11 +14,12 @@
 import { describe, expect, it } from 'vitest';
 import { FG, ROLE, TEXEL_BYTES, type CellView, type OverlayView } from '../../src/core/cells/buffer.ts';
 import { Role } from '../../src/core/cells/roles.ts';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { DEFAULT_RENDER_OPTIONS, OPTION_DEFS, optionBits, toggleForDebugKey, urlValue, withOptions, type OptionDef, type RenderOptions } from '../../src/core/options.ts';
 import { runFlashCheck } from '../../src/core/replay/flash-check.ts';
 import { expandReplay } from '../../src/core/replay/format.ts';
 import { firstDivergence, runReplay, sessionForReplay } from '../../src/core/replay/run.ts';
-import { createSession, SessionError, type Session } from '../../src/core/session.ts';
+import { SessionError, type Session } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { HURT_TINT, HURT_WARN } from '../../src/core/typeset/palette.gen.ts';
 import { parseUrlParams } from '../../src/core/url-params.ts';

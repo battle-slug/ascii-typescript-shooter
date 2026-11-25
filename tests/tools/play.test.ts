@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { expandReplay, parseReplay } from '../../src/core/replay/format.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
-import { createSession, SNAPSHOT_VERSION } from '../../src/core/session.ts';
+import { SNAPSHOT_VERSION } from '../../src/core/session.ts';
 import { IDLE_INTENT } from '../../src/core/sim/input.ts';
 import { readLevel, readReplay, replayPath } from '../../tools/lib/files.ts';
 

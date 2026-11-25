@@ -53,11 +53,12 @@ import { chromium, webkit, type Browser, type BrowserContext, type Page } from '
 import { afterAll, afterEach, beforeAll, expect, inject } from 'vitest';
 import { overlayWins } from '../../src/core/cells/buffer.ts';
 import { Role } from '../../src/core/cells/roles.ts';
+import { createSession } from '../../src/core/dev-formats.ts';
 import type { DialogState } from '../../src/core/input/dialog.ts';
 import type { Layout } from '../../src/core/layout/solve.ts';
 import type { RenderOptions } from '../../src/core/options.ts';
 import { createShotView } from '../../src/core/render/contracts.ts';
-import { createSession, type Session, type SimSummary } from '../../src/core/session.ts';
+import type { Session, SimSummary } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS, RIFLE_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { AIM_FG, AIM_FLAGS, AIM_GLYPH_EVEN, AIM_GLYPH_ODD, aimMarkCells } from '../../src/core/typeset/aim.ts';

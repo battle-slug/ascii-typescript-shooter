@@ -20,9 +20,10 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { BORDER_TICKS } from '../../src/core/render/hit-record.ts';
-import { createSession, type Session } from '../../src/core/session.ts';
+import type { Session } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createSim, stepSim } from '../../src/core/sim/state.ts';
 import { readLevel } from '../../tools/lib/files.ts';

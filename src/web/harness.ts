@@ -9,10 +9,13 @@
 // presents the pre-loss frame and clears only its own bit (Integration Scenario 2).
 // setOptions() is main.ts's option path: the Session re-renders at the current
 // tick and the palette row and texture follow (render-options.ts).
-// Dev and preview builds only.
+// Dev and preview builds only. Its Session carries the dev formats
+// (core/dev-formats.ts createSession): the tests read state(), planeHashes()
+// and the annotated frame through it.
 
+import { createSession } from '../core/dev-formats.ts';
 import type { Layout } from '../core/layout/solve.ts';
-import { createLockstepClock, createSession, type LayoutInput, type LayoutPresetId, type Session } from '../core/session.ts';
+import { createLockstepClock, type LayoutInput, type LayoutPresetId, type Session } from '../core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../core/sim/input.ts';
 import type { RenderOptions } from '../core/options.ts';
 import { createPauseMask, Pause, setPause, type FrameScheduler, type PauseBit } from '../core/sim/pause.ts';

@@ -21,6 +21,7 @@
 import { describe, expect, it } from 'vitest';
 import { cellIndex, FG, FLAGS, GLYPH, ROLE, TEXEL_BYTES, type CellView } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { fovFor } from '../../src/core/layout/solve.ts';
 import { BAM_TURN } from '../../src/core/math/angle.ts';
 import { parseLevel, type Level } from '../../src/core/level/format.ts';
@@ -29,7 +30,7 @@ import { createHitRecord, hitBeforeTick, HURT_TICKS, recordHits } from '../../sr
 import { expandReplay } from '../../src/core/replay/format.ts';
 import { sessionForReplay } from '../../src/core/replay/run.ts';
 import { createVanishCheck, observeVanishFrame } from '../../src/core/replay/vanish-check.ts';
-import { createSession, type Session } from '../../src/core/session.ts';
+import type { Session } from '../../src/core/session.ts';
 import { CreatureState } from '../../src/core/sim/actors.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { lineOfSight, LOS_SLOTS, LOS_X0, LOS_X1, LOS_Y0, LOS_Y1, LOS_Z0, LOS_Z1 } from '../../src/core/sim/los.ts';

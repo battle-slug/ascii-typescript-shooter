@@ -11,6 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { parseLevel, type Level } from '../../src/core/level/format.ts';
 import { BAM_TURN, simYaw, yawDiff } from '../../src/core/math/angle.ts';
 import { TEXEL_BYTES, type CellView } from '../../src/core/cells/buffer.ts';
@@ -19,7 +20,6 @@ import { fovFor } from '../../src/core/layout/solve.ts';
 import { nextBelow, nextU32, stream } from '../../src/core/math/rng.ts';
 import { castFrame, createCaster, type Caster, type Pose } from '../../src/core/render/caster.ts';
 import { bamForCol256, createProjection, renderYawFor, type Projection } from '../../src/core/render/projection.ts';
-import { createSession } from '../../src/core/session.ts';
 import type { TickIntent } from '../../src/core/sim/input.ts';
 import { createWorld, floorUnder } from '../../src/core/sim/world.ts';
 import { MAX_RANGE, MAX_RANGE_CUT, PLAYER_RADIUS } from '../../src/core/tuning.ts';

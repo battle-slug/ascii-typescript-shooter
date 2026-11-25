@@ -25,8 +25,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import levelText from '../../levels/typesetter-test.txt?raw';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { parseReplay } from '../../src/core/replay/format.ts';
-import { createSession, type Session } from '../../src/core/session.ts';
+import type { Session } from '../../src/core/session.ts';
 import { Button, IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { Pause } from '../../src/core/sim/pause.ts';
 import { KEY_TURN_BAM_PER_TICK as K } from '../../src/core/tuning.ts';

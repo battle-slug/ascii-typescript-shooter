@@ -3,8 +3,9 @@
 // turn it off (only SessionConfig.governor = false, the checker's negative control).
 
 import { describe, expect, it } from 'vitest';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { DEFAULT_RENDER_OPTIONS, optionsFromQuery } from '../../src/core/options.ts';
-import { createSession, SessionError } from '../../src/core/session.ts';
+import { SessionError } from '../../src/core/session.ts';
 import { IDLE_INTENT } from '../../src/core/sim/input.ts';
 import { level } from '../determinism/shared.ts';
 

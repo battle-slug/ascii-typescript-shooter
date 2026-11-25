@@ -5,9 +5,10 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { PLANES } from '../../src/core/cells/planes.ts';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { parseReplay, type Replay } from '../../src/core/replay/format.ts';
 import { firstDivergence, parseHashes, runReplay, serializeHashes, sessionForReplay, type ReplayHashes } from '../../src/core/replay/run.ts';
-import { createSession, SessionError } from '../../src/core/session.ts';
+import { SessionError } from '../../src/core/session.ts';
 import { expandReplay } from '../../src/core/replay/format.ts';
 
 const LEVEL = readFileSync(fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url)), 'utf8');

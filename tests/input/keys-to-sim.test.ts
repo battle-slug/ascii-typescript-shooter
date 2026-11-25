@@ -23,10 +23,11 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { IMMORTAL_KEY, KEY_BUTTONS, KEY_WEAPONS, createControls, dropControls, keyDown, keyUp } from '../../src/core/input/controls.ts';
 import { BAM_TURN } from '../../src/core/math/angle.ts';
 import { expandReplay, parseReplay } from '../../src/core/replay/format.ts';
-import { createSession, type Session, type SimSummary } from '../../src/core/session.ts';
+import type { Session, SimSummary } from '../../src/core/session.ts';
 import { IDLE_INTENT, takeIntent, type TickIntent } from '../../src/core/sim/input.ts';
 import {
   DOOR_SPEED, GUNNER_DAMAGE, GUNNER_HEALTH, KEY_TURN_BAM_PER_TICK as K, LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS, PLAYER_MAX_HEALTH, PLAYER_START_AMMO,

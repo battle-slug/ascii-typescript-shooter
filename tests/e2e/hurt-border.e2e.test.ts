@@ -33,12 +33,12 @@
 //    red, black BORDER_TICKS ticks later, and no later tick turns it red.
 
 import { describe, expect, it } from 'vitest';
+import { createSession } from '../../src/core/dev-formats.ts';
 import type { Layout } from '../../src/core/layout/solve.ts';
 import { createMirrorScratch, shadePixel, type MirrorInput } from '../../src/core/render/frag-mirror.ts';
 import { buildAtlas, PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { BORDER_TICKS } from '../../src/core/render/hit-record.ts';
 import { BORDER_FONT_PX, panPxFor } from '../../src/core/render/pixel-map.ts';
-import { createSession } from '../../src/core/session.ts';
 import { IDLE_INTENT } from '../../src/core/sim/input.ts';
 import { PLAYER_MAX_HEALTH } from '../../src/core/tuning.ts';
 import { paletteTexture } from '../../src/core/typeset/palette.ts';

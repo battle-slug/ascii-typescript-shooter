@@ -7,12 +7,13 @@
 // GUNNER_COOLDOWN_TICKS, GUNNER_DAMAGE.
 
 import { describe, expect, it } from 'vitest';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { AlertState } from '../../src/core/render/contracts.ts';
 import { CreatureState } from '../../src/core/sim/actors.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createSim, decodeSimInto, encodeSim, stepSim, warnByteRange, type Sim } from '../../src/core/sim/state.ts';
 import { createWarnState, leaveQueue, requestWarn, resolveWarnings, Warn, type WarnState } from '../../src/core/sim/warn.ts';
-import { createLockstepClock, createSession } from '../../src/core/session.ts';
+import { createLockstepClock } from '../../src/core/session.ts';
 import { GUNNER_COOLDOWN_TICKS, GUNNER_DAMAGE, PLAYER_MAX_HEALTH, REWARN_COOLDOWN, WARN_MAX, WARN_TICKS } from '../../src/core/tuning.ts';
 import { level } from '../render/scene.ts';
 

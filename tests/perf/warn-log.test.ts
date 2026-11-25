@@ -10,9 +10,10 @@
 // per step, the Session's allocation-free warning accessors feeding the log.
 
 import { describe, expect, it } from 'vitest';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { createWarnLog, exportWarnLog, logWarnFired, logWarnFrame, WARN_LOG_CAPACITY } from '../../src/core/perf/warn-log.ts';
 import { evaluateRun, parsePerfRun, shortWarnings, type PerfWarnings } from '../../src/core/perf/stats.ts';
-import { createSession, type Session } from '../../src/core/session.ts';
+import type { Session } from '../../src/core/session.ts';
 import { IDLE_INTENT } from '../../src/core/sim/input.ts';
 import { createLoopState, pace, type PacingTier } from '../../src/core/sim/loop.ts';
 import { DT_MS, MAX_TICKS_PER_FRAME, TICK_HZ, WARN_MAX, WARN_MIN_PRESENTED, WARN_TICKS } from '../../src/core/tuning.ts';

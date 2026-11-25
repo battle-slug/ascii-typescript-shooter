@@ -17,10 +17,11 @@
 import { describe, expect, it } from 'vitest';
 import { cellIndex, createOverlayBuffer, FLAGS, GLYPH, overlayIndex, ROLE, TEXEL_BYTES, type OverlayView } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { expandReplay, type Replay } from '../../src/core/replay/format.ts';
 import { sessionForReplay } from '../../src/core/replay/run.ts';
 import { createProbeView, createShotView } from '../../src/core/render/contracts.ts';
-import { createSession, type Session } from '../../src/core/session.ts';
+import type { Session } from '../../src/core/session.ts';
 import type { TickIntent } from '../../src/core/sim/input.ts';
 import { aimMarkCells, drawAim } from '../../src/core/typeset/aim.ts';
 import type { OverlayFrame } from '../../src/core/typeset/typesetter.ts';

@@ -1,17 +1,20 @@
 // Replay runs (plan: "Determinism and golden frames", Hashes): a replay through
 // the Session in lockstep, typeset every tick, recording per tick the sim hash
 // (sim/state.ts simHash) and one fnv1a32 per frame plane (cells/planes.ts).
-// Tick 0, the documented initial state, is recorded too.
+// Tick 0, the documented initial state, is recorded too. Its Sessions carry
+// the dev formats (core/dev-formats.ts createSession): the plane hashes, and
+// the golden, annotated and summary reads of every caller.
 //
 // The committed hash files (tests/golden/hashes/<replay>.json) hold one tick per
 // line, so a diff shows where a run changed; firstDivergence names the first
 // tick and layer that differ.
 
 import { PLANES, type PlaneName } from '../cells/planes.ts';
+import { createSession } from '../dev-formats.ts';
 import { parseLevel } from '../level/format.ts';
 import { hex32 } from '../math/hash.ts';
 import { optionsFromPairs } from '../options.ts';
-import { createSession, SessionError, type LayoutInput, type LayoutPresetId, type Session } from '../session.ts';
+import { SessionError, type LayoutInput, type LayoutPresetId, type Session } from '../session.ts';
 import type { Replay } from './format.ts';
 
 export const HASHES_FORMAT = 'replay-hashes-v1';

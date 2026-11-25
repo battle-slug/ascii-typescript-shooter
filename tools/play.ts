@@ -30,10 +30,11 @@
 
 import { writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { createSession } from '../src/core/dev-formats.ts';
 import { optionPairs } from '../src/core/options.ts';
 import { compressIntents, serializeReplay, type Replay } from '../src/core/replay/format.ts';
 import { sessionForReplay } from '../src/core/replay/run.ts';
-import { createSession, SessionError, type Session } from '../src/core/session.ts';
+import { SessionError, type Session } from '../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../src/core/sim/input.ts';
 import { emit, intValue, parseArgs, runTool, type Args } from './lib/cli.ts';
 import { readLevel, readReplay, replayName, ToolError } from './lib/files.ts';

@@ -90,6 +90,7 @@
 
 import levelText from '../../levels/typesetter-test.txt?raw';
 import bakeoffText from '../../levels/bakeoff.txt?raw';
+import { DEV_FORMATS } from '../core/dev-formats.ts';
 import { fontFor } from '../core/font/registry.ts';
 import { createControls, dropControls, releaseControls } from '../core/input/controls.ts';
 import { presetLayout } from '../core/layout/presets.ts';
@@ -278,7 +279,7 @@ function boot(): void {
     disturbed = true;
     if (session === null) {
       try {
-        session = createSession({ level, seed: 0, layout: next, options, ...(url.perf ? { now: () => performance.now() } : {}), ...(bakeoff !== null ? { probe: bakeoff.probe } : {}) });
+        session = createSession({ level, seed: 0, layout: next, options, ...(url.perf ? { now: () => performance.now() } : {}), ...(bakeoff !== null ? { probe: bakeoff.probe } : {}), devFormats: DEV_FORMATS });
       } catch (err) {
         if (app !== null) app.textContent = err instanceof SessionError ? err.message : String(err);
         return;

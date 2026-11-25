@@ -13,7 +13,8 @@
 import { describe, expect, it } from 'vitest';
 import { cellIndex, FLAGS, GLYPH, overlayIndex, ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
-import { createSession, type Session } from '../../src/core/session.ts';
+import { createSession } from '../../src/core/dev-formats.ts';
+import type { Session } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createLoopState, pace, type PacingTier } from '../../src/core/sim/loop.ts';
 import { DT_MS, MAX_TICKS_PER_FRAME, WARN_MAX, WARN_MIN_PRESENTED, WARN_TICKS } from '../../src/core/tuning.ts';

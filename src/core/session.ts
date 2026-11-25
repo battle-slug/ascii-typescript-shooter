@@ -12,6 +12,13 @@
 // - The frame is the last typeset tick's, read as copy text, annotated JSON, the
 //   cell view, or a golden frame whose header names the replay, seed, layout,
 //   degrade step and content hashes.
+// - The dev formats (core/dev-formats.ts DEV_FORMATS: the golden and annotated
+//   frames, the plane hashes and state()'s summary) come in SessionConfig,
+//   since the production page never reads them (the plan's page-size
+//   follow-up). Without them each throws SessionError; the copy text, the
+//   cells, snapshots, the sim hash and every getter are the same either way.
+//   Tests, tools and the dev and preview builds make their Sessions with them
+//   (dev-formats.ts createSession).
 // - setOptions and setLayout re-render at the current tick and never touch the
 //   sim. The degradation latch is off here: the degrade step is set explicitly.
 // - snapshot() is the sim state (sim/state.ts) plus the render state (options,
@@ -50,33 +57,28 @@
 // - Every input from outside (level text, layout, options, intents, snapshot
 //   bytes) is validated; a bad one throws SessionError and changes nothing.
 
-import { annotateFrame, type FrameJSON } from './cells/annotate.ts';
+import type { FrameJSON } from './cells/annotate.ts';
 import { createCellBuffer, createOverlayBuffer, type CellBuffer, type CellView, type OverlayBuffer, type OverlayView } from './cells/buffer.ts';
-import { planeHashes, type PlaneHashes } from './cells/planes.ts';
-import { serializeFrame, toClipboardText, type GoldenHeader } from './cells/text.ts';
-import { GEN_HASH as FONT_HASH } from './font/glyphs.gen.ts';
+import type { PlaneHashes } from './cells/planes.ts';
+import { toClipboardText, type GoldenHeader } from './cells/text.ts';
 import { governorNThr } from './layout/flash-area.ts';
 import { presetDpr, presetLayout } from './layout/presets.ts';
 import { fovFor, layoutError, solveLayout, type Layout, type LayoutRequest } from './layout/solve.ts';
 import { parseLevel } from './level/format.ts';
-import { BAM_TURN, createRenderYawSlot, INT32_MAX, INT32_MIN } from './math/angle.ts';
-import { fnv1a32, hex32 } from './math/hash.ts';
+import { createRenderYawSlot, INT32_MAX, INT32_MIN } from './math/angle.ts';
 import { checkOptionPatch, DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, isDegradeStep, leverActive, optionBits, optionsFromBits, withOptions, type RenderOptions } from './options.ts';
 import { castFrame, createCaster, type Caster } from './render/caster.ts';
-import { createHurtView, createShotView, Species, type ProbeView } from './render/contracts.ts';
+import { createHurtView, createShotView, type ProbeView } from './render/contracts.ts';
 import { createFlashGovernor, decodeGovernor, encodeGovernor, governLights, type FlashGovernor } from './render/flash-governor.ts';
 import { borderOn, createHitRecord, decodeHitRecord, encodeHitRecord, fillHurtView, hitBeforeTick, recordHits } from './render/hit-record.ts';
 import { createProjection, renderYawOf } from './render/projection.ts';
 import { createShotRecord, decodeShotRecord, encodeShotRecord, fillShotView, recordShots, SHOT_VIEW_ROWS } from './render/shot-record.ts';
-import { PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
+import type { PICKUP_NAMES } from './sim/actors.ts';
 import type { TickIntent } from './sim/input.ts';
 import { poseInto } from './sim/player.ts';
-import { activeWarnIds, activeWarnings, firedWarnIds, NO_SLOT } from './sim/warn.ts';
+import { activeWarnIds, activeWarnings, firedWarnIds } from './sim/warn.ts';
 import { createSim, decodeSimInto, encodeSim, simHash, stepSim, type Sim } from './sim/state.ts';
-import { LAUNCHER_PERIOD_TICKS, MAX_RANGE, MAX_RANGE_CUT, RIFLE_PERIOD_TICKS, TUNING } from './tuning.ts';
-import { GEN_HASH as RAMP_HASH } from './typeset/tone-ramp.gen.ts';
-import { SPECIES_LETTERS } from './typeset/classes.ts';
-import { paletteTexture } from './typeset/palette.ts';
+import { LAUNCHER_PERIOD_TICKS, MAX_RANGE, MAX_RANGE_CUT, RIFLE_PERIOD_TICKS } from './tuning.ts';
 import { actorRenderValid, carryActorRender, decodeActorRender, encodeActorRender, resetActorRender } from './typeset/actor-pass.ts';
 import { createTypesetter, typesetFrame, type OverlayFrame, type Typesetter } from './typeset/typesetter.ts';
 
@@ -112,6 +114,31 @@ export interface SessionConfig {
    * only: never in the sim, the snapshot or a replay.
    */
   readonly probe?: ProbeView;
+  /**
+   * The dev formats (core/dev-formats.ts DEV_FORMATS), which frame('golden'),
+   * frame('annotated'), planeHashes() and state() read through; without them
+   * each throws SessionError. The production page never reads them.
+   */
+  readonly devFormats?: DevFormats;
+}
+
+/** What a golden frame's header takes from the Session; the dev formats add the content hashes. */
+export type GoldenRun = Pick<GoldenHeader, 'replay' | 'seed' | 'layout' | 'degrade'>;
+
+/**
+ * The Session's dev-only formats (core/dev-formats.ts DEV_FORMATS), for tests,
+ * tools and the dev and preview builds. Each reads the Session's current frame
+ * or sim, and never changes either.
+ */
+export interface DevFormats {
+  /** frame('golden'): the composite frame as a golden frame (cells/text.ts serializeFrame), its header naming `run` and the content hashes. */
+  golden(cells: CellView, overlay: OverlayView, run: GoldenRun): string;
+  /** frame('annotated') (cells/annotate.ts annotateFrame). */
+  annotated(cells: CellView, overlay: OverlayView): FrameJSON;
+  /** planeHashes() (cells/planes.ts). */
+  planeHashes(cells: CellView, overlay: OverlayView): PlaneHashes;
+  /** state(): the debug summary of the sim (allocates; never on the per-frame path). */
+  summary(sim: Sim): SimSummary;
 }
 
 /** Indices into Session.phaseMs. */
@@ -248,17 +275,20 @@ export interface Session {
   /** Typesets the current tick again (no sim tick). */
   render(): void;
   frame(format: 'text'): string;
+  /** A dev format: SessionError without SessionConfig.devFormats. */
   frame(format: 'annotated'): FrameJSON;
   frame(format: 'cells'): CellView;
+  /** A dev format: SessionError without SessionConfig.devFormats. */
   frame(format: 'golden'): string;
   setOptions(o: Partial<RenderOptions> & { readonly degradeStep?: number }): void;
   setLayout(l: LayoutPresetId | LayoutInput): void;
   snapshot(): Uint8Array<ArrayBuffer>;
   restore(bytes: Uint8Array): void;
+  /** Debug truth for agents (allocates). A dev format: SessionError without SessionConfig.devFormats. */
   state(): SimSummary;
   /** fnv1a32 of the sim state (sim/state.ts simHash). */
   simHash(): number;
-  /** Per-plane hashes of the current frame. */
+  /** Per-plane hashes of the current frame. A dev format: SessionError without SessionConfig.devFormats. */
   planeHashes(): PlaneHashes;
 }
 
@@ -268,72 +298,6 @@ export class SessionError extends Error {
     this.name = 'SessionError';
   }
 }
-
-const PHASES = ['rest', 'active', 'wait', 'returning'] as const;
-const CREATURE_STATES = ['unaware', 'alerted', 'attacking', 'dead'] as const;
-
-/** The debug summary of a sim (allocates; never on the per-frame path). */
-function summarise(sim: Sim): SimSummary {
-  const b = sim.player.body;
-  const w = sim.world.grid.w;
-  const a = sim.act;
-  const actors: ActorSummary[] = [];
-  for (let i = 0; i < a.n; i++) {
-    const c = a.cBody[i]!;
-    const hitscan = a.cSpecies[i] === Species.hitscan;
-    const state = CREATURE_STATES[a.cState[i] ?? 0] ?? 'dead';
-    const windup = state !== 'attacking' ? 0 : hitscan ? (a.warn.count[i] ?? 0) : (a.cAttackT[i] ?? 0);
-    actors.push({ id: a.cId[i] ?? 0, kind: hitscan ? 'gunner' : 'spitter', letter: hitscan ? SPECIES_LETTERS.hitscan : SPECIES_LETTERS.projectile, x: c.x, y: c.y, z: c.z, health: a.cHealth[i] ?? 0, state, windup });
-  }
-  const ws = a.warn;
-  const warnings: WarningSummary[] = [];
-  for (let s = 0; s < ws.slot.length; s++) {
-    const i = ws.slot[s] ?? NO_SLOT;
-    if (i !== NO_SLOT) warnings.push({ id: ws.id[i] ?? 0, attacker: a.cId[i] ?? 0, ticks: ws.count[i] ?? 0, slot: s });
-  }
-  const warnQueue = [...ws.queue.subarray(0, ws.qLen)].map((i) => a.cId[i] ?? 0);
-  const hits = [...a.hitBy.subarray(0, a.hitN)];
-  const projectiles: ProjectileSummary[] = [];
-  for (let k = 0; k < a.pAlive.length; k++) {
-    if (a.pAlive[k] === 1) projectiles.push({ id: projectileId(a, k), x: a.pX[k] ?? 0, y: a.pY[k] ?? 0, z: a.pZ[k] ?? 0, fromPlayer: a.pFromPlayer[k] === 1 });
-  }
-  const pickups: PickupSummary[] = [];
-  for (let k = 0; k < a.nPickups; k++) pickups.push({ id: pickupId(a, k), kind: PICKUP_NAMES[a.kKind[k] ?? 0] ?? 'health', x: a.kX[k] ?? 0, y: a.kY[k] ?? 0, taken: a.kTaken[k] === 1 });
-  return {
-    tick: sim.tick,
-    seed: sim.seed,
-    player: {
-      x: b.x, y: b.y, z: b.z, yaw: sim.player.yaw, yawDeg: (sim.player.yaw * 360) / BAM_TURN, health: a.health, armor: a.armor, ammo: a.ammo, weapon: a.weapon, keys: sim.keys,
-      alive: a.health > 0, immortal: a.immortal === 1, fireCooldown: a.fireCooldown,
-    },
-    movers: sim.world.movers.map((m) => {
-      const c = m.cells[0] ?? 0;
-      return { kind: m.kind, phase: PHASES[m.phase], travel: m.travel, span: m.span, at: [c % w, Math.floor(c / w)] as const };
-    }),
-    actors,
-    projectiles,
-    pickups,
-    warnings,
-    warnQueue,
-    hits,
-  };
-}
-
-/** ASCII bytes of a string (core has no TextEncoder; the inputs are ASCII). */
-function ascii(s: string): Uint8Array {
-  const out = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xff;
-  return out;
-}
-
-/** Content hashes for golden headers; lut is '-' until typeset/edge-lut.ts exists (Stage 2). */
-export const CONTENT_HASHES = Object.freeze({
-  font: FONT_HASH,
-  ramp: RAMP_HASH,
-  palette: hex32(fnv1a32(paletteTexture())),
-  tuning: hex32(fnv1a32(ascii(JSON.stringify(TUNING)))),
-  lut: '-',
-});
 
 const RE_NAME = /^[!-~]{1,64}$/;
 
@@ -435,7 +399,14 @@ export function createSession(cfg: SessionConfig): Session {
   let typesets = 0;
   const now = cfg.now;
   const probe = cfg.probe;
+  const dev = cfg.devFormats;
   const phaseMs = new Float64Array(3);
+
+  /** The dev formats, for `what`; SessionError for a Session made without them. */
+  function devFormats(what: string): DevFormats {
+    if (dev === undefined) throw new SessionError(`${what} needs the dev formats (core/dev-formats.ts)`);
+    return dev;
+  }
 
   /**
    * A column, row or FOV change rebuilds M, the direction table and the
@@ -510,10 +481,6 @@ export function createSession(cfg: SessionConfig): Session {
     phaseMs[PhaseIndex.sim] = (phaseMs[PhaseIndex.sim] ?? 0) + (s1 - s0);
   }
 
-  function goldenHeader(): GoldenHeader {
-    return { replay: name, seed: sim.seed, layout: layoutName, degrade: degradeStep, ...CONTENT_HASHES };
-  }
-
   regrid(layout, true);
   render();
   phaseMs.fill(0);
@@ -527,11 +494,11 @@ export function createSession(cfg: SessionConfig): Session {
       case 'text':
         return toClipboardText(buf, overlay);
       case 'annotated':
-        return annotateFrame(buf, overlay);
+        return devFormats("frame('annotated')").annotated(buf, overlay);
       case 'cells':
         return buf;
       case 'golden':
-        return serializeFrame(buf, { overlay, header: goldenHeader() });
+        return devFormats("frame('golden')").golden(buf, overlay, { replay: name, seed: sim.seed, layout: layoutName, degrade: degradeStep });
       default:
         throw new SessionError(`unknown frame format '${String(format).slice(0, 32)}'`);
     }
@@ -721,9 +688,9 @@ export function createSession(cfg: SessionConfig): Session {
         decodeActorRender(typesetter.actors, ar);
       }
     },
-    state: () => summarise(sim),
+    state: () => devFormats('state()').summary(sim),
     simHash: () => simHash(sim),
-    planeHashes: () => planeHashes(buf, overlay),
+    planeHashes: () => devFormats('planeHashes()').planeHashes(buf, overlay),
   };
   return session;
 }

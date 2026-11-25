@@ -18,9 +18,10 @@
 // Usage: node tools/bots/stress-arena.ts [--out <file>] [--check] [--json]
 // Exit codes: 0 written, or (--check) identical; 1 (--check) different; 2 usage.
 
+import { createSession } from '../../src/core/dev-formats.ts';
 import { DEFAULT_RENDER_OPTIONS, optionPairs } from '../../src/core/options.ts';
 import { compressIntents, serializeReplay } from '../../src/core/replay/format.ts';
-import { createSession, type ActorSummary } from '../../src/core/session.ts';
+import type { ActorSummary } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { KEY_TURN_BAM_PER_TICK } from '../../src/core/tuning.ts';
 import { runTool } from '../lib/cli.ts';

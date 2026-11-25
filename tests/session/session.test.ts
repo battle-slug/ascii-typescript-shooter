@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { cellIndex, createCellBuffer, createOverlayBuffer, GLYPH, overlayIndex, ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
 import { Role } from '../../src/core/cells/roles.ts';
 import { parseFrame, toClipboardText } from '../../src/core/cells/text.ts';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { GEN_HASH as FONT_HASH } from '../../src/core/font/glyphs.gen.ts';
 import { LAYOUT_PRESET_IDS, presetLayout } from '../../src/core/layout/presets.ts';
 import { fovFor, LAYOUT_MAX_ROWS, solveLayout } from '../../src/core/layout/solve.ts';
@@ -16,7 +17,7 @@ import { DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, optionBits, withOptions } from '..
 import { castFrame, createCaster } from '../../src/core/render/caster.ts';
 import { createShotView } from '../../src/core/render/contracts.ts';
 import { createProjection, renderYawFor } from '../../src/core/render/projection.ts';
-import { createLockstepClock, createSession, SessionError, type Session } from '../../src/core/session.ts';
+import { createLockstepClock, SessionError, type Session } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { GEN_HASH as RAMP_HASH } from '../../src/core/typeset/tone-ramp.gen.ts';
 import { aimMarkCells } from '../../src/core/typeset/aim.ts';
