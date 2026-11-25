@@ -10,7 +10,7 @@
 // presented intensity and the lowest presented since that slot's last onset.
 // - Every change is classified by its predicted area: the cells whose light
 //   could change by at least FLASH_LIGHT_DELTA in the current layout
-//   (predictedCells: the lit sphere over the columns whose rays reach it, no
+//   (cellsAt: the lit sphere over the columns whose rays reach it, no
 //   occlusion, so never an underestimate). A change under the threshold is
 //   small and passes, but small changes of one sign that add up to the
 //   threshold within ±FLASH_CONCURRENT_TICKS (this typeset and the small ones
@@ -37,7 +37,10 @@
 //   is left (the sim's muzzle is out) the governor emits it there.
 // Toggling reduced-flash does not touch the governor, and its state survives
 // layout changes (the Session keeps one per session), so neither a toggle nor
-// a rotation can grant an extra onset. Allocation-free per typeset.
+// a rotation can grant an extra onset. Allocation-free per typeset: a light's
+// x, y, radius and change reach the estimate in the governor's own slot
+// (FlashGovernor.at), never as arguments, which the JIT boxes whenever it does
+// not inline the call.
 
 import { FALLOFF } from '../math/trig-table.gen.ts';
 import { N_THR_MIN } from '../layout/flash-area.ts';
@@ -97,6 +100,8 @@ export interface FlashGovernor {
   readonly x: Float64Array;
   readonly y: Float64Array;
   readonly radius: Float64Array;
+  /** Scratch, not state: the light being classified, its x, y, radius and change, as cellsAt reads them. */
+  readonly at: Float64Array;
   /** Ticks since the last onset, and how long the current streak of onsets has lasted. */
   sinceOnset: number;
   streak: number;
@@ -136,6 +141,7 @@ export function createFlashGovernor(sources: number): FlashGovernor {
     x: new Float64Array(n),
     y: new Float64Array(n),
     radius: new Float64Array(n).fill(MUZZLE_RADIUS),
+    at: new Float64Array(4),
     sinceOnset: FLASH_ONSET_GAP_TICKS,
     streak: 0,
     sinceFall: FALL_GAP_TICKS,
@@ -153,14 +159,37 @@ export function createFlashGovernor(sources: number): FlashGovernor {
   };
 }
 
+/** predictedCells' slot: its callers are off the frame path, so one for them all. */
+const AT = new Float64Array(4);
+
 /**
  * The cells a light at (x, y) of `radius` could change by FLASH_LIGHT_DELTA
  * when its intensity changes by `delta`, in the view from `pose` with screen
- * column 0 at bearing `col0`: every cell, when the eye is inside the lit
- * sphere; else, per column whose centre ray passes through it, the rows its
- * chord spans at its nearest depth. Occlusion is ignored (an overestimate).
+ * column 0 at bearing `col0`: cellsAt with its arguments put in a slot, for
+ * callers off the frame path (the tests).
  */
 export function predictedCells(proj: Projection, pose: Pose, col0: number, x: number, y: number, radius: number, delta: number): number {
+  AT[0] = x;
+  AT[1] = y;
+  AT[2] = radius;
+  AT[3] = delta;
+  return cellsAt(proj, pose, col0, AT);
+}
+
+/**
+ * The cells the light in `at` (x, y, radius, delta: at[0..3]) could change by
+ * FLASH_LIGHT_DELTA when its intensity changes by delta, in the view from
+ * `pose` with screen column 0 at bearing `col0`: every cell, when the eye is
+ * inside the lit sphere; else, per column whose centre ray passes through it,
+ * the rows its chord spans at its nearest depth. Occlusion is ignored (an
+ * overestimate). The frame path's form: its doubles cross the call in a slot,
+ * and it returns a whole number. `at` is read, never written.
+ */
+export function cellsAt(proj: Projection, pose: Pose, col0: number, at: Float64Array): number {
+  const x = at[0] ?? 0;
+  const y = at[1] ?? 0;
+  const radius = at[2] ?? 0;
+  const delta = at[3] ?? 0;
   // The reach: the largest d²/r² index whose falloff can still move a sample by FLASH_LIGHT_DELTA. The
   // light pass rounds each sample half up, ((I·f + 127) / 255) | 0, so a change of x = delta·f/255 levels
   // before rounding can move it by k levels whenever x > k − 1 (for k = 1: any f > 0), whatever the base.
@@ -306,7 +335,12 @@ export function governLights(g: FlashGovernor, events: readonly LightEvent[], co
     const cur = g.out[k] ?? 0;
     if (want === cur) continue;
     const up = want > cur;
-    const cells = predictedCells(v.proj, v.pose, v.col0, g.x[k] ?? 0, g.y[k] ?? 0, g.radius[k] ?? 0, up ? want - (g.trough[k] ?? 0) : cur - want);
+    const at = g.at;
+    at[0] = g.x[k] ?? 0;
+    at[1] = g.y[k] ?? 0;
+    at[2] = g.radius[k] ?? 0;
+    at[3] = up ? want - (g.trough[k] ?? 0) : cur - want;
+    const cells = cellsAt(v.proj, v.pose, v.col0, at);
     if (cells >= thr) {
       g.large[k] = 1;
       if (up) largeUp = true;
