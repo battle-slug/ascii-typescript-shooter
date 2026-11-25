@@ -3,7 +3,8 @@
 // (reverse video at warnPriority, SIGNAL_WHITE ground, threat shade-0 ink, the
 // brightest cell on screen), projectile heads (`*`, `@` as the approach cue
 // with its BANDS.approach hysteresis), trails from world-space history, and
-// pickups (`{+}` or `$`, BANDS.pickupForm; keys show their door glyph).
+// pickups (a symbol in braces or `$`, BANDS.pickupForm: `{+}` for health and
+// armor, ammo's own `{=}`, and a key's door glyph; R3).
 // Tuning values are used by name.
 
 import { describe, expect, it } from 'vitest';
@@ -42,9 +43,11 @@ import {
   PLAYER_RADIUS,
   TICK_HZ,
 } from '../../src/core/tuning.ts';
+import { AMMO_MID } from '../../src/core/typeset/actor-pass.ts';
 import { findR3Violation, SPECIES_LETTERS } from '../../src/core/typeset/classes.ts';
 import { Family, SHADES, SIGNAL_WHITE } from '../../src/core/typeset/palette.gen.ts';
 import { createTypesetter, typesetFrame, type Typesetter } from '../../src/core/typeset/typesetter.ts';
+import { distance, GATES } from '../../tools/letter-screen.ts';
 import { coverage, ROWS, see, VIEWS, type Row } from '../palette/views.ts';
 import { level } from '../render/scene.ts';
 
@@ -410,14 +413,56 @@ const dForCols = (w: World, cols: number): number => (2 * PICKUP_DRAW_RADIUS) / 
 
 const text = (cs: readonly Cell[]): string => cs.slice().sort((a, b) => a.col - b.col).map((c) => c.glyph).join('');
 
+/** Projected widths well inside the near form and well inside the far one. */
+const NEAR_COLS = PICKUP_FORM_ENTER_COLS * 1.5;
+const FAR_COLS = PICKUP_FORM_EXIT_COLS * 0.5;
+
+/** The cells of one pickup of `kind`, alone ahead in a fresh lit room, `cols` projected columns wide. */
+function pickupAt(kind: number, cols: number): Cell[] {
+  const w = world();
+  return byRole(render(w, { items: [{ x: EYE.x + dForCols(w, cols), y: EYE.y, kind, ent: 20 }] }), Role.pickup);
+}
+
+/**
+ * Every kind, its near form and its family (R3: a symbol inside `{ }`, or `$` in one cell). Health and armor show `+`;
+ * ammo its own symbol, AMMO_MID (the door's `=`); a key its locked door's glyph, in its key colour.
+ */
+const KINDS: readonly (readonly [name: string, kind: number, near: string, family: number])[] = [
+  ['health', PickupKind.health, '{+}', Family.pickup],
+  ['ammo', PickupKind.ammo, `{${AMMO_MID}}`, Family.pickup],
+  ['armor', PickupKind.armor, '{+}', Family.pickup],
+  ['key1', PickupKind.key1, '{!}', Family.keyA],
+  ['key2', PickupKind.key2, '{?}', Family.keyB],
+  ['key3', PickupKind.key3, '{&}', Family.keyC],
+];
+
 describe('pickups', () => {
-  it('near: `{+}` in three cells, role pickup, pickup family; far: `$` in one', () => {
-    const near = byRole(render(world(), { items: [{ x: EYE.x + dForCols(world(), PICKUP_FORM_ENTER_COLS * 1.5), y: EYE.y, ent: 20 }] }), Role.pickup);
-    expect(text(near)).toBe('{+}');
-    expect(new Set(near.map((c) => c.row)).size).toBe(1);
-    for (const c of near) expect(famOf(c.fg)).toBe(Family.pickup);
-    const far = byRole(render(world(), { items: [{ x: EYE.x + dForCols(world(), PICKUP_FORM_EXIT_COLS * 0.5), y: EYE.y, ent: 20 }] }), Role.pickup);
-    expect(text(far)).toBe('$');
+  it('ammo has a look of its own near, `{=}` (AMMO_MID), where health and armor show `{+}`: no other kind draws it', () => {
+    const ammo = text(pickupAt(PickupKind.ammo, NEAR_COLS));
+    expect(ammo, 'ammo near looks like health near').not.toBe(text(pickupAt(PickupKind.health, NEAR_COLS)));
+    expect(ammo).toBe(`{${AMMO_MID}}`);
+    for (const [name, kind] of KINDS) if (kind !== PickupKind.ammo) expect(text(pickupAt(kind, NEAR_COLS)), name).not.toBe(ammo);
+  });
+
+  it('near, every kind: its form in three cells of one row, role pickup, in its family (health and armor `{+}`, ammo `{=}`, the keys `{!}` `{?}` `{&}`)', () => {
+    for (const [name, kind, form, family] of KINDS) {
+      const near = pickupAt(kind, NEAR_COLS);
+      expect(text(near), name).toBe(form);
+      expect(new Set(near.map((c) => c.row)).size, name).toBe(1);
+      for (const c of near) expect(famOf(c.fg), name).toBe(family);
+    }
+  });
+
+  it('far, every kind: `$` in one cell, role pickup, in its family', () => {
+    for (const [name, kind, , family] of KINDS) {
+      const far = pickupAt(kind, FAR_COLS);
+      expect(text(far), name).toBe('$');
+      expect(famOf(far[0]!.fg), name).toBe(family);
+    }
+  });
+
+  it('AMMO_MID is the door’s `=`, or `:`, its fallback should `{=}` and `{+}` not read apart on a phone (docs/testing/device-protocol.md, trial 8); every pickup test holds for either', () => {
+    expect(['=', ':']).toContain(AMMO_MID);
   });
 
   it('key pickups show their door’s glyph in their key colour: {!}, {?}, {&}', () => {
@@ -432,29 +477,65 @@ describe('pickups', () => {
     expectKey(PickupKind.key3, '{&}', Family.keyC);
   });
 
-  it('BANDS.pickupForm hysteresis: `{+}` from PICKUP_FORM_ENTER_COLS, `$` again only below PICKUP_FORM_EXIT_COLS', () => {
-    const w = world();
-    const mid = (PICKUP_FORM_ENTER_COLS + PICKUP_FORM_EXIT_COLS) / 2;
-    const seq = [mid, PICKUP_FORM_ENTER_COLS * 1.1, mid, PICKUP_FORM_EXIT_COLS * 0.9, mid];
-    const got = seq.map((cols) => text(byRole(render(w, { items: [{ x: EYE.x + dForCols(w, cols), y: EYE.y, ent: 20 }] }), Role.pickup)));
-    expect(got).toEqual(['$', '{+}', '{+}', '$', '$']);
+  it('BANDS.pickupForm hysteresis, health and ammo alike: the near form from PICKUP_FORM_ENTER_COLS, `$` again only below PICKUP_FORM_EXIT_COLS', () => {
+    for (const [kind, form] of [[PickupKind.health, '{+}'], [PickupKind.ammo, `{${AMMO_MID}}`]] as const) {
+      const w = world();
+      const mid = (PICKUP_FORM_ENTER_COLS + PICKUP_FORM_EXIT_COLS) / 2;
+      const seq = [mid, PICKUP_FORM_ENTER_COLS * 1.1, mid, PICKUP_FORM_EXIT_COLS * 0.9, mid];
+      const got = seq.map((cols) => text(byRole(render(w, { items: [{ x: EYE.x + dForCols(w, cols), y: EYE.y, kind, ent: 20 }] }), Role.pickup)));
+      expect(got, form).toEqual(['$', form, form, '$', '$']);
+    }
   });
 
-  it('a dim floor within D_CLOSE in total darkness; hidden beyond it', () => {
-    const near = byRole(render(world({ light: L_DARK - 1 }), { items: [{ x: EYE.x + D_CLOSE - 0.5, y: EYE.y, ent: 20 }] }), Role.pickup);
-    expect(near.length).toBeGreaterThan(0);
-    const lit = byRole(render(world({ light: 255 }), { items: [{ x: EYE.x + D_CLOSE - 0.5, y: EYE.y, ent: 20 }] }), Role.pickup);
-    expect(near[0]!.fg % SHADES).toBeLessThan(lit[0]!.fg % SHADES);
-    expect(byRole(render(world({ light: L_DARK - 1 }), { items: [{ x: EYE.x + D_CLOSE + 2, y: EYE.y, ent: 20 }] }), Role.pickup)).toHaveLength(0);
+  it('a dim floor within D_CLOSE in total darkness; hidden beyond it: health and ammo alike', () => {
+    for (const [kind, form] of [[PickupKind.health, '{+}'], [PickupKind.ammo, `{${AMMO_MID}}`]] as const) {
+      const near = byRole(render(world({ light: L_DARK - 1 }), { items: [{ x: EYE.x + D_CLOSE - 0.5, y: EYE.y, kind, ent: 20 }] }), Role.pickup);
+      expect(text(near), form).toBe(form);
+      const lit = byRole(render(world({ light: 255 }), { items: [{ x: EYE.x + D_CLOSE - 0.5, y: EYE.y, kind, ent: 20 }] }), Role.pickup);
+      expect(near[0]!.fg % SHADES, form).toBeLessThan(lit[0]!.fg % SHADES);
+      expect(byRole(render(world({ light: L_DARK - 1 }), { items: [{ x: EYE.x + D_CLOSE + 2, y: EYE.y, kind, ent: 20 }] }), Role.pickup), form).toHaveLength(0);
+    }
   });
 
-  it('a wall in front hides it; frames with pickups and projectiles are R3-clean', () => {
-    expect(byRole(render(world({ plan: room([[8, 10]]) }), { items: [{ x: 12, y: 10.5, ent: 20 }] }), Role.pickup)).toHaveLength(0);
+  it('a wall in front hides it, health and ammo alike; frames with pickups, ammo’s `{=}` among them, and projectiles are R3-clean', () => {
+    for (const kind of [PickupKind.health, PickupKind.ammo]) {
+      const items = [{ x: 12, y: 10.5, kind, ent: 20 }];
+      expect(byRole(render(world(), { items }), Role.pickup).length, `kind ${kind}, no wall`).toBeGreaterThan(0);
+      expect(byRole(render(world({ plan: room([[8, 10]]) }), { items }), Role.pickup), `kind ${kind}, the wall`).toHaveLength(0);
+    }
     const buf = render(world(), {
       creatures: [{ x: 9.5, y: 10.5, ent: 1, warn: true }],
       shots: [shotAt(world(), 6, 0.5, 0.1), { x: 8, y: 12, ent: 11, hist: [[8, 11.5], [8, 11]] }],
-      items: [{ x: 5, y: 10.5, ent: 20 }, { x: 14, y: 9, kind: PickupKind.key3, ent: 21 }],
+      items: [{ x: 5, y: 10.5, ent: 20 }, { x: 14, y: 9, kind: PickupKind.key3, ent: 21 }, { x: 6, y: 12, kind: PickupKind.ammo, ent: 22 }],
     });
+    expect(text(byRole(buf, Role.pickup).filter((c) => c.ent === 22))).toBe(`{${AMMO_MID}}`);
     expect(findR3Violation(buf)).toBeNull();
+  });
+});
+
+describe('ammo’s symbol by shape (R3: each reserved role is told apart by shape alone)', () => {
+  /** letter-screen's provisional gate between a glyph and a reserved one (tools/letter-screen.ts GATES). */
+  const SHAPE_GATE = GATES.vsReserved;
+  /** The symbol drawn inside a near pickup's braces. */
+  const midOf = (kind: number): string => text(pickupAt(kind, NEAR_COLS)).charAt(1);
+  /** What ammo's symbol must stay apart from: every other kind's symbol as drawn, each projectile head and each creature body glyph. */
+  const rivals = (): string =>
+    [...new Set([...KINDS.filter(([, kind]) => kind !== PickupKind.ammo).map(([, kind]) => midOf(kind)), ...ROLE_RULES.projectileHead.glyphs, ...ROLE_RULES.creatureBody.glyphs])].join('');
+  /** The rival nearest `g` by tools/letter-screen.ts distance(), the repo's shape metric. */
+  const nearest = (g: string, pool: string): { readonly glyph: string; readonly d: number } =>
+    [...pool].map((glyph) => ({ glyph, d: distance(g, glyph) })).reduce((a, b) => (b.d < a.d ? b : a));
+
+  it('ammo’s symbol is at least the gate from every other pickup’s symbol, every projectile head and every creature body glyph', () => {
+    const mid = midOf(PickupKind.ammo);
+    const n = nearest(mid, rivals());
+    expect(n.d, `'${mid}' is ${n.d.toFixed(3)} from '${n.glyph}'`).toBeGreaterThanOrEqual(SHAPE_GATE);
+  });
+
+  it('so is its fallback `:`, so a swap after the playtest is the one constant; `#` is not: it fails against key 3’s `&`', () => {
+    const pool = rivals();
+    expect(nearest(':', pool).d).toBeGreaterThanOrEqual(SHAPE_GATE);
+    const hash = nearest('#', pool);
+    expect(hash.glyph).toBe('&');
+    expect(hash.d).toBeLessThan(SHAPE_GATE);
   });
 });

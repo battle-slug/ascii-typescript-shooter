@@ -76,6 +76,24 @@ describe('R3 lint: negative controls', () => {
     }
   });
 
+  it("passes an ammo pickup's `{=}`, the pickup's share of the door's `=`, in a buffer and a golden plane, and FAILS it without that share", () => {
+    const buf = cleanBuffer();
+    for (const [col, ch] of [[0, '{'], [1, '='], [2, '}']] as const) writeCell(buf, col, 1, glyph(ch), 0, Role.pickup, 0);
+    expect(findR3Violation(buf)).toBeNull();
+    const f = parseFrame(serializeFrame(buf));
+    expect(findR3ViolationInPlanes(f.glyph, f.semantic, f.meta.cols)).toBeNull();
+    // The lint without the share: the pickup role's '=' cleared from ALLOW, then restored.
+    const bit = Role.pickup * GLYPH_COUNT + glyph('=');
+    const was = ALLOW[bit] ?? 0;
+    ALLOW[bit] = 0;
+    try {
+      expect(findR3Violation(buf)).toMatchObject({ layer: 'scene', col: 1, row: 1, glyph: glyph('='), role: Role.pickup });
+      expect(findR3ViolationInPlanes(f.glyph, f.semantic, f.meta.cols)).toMatchObject({ layer: 'plane', col: 1, row: 1, role: Role.pickup });
+    } finally {
+      ALLOW[bit] = was;
+    }
+  });
+
   it('passes a clean buffer, and an identity letter in its own role', () => {
     const buf = cleanBuffer();
     writeCell(buf, 1, 1, glyph('P'), 0, Role.creatureLetter, 0);
@@ -89,6 +107,9 @@ describe('R3 lint: negative controls', () => {
     expect(isAllowed(Role.architecture, glyph('*'))).toBe(false);
     expect(isAllowed(Role.projectileHead, glyph('*'))).toBe(true);
     expect(isAllowed(Role.pickup, glyph('!'))).toBe(true); // a key pickup shows its door glyph
+    expect(isAllowed(Role.pickup, glyph('='))).toBe(true); // an ammo pickup shows the door's glyph, `{=}`
+    expect(isAllowed(Role.door, glyph('='))).toBe(true);
+    expect(isAllowed(Role.weapon, glyph('='))).toBe(false); // the door's glyph has no other share
     expect(isAllowed(Role.empty, glyph(' '))).toBe(true);
     expect(isAllowed(Role.empty, glyph('.'))).toBe(false);
     expect(isAllowed(Role.architecture, 95)).toBe(false);

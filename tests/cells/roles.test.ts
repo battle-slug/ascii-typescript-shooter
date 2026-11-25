@@ -136,6 +136,15 @@ const RESERVED_ROLES: readonly RoleName[] = ['creatureLetter', 'projectileHead',
 const SHARED_ROLES: readonly RoleName[] = ['empty', 'architecture', 'creatureBody', 'weapon', 'aim', 'shotTrace', 'shotImpact', 'projectileTrail', 'splatter', 'debris', 'outline'];
 /** All reserved glyphs: the union of every row's `owns`. */
 const RESERVED = sorted(ROWS.map(([, r]) => r.owns).join(''));
+/**
+ * The sanctioned shares (plan, Glyph budget; R3): a pickup shows another role's reserved glyph inside its braces. A
+ * key pickup shows its locked door's glyph (`{!}`), and an ammo pickup the door's `=` (`{=}`). Nothing else shares.
+ */
+const SHARES: readonly (readonly [drawer: RoleName, owner: RoleName, glyphs: string])[] = [
+  ['pickup', 'keyDoor', '!?&'],
+  ['pickup', 'door', '='],
+];
+const shareName = (drawer: RoleName, owner: RoleName): string => `${drawer} draws ${owner}'s`;
 
 describe('ROLE_RULES glyph allocation (origin R3)', () => {
   it('every row has allowed glyphs (printable ASCII, no duplicates, no digits) and owns only glyphs nobody else draws', () => {
@@ -162,17 +171,18 @@ describe('ROLE_RULES glyph allocation (origin R3)', () => {
       }
   });
 
-  it('exclusivity: no reserved glyph is allowed for any role but its owner (key pickups show their door glyph)', () => {
+  it('exclusivity: exactly two sanctioned shares, a key pickup’s door glyph and ammo’s `=`; no other role allows a glyph another role owns', () => {
     const owner = new Map<string, RoleName>();
     for (const [name, rule] of ROWS) for (const g of rule.owns) owner.set(g, name);
+    const shares = new Map<string, string>();
     for (const [name, rule] of ROWS)
       for (const g of rule.glyphs) {
         const o = owner.get(g);
         if (o === undefined || o === name) continue;
-        // The one sanctioned share (plan, Glyph budget): a key pickup shows its door glyph, e.g. {!}.
-        const keyPickup = name === 'pickup' && o === 'keyDoor';
-        expect(keyPickup, `${name} allows '${g}', reserved by ${o}`).toBe(true);
+        shares.set(shareName(name, o), (shares.get(shareName(name, o)) ?? '') + g);
       }
+    const got = Object.fromEntries([...shares].map(([share, gs]) => [share, sorted(gs)]));
+    expect(got).toEqual(Object.fromEntries(SHARES.map(([drawer, o, gs]) => [shareName(drawer, o), sorted(gs)])));
   });
 
   it('no shared role allows a reserved glyph', () => {
@@ -180,11 +190,12 @@ describe('ROLE_RULES glyph allocation (origin R3)', () => {
       for (const g of ROLE_RULES[name].glyphs) expect(RESERVED.includes(g), `${name} allows reserved '${g}'`).toBe(false);
   });
 
-  it('every reserved glyph is allowed by exactly one role family: its owner (plus pickup for the key glyphs)', () => {
+  it('every reserved glyph is allowed by exactly its owner, plus pickup where a sanctioned share names it (the key glyphs and `=`)', () => {
     for (const g of RESERVED) {
       if (LETTERS.includes(g) && !ROLE_RULES.creatureLetter.glyphs.includes(g)) continue; // an excluded letter: reserved, never drawn
       const allowedBy = ROWS.filter(([, r]) => r.glyphs.includes(g)).map(([n]) => n).sort();
-      const expected = ROLE_RULES.keyDoor.owns.includes(g) ? ['keyDoor', 'pickup'] : [ROWS.find(([, r]) => r.owns.includes(g))?.[0]];
+      const owner = ROWS.find(([, r]) => r.owns.includes(g))?.[0];
+      const expected = [owner, ...SHARES.filter(([, o, gs]) => o === owner && gs.includes(g)).map(([drawer]) => drawer)].sort();
       expect(allowedBy, `'${g}'`).toEqual(expected);
     }
   });
