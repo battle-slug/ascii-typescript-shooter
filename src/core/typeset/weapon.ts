@@ -4,8 +4,11 @@
 //
 // - The art (art/weapons/*.ts) is compiled once at module load: per weapon and
 //   size, glyph (ASCII − 0x20) and fg planes and each column's first ink row.
-//   Paint: the rifle in the metal family, the launcher in tech; `: ; #` take
-//   shade 1, every other glyph shade 3 (fg = family·4 + shade); a blank fg 0.
+//   A size is stored as one string, a row a line, each row without the spaces
+//   that centre it; compile pads every row back to the widest with as many
+//   blanks on each side. Paint: the rifle in the metal family, the launcher in
+//   tech; `: ; #` take shade 1, every other glyph shade 3 (fg = family·4 +
+//   shade); a blank fg 0.
 // - The size (weaponSize): the first of large, medium, small and tiny within a
 //   third of the rows and 2/5 of the columns; failing those, tiny while its top
 //   row stays below the aim cells (9-11 rows); none on fewer rows, or under
@@ -59,17 +62,21 @@ export interface WeaponSize {
 const DIM = ':;#';
 const SIZE_NAMES = ['large', 'medium', 'small', 'tiny'] as const;
 
-function compile(rows: readonly string[], family: number): WeaponPiece {
+/** One size's art (its rows a line each, stored trimmed), padded back to its widest row, centred, and compiled. */
+function compile(art: string, family: number): WeaponPiece {
+  const rows = art.split('\n');
   const h = rows.length;
-  const w = rows[0]?.length ?? 0;
+  const w = Math.max(...rows.map((row) => row.length));
   const glyph = new Uint8Array(h * w);
   const fg = new Uint8Array(h * w);
   const top = new Uint8Array(w).fill(h);
   for (let r = 0; r < h; r++) {
     const row = rows[r] ?? '';
-    if (row.length !== w) throw new RangeError(`weapon art row ${r} is ${row.length} wide, not ${w}`);
+    const pad = w - row.length;
+    if (pad & 1) throw new RangeError(`weapon art row ${r} cannot be centred in ${w} columns`);
     for (let c = 0; c < w; c++) {
-      const ch = row[c] ?? ' ';
+      // As many blanks left of the ink as right of it.
+      const ch = row[c - (pad >> 1)] ?? ' ';
       const g = ch.charCodeAt(0) - 0x20;
       if (g < 0 || g > 94) throw new RangeError(`weapon art glyph ${JSON.stringify(ch)} is not printable ASCII`);
       glyph[r * w + c] = g;
@@ -81,7 +88,7 @@ function compile(rows: readonly string[], family: number): WeaponPiece {
   return Object.freeze({ h, w, glyph, fg, top });
 }
 
-const compileAll = (art: typeof RIFLE_ART | typeof LAUNCHER_ART, family: number): readonly WeaponPiece[] => Object.freeze(SIZE_NAMES.map((s) => compile(art[s], family)));
+const compileAll = (art: Readonly<Record<WeaponSize['name'], string>>, family: number): readonly WeaponPiece[] => Object.freeze(SIZE_NAMES.map((s) => compile(art[s], family)));
 
 /** The compiled pieces by weapon id (1 the rifle, 2 the launcher; 0 has none) and size index (WEAPON_SIZES). */
 export const WEAPON_PIECES: readonly (readonly WeaponPiece[])[] = Object.freeze([Object.freeze([]), compileAll(RIFLE_ART, Family.metal), compileAll(LAUNCHER_ART, Family.tech)]);
