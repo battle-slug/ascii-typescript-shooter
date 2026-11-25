@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { createSession } from '../../src/core/dev-formats.ts';
-import { expandReplay, parseReplay } from '../../src/core/replay/format.ts';
+import { expandReplay, parseReplay, REPLAY_COLUMNS_COMMENT_V2 } from '../../src/core/replay/format.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
 import { SNAPSHOT_VERSION } from '../../src/core/session.ts';
 import { IDLE_INTENT } from '../../src/core/sim/input.ts';
@@ -208,5 +208,28 @@ describe('play.ts --repl', () => {
     if (!parsed.ok) throw new Error(parsed.reason);
     expect(parsed.replay.ticks).toBe(62);
     expect(runReplay(parsed.replay, LEVEL).session.state()).toEqual(out[4]!['state']);
+  });
+
+  it('a step takes weapon 3, the fist: weapon 4 is a bad command, and --record writes the fist as intent=v3 with the v2 columns comment', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'play-'));
+    const rec = join(dir, 'fist.replay.txt');
+    const cmds = [
+      { cmd: 'step', intent: { weapon: 3 } },
+      { cmd: 'step', intent: { fire: 1 }, repeat: 30 },
+      { cmd: 'step', intent: { weapon: 4 } },
+      { cmd: 'state' },
+    ];
+    const r = play(['--repl', '--level', 'typesetter-test', '--record', rec], cmds.map((c) => JSON.stringify(c)).join('\n'));
+    expect(r.code).toBe(2);
+    const out = lines(r.out);
+    expect(out.map((o) => o['ok'])).toEqual([true, true, false, true]);
+    expect(out[2]!['error']).toMatch(/weapon must be 0, 1, 2 or 3/);
+    expect((out[3]!['state'] as { player: { weapon: number; ammo: number } }).player).toMatchObject({ weapon: 3, ammo: 50 });
+    const text = readFileSync(rec, 'utf8');
+    expect(text.split('\n').slice(0, 2)).toEqual([expect.stringMatching(/^#replay format=v1 intent=v3 /), REPLAY_COLUMNS_COMMENT_V2]);
+    const parsed = parseReplay(text);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    expect(parsed.replay.ticks).toBe(31);
+    expect(runReplay(parsed.replay, LEVEL).session.state()).toEqual(out[3]!['state']);
   });
 });

@@ -58,6 +58,16 @@ describe('runReplay', () => {
     expect(runReplay(replay('0 0 0 0 0 0 x121\n', header, 'v2'), LEVEL).session.immortal).toBe(false);
   });
 
+  it('an intent=v3 replay selects the fist and strikes with it, as a Session stepped by hand with its intents does: no ammo spent, the strike bit set', () => {
+    const header = 'level=typesetter-test seed=42 layout=pixel4a-portrait';
+    const fist = replay('0 0 0 0 0 0 1\n0 0 0 0 0 3\n0 0 0 1 0 0 x30\n', header, 'v3');
+    const { session } = runReplay(fist, LEVEL);
+    const s = createSession({ level: LEVEL, seed: 42, layout: 'pixel4a-portrait' });
+    s.step(expandReplay(fist), { render: 'none' });
+    expect(session.simHash()).toBe(s.simHash());
+    expect(session.state().player).toMatchObject({ weapon: 3, ammo: 50, struck: true, immortal: true });
+  });
+
   it('stops at `to`, and calls onTick after each tick', () => {
     const seen: number[] = [];
     const { hashes, session } = runReplay(WALK, LEVEL, { to: 7, onTick: (s) => seen.push(s.tick) });
