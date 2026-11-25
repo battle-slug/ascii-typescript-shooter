@@ -4,8 +4,6 @@
 // session.test.ts (the start frame is the typesetter on the start cast) and
 // below. Accept a reviewed change with `npm run golden:accept`.
 
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { cellIndex, FG, FLAGS, GLYPH, ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
 import { Role } from '../../src/core/cells/roles.ts';
@@ -181,7 +179,10 @@ describe.each([
     }
     expect(id5.length, 'id5 is on screen').toBeGreaterThan(0);
     for (const k of id5) expect(cv.gpu[cellIndex(stride, k % cols, Math.floor(k / cols)) * TEXEL_BYTES + FG], `cell ${k}`).toBe(HURT_TINT);
-    const golden = parseFrame(readFileSync(fileURLToPath(new URL(`../golden/session/stress-arena.${name}.frame.txt`, import.meta.url)), 'utf8'));
+    // The golden as serialized: 'matches its golden' holds the committed file to this text. Under --update
+    // (npm run golden:accept) Vitest writes the file only after the file's last test, so reading it here would
+    // judge the stale golden and fail a correct re-bless.
+    const golden = parseFrame(s.frame('golden'));
     const shown = id5.filter((k) => golden.semantic[k] === Role.creatureLetter || golden.semantic[k] === Role.creatureBody);
     expect(shown.length, 'its cells the golden shows').toBeGreaterThan(0);
     for (const k of shown) expect(golden.fg[k], `golden cell ${k}`).toBe(HURT_TINT);
