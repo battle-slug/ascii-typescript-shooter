@@ -87,6 +87,11 @@
 // can trust: a projectile's hit is in no report, immortal mode moves neither
 // health nor armor, and a same-tick pickup can undo the drop. The Session's hit
 // record (render/hit-record.ts) reads it after every tick (the frame border).
+// Beside it, hurtDamage and hurtAbsorb sum the same hits' damage and the share
+// of it armor would take (each hit's floor(damage / ARMOR_ABSORB_DIVISOR),
+// before the armor left caps it), so a reader knows what the tick's hits took
+// or, in immortal mode, would have taken: armor takes min(hurtAbsorb, the
+// armor) whatever their order, and health the rest.
 //
 // Entity ids: creature k is 1 + k; projectile slot s is 1 + n + s; pickup j is
 // 1 + n + MAX_PROJECTILES + j (n = creatures), and creature k's drop continues
@@ -246,6 +251,15 @@ export interface ActorState {
    * gunner shot after the killing one is in hitBy but not here.
    */
   hurtN: number;
+  /**
+   * The same hits' damage, summed, and the share of it armor would take, each hit's floor(damage /
+   * ARMOR_ABSORB_DIVISOR) summed before the armor left caps it (derived, never encoded; cleared with hurtN). Armor takes
+   * a hit's share while it lasts, so the tick's hits take min(hurtAbsorb, the armor before them) from armor and the
+   * rest of hurtDamage from health, whatever their order: what they would have taken in immortal mode too, which
+   * applies neither.
+   */
+  hurtDamage: number;
+  hurtAbsorb: number;
 
   /** Projectile slots (MAX_PROJECTILES); positions in cells, z in 1/16 cell, velocities per tick. */
   readonly pAlive: Uint8Array;
@@ -335,6 +349,8 @@ export function createActorState(level: Level, world: World, warnTicks: number =
     endAt: new Float64Array(3 * MAX_PROJECTILES),
     endN: 0,
     hurtN: 0,
+    hurtDamage: 0,
+    hurtAbsorb: 0,
     pAlive: new Uint8Array(MAX_PROJECTILES),
     pFromPlayer: new Uint8Array(MAX_PROJECTILES),
     pX: new Float64Array(MAX_PROJECTILES),
@@ -390,14 +406,17 @@ export const pickupId = (a: ActorState, k: number): number => 1 + a.n + MAX_PROJ
 // Damage
 
 /**
- * Applies a hit to the player through armor, counting it in hurtN when the player is alive; in immortal mode it
- * counts and changes nothing else (the caller still consumes or records the shot).
+ * Applies a hit to the player through armor, counting it in hurtN and summing its damage and its armor share in
+ * hurtDamage and hurtAbsorb when the player is alive; in immortal mode it counts and sums and changes nothing else (the
+ * caller still consumes or records the shot).
  */
 function damagePlayer(a: ActorState, dmg: number): void {
   if (a.health <= 0) return;
+  let absorbed = Math.floor(dmg / ARMOR_ABSORB_DIVISOR);
+  a.hurtDamage += dmg;
+  a.hurtAbsorb += absorbed;
   a.hurtN += 1;
   if (a.immortal === 1) return;
-  let absorbed = Math.floor(dmg / ARMOR_ABSORB_DIVISOR);
   if (absorbed > a.armor) absorbed = a.armor;
   a.armor -= absorbed;
   a.health -= dmg - absorbed;
@@ -492,7 +511,7 @@ function spawnProjectile(a: ActorState, fromPlayer: number, x: number, y: number
   return -1;
 }
 
-/** Clears the shot report and the hit count (sim/state.ts, first in every tick; decodeActors). */
+/** Clears the shot report, the hit count and its sums (sim/state.ts, first in every tick; decodeActors). */
 export function clearShotReport(a: ActorState): void {
   a.shotWeapon = 0;
   a.shotTarget = -1;
@@ -500,6 +519,8 @@ export function clearShotReport(a: ActorState): void {
   a.shotAt.fill(0);
   a.endN = 0;
   a.hurtN = 0;
+  a.hurtDamage = 0;
+  a.hurtAbsorb = 0;
 }
 
 /** Reports the stop of the player's shell in slot k at its stored position (no double crosses the call). */
@@ -1017,9 +1038,9 @@ export function fillPickupView(a: ActorState, world: World, v: PickupView): void
 
 // ---------------------------------------------------------------------------
 // Snapshot bytes (sim/state.ts appends them after the grid). The derived
-// fields (hitBy, the shot report and hurtN) are never written; decodeActors
-// clears them. Nor are the drops' points (dX, dY): a dead creature's body
-// keeps its point, and decodeActors copies it.
+// fields (hitBy, the shot report, hurtN and its sums) are never written;
+// decodeActors clears them. Nor are the drops' points (dX, dY): a dead
+// creature's body keeps its point, and decodeActors copies it.
 
 /**
  * The combat header: health, armor, ammo, fire cooldown (int32; health at most PLAYER_MAX_HEALTH and armor 0 to
