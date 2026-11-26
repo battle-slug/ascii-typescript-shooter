@@ -27,6 +27,9 @@
 //   actor header's byte 17 (the mode). Both stay 0 in a stream that never
 //   toggles, so encodeSim, simHash and every committed hash are unchanged; a
 //   sim state from before them (both bytes 0) restores with the mode off.
+//   Decoding refuses a state no tick can reach: the mode on a dead player (it
+//   goes on only while the player lives, and then nothing lowers health), and
+//   health or armor over its cap (pickups cap both).
 //
 // A tick is named by the sim.tick it ends with, so the first stepSim is tick 1
 // (a script's step index t is tick t + 1).
@@ -569,6 +572,51 @@ describe('its bytes', () => {
     combat[actorHeader(a) + 17] = 2;
     expect(decodeSimInto(b, combat)).toEqual({ ok: false, reason: 'bad combat state' });
     expect(simHash(b)).toBe(h);
+  });
+
+  it('decode refuses as a bad combat state, leaving the sim untouched, a state no tick can reach: health over PLAYER_MAX_HEALTH, armor over ARMOR_MAX, or the mode on with health at 0 or below (controls: the caps themselves, the mode on at 1 health, and a dead player’s state with the mode off restore)', () => {
+    const a = createSim(GUNNER(), 1);
+    stepSim(a, TOGGLE);
+    const good = encodeSim(a);
+    const h = actorHeader(a);
+    /** The state after the toggle, with the combat header's health (i32 @0), armor (i32 @4) and mode (u8 @17) set. */
+    const combat = (health: number, armor: number, mode: number): Uint8Array => {
+      const bytes = good.slice();
+      const v = new DataView(bytes.buffer);
+      v.setInt32(h, health, true);
+      v.setInt32(h + 4, armor, true);
+      bytes[h + 17] = mode;
+      return bytes;
+    };
+    const b = createSim(GUNNER(), 1);
+    const before = simHash(b);
+    const refused: readonly (readonly [number, number, number])[] = [
+      [PLAYER_MAX_HEALTH + 1, 0, 0],
+      [PLAYER_MAX_HEALTH + 1, 0, 1],
+      [2 ** 31 - 1, 0, 0],
+      [PLAYER_MAX_HEALTH, ARMOR_MAX + 1, 0],
+      [PLAYER_MAX_HEALTH, ARMOR_MAX + 1, 1],
+      [PLAYER_MAX_HEALTH, 2 * ARMOR_MAX, 1],
+      [0, 0, 1],
+      [-4, 0, 1],
+      [-(2 ** 31), 0, 1],
+    ];
+    for (const [health, armor, mode] of refused) {
+      expect(decodeSimInto(b, combat(health, armor, mode)), `health ${health}, armor ${armor}, mode ${mode}`).toEqual({ ok: false, reason: 'bad combat state' });
+      expect(simHash(b)).toBe(before);
+    }
+    const restored: readonly (readonly [number, number, number])[] = [
+      [PLAYER_MAX_HEALTH, ARMOR_MAX, 1],
+      [PLAYER_MAX_HEALTH, ARMOR_MAX, 0],
+      [1, 0, 1],
+      [0, 0, 0],
+      [-4, 0, 0],
+    ];
+    for (const [health, armor, mode] of restored) {
+      const c = createSim(GUNNER(), 1);
+      expect(decodeSimInto(c, combat(health, armor, mode)), `health ${health}, armor ${armor}, mode ${mode}`).toEqual({ ok: true });
+      expect([c.act.health, c.act.armor, c.act.immortal]).toEqual([health, armor, mode]);
+    }
   });
 
   it('a sim state from before them (both bytes 0) restores with the mode off', () => {
