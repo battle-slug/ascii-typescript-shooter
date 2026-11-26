@@ -47,16 +47,28 @@
 // included, where a cue outside the window still moves an outline in it), and
 // the frame changes on no other tick.
 //
+// Immortal mode's ledger (render/hit-record.ts; tests/render/immortal-ledger.test.ts:
+// the hits since the switch-on and the health and armor the mode kept off them)
+// ends the hit record, its last 12 bytes. Every step path keeps it as a bare
+// sim beside the session does; on stress-arena with the mode toggled on and
+// off, a twin restored at every tick holds it and runs on to the source's
+// snapshot, byte for byte, and the control restores it zeroed: the twin runs
+// on otherwise on every tick it held something. A restore takes only a ledger
+// the snapshot's own sim can hold, read from that sim's immortal mode and
+// armor before anything changes: a crafted one is refused, as is a sim no tick
+// reaches (decodeSimInto's combat bounds), and nothing changes.
+//
 // The replays, the sections and the twin restores are tests/session/snapshot-
 // twins.ts's; the dry run's are checked in tests/session/snapshot-dry-run.test.ts.
 
 import { describe, expect, it } from 'vitest';
 import { parseLevel } from '../../src/core/level/format.ts';
-import { BORDER_TICKS, createHitRecord, encodeHitRecord, hitBeforeTick, hitRecordBytes, recordHits } from '../../src/core/render/hit-record.ts';
+import { BORDER_TICKS, createHitRecord, encodeHitRecord, hitBeforeTick, hitRecordBytes, LEDGER_MAX, recordHits } from '../../src/core/render/hit-record.ts';
 import { createShotRecord, encodeShotRecord, recordShots, RecordKind, SHOT_ENTRY_BYTES, SHOT_RECORD_BYTES, SHOT_RING } from '../../src/core/render/shot-record.ts';
 import { SessionError, SNAPSHOT_VERSION, type Session } from '../../src/core/session.ts';
+import { ACTOR_HEADER_BYTES } from '../../src/core/sim/actors.ts';
 import type { TickIntent } from '../../src/core/sim/input.ts';
-import { createSim, stepSim } from '../../src/core/sim/state.ts';
+import { createSim, creatureByteOffset, stepSim } from '../../src/core/sim/state.ts';
 import { SLOT_COUNT } from '../../src/core/typeset/creature-art.ts';
 import { readLevel, readReplay, replayPath } from '../../tools/lib/files.ts';
 import {
@@ -679,4 +691,197 @@ describe('the hit record', () => {
     later.restore(snap);
     expect(same(split(later.snapshot()).hits, parts.hits)).toBe(true);
   }, 60_000);
+});
+
+/** The hit record's ledger, its last 12 bytes: the hits since immortal mode's switch-on, and the health and armor the mode kept off them. */
+function ledgerOf(hits: Uint8Array): number[] {
+  const v = new DataView(hits.buffer, hits.byteOffset, hits.byteLength);
+  return [12, 8, 4].map((back) => v.getUint32(hits.length - back, true));
+}
+/** The snapshot with its ledger set to `l`; the rest kept. */
+function withLedger(snap: Uint8Array, l: readonly number[]): Uint8Array {
+  const p = split(snap);
+  const hits = p.hits.slice();
+  const v = new DataView(hits.buffer);
+  l.forEach((x, k) => v.setUint32(hits.length - 12 + 4 * k, x, true));
+  return join({ ...p, hits });
+}
+/** stress-arena's intents with the toggle added on the given ticks. */
+const toggles = (on: readonly number[]): TickIntent[] => intents(STRESS).map((x, t) => (on.includes(t + 1) ? { ...x, toggleImmortal: 1 } : x));
+
+/** A bare sim beside the session with a hit record of its own, around every stepSim as the session keeps one, and its ledger. */
+function bareLedger(c: Case): { step: (i: TickIntent) => void; hits: () => Uint8Array; ledger: () => number[] } {
+  const replay = readReplay(replayPath(c.name));
+  const lv = parseLevel(readLevel(c.level));
+  if (!lv.ok) throw new Error(lv.reason);
+  const sim = createSim(lv.level, replay.header.seed);
+  const r = createHitRecord(sim.act.n);
+  return {
+    step(i) {
+      hitBeforeTick(r, sim);
+      stepSim(sim, i);
+      recordHits(r, sim);
+    },
+    hits: () => encodeHitRecord(r),
+    ledger: () => [r.immHits, r.keptHealth, r.keptArmor],
+  };
+}
+
+describe('immortal mode’s ledger, the end of the hit record', () => {
+  it.each([...TICK_PATHS, ...BATCH_PATHS])('stress-arena, on at tick 1, off at 401 and on again at 601: $name keeps the ledger a bare sim beside it keeps, the hit record’s last 12 bytes', (p) => {
+    const all = toggles([1, 401, 601]);
+    const { s } = open(STRESS);
+    const bare = bareLedger(STRESS);
+    const bad: number[] = [];
+    let held = 0;
+    for (let t = 0; t < all.length; t += p.ticks) {
+      const xs = all.slice(t, t + p.ticks);
+      p.step(s, xs);
+      for (const i of xs) bare.step(i);
+      const hits = split(s.snapshot()).hits;
+      if (!same(hits, bare.hits()) || ledgerOf(hits).join() !== bare.ledger().join()) bad.push(s.tick);
+      if (bare.ledger().some((x) => x !== 0)) held++;
+    }
+    expect(bad.slice(0, 5), `ticks whose record differed (${bad.length})`).toEqual([]);
+    expect(held * p.ticks, 'ticks with a ledger').toBeGreaterThan(400);
+  }, 120_000);
+
+  describe.each([1, 2])('stress-arena with the mode on at tick %i, off at 401 and on again at 601', (on) => {
+    it('a twin restored at every tick holds the source’s ledger and runs on to its snapshot, byte for byte; the control, restored with the ledger zeroed, runs on to another snapshot on every tick after one that held something with the mode still on, and on no other', () => {
+      const all = toggles([on, 401, 601]);
+      const src = open(STRESS).s;
+      const twin = open(STRESS).s;
+      const cold = open(STRESS).s;
+      const restored: number[] = [];
+      const ranOn: number[] = [];
+      const coldOn: number[] = [];
+      const held: number[] = [];
+      let was = false;
+      for (let t = 0; t < all.length; t++) {
+        src.step(all[t]!, { render: 'none' });
+        const snap = src.snapshot();
+        if (t > 0) {
+          for (const x of [twin, cold]) x.step(all[t]!, { render: 'none' });
+          if (!same(twin.snapshot(), snap)) ranOn.push(t + 1);
+          if (!same(cold.snapshot(), snap)) coldOn.push(t + 1);
+          if (was && src.immortal) held.push(t + 1);
+        }
+        was = ledgerOf(split(snap).hits).some((x) => x !== 0);
+        twin.restore(snap);
+        if (!same(split(twin.snapshot()).hits, split(snap).hits)) restored.push(t + 1);
+        cold.restore(withLedger(snap, [0, 0, 0]));
+      }
+      expect(restored, 'ticks whose restored record differed').toEqual([]);
+      expect(ranOn, 'ticks whose twin, restored a tick before, differed').toEqual([]);
+      expect(held.length, 'ticks after one with a ledger, the mode on').toBeGreaterThan(400);
+      expect(coldOn).toEqual(held);
+    }, 120_000);
+  });
+
+  it('a restore into another grid mid-stint, and a layout change, keep the ledger: the run on holds the source’s, tick by tick', { timeout: 60_000 }, () => {
+    const all = toggles([1]);
+    const src = open(STRESS).s;
+    for (let t = 0; t < 200; t++) src.step(all[t]!, { render: 'every' });
+    const snap = src.snapshot();
+    const l = ledgerOf(split(snap).hits);
+    expect(l[0], 'hits kept by tick 200').toBeGreaterThan(0);
+    const other = open(STRESS, 'pixel4a-landscape').s;
+    other.restore(snap);
+    expect(ledgerOf(split(other.snapshot()).hits)).toEqual(l);
+    src.setLayout('pixel4a-landscape');
+    expect(ledgerOf(split(src.snapshot()).hits), 'the layout change').toEqual(l);
+    let moved = 0;
+    for (let t = 200; t < 400; t++) {
+      for (const x of [src, other]) x.step(all[t]!, { render: 'every' });
+      const want = ledgerOf(split(src.snapshot()).hits);
+      expect(ledgerOf(split(other.snapshot()).hits), `tick ${t + 1}`).toEqual(want);
+      if (want.join() !== l.join()) moved++;
+    }
+    expect(moved).toBeGreaterThan(0);
+  });
+
+  it('a restore takes only a ledger the snapshot’s own sim can hold, read from that sim’s immortal mode and armor; a crafted one is refused, as is a sim state no tick reaches, and nothing changes; a sim section of another length with an empty ledger gives the sim’s own reason', { timeout: 60_000 }, () => {
+    /** stress-arena at tick 20: the mode on from tick 1 (armor 0: tick 16's three gunner shots kept 18 health) or tick 2 (armor 100: 12 and 6), or mortal. */
+    const at20 = (on: number): Uint8Array => {
+      const s = open(STRESS).s;
+      s.step(toggles(on === 0 ? [] : [on]).slice(0, 20), { render: 'last' });
+      return s.snapshot();
+    };
+    const [off, on1, on2] = [at20(0), at20(1), at20(2)];
+    expect([ledgerOf(split(off).hits), ledgerOf(split(on1).hits), ledgerOf(split(on2).hits)]).toEqual([
+      [0, 0, 0],
+      [3, 18, 0],
+      [3, 12, 6],
+    ]);
+    const lv = parseLevel(readLevel(STRESS.level));
+    if (!lv.ok) throw new Error(lv.reason);
+    // The snapshot's sim starts at 12; its actor header's armor is i32 @4, its health @0, the mode u8 @17.
+    const combat = 12 + creatureByteOffset(createSim(lv.level, 42), 0) - ACTOR_HEADER_BYTES;
+    const edited = (snap: Uint8Array, edit: (v: DataView) => void): Uint8Array => {
+      const b = snap.slice();
+      edit(new DataView(b.buffer));
+      return b;
+    };
+    /** The snapshot with a sim section one byte short (its length field too), the other sections kept. */
+    const shortSim = (snap: Uint8Array): Uint8Array => {
+      const n = new DataView(snap.buffer, snap.byteOffset, snap.byteLength).getUint32(8, true);
+      const b = new Uint8Array(snap.length - 1);
+      b.set(snap.subarray(0, 12 + n - 1), 0);
+      b.set(snap.subarray(12 + n), 12 + n - 1);
+      new DataView(b.buffer).setUint32(8, n - 1, true);
+      return b;
+    };
+    const later = open(STRESS).s;
+    later.step(intents(STRESS).slice(0, 10), { render: 'last' });
+    const h = later.simHash();
+    const f = later.frame('golden');
+    const border = later.hurtBorder;
+    const before = later.snapshot();
+    const record = /bad hit record/;
+    const combatState = /snapshot: bad combat state/;
+    const refused: [string, Uint8Array, RegExp][] = [
+      ['the mode on, 50 armor kept against a real 0', withLedger(on1, [1, 6, 50]), record],
+      ['the mode on at armor 0, the ledger of armor 100 (6 armor kept)', withLedger(on1, [3, 12, 6]), record],
+      ['the mode off, a hit kept', withLedger(off, [1, 6, 0]), record],
+      ['the mode off, a full ledger', withLedger(off, [LEDGER_MAX, LEDGER_MAX, 100]), record],
+      ['health kept with no hit', withLedger(on1, [0, 5, 0]), record],
+      ['armor kept with no hit', withLedger(on2, [0, 0, 1]), record],
+      ['hits with nothing kept', withLedger(on1, [7, 0, 0]), record],
+      ['hits over LEDGER_MAX', withLedger(on1, [LEDGER_MAX + 1, 6, 0]), record],
+      ['health kept over LEDGER_MAX', withLedger(on1, [1, LEDGER_MAX + 1, 0]), record],
+      ['its own ledger, its sim’s mode set off', edited(on1, (v) => v.setUint8(combat + 17, 0)), record],
+      ['its own ledger (6 armor kept), its sim’s armor set to 5', edited(on2, (v) => v.setInt32(combat + 4, 5, true)), record],
+      ['its own ledger, a sim section a byte short (read as off, no armor)', shortSim(on1), record],
+      ['the sim’s armor 200', edited(on1, (v) => v.setInt32(combat + 4, 200, true)), combatState],
+      ['the sim’s health 101', edited(on1, (v) => v.setInt32(combat, 101, true)), combatState],
+      ['the sim’s health −2^31, the mode on', edited(on1, (v) => v.setInt32(combat, -(2 ** 31), true)), combatState],
+      ['the sim’s health 0, the mode on', edited(on1, (v) => v.setInt32(combat, 0, true)), combatState],
+      ['an empty ledger, a sim section a byte short', shortSim(off), /snapshot: sim state must be \d+ bytes for this level/],
+    ];
+    for (const [what, b, re] of refused) {
+      expect(() => later.restore(b), what).toThrow(SessionError);
+      expect(() => later.restore(b), what).toThrow(re);
+      expect(later.simHash(), what).toBe(h);
+      expect(later.frame('golden'), what).toBe(f);
+      expect(later.hurtBorder, what).toBe(border);
+      expect(same(later.snapshot(), before), `${what}: the session unchanged`).toBe(true);
+    }
+    // The controls: what a sim can hold restores, the sim's own armor bounding the armor kept.
+    const accepted: [string, Uint8Array, number[]][] = [
+      ['its own, the mode on from tick 1', on1, [3, 18, 0]],
+      ['its own, the mode on from tick 2', on2, [3, 12, 6]],
+      ['its own, mortal', off, [0, 0, 0]],
+      ['the mode on, a hit kept at armor 0', withLedger(on1, [1, 6, 0]), [1, 6, 0]],
+      ['the mode on, at the cap', withLedger(on1, [LEDGER_MAX, LEDGER_MAX, 0]), [LEDGER_MAX, LEDGER_MAX, 0]],
+      ['the mode on, the ledger emptied', withLedger(on2, [0, 0, 0]), [0, 0, 0]],
+      ['its own ledger (6 armor kept), its sim’s armor set to 6', edited(on2, (v) => v.setInt32(combat + 4, 6, true)), [3, 12, 6]],
+      ['its sim’s mode set off, the ledger emptied', edited(withLedger(on1, [0, 0, 0]), (v) => v.setUint8(combat + 17, 0)), [0, 0, 0]],
+      ['a dead player’s state (health −4, the mode off)', edited(off, (v) => v.setInt32(combat, -4, true)), [0, 0, 0]],
+    ];
+    for (const [what, b, l] of accepted) {
+      const s = open(STRESS).s;
+      s.restore(b);
+      expect(ledgerOf(split(s.snapshot()).hits), what).toEqual(l);
+    }
+  });
 });

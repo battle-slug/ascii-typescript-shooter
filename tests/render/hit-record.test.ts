@@ -13,6 +13,13 @@
 //   hit.
 // - Its snapshot bytes (u32 player, u32 n, n × u32 creature ticks) round-trip,
 //   and a record of another length or creature count is refused unchanged.
+// - Immortal mode's ledger (tests/render/immortal-ledger.test.ts) rides in the
+//   same bytes, and decodeHitRecord, given the immortal mode and the armor of
+//   the snapshot's own sim, takes only a ledger that sim can hold: refused
+//   unchanged are hits or health kept over LEDGER_MAX, hits with no health
+//   kept, health or armor kept with no hit (every hit takes more than armor's
+//   share), anything kept while the mode is off, and more armor kept than the
+//   sim's armor.
 //
 // The independent sources: the sim's shot report (a rifle hit names its
 // target), the shell's stop report, health drops and hitBy; the controls: a
@@ -22,12 +29,12 @@
 import { describe, expect, it } from 'vitest';
 import { parseLevel, type Level } from '../../src/core/level/format.ts';
 import { createHurtView, HURT_NONE, type HurtView } from '../../src/core/render/contracts.ts';
-import { BORDER_TICKS, borderOn, createHitRecord, decodeHitRecord, encodeHitRecord, fillHurtView, hitBeforeTick, hitRecordBytes, HURT_TICKS, recordHits, type HitRecord } from '../../src/core/render/hit-record.ts';
+import { BORDER_TICKS, borderOn, createHitRecord, decodeHitRecord, encodeHitRecord, fillHurtView, hitBeforeTick, hitRecordBytes, HURT_TICKS, LEDGER_MAX, recordHits, type HitRecord } from '../../src/core/render/hit-record.ts';
 import { expandReplay } from '../../src/core/replay/format.ts';
 import { CreatureState } from '../../src/core/sim/actors.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createSim, stepSim, type Sim } from '../../src/core/sim/state.ts';
-import { RIFLE_PERIOD_TICKS, SPAWNER_PERIOD_TICKS, SPAWNER_SPEED, SPIT_SPEED, SPITTER_WINDUP_TICKS, WARN_TICKS } from '../../src/core/tuning.ts';
+import { GUNNER_DAMAGE, RIFLE_PERIOD_TICKS, SPAWNER_PERIOD_TICKS, SPAWNER_SPEED, SPIT_SPEED, SPITTER_WINDUP_TICKS, WARN_TICKS } from '../../src/core/tuning.ts';
 import { SIZE_EPOCH_TICKS } from '../../src/core/typeset/creature-art.ts';
 import { level as levelText, replay } from '../determinism/shared.ts';
 import { level } from './scene.ts';
@@ -304,7 +311,7 @@ describe('snapshot bytes', () => {
     const v = new DataView(bytes.buffer);
     expect([v.getUint32(0, true), v.getUint32(4, true), v.getUint32(8 + 4 * 2, true)]).toEqual([0xfffffff0, 5, 77]);
     const back = createHitRecord(5);
-    expect(decodeHitRecord(back, bytes)).toBe(true);
+    expect(decodeHitRecord(back, bytes, false, 0)).toBe(true);
     expect([back.player, ...back.creature]).toEqual([r.player, ...r.creature]);
     expect(encodeHitRecord(back)).toEqual(bytes);
     // A level with no creatures: 8 bytes.
@@ -328,8 +335,62 @@ describe('snapshot bytes', () => {
     target.player = 9;
     const before = encodeHitRecord(target);
     for (const [what, b] of bad) {
-      expect(decodeHitRecord(target, b), what).toBe(false);
+      expect(decodeHitRecord(target, b, true, 100), what).toBe(false);
       expect(encodeHitRecord(target), `${what}: unchanged`).toEqual(before);
     }
+  });
+});
+
+describe('immortal mode’s ledger in the snapshot bytes', () => {
+  /** A record of 3 creatures with stamps, and the ledger [hits, health kept, armor kept]. */
+  const rec = (l: readonly [number, number, number]): HitRecord => {
+    const r = createHitRecord(3);
+    r.player = 16;
+    r.creature.set([0, 28, 46]);
+    [r.immHits, r.keptHealth, r.keptArmor] = l;
+    return r;
+  };
+  const fields = (r: HitRecord): number[] => [r.player, ...r.creature, r.immHits, r.keptHealth, r.keptArmor];
+
+  it('a ledger the snapshot’s own sim can hold, given its immortal mode and armor, is restored with the stamps: none, whatever the mode and armor; while the mode is on, hits that kept health, and armor up to the armor; at the cap', () => {
+    const legal: readonly (readonly [string, readonly [number, number, number], boolean, number])[] = [
+      ['none, the mode off', [0, 0, 0], false, 0],
+      ['none, the mode on', [0, 0, 0], true, 100],
+      ['none, the armor below 0 (decodeSimInto refuses that sim, with its own reason)', [0, 0, 0], true, -1],
+      ['a gunner’s hit at armor 0', [1, GUNNER_DAMAGE, 0], true, 0],
+      ['three gunner hits through armor 100', [3, 12, 6], true, 100],
+      ['armor kept up to the armor', [20, 130, 50], true, 50],
+      ['at the cap', [LEDGER_MAX, LEDGER_MAX, 100], true, 100],
+    ];
+    for (const [what, l, on, armor] of legal) {
+      const back = createHitRecord(3);
+      expect(decodeHitRecord(back, encodeHitRecord(rec(l)), on, armor), what).toBe(true);
+      expect(fields(back), what).toEqual(fields(rec(l)));
+    }
+  });
+
+  it('refuses, changing nothing, a ledger no tick of that sim leaves: anything kept while the mode is off; more armor kept than the armor; hits with no health kept, health or armor kept with no hit; hits or health kept over LEDGER_MAX', () => {
+    const bad: readonly (readonly [string, readonly [number, number, number], boolean, number])[] = [
+      ['a hit kept while the mode is off', [1, GUNNER_DAMAGE, 0], false, 0],
+      ['a full ledger while the mode is off', [LEDGER_MAX, LEDGER_MAX, 100], false, 100],
+      ['50 armor kept against 0', [1, GUNNER_DAMAGE, 50], true, 0],
+      ['7 armor kept against 6', [4, 20, 7], true, 6],
+      ['hits with no health kept', [7, 0, 0], true, 0],
+      ['health kept with no hit', [0, 5, 0], true, 0],
+      ['armor kept with no hit', [0, 0, 1], true, 100],
+      ['hits over LEDGER_MAX', [LEDGER_MAX + 1, LEDGER_MAX, 0], true, 0],
+      ['health kept over LEDGER_MAX', [1, LEDGER_MAX + 1, 0], true, 0],
+      ['u32s at their top', [0xffffffff, 0xffffffff, 0xffffffff], true, 100],
+    ];
+    const target = rec([2, 10, 4]);
+    target.creature.set([3, 4, 5]);
+    const before = fields(target);
+    for (const [what, l, on, armor] of bad) {
+      expect(decodeHitRecord(target, encodeHitRecord(rec(l)), on, armor), what).toBe(false);
+      expect(fields(target), `${what}: unchanged`).toEqual(before);
+    }
+    // The control: the same records restore against a sim that can hold them.
+    expect(decodeHitRecord(createHitRecord(3), encodeHitRecord(rec([1, GUNNER_DAMAGE, 0])), true, 0)).toBe(true);
+    expect(decodeHitRecord(createHitRecord(3), encodeHitRecord(rec([4, 20, 7])), true, 7)).toBe(true);
   });
 });
