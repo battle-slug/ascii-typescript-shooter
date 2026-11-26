@@ -18,16 +18,37 @@
 //   hits count and health and armor never fall; with the mode on from tick 0,
 //   stress-arena counts the same hits.
 //
+// With it, two sums over the same hits (ActorState.hurtDamage and
+// hurtAbsorb, derived and never encoded, cleared with hurtN): their damage,
+// and the share of it armor would take, each hit's floor(damage /
+// ARMOR_ABSORB_DIVISOR) before the armor left caps it. Armor takes a hit's
+// share while it lasts, so a tick's hits take min(hurtAbsorb, the armor)
+// from armor and the rest from health, in whatever order they land: the two
+// numbers stand for the tick's hits. Immortal mode sums them too, though it
+// applies neither. The share is floored per hit, so two spits sum 2 + 2,
+// where the floor of their summed damage would be 5.
+//
 // The controls: the death test's twin at full health keeps counting after the
-// tick the other dies; and the never-encoded test sets the count to a value no
-// tick holds.
+// tick the other dies; and the never-encoded tests set the count and the sums
+// to values no tick holds.
 
 import { describe, expect, it } from 'vitest';
 import { parseLevel, type Level } from '../../src/core/level/format.ts';
 import { expandReplay } from '../../src/core/replay/format.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createSim, decodeSimInto, encodeSim, simHash, simStateBytes, stepSim, type Sim } from '../../src/core/sim/state.ts';
-import { PLAYER_MAX_HEALTH, SPAWNER_PERIOD_TICKS, SPAWNER_SPEED, SPIT_SPEED, SPITTER_WINDUP_TICKS, WARN_TICKS } from '../../src/core/tuning.ts';
+import {
+  ARMOR_ABSORB_DIVISOR,
+  GUNNER_DAMAGE,
+  PLAYER_MAX_HEALTH,
+  SPAWNER_DAMAGE,
+  SPAWNER_PERIOD_TICKS,
+  SPAWNER_SPEED,
+  SPIT_DAMAGE,
+  SPIT_SPEED,
+  SPITTER_WINDUP_TICKS,
+  WARN_TICKS,
+} from '../../src/core/tuning.ts';
 import { level as levelText, replay, REPLAY_NAMES } from '../determinism/shared.ts';
 import { level } from '../render/scene.ts';
 
@@ -47,17 +68,19 @@ const corridor = (len: number, things: string[]): Level => {
 
 /** The gunner of tests/sim/actors.test.ts:202: it sees the player at once, warns from tick 1, and its shot lands on tick 1 + WARN_TICKS. */
 const SHOT_TICK = 1 + WARN_TICKS;
-/** One source per level: the gunner, a spitter's throw, a spawner's (tests/sim/immortal.test.ts). */
-const SOURCES: readonly (readonly [string, () => Level, number])[] = [
-  ['a gunner’s hitscan shot', () => room(5, ['player 1.5 3.5 0', 'gunner 8.5 3.5 180']), SHOT_TICK + 1],
-  ['a spitter’s projectile', () => room(7, ['player 1.5 1.5 0', 'spitter 9.5 1.5 180']), SPITTER_WINDUP_TICKS + 1 + Math.ceil(8 / SPIT_SPEED) + 2],
-  ['a spawner’s projectile', () => corridor(12, ['player 6.5 2.5 180', 'spawner 2.5 2.5 0']), SPAWNER_PERIOD_TICKS + Math.ceil(5 / SPAWNER_SPEED)],
+/** One source per level, with its damage: the gunner, a spitter's throw, a spawner's (tests/sim/immortal.test.ts). */
+const SOURCES: readonly (readonly [string, () => Level, number, number])[] = [
+  ['a gunner’s hitscan shot', () => room(5, ['player 1.5 3.5 0', 'gunner 8.5 3.5 180']), SHOT_TICK + 1, GUNNER_DAMAGE],
+  ['a spitter’s projectile', () => room(7, ['player 1.5 1.5 0', 'spitter 9.5 1.5 180']), SPITTER_WINDUP_TICKS + 1 + Math.ceil(8 / SPIT_SPEED) + 2, SPIT_DAMAGE],
+  ['a spawner’s projectile', () => corridor(12, ['player 6.5 2.5 180', 'spawner 2.5 2.5 0']), SPAWNER_PERIOD_TICKS + Math.ceil(5 / SPAWNER_SPEED), SPAWNER_DAMAGE],
 ];
 
-/** One tick after stepSim: its tick, this tick's count, health and armor, hitN, and whether immortal mode is on. */
+/** One tick after stepSim: its tick, this tick's count and sums, health and armor, hitN, and whether immortal mode is on. */
 interface Tick {
   readonly tick: number;
   readonly hurt: number;
+  readonly damage: number;
+  readonly absorb: number;
   readonly health: number;
   readonly armor: number;
   readonly hitN: number;
@@ -66,7 +89,8 @@ interface Tick {
 function trace(s: Sim, intents: readonly TickIntent[]): Tick[] {
   return intents.map((i) => {
     stepSim(s, i);
-    return { tick: s.tick, hurt: s.act.hurtN, health: s.act.health, armor: s.act.armor, hitN: s.act.hitN, immortal: s.act.immortal === 1 };
+    const a = s.act;
+    return { tick: s.tick, hurt: a.hurtN, damage: a.hurtDamage, absorb: a.hurtAbsorb, health: a.health, armor: a.armor, hitN: a.hitN, immortal: a.immortal === 1 };
   });
 }
 const idle = (n: number, toggleFirst = false): TickIntent[] => Array.from({ length: n }, (_, t) => (toggleFirst && t === 0 ? TOGGLE : IDLE_INTENT));
@@ -130,6 +154,85 @@ describe('hurtN: this tick’s hits that landed on the player', () => {
     const size = simStateBytes(s);
     const h = simHash(s);
     s.act.hurtN = 12345;
+    expect(simStateBytes(s)).toBe(size);
+    expect(encodeSim(s)).toEqual(bytes);
+    expect(simHash(s)).toBe(h);
+  });
+});
+
+describe('hurtDamage and hurtAbsorb: this tick’s landed damage, and the share of it armor would take, summed', () => {
+  /** The ticks whose count or sums are not 0, as [tick, hurtN, hurtDamage, hurtAbsorb]. */
+  const sums = (ks: readonly Tick[]): number[][] => ks.filter((k) => k.hurt !== 0 || k.damage !== 0 || k.absorb !== 0).map((k) => [k.tick, k.hurt, k.damage, k.absorb]);
+  const share = (damage: number): number => Math.floor(damage / ARMOR_ABSORB_DIVISOR);
+
+  it.each(SOURCES)('%s: its damage and its share, floor(damage / ARMOR_ABSORB_DIVISOR), on the tick it lands, and 0 on every other; in immortal mode too, which applies neither', (_, lv, n, damage) => {
+    const off = trace(createSim(lv(), 1), idle(n));
+    const on = trace(createSim(lv(), 1), idle(n, true));
+    expect(sums(off)).toEqual([[fell(off)[0], 1, damage, share(damage)]]);
+    expect(sums(on)).toEqual(sums(off));
+    expect(on.every((k) => k.health === PLAYER_MAX_HEALTH && k.armor === 0)).toBe(true);
+  });
+
+  it('two gunners’ shots on one tick: 12 and 4, where the floor of the summed damage agrees (12 / 3 is 2 + 2); in immortal mode too', () => {
+    const lv = (): Level => room(5, ['player 1.5 3.5 0', 'gunner 8.5 3.5 180', 'gunner 8.5 2.5 180']);
+    const run = (on: boolean): number[][] => sums(trace(createSim(lv(), 1), idle(200, on)));
+    const two = [2, 2 * GUNNER_DAMAGE, 2 * share(GUNNER_DAMAGE)];
+    expect(run(false)).toEqual([16, 106, 196].map((t) => [t, ...two]));
+    expect(run(true)).toEqual(run(false));
+  });
+
+  it('two spits on one tick: 16 and 4, each hit’s share floored before the sum (2 + 2), where the floor of the summed damage is 5; in immortal mode too', () => {
+    // Two spitters at the same range, one either side of the player's row: their spits land together.
+    const lv = (): Level => room(7, ['player 1.5 3.5 0', 'spitter 9.5 2.5 180', 'spitter 9.5 4.5 180']);
+    const run = (on: boolean): number[][] => sums(trace(createSim(lv(), 1), idle(300, on)));
+    expect(Math.floor((2 * SPIT_DAMAGE) / ARMOR_ABSORB_DIVISOR), 'the floor of the sum').toBe(2 * share(SPIT_DAMAGE) + 1);
+    expect(run(false)).toEqual([86, 170, 255].map((t) => [t, 2, 2 * SPIT_DAMAGE, 2 * share(SPIT_DAMAGE)]));
+    expect(run(true)).toEqual(run(false));
+  });
+
+  it('the death tick sums the killing shot only, though hitBy holds both gunners’ shots, and no later tick sums a hit (control: at full health both shots sum)', () => {
+    // The death test's level: both gunners' shots land on SHOT_TICK; a spitter and a spawner keep throwing.
+    const lv = (): Level => room(5, ['player 1.5 3.5 0', 'gunner 8.5 3.5 180', 'gunner 8.5 2.5 180', 'spitter 10.5 4.5 180', 'spawner 11.5 3.5 180']);
+    const dying = createSim(lv(), 1);
+    dying.act.health = 1;
+    const dead = trace(dying, idle(1200));
+    expect(dead.find((k) => k.health <= 0)?.tick).toBe(SHOT_TICK);
+    expect(sums(dead)).toEqual([[SHOT_TICK, 1, GUNNER_DAMAGE, share(GUNNER_DAMAGE)]]);
+    expect(sums(trace(createSim(lv(), 1), idle(SHOT_TICK)))).toEqual([[SHOT_TICK, 2, 2 * GUNNER_DAMAGE, 2 * share(GUNNER_DAMAGE)]]);
+  });
+
+  it('they are 0 first in every tick, a dead player’s ticks included, and after a decode', () => {
+    const lv = (): Level => room(5, ['player 1.5 3.5 0', 'gunner 8.5 3.5 180']);
+    const s = createSim(lv(), 1);
+    const other = createSim(lv(), 1);
+    const plant = (x: Sim): void => {
+      x.act.hurtDamage = 7;
+      x.act.hurtAbsorb = 7;
+    };
+    const read = (x: Sim): number[] => [x.act.hurtDamage, x.act.hurtAbsorb];
+    plant(s);
+    stepSim(s, IDLE_INTENT);
+    expect(read(s), 'a tick with no hit').toEqual([0, 0]);
+    for (let t = 1; t < SHOT_TICK; t++) stepSim(s, IDLE_INTENT);
+    expect(read(s), 'the shot’s tick').toEqual([GUNNER_DAMAGE, share(GUNNER_DAMAGE)]);
+    plant(other);
+    expect(decodeSimInto(other, encodeSim(s))).toEqual({ ok: true });
+    expect(read(other), 'decoded at the shot’s tick').toEqual([0, 0]);
+    s.act.health = 0;
+    plant(s);
+    stepSim(s, IDLE_INTENT);
+    expect(read(s), 'a dead player’s tick').toEqual([0, 0]);
+  });
+
+  it('they are never encoded: whatever they hold, encodeSim’s bytes, their length and simHash are the same', () => {
+    const s = createSim(room(5, ['player 1.5 3.5 0', 'gunner 8.5 3.5 180']), 1);
+    for (let t = 0; t < SHOT_TICK; t++) stepSim(s, IDLE_INTENT);
+    expect([s.act.hurtDamage, s.act.hurtAbsorb]).toEqual([GUNNER_DAMAGE, share(GUNNER_DAMAGE)]);
+    const bytes = encodeSim(s);
+    const size = simStateBytes(s);
+    const h = simHash(s);
+    s.act.hurtDamage = 12345;
+    s.act.hurtAbsorb = 6789;
     expect(simStateBytes(s)).toBe(size);
     expect(encodeSim(s)).toEqual(bytes);
     expect(simHash(s)).toBe(h);
