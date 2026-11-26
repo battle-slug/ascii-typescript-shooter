@@ -406,8 +406,9 @@ interface OtherGrid {
 /**
  * Every tick of a replay at pixel4a-portrait, its snapshot restored into pixel4a-landscape, against a layout change
  * at that tick (the snapshot restored on its own grid, then moved to the other): the restore's own typeset is the
- * layout change's, so it draws its frame and latches what it latched, the size list filled, and the session keeps
- * that state: it is the layout change's, byte for byte. The run on from it: tests/session/restore-grid.test.ts.
+ * layout change's, so it draws its frame (but for the meta's layout id, which counts each session's own layouts) and
+ * latches what it latched, the size list filled, and the session keeps that state: it is the layout change's, byte for
+ * byte. The run on from it: tests/session/restore-grid.test.ts.
  */
 function otherGrid(c: Case): OtherGrid {
   const { s, intents } = open(c);

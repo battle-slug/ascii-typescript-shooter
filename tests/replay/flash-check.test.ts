@@ -1160,10 +1160,10 @@ describe('creature cells cannot flash in place, end to end', () => {
   // pain pose run HURT_TICKS on and the rest of the period off (its walk frame, in its own colour). The overlay draws
   // the fist's strike every period meanwhile (its blow, its recoil, its rest: typeset/weapon.ts WEAPON_KICK). On every
   // frame the gunner shows its slot's art in that pose and colour; and in every row, with the rule on and with every
-  // cell's identity 0 ('none'), PASS with 0 transitions, no cell swinging by FLASH_DELTA. Its own control: the
-  // tint drawn in hurt shade 0 (#813939) swings the letter's cells by FLASH_DELTA on each blow and its end, 2
-  // transitions a strike: 6 a second in every row, a WARN, which is all a 20-tick rhythm can make (FAIL takes more
-  // than FLASH_FAIL_TRANSITIONS), where the tint as drawn makes none.
+  // cell's identity 0 ('none'), PASS with 0 transitions, no cell swinging by FLASH_DELTA. The control, the in-place
+  // fixtures' own above (the tint in hurt shade 0, #813939): the tint drawn so swings the letter's cells by FLASH_DELTA
+  // on each blow and its end, 2 transitions a strike: 6 a second in every row, a WARN, which is all a 20-tick rhythm
+  // can make (FAIL takes more than FLASH_FAIL_TRANSITIONS), where the tint as drawn makes none.
   const PUNCH = 0.6;
   interface PunchRun {
     readonly reports: Map<string, FlashReport>;

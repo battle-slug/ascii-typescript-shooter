@@ -28,7 +28,8 @@
 //   validates before it changes anything, and a run on from it is the
 //   uninterrupted run, frame for frame. Restored into another grid, it is a
 //   layout change at the snapshot's tick, and the run on is that layout
-//   change's, byte for byte.
+//   change's, byte for byte, but for its frames' layoutId (cells/buffer.ts
+//   FrameMeta), which counts the session's own layouts.
 // - The flash governor (render/flash-governor.ts) scales the sim's LightEvents
 //   before every typeset, advanced by the ticks since the last one; it lives
 //   for the session, so a layout change keeps its envelope.
@@ -414,7 +415,8 @@ function checkIntent(x: TickIntent, i: number): void {
  * the restore's typeset latches them on the new grid as the layout change's
  * typeset does, and the session keeps all that typeset leaves, the governor
  * advanced by the untypeset ticks too, so the run on from it is the layout
- * change's, byte for byte. The shot record (render/shot-record.ts
+ * change's, byte for byte, but for its frames' layoutId, which counts the
+ * session's own layouts. The shot record (render/shot-record.ts
  * encodeShotRecord) holds world points and the hit record
  * (render/hit-record.ts encodeHitRecord: u32 player, u32 n, n × u32 creature
  * ticks, then immortal mode's ledger, u32 hits, u32 health kept, u32 armor
@@ -765,7 +767,8 @@ export function createSession(cfg: SessionConfig): Session {
       // change at this tick, and the session keeps all it leaves, as a layout
       // change does: the size list and the sticky offsets it latched afresh, the
       // latches it moved, the governor advanced by the untypeset ticks. So the run
-      // on is that layout change's, byte for byte.
+      // on is that layout change's, byte for byte, but for the frames' layoutId,
+      // which counts each session's own layouts.
       if (sameGrid) {
         untypeset = waiting;
         if (governor !== null) decodeGovernor(governor, gv);

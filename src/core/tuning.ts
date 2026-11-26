@@ -269,7 +269,10 @@ export const TRAIL_POSITIONS = 4;
 /** A pickup's drawn size: half-width in cells and height in 1/16 cell. */
 export const PICKUP_DRAW_RADIUS = 0.3;
 export const PICKUP_DRAW_HEIGHT = 6;
-/** BANDS.pickupForm: `{+}` from this projected width in columns, `$` again below PICKUP_FORM_EXIT_COLS. */
+/**
+ * BANDS.pickupForm: the near form, the kind's symbol in braces (`{+}` for health and armor, `{=}` for ammo, a key's
+ * `{!}`, `{?}` or `{&}`), from this projected width in columns; `$` again below PICKUP_FORM_EXIT_COLS.
+ */
 export const PICKUP_FORM_ENTER_COLS = 3;
 export const PICKUP_FORM_EXIT_COLS = 2.25;
 
