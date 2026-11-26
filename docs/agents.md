@@ -355,7 +355,7 @@ the baseline, one per mutant and a summary (its usage errors are still one
 | `tools/play.ts` | `play` | 0 ok; 1 bad replay or level; 2 usage, or a bad REPL command |
 | `tools/frame-diff.ts a b` | `frame-diff` | 0 equal; 1 different (side by side, `^` under changed cells); 2 |
 | `tools/size.ts` | `size` | 0 within budget; 1 over budget or a node_modules module; 2 |
-| `tools/dist-check.ts` | `dist-check` | 0 clean; 1 a dev-only string (the Session's dev formats among them, `DEV_FORMAT_MARKS`), a string no page may ship (pointer lock, `movementX`, a hidden cursor, or "doom" in any case), a missing font notice or label (`REQUIRED`: the kill counter's and the out-of-ammo signal's ids and words), or a CSP mismatch (the sha256 of every inline script and style, recomputed from the page, must be exactly its policy's, one policy meta before them, no `'unsafe-*'`); 2 |
+| `tools/dist-check.ts` | `dist-check` | 0 clean; 1 a dev-only string (the Session's dev formats among them, `DEV_FORMAT_MARKS`), a string no page may ship (pointer lock, `movementX`, a hidden cursor, or "doom" in any case), a missing font notice or label (`REQUIRED`: the kill counter's and the out-of-ammo signal's ids and words, immortal mode's stats and the start dialog's Shift sentence), or a CSP mismatch (the sha256 of every inline script and style, recomputed from the page, must be exactly its policy's, one policy meta before them, no `'unsafe-*'`); 2 |
 | `tools/bots/crowd-alert.ts`, `tools/bots/stress-arena.ts`, `tools/bots/dry-run.ts` `[--out f] [--check]` | | 0 written, or identical to the committed replay; 1 `--check` and different; 2 |
 | `tools/alloc-check.ts [--replay f] [--layout id] [--tier 60\|120\|30] [--warmup N] [--frames N]` | `alloc-check` (no `--replay`, `--tier` or `--layout`: the CI matrix) | 0 every case passes; 1 a minor GC or heap growth over 64 KB in a case; 2 (needs `--expose-gc`) |
 | `tools/alloc-typeset.ts [--warmup N] [--typesets N] [--inject-bytes N]` | none: `tests/tools/bench-alloc.test.ts` runs it with `--expose-gc` | 0 the case passes; 1 a minor GC or heap growth over 64 KB; 2 (needs `--expose-gc`) |
@@ -1018,18 +1018,23 @@ typeset `render()`, `options`, the cell and overlay texels and the degrade
 latch, per present the pan. The matrix is `stress-arena` and `crowd-alert`
 (looped) at the 60, 120 and 30 tiers; `weapon-range` at 60, a stream outside
 `tests/replays` (`tests/fixtures/alloc/weapon-range.replay.txt`, `AllocCase.file`)
-on the creature-free `levels/alloc-range.txt`, the one case whose measured
-window holds shots (both replays' shots fall in the warm-up): a far, a wall
+on the creature-free `levels/alloc-range.txt`, whose measured window holds
+every kind of shot (both replays' own shots fall in the warm-up): a far, a wall
 and a launcher shot every 480 ticks, the swaps, the lowered rifle, and every
 phase of their traces and impact marks; `dry-arena` at 60
 (`tests/fixtures/alloc/dry-arena.replay.txt`, revised before Stage 2, on 2026-11-26, at the user's request), on the stress arena
 with its creatures dead before the window and their 12 drops on the floor,
 its player still and immortal, striking with the fist, swapping, and firing
-the refill's rounds as they land; and `stress-arena` with a layout
+the refill's rounds as they land; `walk-route-mixed` at 30
+(`tests/fixtures/alloc/walk-route-mixed.replay.txt`, `intent=v4`; revised
+before Stage 2, on 2026-11-26, at the user's request), walk-route with every
+other strafe tick half a walk, so the step's intent check reads whole and
+half strafes in one stream; and `stress-arena` with a layout
 change to the tallest preset during the warm-up. The refill puts rifle shots
 into stress-arena's windows too (dry from tick 1,004 of the looped stream).
 Per typeset the tool reads what main.ts reads, `hurtBorder`, `immortal`,
-`kills` and `ammoState` among them. Each case runs 4,500 warm-up typesets,
+`kills`, `ammoState`, `immortalHits` and `wouldHealth` among them
+(`tests/tools/bench-alloc.test.ts` pins the list). Each case runs 4,500 warm-up typesets,
 `gc()`, then 3,000 typesets with no minor GC and at most 64 KB of heap growth.
 It lowers V8's tier-up thresholds (`V8_FLAGS` in the tool): the check is about
 the optimized steady state, which the once-a-frame functions reach only after
