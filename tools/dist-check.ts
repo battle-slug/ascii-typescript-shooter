@@ -10,7 +10,8 @@
 // cursor, since the game is keyboard-only, and "doom" in any case, since it is
 // an original game), and must carry the full Spleen BSD-2 notice (font/credits.ts),
 // so a single-file distribution keeps it, and the kill counter and the
-// out-of-ammo signal (STATUS_MARKS), production UI. Its CSP (stamped by tools/csp.ts) is
+// out-of-ammo signal (STATUS_MARKS) and immortal mode's stats in the IMMORTAL
+// label (IMMORTAL_STATS_MARKS), production UI. Its CSP (stamped by tools/csp.ts) is
 // checked from the page itself: the hashes recomputed from every inline script
 // and style are exactly the policy's, one policy meta precedes them all, and
 // nothing is 'unsafe-*'.
@@ -75,8 +76,15 @@ export const NOTICE = Object.freeze([
  */
 export const STATUS_MARKS = Object.freeze(['glyph-kills', 'glyph-ammo', 'glyph-ammo-status', 'KILLS', 'OUT OF AMMO', 'LOW AMMO']);
 
-/** What every production page must carry: the font notice and the labels. */
-export const REQUIRED = Object.freeze([...NOTICE, ...STATUS_MARKS]);
+/**
+ * Immortal mode's stats in the IMMORTAL label, production UI in every build (src/web/ui/immortal.ts, its text
+ * core/input/immortal.ts): the span's id and the hits' word. A production page without them, the span left behind
+ * __DEV_TOOLS__, fails here as well as in the browser.
+ */
+export const IMMORTAL_STATS_MARKS = Object.freeze(['glyph-immortal-stats', 'HITS ']);
+
+/** What every production page must carry: the font notice, the labels and immortal mode's stats. */
+export const REQUIRED = Object.freeze([...NOTICE, ...STATUS_MARKS, ...IMMORTAL_STATS_MARKS]);
 
 export interface DistCheck {
   readonly ok: boolean;
@@ -156,7 +164,7 @@ function main(argv: readonly string[]): number {
     args.json,
     { ok: true, file, clean, forbidden: r.forbidden, banned: r.banned, missing: r.missing, csp: csp.errors },
     clean
-      ? `dist-check: ${file} is clean, carries the font notice and the labels, and its CSP hashes match the page`
+      ? `dist-check: ${file} is clean, carries the font notice, the labels and immortal mode's stats, and its CSP hashes match the page`
       : [
           `dist-check: ${file}`,
           ...r.forbidden.map((s) => `  forbidden: ${s}`),
