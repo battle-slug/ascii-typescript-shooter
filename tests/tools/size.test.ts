@@ -44,6 +44,18 @@ describe('measureSize', () => {
     expect(r.pass).toBe(false);
   });
 
+  it("the page's provisional budget is 61.5 KB, 62,976 B, raised from 60 KB at the user's answer for a page that would cross it: a page between the two passes; the library's limit is never raised", () => {
+    expect(PAGE_LIMIT_GZIP).toBe(62_976);
+    expect(LIBRARY_LIMIT_GZIP).toBe(20_480);
+    // About 62,150 B gzipped, with room either side: over the old 61,440 B and under the new limit.
+    const page = noise(40_000).slice(0, 75_900);
+    const r = measureSize({ library: '', libraryModules: [], page, pageModules: [] });
+    expect(r.page.gzip9, 'over the old 60 KB').toBeGreaterThan(60 * 1024);
+    expect(r.page.gzip9, 'under 61.5 KB').toBeLessThanOrEqual(62_976);
+    expect(r.page).toMatchObject({ limit: 62_976, pass: true });
+    expect(r.pass).toBe(true);
+  });
+
   it('fails when either bundle includes a module from node_modules', () => {
     const r = measureSize({ library: '', libraryModules: ['src/core/typeset/index.ts', 'node_modules/lodash/lodash.js'], page: '', pageModules: ['\0vite/preload-helper.js'] });
     expect(r.nodeModules).toEqual(['node_modules/lodash/lodash.js']);

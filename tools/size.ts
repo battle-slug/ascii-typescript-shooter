@@ -4,7 +4,8 @@
 //    barrel (src/core/typeset/index.ts) to dist-size/typeset.js; gzip -9 of it
 //    must be at most LIBRARY_LIMIT_GZIP (20,480 B, origin R21).
 // 2. Page: dist/index.html (run `npm run build` first), gzip -9 and brotli 11,
-//    against the provisional whole-page budget for Stage 1 (#6, 60 KB gzipped).
+//    against the provisional whole-page budget for Stage 1 (#6, 61.5 KB
+//    gzipped: 60 KB until a page would cross it, raised at the user's answer).
 // 3. Neither bundle may include a module from node_modules (module lists written
 //    by tools/vite-modules.ts during both builds).
 //
@@ -20,8 +21,11 @@ import { emit, parseArgs, runTool, ToolError } from './lib/cli.ts';
 import { ROOT } from './lib/files.ts';
 
 export const LIBRARY_LIMIT_GZIP = 20_480;
-/** Provisional (#6): 60 KB gzipped for the Stage 1 page. */
-export const PAGE_LIMIT_GZIP = 60 * 1024;
+/**
+ * Provisional (#6): 61.5 KB gzipped (62,976 B) for the Stage 1 page. It was 60 KB (61,440 B) until a page would
+ * cross it; the user's answer was to raise it to 61.5 KB then. The library's limit is never raised.
+ */
+export const PAGE_LIMIT_GZIP = 62_976;
 
 export interface SizeInput {
   readonly library: string;
