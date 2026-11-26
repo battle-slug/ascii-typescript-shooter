@@ -889,15 +889,25 @@ runs them). They are Node tests that drive the built page through the
 `main.ts`, the bundle and its CSP.
 
 - **The page.** `tests/e2e/setup.ts` (the projects' `globalSetup`) builds the
-  preview page into a fresh temporary directory (`tools/lib/preview-server.ts
-  buildPage`: `vite build --mode preview`, then the CSP stamp, as `npm run
-  build:preview` does; the module list lands beside it, never in the repo) and
-  serves it on 127.0.0.1 with `public/_headers`' headers (`serveDir`), as the
-  host does. With `GLYPH_E2E_URL` set it builds nothing and tests that URL.
+  preview page and the production page (revised before Stage 2, on 2026-11-26, at the user's request), each into a fresh temporary
+  directory (`tools/lib/preview-server.ts buildPage`: `vite build --mode
+  preview` or `vite build`, then the CSP stamp, as `npm run build:preview` and
+  `npm run build` do; the module lists land beside them, never in the repo)
+  and serves each on 127.0.0.1 with `public/_headers`' headers (`serveDir`),
+  as the host does. With `GLYPH_E2E_URL` and `GLYPH_E2E_PROD_URL` set it
+  builds nothing and tests those URLs ('' for one not given, so give both:
+  `prod`'s tests fail without the second). `tests/e2e/page.ts
+  openProduction()` opens the production page, which has no dev tools, so its
+  tests read only the DOM and the clipboard, with real keys, while main.ts's
+  own loop runs the ticks; with `{ pump: true }` the page's animation frames
+  are pumped one 60 Hz tick a frame, so a Node twin matches them exactly. The
+  key-eater's `eatUp` form stops a key's keyup alone, as a Shift keyup lost
+  to the OS.
 - **Each test** opens its own context and page (`tests/e2e/page.ts`): 1280x720
   CSS px at dpr 1, `?agent=1&lockstep=1` and no `?layout=`, so the grid is the
-  measured one. One test, `frame-loop`, opens `?agent=1` alone, so main.ts's
-  own rAF loop runs its ticks, as in play. Init scripts, which run before the page's and are exempt from
+  measured one. `frame-loop` and two `rates` tests open `?agent=1` alone, so
+  main.ts's own rAF loop runs their ticks, as in play, and `prod` opens the
+  production page (above). Init scripts, which run before the page's and are exempt from
   its CSP, record every `securitypolicyviolation` and every
   `navigator.clipboard.writeText` text (resolving, or rejecting on request:
   WebKit grants no clipboard permission). After each test the page must have
@@ -922,10 +932,23 @@ runs them). They are Node tests that drive the built page through the
   frame, E at the mech-room door), `chords`, `weapon` (1 and 2; the rifle
   lowered after a launcher shot, rising to rest, firing 40 ticks after it: the
   shared cooldown), `immortal` (Shift+I, its label and status line, one DOM
-  write a toggle), `death` (the rifle and the aim mark stay), `copy`
-  (Shift+C, the fallback on a rejected write) and `frame-loop` (no lockstep:
+  write a toggle, and its stats: `HITS 1` / `HP 94` at gunner 1's hit,
+  `HITS 15` / `HP -4` at the mortal death tick, the edge ticks, the stats
+  drawn), `death` (the rifle and the aim mark stay), `copy`
+  (Shift+C, the fallback on a rejected write), `frame-loop` (no lockstep:
   frame()'s own first tick takes Shift+I and its label, 2 and a tap of Space,
-  waiting on `read()`, with no sleeps).
+  waiting on `read()`, with no sleeps) and, revised before Stage 2, on 2026-11-26, at the user's request, `economy` (the rifle's
+  drain, LOW at 5 rounds, OUT with its countdown, the refill exactly 300 ticks
+  later, the death; immortal, the drain past tick 683), `switch` (2 refused
+  under 5 rounds; the rifle taking over the launcher), `fist` (3, the strike
+  inside its footprint, walking and turning through it, two blows, the kill
+  and the drop), `kills` (`KILLS 1` on the kill's frame, one write, never
+  announced), `rates` (timed turn and strafe holds with and without Shift,
+  Shift as a level, the legend's `Shift fast` and the dialog's sentence) and
+  `prod` (the production page: the labels, the signal and the refill, the
+  fist, the stats as relations, and both rates through the pump). `move`,
+  `chords`, `fire-use` and `hurt-creature` hold Shift where they rely on the
+  full turn or strafe, and `pause` checks that Shift+Esc pauses.
 - **The hit cues on screen** (revised before Stage 2, on 2026-11-24):
   `hurt-border` holds the canvas's edge strips to the CPU mirror of the twin's
   frame drawn with the border off, so the band reads red only on its black
@@ -950,7 +973,7 @@ runs them). They are Node tests that drive the built page through the
   (`render/frag-mirror.ts`), ink against black; under the Digit2 key-eater the
   launcher's do not.
 - **The mutants** (`npm run e2e:mutants`, `tools/e2e-mutants.ts`; `-- --only
-  id,id`, `-- --engine webkit`, `-- --json`): 34 source mutants, each one
+  id,id`, `-- --engine webkit`, `-- --json`): 63 source mutants, each one
   exact string replaced in one module (a binding swapped, the Shift+I rule,
   the immortal guard, main.ts's resume drop, its shared keyboard tick and
   frame()'s own first-tick flag, the pause gate, the pause key, the dialog's click and its
@@ -960,15 +983,27 @@ runs them). They are Node tests that drive the built page through the
   revised before Stage 2 on 2026-11-24, the hit cues: `hurtBorder` always
   false or always true, uploadCurrent's border set to false, the band painted
   over ink, `damagePlayer` counting no hit or none in immortal mode, `tick()`
-  recording no hit, the tint in the species' colour, the dying rows skipped). Each is
-  built into a preview of its own by a transform plugin that fails the build
+  recording no hit, the tint in the species' colour, the dying rows skipped,
+  and on 2026-11-26 the dying row moved off its body); revised before Stage 2, on 2026-11-26, at the user's request, the economy,
+  the fist and the labels (the kill count at 0, the labels unshown, no
+  refill, no switch, no refusal of 2, a harmless fist, 3 picking the rifle, a
+  drop never taken, a blank signal, the fist at rest at its blow's height,
+  the legend without the fist, the labels behind `__DEV_TOOLS__`), the stats
+  (no damage summed, no health kept, the ledger never reset, the stats never
+  written, the stats behind `__DEV_TOOLS__`) and the two rates (Shift held
+  slow, no fine start, a hold that never ends, a whole strafe without Shift,
+  no keydown or no keyup setting Shift's level, the legend without Shift or
+  with both Shift keys, the dialog without its sentence, Shift+Esc not
+  pausing, Shift's level behind `__DEV_TOOLS__`). Each is
+  built into a preview of its own, or a production page for the three
+  behind `__DEV_TOOLS__`, by a transform plugin that fails the build
   unless the string occurs exactly once in its module, served, and the one e2e
   test named for it (its file and exact title) must fail; the unmutated
   baseline must first pass all of them. Exit 0 when every mutant is killed, 1
   when one survives or the baseline fails, 2 for a build error or a test that
   did not run as named. `tests/tools/e2e-mutants.test.ts` checks the strings
-  without building. About three minutes in Chromium and two in WebKit
-  (`docs/testing/e2e.md`).
+  without building. About four minutes in Chromium and two and a half in
+  WebKit (`docs/testing/e2e.md`).
 - **CI**: the chromium job runs `test:e2e:chromium` right after its browser
   tests, then `e2e:mutants -- --json`; the webkit job runs `test:e2e:webkit`
   after its own (`tests/build/ci-workflow.test.ts` requires the three steps).
