@@ -147,7 +147,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 - **R11. Monochrome mode.**
   - With color turned off, the game stays fully playable: one hue (light grey by default) with a few brightness levels.
   - Meaning is carried by glyph class (R3), never by brightness alone.
-  - *Revised before Stage 2, on 2026-11-24, at the user's request:* a hit (R9) shows in monochrome as the creature dimming to the tint's grey plus its pain pose, and a hit warning's ink turns a darker grey (R6). The one exception to "never by brightness alone", which the user accepted: a far creature drawn as its letter alone shows a hit as its letter dimming plus the shot's impact mark beside it for the first 8 of the hit's 12 ticks, so its last 4 ticks are brightness alone. The frame border (R15) is a grey band.
+  - *Revised before Stage 2, on 2026-11-24, at the user's request:* a hit (R9) shows in monochrome as the creature dimming to the tint's grey plus its pain pose, and a hit warning's ink turns a darker grey (R6). The exceptions to "never by brightness alone" are exactly two, each accepted by the user: a far creature drawn as its letter alone shows a hit as its letter dimming plus the shot's impact mark beside it for the first 8 of the hit's 12 ticks, so its last 4 ticks are brightness alone; and (*revised before Stage 2, on 2026-11-26, at the user's request*, the user's answer of 2026-11-25) a creature drawn as art that is hit while it attacks keeps its attack pose, since a hit never cancels a wind-up (R9), so it too shows the hit as a dimming plus the shot's impact mark for the first 8 of its 12 ticks, and by brightness alone for the last 4. The frame border (R15) is a grey band.
   - The typesetter exposes monochrome as a render option; the toggle lives in #4's settings menu.
 
 ### Motion and comfort
@@ -309,7 +309,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
   - the coral tint, #ff9181 (#b4b4b4 in monochrome), the deepest red the in-place flash bound allows (R9);
   - the dark-red band, #813939, 3 font pixels inside the grid plus the letterbox, safe per pixel, with the playtest bar and its escalation (R15);
   - 16 ticks (0.27 s) for the border, which is red on 26–36% of the ticks of the four busiest replays;
-  - a far hit in monochrome shown as a dimming plus the shot's impact mark (R11's one exception).
+  - a far hit in monochrome shown as a dimming plus the shot's impact mark (R11's first exception). Asked after the build (2026-11-25), the user also accepted the second: in monochrome a creature drawn as art that is hit while attacking keeps its attack pose, so its hit too shows as a dimming plus the impact mark (R11). R11 names exactly these two.
 
 **Defaults set after the review (veto any):**
 - **Exclusive glyph classes** (R3): projectiles get unique head glyphs, with stroke trails shared with edges, instead of reserving stroke glyphs and taking them away from wall edges. Pickups use `{ }`, or `$` when they shrink to a single cell. The lock-on marker uses `> <`. Locked doors carry a per-key glyph pattern.

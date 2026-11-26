@@ -61,8 +61,9 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   start afresh, the restore's typeset latches them on the new grid as the
   layout change's typeset does, and the session keeps all that typeset leaves,
   the flash governor advanced by the snapshot's untypeset ticks too, so the run
-  on from it is the layout change's, byte for byte
-  (`tests/session/restore-grid.test.ts`); the shot record (world points) and
+  on from it is the layout change's, byte for byte but for its frames'
+  `layoutId` (`cells/buffer.ts FrameMeta`), which counts each session's own
+  layouts (`tests/session/restore-grid.test.ts`); the shot record (world points) and
   the hit record (ticks and counts) are kept. Another version, versions 4, 5
   and 6 included, is rejected (`'unsupported snapshot version'`, naming both
   versions), and so is a bad shot record (`'snapshot has a bad shot record'`)
@@ -900,8 +901,10 @@ the frame's border red for a moment when the player is hit.
   it as CPU state, so a context restore keeps it, and main.ts's uploadCurrent
   calls `renderer.setBorder(session.hurtBorder)` on every upload, beside the
   immortal label. `RenderShot.border` sets it for the dev `renderAndRead`
-  seam. It is drawn outside the cells, so copy text, goldens, plane hashes and
-  the flash checker never see it.
+  seam. It is drawn outside the cells, so copy text, the frame goldens, plane
+  hashes and the flash checker never see it; the pixel goldens render it off
+  but for the three `-border` cases (`tests/golden/render/s1-pan0-border`,
+  `s1-shake-border` and `s2-overlay-border.pixels.txt`, `border=1`).
 - **The tests:** `tests/typeset/creature-placement.test.ts`,
   `size-latch.test.ts` and `hit-cues.test.ts`; `tests/sim/player-hits.test.ts`;
   `tests/render/hit-record.test.ts` and `frame-border.test.ts`;
@@ -1073,9 +1076,13 @@ a restore draw them the same, and no option changes them.
   15360×8640 at DPR 1 (N_thr 1) in all 8 palette rows, from data and through
   the typesetter, with the identity rule on and with
   `FlashCheckOptions.identity: 'none'` (test-only: every cell has identity 0,
-  so no change passes as motion; no gate sets it): PASS with 0 transitions,
-  and its controls FAIL. The identity rule still covers genuine motion, the
-  letter's alert step (once per creature), warnings and the size epochs.
+  so no change passes as motion; no gate sets it): PASS, and its controls
+  FAIL. Every run PASSes with 0 transitions but the states run, which counts
+  the gunner's `m` to `M` alert step: 18 transitions, 1 a second, in every
+  row with either identity (the spitter's makes none), and 0 from the first
+  alerted frame. The identity rule covers genuine motion and the size
+  epochs. It never excuses the alert step or warnings: both are counted, and
+  bounded by rate, the step once per creature and the warnings by `WARN_MAX`.
 - **The frame border is never a flash per pixel** (revised before Stage 2, on
   2026-11-24): every pixel it changes goes from black to `BORDER_FG`, whose Y
   is at most 0.0890 in every palette row (under `?cvd=d`), under
