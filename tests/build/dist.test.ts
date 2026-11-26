@@ -15,9 +15,10 @@
 // immortal mode's label with its stats, and the kill counter and the
 // out-of-ammo signal, which are production UI; the legend's dev group is
 // compiled out.
-// dist-check requires the counter's and the signal's ids and words and the
-// stats' id and word (REQUIRED), so a production page built without them
-// fails it, as it fails one without the font notice.
+// dist-check requires the counter's and the signal's ids and words, the
+// stats' id and word, and the start dialog's sentence on Shift (REQUIRED), so
+// a production page built without them fails it, as it fails one without the
+// font notice.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -34,7 +35,7 @@ import { FAST_HINT, PLAYER_LEGEND } from '../../src/core/input/legend.ts';
 import { AMMO_BACK_MESSAGE, AMMO_LOW, AMMO_OUT, ammoText, killsText } from '../../src/core/input/status.ts';
 import { CVD_RGB, ENTRIES } from '../../src/core/typeset/palette.gen.ts';
 import { stampCsp } from '../../tools/csp.ts';
-import { BANNED, checkCsp, checkDist, DEV_FORMAT_MARKS, FORBIDDEN, IMMORTAL_STATS_MARKS, NOTICE, REQUIRED, STATUS_MARKS } from '../../tools/dist-check.ts';
+import { BANNED, checkCsp, checkDist, DEV_FORMAT_MARKS, FAST_HINT_MARKS, FORBIDDEN, IMMORTAL_STATS_MARKS, NOTICE, REQUIRED, STATUS_MARKS } from '../../tools/dist-check.ts';
 
 /** The ?cvd= rows' creature entries under each simulation, as the minifier prints them (dev and preview only). */
 const CVD_MARKS = [0, 1, 2].map((k) => [...CVD_RGB.subarray((k * ENTRIES + 28) * 3, (k * ENTRIES + 40) * 3)].join(','));
@@ -135,9 +136,9 @@ describe('checkDist', () => {
 
   it("requires the kill counter's and the out-of-ammo signal's ids and words too, which production UI ships in every build (none a dev-only string): a page without them fails", () => {
     expect(STATUS_MARKS).toEqual([...STATUS_IDS, killsText(0).split(' ')[0], ammoText(AMMO_OUT + 5).split('\n')[0], ammoText(AMMO_LOW).split('\n')[0]]);
-    expect(REQUIRED).toEqual([...NOTICE, ...STATUS_MARKS, ...IMMORTAL_STATS_MARKS]);
+    expect(REQUIRED).toEqual([...NOTICE, ...STATUS_MARKS, ...IMMORTAL_STATS_MARKS, ...FAST_HINT_MARKS]);
     expect(FORBIDDEN.filter((f) => STATUS_MARKS.some((m: string) => m.includes(f)))).toEqual([]);
-    const rest = [...NOTICE, ...IMMORTAL_STATS_MARKS].join(' ');
+    const rest = [...NOTICE, ...IMMORTAL_STATS_MARKS, ...FAST_HINT_MARKS].join(' ');
     expect(checkDist(`<script>${rest}</script>`)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...STATUS_MARKS] });
     expect(checkDist(`<script>${rest} ${STATUS_MARKS.join(' ')}</script>`).ok).toBe(true);
   });
@@ -146,9 +147,17 @@ describe('checkDist', () => {
     expect(IMMORTAL_STATS_MARKS).toEqual([IMMORTAL_STATS_ID, STATS_WORDS[0]]);
     expect(STATS_WORDS).toEqual(['HITS ', 'HP ']);
     expect(FORBIDDEN.filter((f) => IMMORTAL_STATS_MARKS.some((m: string) => m.includes(f)))).toEqual([]);
-    const rest = [...NOTICE, ...STATUS_MARKS].join(' ');
+    const rest = [...NOTICE, ...STATUS_MARKS, ...FAST_HINT_MARKS].join(' ');
     expect(checkDist(`<script>${rest}</script>`)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...IMMORTAL_STATS_MARKS] });
     expect(checkDist(`<script>${rest} ${IMMORTAL_STATS_MARKS.join(' ')}</script>`).ok).toBe(true);
+  });
+
+  it("requires the start dialog's sentence on Shift too (core/input/legend.ts FAST_HINT), which production UI ships in every build (no dev-only string): a page without it fails", () => {
+    expect(FAST_HINT_MARKS).toEqual([FAST_HINT]);
+    expect(FORBIDDEN.filter((f) => FAST_HINT_MARKS.some((m: string) => m.includes(f)))).toEqual([]);
+    const rest = [...NOTICE, ...STATUS_MARKS, ...IMMORTAL_STATS_MARKS].join(' ');
+    expect(checkDist(`<script>${rest}</script>`)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...FAST_HINT_MARKS] });
+    expect(checkDist(`<script>${rest} ${FAST_HINT_MARKS.join(' ')}</script>`).ok).toBe(true);
   });
 
   it("the dev formats' marks are their own output: the golden frame's first header key, the annotated frame's format and a field of the sim summary", () => {
@@ -279,6 +288,13 @@ describe('the built page', () => {
     for (const m of IMMORTAL_STATS_MARKS) stripped = stripped.replaceAll(m, '');
     expect(stripped.includes(IMMORTAL_IDS[0] ?? '-'), "IMMORTAL's own id stays").toBe(true);
     expect(checkDist(stripped)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...IMMORTAL_STATS_MARKS] });
+  });
+
+  it("dist-check fails a production page without the start dialog's sentence on Shift (as the hint left behind __DEV_TOOLS__ would build): it is reported missing, and nothing else", () => {
+    let stripped = production;
+    for (const m of FAST_HINT_MARKS) stripped = stripped.replaceAll(m, '');
+    expect(stripped.includes('Keyboard only.'), "the start's intro stays").toBe(true);
+    expect(checkDist(stripped)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...FAST_HINT_MARKS] });
   });
 
   it('production and preview, stamped: the CSP hashes recomputed from the page are exactly its policy', () => {
