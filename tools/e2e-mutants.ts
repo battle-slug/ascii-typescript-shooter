@@ -1,7 +1,7 @@
 // The e2e mutants (the third planned layer: every e2e control test fails when its
 // control is broken). Each mutant replaces one exact string in one module of
 // the page; the tool builds the preview with that change (a transform plugin
-// through tools/lib/preview-server.ts buildPreview), serves it, and runs the
+// through tools/lib/preview-server.ts buildPage), serves it, and runs the
 // one e2e test that must catch it against that URL (GLYPH_E2E_URL: the e2e
 // globalSetup builds nothing then), in Chromium by default. A mutant is killed
 // when its test fails.
@@ -27,7 +27,7 @@ import { join, resolve } from 'node:path';
 import type { Plugin } from 'vite';
 import { emit, parseArgs, runTool, ToolError } from './lib/cli.ts';
 import { ROOT } from './lib/files.ts';
-import { buildPreview, serveDir } from './lib/preview-server.ts';
+import { buildPage, serveDir } from './lib/preview-server.ts';
 
 export interface Mutant {
   readonly id: string;
@@ -294,7 +294,7 @@ function outcomeOf(outcomes: readonly Outcome[], t: Mutant['test']): Outcome {
 async function buildAndRun(dir: string, name: string, engine: Engine, tests: readonly Mutant['test'][], plugins: readonly Plugin[]): Promise<Outcome[]> {
   const site = join(dir, name);
   try {
-    await buildPreview(site, plugins);
+    await buildPage(site, 'preview', plugins);
   } catch (err) {
     throw new ToolError(`${name}: the build failed: ${err instanceof Error ? err.message : String(err)}`, 2);
   }

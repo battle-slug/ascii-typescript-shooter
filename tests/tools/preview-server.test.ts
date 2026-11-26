@@ -6,10 +6,13 @@
 //   build puts there), '/' as index.html whatever the query; _headers itself, a
 //   missing file and a path outside the directory are 404, and close() frees
 //   the port.
-// - buildPreview builds the preview page into a directory outside the repo
-//   under its CSP (the policy stamped, its hashes the page's), with the dev
-//   tools in (the preview build: the agent hook), its module list beside the
-//   directory; an extra plugin reaches the bundle (the mutants' transform).
+// - buildPage builds a page into a directory outside the repo under its CSP
+//   (the policy stamped, its hashes the page's), its module list beside the
+//   directory: the preview page with the dev tools in (the agent hook), and
+//   the production page players get, dist-check clean (the agent hook and
+//   every dev-only string compiled out, the font notice and the labels in),
+//   with the preview build of the same tree as its control; an extra plugin
+//   reaches the bundle in either mode (the mutants' transform).
 
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
@@ -17,8 +20,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { checkCsp } from '../../tools/dist-check.ts';
-import { buildPreview, parseHeaders, serveDir, type Served } from '../../tools/lib/preview-server.ts';
+import { checkCsp, checkDist } from '../../tools/dist-check.ts';
+import { buildPage, parseHeaders, serveDir, type BuildMode, type Served } from '../../tools/lib/preview-server.ts';
 
 const HEADERS = readFileSync(fileURLToPath(new URL('../../public/_headers', import.meta.url)), 'utf8');
 const RULES = parseHeaders(HEADERS);
@@ -99,7 +102,7 @@ describe('serveDir', () => {
   });
 });
 
-describe('buildPreview', () => {
+describe('buildPage', () => {
   let dir = '';
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'glyph-preview-'));
@@ -108,7 +111,7 @@ describe('buildPreview', () => {
 
   it('builds the preview page under its CSP, with the dev tools in, its module list beside the directory and public/_headers copied', async () => {
     const out = join(dir, 'site');
-    await buildPreview(out);
+    await buildPage(out, 'preview');
     const html = readFileSync(join(out, 'index.html'), 'utf8');
     expect(checkCsp(html)).toEqual({ ok: true, errors: [] });
     expect(html, 'the preview build keeps the agent hook').toContain('__glyph');
@@ -117,10 +120,23 @@ describe('buildPreview', () => {
     expect(modules).toContain('src/web/main.ts');
   });
 
-  it("an extra plugin's transform reaches the bundle: the mutants' path (a marker string the page never has otherwise)", async () => {
-    const out = join(dir, 'marked');
-    const marker = 'e2e-preview-server-marker';
-    await buildPreview(out, [
+  it('builds the production page as `npm run build` builds dist/: under its CSP, dist-check clean (the agent hook and every dev-only string compiled out, the notice and the labels in), its module list beside the directory and public/_headers copied', async () => {
+    const out = join(dir, 'production');
+    await buildPage(out, 'production');
+    const html = readFileSync(join(out, 'index.html'), 'utf8');
+    expect(checkCsp(html)).toEqual({ ok: true, errors: [] });
+    expect(checkDist(html), 'no dev-only string, and what production must carry').toEqual({ ok: true, forbidden: [], banned: [], missing: [] });
+    expect(readFileSync(join(out, '_headers'), 'utf8')).toBe(HEADERS);
+    const modules = JSON.parse(readFileSync(`${out}.modules.json`, 'utf8')) as string[];
+    expect(modules).toContain('src/web/main.ts');
+    // The control: the preview build of the same tree carries what production must not.
+    expect(checkDist(readFileSync(join(dir, 'site', 'index.html'), 'utf8')).forbidden, 'the preview build').toContain('__glyph');
+  });
+
+  it.each(['preview', 'production'] as const)("an extra plugin's transform reaches the %s bundle: the mutants' path (a marker string the page never has otherwise)", async (mode: BuildMode) => {
+    const out = join(dir, `marked-${mode}`);
+    const marker = `e2e-preview-server-marker-${mode}`;
+    await buildPage(out, mode, [
       {
         name: 'test:marker',
         enforce: 'pre',
@@ -132,6 +148,6 @@ describe('buildPreview', () => {
     const html = readFileSync(join(out, 'index.html'), 'utf8');
     expect(html).toContain(marker);
     expect(checkCsp(html).ok, 'still stamped').toBe(true);
-    expect(readFileSync(join(dir, 'site', 'index.html'), 'utf8'), 'the plain build never had it').not.toContain(marker);
+    for (const plain of ['site', 'production']) expect(readFileSync(join(dir, plain, 'index.html'), 'utf8'), `the plain ${plain} build never had it`).not.toContain(marker);
   });
 });

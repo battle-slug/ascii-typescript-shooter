@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestProject } from 'vitest/node';
-import { buildPreview, serveDir } from '../../tools/lib/preview-server.ts';
+import { buildPage, serveDir } from '../../tools/lib/preview-server.ts';
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -30,7 +30,7 @@ export default async function setup(project: TestProject): Promise<(() => Promis
   try {
     // The site in a subdirectory, so the module list beside it stays inside `dir`.
     const site = join(dir, 'site');
-    await buildPreview(site);
+    await buildPage(site, 'preview');
     const served = await serveDir(site);
     project.provide('e2eUrl', served.url);
     return async () => {

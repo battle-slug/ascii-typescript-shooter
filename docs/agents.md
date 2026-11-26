@@ -651,7 +651,7 @@ runs them). They are Node tests that drive the built page through the
 
 - **The page.** `tests/e2e/setup.ts` (the projects' `globalSetup`) builds the
   preview page into a fresh temporary directory (`tools/lib/preview-server.ts
-  buildPreview`: `vite build --mode preview`, then the CSP stamp, as `npm run
+  buildPage`: `vite build --mode preview`, then the CSP stamp, as `npm run
   build:preview` does; the module list lands beside it, never in the repo) and
   serves it on 127.0.0.1 with `public/_headers`' headers (`serveDir`), as the
   host does. With `GLYPH_E2E_URL` set it builds nothing and tests that URL.

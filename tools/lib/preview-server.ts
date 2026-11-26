@@ -1,13 +1,16 @@
-// The e2e runner's page (tests/e2e, and tools/e2e-mutants.ts): the preview
-// build in a directory outside the repo, under its CSP, and a static server for
-// it that sends the host's headers.
+// The e2e runner's pages (tests/e2e, and tools/e2e-mutants.ts): the preview
+// and the production builds in a directory outside the repo, under their CSP,
+// and a static server for them that sends the host's headers.
 //
-// - buildPreview(outDir, plugins?): `vite build --mode preview` into outDir with
-//   vite.config.ts (the dev tools in, as `npm run build:preview` makes dist/),
-//   plus `plugins` after the config's own (the e2e mutants' transform), then
-//   tools/csp.ts's stamp on outDir/index.html. The bundle's module list
-//   (tools/vite-modules.ts) lands beside outDir, as <outDir>.modules.json,
-//   never in the repo, so a build here never races dist/.
+// - buildPage(outDir, mode, plugins?): `vite build` into outDir with
+//   vite.config.ts in `mode`: 'preview' (`--mode preview`, the dev tools in,
+//   as `npm run build:preview` makes dist/: the page the e2e tests drive
+//   through the agent hook) or 'production' (no dev tools, as `npm run build`
+//   makes it: the page players get), plus `plugins` after the config's own
+//   (the e2e mutants' transform), then tools/csp.ts's stamp on
+//   outDir/index.html. The bundle's module list (tools/vite-modules.ts) lands
+//   beside outDir, as <outDir>.modules.json, never in the repo, so a build
+//   here never races dist/.
 // - serveDir(dir): node:http on 127.0.0.1 at a port the OS picks. GET and HEAD
 //   of dir's files ('/' is index.html; the query is ignored), each with the
 //   headers of every rule in dir's _headers whose pattern matches its path, in
@@ -53,13 +56,16 @@ function matches(pattern: string, path: string): boolean {
   return pattern === path;
 }
 
-/** Builds the preview page into `outDir`, as `npm run build:preview` builds dist/, with `plugins` after vite.config.ts's own. */
-export async function buildPreview(outDir: string, plugins: readonly Plugin[] = []): Promise<void> {
+/** A page build: 'preview' keeps the dev tools (`npm run build:preview`); 'production' is the page players get (`npm run build`). */
+export type BuildMode = 'preview' | 'production';
+
+/** Builds the page into `outDir` in `mode`, as `npm run build:preview` or `npm run build` builds dist/, with `plugins` after vite.config.ts's own. */
+export async function buildPage(outDir: string, mode: BuildMode, plugins: readonly Plugin[] = []): Promise<void> {
   const { build } = await import('vite');
   await build({
     root: ROOT,
     configFile: join(ROOT, 'vite.config.ts'),
-    mode: 'preview',
+    mode,
     logLevel: 'error',
     build: { outDir, emptyOutDir: true },
     plugins: [...plugins],
