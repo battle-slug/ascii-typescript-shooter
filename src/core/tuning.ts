@@ -36,8 +36,32 @@ export const REWARN_COOLDOWN = 24;
 // ---------------------------------------------------------------------------
 // Input (TickIntent; the keyboard is the only device). BAM: 2^32 units per turn.
 
-/** Keyboard turn rate: 120°/s at 60 ticks/s, in BAM per tick (2^32 / 3 / 60, floored). */
+/** Keyboard turn rate with Shift held: 120°/s at 60 ticks/s, in BAM per tick (2^32 / 3 / 60, floored). */
 export const KEY_TURN_BAM_PER_TICK = 23860929;
+/**
+ * Without Shift the keyboard's turn starts fine and speeds up, by the ticks the turn key has been held: this rate for
+ * the first KEY_FINE_TURN_TICKS, then a straight ramp over KEY_TURN_RAMP_TICKS to KEY_SLOW_TURN_BAM_PER_TICK.
+ * 4°/s: KEY_TURN_BAM_PER_TICK / 30, floored. On steady frames (tests/tuning.test.ts derives the ticks from pace()):
+ * any tap up to 80 ms turns at most the rifle's hit window on the farthest creature in sight on any level, and any
+ * tap up to 120 ms less than the aim mark's gap at every column count a layout can take. A late frame, caught up
+ * with up to MAX_TICKS_PER_FRAME ticks at once, can add ticks to a tap; neither bound covers that.
+ */
+export const KEY_FINE_TURN_BAM_PER_TICK = 795364;
+/** Ticks of a hold at the fine rate: the most a 120 ms tap spans on steady frames on any pacing tier. */
+export const KEY_FINE_TURN_TICKS = 8;
+/** Ticks of the straight ramp from the fine rate to the slow cruise (0.4 s). */
+export const KEY_TURN_RAMP_TICKS = 24;
+/**
+ * The slow cruise, 40°/s: KEY_TURN_BAM_PER_TICK / 3. A hold keeps up with the fastest creature crossing at the
+ * nearest range where a fast 50 ms tap turns past the rifle's hit window.
+ */
+export const KEY_SLOW_TURN_BAM_PER_TICK = 7953643;
+/**
+ * The keyboard's strafe without Shift, as a fraction of PLAYER_WALK_PER_TICK (a TickIntent strafe is a multiple of
+ * 1/8): on steady frames a tap up to 120 ms never crosses the rifle's band, 2·CREATURE_RADIUS at every range, and
+ * averages within half of it.
+ */
+export const KEY_STRAFE_SLOW = 0.5;
 
 // ---------------------------------------------------------------------------
 // Player stand-in (sim/player.ts, task 0.8)
@@ -317,6 +341,11 @@ export const TUNING = Object.freeze({
   WARN_MAX,
   REWARN_COOLDOWN,
   KEY_TURN_BAM_PER_TICK,
+  KEY_FINE_TURN_BAM_PER_TICK,
+  KEY_FINE_TURN_TICKS,
+  KEY_TURN_RAMP_TICKS,
+  KEY_SLOW_TURN_BAM_PER_TICK,
+  KEY_STRAFE_SLOW,
   PLAYER_WALK_PER_TICK,
   FALLOFF_SIZE,
   FALLOFF_KNEE,

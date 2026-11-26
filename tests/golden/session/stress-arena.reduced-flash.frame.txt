@@ -1,7 +1,7 @@
 frame-format=1 cell-buffer=1
 replay=stress-arena seed=42 tick=60 layout=pixel4a-portrait options=2 degrade=0
 cols=60 rows=65 stride=62 viewRow0=0 viewRows=65 col0=58 frac=148 M=309 layoutId=1
-font=44f56431 ramp=9ff3cde7 palette=78a6fe9b tuning=aeec4b85 lut=-
+font=44f56431 ramp=9ff3cde7 palette=78a6fe9b tuning=ccb5a1f9 lut=-
 [glyph]
 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++¦
 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++¦
