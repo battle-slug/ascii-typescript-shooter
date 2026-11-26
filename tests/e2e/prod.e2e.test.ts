@@ -48,14 +48,39 @@
 // Its control is tools/e2e-mutants.ts's stats-dev-only mutant, built for
 // production: the stats appended to the box only behind __DEV_TOOLS__, which
 // every preview e2e file passes, and here the box has no stats.
+//
+// The keyboard's two turn and strafe rates (R22's keyboard stand-ins, at the
+// user's request: "Turn and strafe should be done slower to be able to aim to
+// the monsters far away, adding shift should allow to do it faster"), in
+// production too, and exactly: the page's animation frames are pumped
+// (page.ts openProduction({ pump: true })), so its own frame(), pace() and
+// keyboard tick run one 60 Hz tick a frame. Start, its primed frame, 5 idle
+// frames, the keys down, 30 frames, the keys up, 1 frame, then Shift+C: the
+// copied frame is a Node twin's (the page's level, seed 0, the canvas's
+// backing-store size) stepped through those 36 ticks at the keys' rate, and
+// never the twin's at the other rate:
+// - ArrowLeft: the slow profile (sim/input.ts keyTurnBam), the other rate
+//   KEY_TURN_BAM_PER_TICK;
+// - ShiftLeft+ArrowLeft: KEY_TURN_BAM_PER_TICK, the other the slow profile;
+// - D: KEY_STRAFE_SLOW of a walk a tick, the other a walk;
+// - ShiftRight+D: a walk a tick, the other KEY_STRAFE_SLOW of one.
+// 37 frames a page, fewer than the pacing measures its period over
+// (PACE_MEASURE_MS), so the degrade latch never sees one. No agent hook, no
+// page error, no CSP violation. Its control is tools/e2e-mutants.ts's
+// fast-prod mutant, built for production: Shift's level set by a keydown
+// only behind __DEV_TOOLS__, which every preview e2e file passes, and here
+// the Shift cases' frames are the slow twin's.
 
 import { describe, expect, it } from 'vitest';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { IMMORTAL_LABEL, immortalMessage } from '../../src/core/input/immortal.ts';
-import { GUNNER_DAMAGE, LAUNCHER_AMMO, PLAYER_MAX_HEALTH, REFILL_AMMO, REFILL_TICKS, SPAWNER_DAMAGE, SPIT_DAMAGE, TICK_HZ } from '../../src/core/tuning.ts';
+import { keyTurnBam, type TickIntent } from '../../src/core/sim/input.ts';
+import { DT_MS, GUNNER_DAMAGE, KEY_STRAFE_SLOW, LAUNCHER_AMMO, PACE_MEASURE_MS, PLAYER_MAX_HEALTH, REFILL_AMMO, REFILL_TICKS, SPAWNER_DAMAGE, SPIT_DAMAGE, TICK_HZ } from '../../src/core/tuning.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { IMMORTAL_ID, IMMORTAL_STATS_ID, IMMORTAL_STATUS_ID } from '../../src/web/ui/immortal.ts';
 import { AMMO_ID, AMMO_STATUS_ID, KILLS_ID } from '../../src/web/ui/status.ts';
-import { framesPass, useBrowser, type ProductionGame } from './page.ts';
+import { idle, intent } from './keys.ts';
+import { framesPass, LEVEL, PUMP_POLL_MS, useBrowser, type ProductionGame } from './page.ts';
 import { pieceOn } from './weapon-art.ts';
 
 /** The signal's lines, as the player reads them: low, and out with a gun in hand, `s` whole seconds to the refill. */
@@ -239,6 +264,41 @@ async function hitsPass(p: ProductionGame, n: number): Promise<readonly [number,
   return r;
 }
 
+/** The pumped frames after Start's primed one: idle ones, the ones the keys are held through, and one after their release. */
+const PUMP = Object.freeze({ idle: 5, held: 30, after: 1 });
+/** A pumped page's waits: polled on an interval (page.ts PUMP_POLL_MS), never on its animation frames, which only the pump runs. */
+const PUMP_WAIT = Object.freeze({ timeout: 30_000, polling: PUMP_POLL_MS });
+
+/** A pumped hold: its keys (Playwright key names, pressed in order, released in reverse) and the intent of its nth held tick at its rate and at the other one. */
+interface PumpCase {
+  readonly keys: readonly string[];
+  readonly at: (n: number) => TickIntent;
+  readonly other: (n: number) => TickIntent;
+}
+const slowLeft = (n: number): TickIntent => intent({ turnBam: -keyTurnBam(n, false) });
+const fullLeft = (n: number): TickIntent => intent({ turnBam: -keyTurnBam(n, true) });
+const PUMP_CASES: readonly PumpCase[] = [
+  { keys: ['ArrowLeft'], at: slowLeft, other: fullLeft },
+  { keys: ['ShiftLeft', 'ArrowLeft'], at: fullLeft, other: slowLeft },
+  { keys: ['KeyD'], at: () => intent({ strafe: KEY_STRAFE_SLOW }), other: () => intent({ strafe: 1 }) },
+  { keys: ['ShiftRight', 'KeyD'], at: () => intent({ strafe: 1 }), other: () => intent({ strafe: KEY_STRAFE_SLOW }) },
+];
+
+/** The frame text a Node Session on the page's level, seed 0 and stage size shows after the pumped ticks: the idle ones, `held` for each held tick, then the one after. */
+function twinText(size: { readonly devW: number; readonly devH: number }, held: (n: number) => TickIntent): string {
+  const t = createSession({ level: LEVEL, seed: 0, layout: size });
+  t.step([...idle(PUMP.idle), ...Array.from({ length: PUMP.held }, (_, i) => held(i + 1)), ...idle(PUMP.after)], { render: 'every' });
+  return t.frame('text');
+}
+
+/** Shift+C on a pumped page: the frame on screen as copy as text writes it, once the write is in (no animation frame runs meanwhile). */
+async function pumpedCopy(p: ProductionGame): Promise<string> {
+  const n = (await p.writes()).length;
+  await p.press('Shift+KeyC');
+  await p.page.waitForFunction((n) => (window.__e2e?.writes.length ?? 0) > n, n, PUMP_WAIT);
+  return (await p.writes()).at(-1) ?? '';
+}
+
 describe('the production build: no dev tools, its own rAF loop', () => {
   const browser = useBrowser();
 
@@ -382,5 +442,43 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     expect(off.said.slice(0, -1).every((t) => STATS.test(t)), 'every write while on was HITS n over HP n').toBe(true);
     expect(p.pageErrors(), 'no page error').toEqual([]);
     expect(await p.csp(), 'no CSP violation').toEqual([]);
+  }, 120_000);
+
+  it("the production build's own frame loop, pumped one 60 Hz tick a frame: ArrowLeft, ShiftLeft+ArrowLeft, D and ShiftRight+D held 30 frames, each copied frame the Node twin's at its rate, never the other rate's; no agent hook, no page error, no CSP violation", async () => {
+    for (const c of PUMP_CASES) {
+      const name = c.keys.join('+');
+      const p = await browser.openProduction({ pump: true });
+      expect(await p.page.evaluate(() => window.__glyph === undefined), `${name}: no agent hook, though the URL asks for one`).toBe(true);
+      // The stage the page solved its layout for: the canvas's backing store (CSS px are device px at dpr 1).
+      const size = await p.page.evaluate(() => {
+        const canvas = document.querySelector('#stage canvas');
+        if (!(canvas instanceof HTMLCanvasElement)) throw new Error('no canvas');
+        return { devW: canvas.width, devH: canvas.height };
+      });
+      await p.press('Enter');
+      await p.page.waitForFunction(
+        (id) => {
+          const d = document.getElementById(id);
+          return d !== null && getComputedStyle(d).display === 'none';
+        },
+        DIALOG_ID,
+        PUMP_WAIT,
+      );
+      // One callback a frame: frame()'s own request, which every frame makes again for the next.
+      expect(await p.pump(1), `${name}: Start's primed frame`).toEqual({ ran: 1, frames: 1 });
+      expect((await p.pump(PUMP.idle)).ran, `${name}: the idle frames`).toBe(PUMP.idle);
+      for (const k of c.keys) await p.down(k);
+      expect((await p.pump(PUMP.held)).ran, `${name}: the frames the keys are held through`).toBe(PUMP.held);
+      for (const k of [...c.keys].reverse()) await p.up(k);
+      const last = await p.pump(PUMP.after);
+      expect(last.ran, `${name}: the frame after the release`).toBe(PUMP.after);
+      expect(last.frames, `${name}: fewer frames than the pacing measures its period over, so the degrade latch never sees one`).toBeLessThan(PACE_MEASURE_MS / DT_MS);
+      const text = await pumpedCopy(p);
+      // Soft: every case runs, and a failure names each case that fails.
+      expect.soft(text, `${name}: the copied frame is the twin's at the keys' rate`).toBe(twinText(size, c.at));
+      expect.soft(text, `${name}: and not the twin's at the other rate`).not.toBe(twinText(size, c.other));
+      expect(p.pageErrors(), `${name}: no page error`).toEqual([]);
+      expect(await p.csp(), `${name}: no CSP violation`).toEqual([]);
+    }
   }, 120_000);
 });

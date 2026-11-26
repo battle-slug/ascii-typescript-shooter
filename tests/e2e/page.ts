@@ -19,7 +19,13 @@
 //   rAF loop runs the ticks from Start, as in play. It waits for the boot on
 //   the DOM (the first layout's canvas, the start dialog's focused button);
 //   a test reads only the DOM and the clipboard (copy as text), with real
-//   keys (tests/e2e/prod.e2e.test.ts).
+//   keys (tests/e2e/prod.e2e.test.ts). openProduction({ pump: true }) adds
+//   the frame pump to its init scripts: the page's requestAnimationFrame
+//   only queues its callback, and pump(n) runs the queued callbacks n times,
+//   each frame 1000/60 ms of the page's time after the one before, so
+//   main.ts's own frame(), pace() and keyboard tick run one 60 Hz tick a
+//   frame, as a Node twin of those ticks can, exactly. Its waits poll on an
+//   interval, never on animation frames, which only the pump runs.
 // - Init scripts run before the page's own and are exempt from its CSP: a
 //   securitypolicyviolation recorder; a navigator.clipboard.writeText recorder
 //   that resolves, or rejects on request (WebKit grants no clipboard
@@ -109,10 +115,18 @@ export interface CspEntry {
   readonly sample: string;
 }
 
+/** What the frame pump has run (openProduction({ pump: true })): the callbacks of its last pump(n), and its frames in all. */
+export interface Pumped {
+  readonly ran: number;
+  readonly frames: number;
+}
+
 interface E2eHooks {
   readonly csp: CspEntry[];
   /** Every navigator.clipboard.writeText text, in order. */
   readonly writes: string[];
+  /** The frame pump, when the page has it: runs the queued animation frames n times, a frame 1000/60 ms of the page's time after the one before. */
+  readonly pump?: (n: number) => Pumped;
 }
 
 declare global {
@@ -144,12 +158,53 @@ interface InitArgs {
   readonly eat: readonly string[];
   readonly eatUp: readonly string[];
   readonly clipboard: 'resolve' | 'reject';
+  /** The frame pump in place of the page's animation frames. */
+  readonly pump: boolean;
 }
 
-/** Runs in the page before its scripts (context.addInitScript): the recorders and the key-eater. Self-contained. */
+/** Runs in the page before its scripts (context.addInitScript): the recorders, the key-eater and the frame pump. Self-contained. */
 function initPage(a: InitArgs): void {
-  const hooks: E2eHooks = { csp: [], writes: [] };
+  // The frame pump: requestAnimationFrame only queues, and pump(n) runs the queue n times. Each frame runs the callbacks
+  // queued before it (a callback's own request waits for the next frame), on the time of its frame.
+  const queue = new Map<number, FrameRequestCallback>();
+  let lastId = 0;
+  let frames = 0;
+  let t0 = -1;
+  const pump = (n: number): Pumped => {
+    if (t0 < 0) t0 = performance.now();
+    let ran = 0;
+    for (let i = 0; i < n; i++) {
+      frames++;
+      const t = t0 + (frames * 1000) / 60;
+      const due = [...queue.values()];
+      queue.clear();
+      for (const cb of due) {
+        cb(t);
+        ran++;
+      }
+    }
+    return { ran, frames };
+  };
+  const hooks: E2eHooks = a.pump ? { csp: [], writes: [], pump } : { csp: [], writes: [] };
   Object.defineProperty(window, '__e2e', { value: hooks });
+  if (a.pump) {
+    Object.defineProperty(window, 'requestAnimationFrame', {
+      configurable: true,
+      writable: true,
+      value: (cb: FrameRequestCallback): number => {
+        lastId++;
+        queue.set(lastId, cb);
+        return lastId;
+      },
+    });
+    Object.defineProperty(window, 'cancelAnimationFrame', {
+      configurable: true,
+      writable: true,
+      value: (id: number): void => {
+        queue.delete(id);
+      },
+    });
+  }
   document.addEventListener(
     'securitypolicyviolation',
     (e) => {
@@ -482,7 +537,22 @@ export interface ProductionGame {
   pageErrors(): readonly string[];
   /** Every text written to the clipboard. */
   writes(): Promise<string[]>;
+  /**
+   * With the frame pump (openProduction({ pump: true })): runs the queued animation frames n times, a frame 1000/60 ms of
+   * the page's time after the one before, so main.ts's frame() runs once a frame while the game runs (its own request is
+   * the one queued); the callbacks it ran, and the frames pumped in all.
+   */
+  pump(n: number): Promise<Pumped>;
 }
+
+/** The production page's options (useBrowser().openProduction()). */
+export interface ProductionOptions {
+  /** The frame pump (default false): the page's requestAnimationFrame only queues, and pump(n) runs its frames. */
+  readonly pump?: boolean;
+}
+
+/** A pumped page's waits: polled on an interval, never on animation frames, which only the pump runs. */
+export const PUMP_POLL_MS = 20;
 
 /** A fresh context and page at 1280x720 CSS px and dpr 1, the init scripts in and its uncaught errors logged from before its boot on, at `url`. */
 async function newPage(browser: Browser, init: InitArgs, url: string): Promise<{ readonly context: BrowserContext; readonly page: Page; readonly errors: string[] }> {
@@ -560,9 +630,16 @@ class OpenedPage {
 }
 
 class ProductionPage extends OpenedPage implements ProductionGame {
+  private readonly pumped: boolean;
+  private constructor(context: BrowserContext, page: Page, errors: string[], pumped: boolean) {
+    super(context, page, errors);
+    this.pumped = pumped;
+  }
+
   /** Opens the production page at ?agent=1&lockstep=1, which it ignores, and waits for its boot: the first layout applied, the start dialog up. */
-  static async open(browser: Browser): Promise<ProductionPage> {
-    const { context, page, errors } = await newPage(browser, { eat: [], eatUp: [], clipboard: 'resolve' }, `${servedUrl('e2eProdUrl')}?agent=1&lockstep=1`);
+  static async open(browser: Browser, o: ProductionOptions): Promise<ProductionPage> {
+    const pumped = o.pump === true;
+    const { context, page, errors } = await newPage(browser, { eat: [], eatUp: [], clipboard: 'resolve', pump: pumped }, `${servedUrl('e2eProdUrl')}?agent=1&lockstep=1`);
     try {
       // The first layout gives the canvas's backing store the stage's size (CSS px are device px at dpr 1); the dialog opens with its button focused.
       await page.waitForFunction(
@@ -574,13 +651,22 @@ class ProductionPage extends OpenedPage implements ProductionGame {
           return canvas.width === stage.clientWidth && canvas.height === stage.clientHeight && getComputedStyle(dialog).display !== 'none' && dialog.contains(document.activeElement);
         },
         DIALOG_ID,
-        { timeout: 30_000 },
+        { timeout: 30_000, polling: pumped ? PUMP_POLL_MS : 'raf' },
       );
-      return new ProductionPage(context, page, errors);
+      return new ProductionPage(context, page, errors, pumped);
     } catch (err) {
       await context.close();
       throw err;
     }
+  }
+
+  async pump(n: number): Promise<Pumped> {
+    if (!this.pumped) throw new Error('no frame pump: openProduction({ pump: true })');
+    return this.page.evaluate((n) => {
+      const pump = window.__e2e?.pump;
+      if (pump === undefined) throw new Error('no frame pump in the page');
+      return pump(n);
+    }, n);
   }
 }
 
@@ -599,7 +685,7 @@ class GamePage extends OpenedPage implements Game {
 
   static async open(browser: Browser, o: OpenOptions): Promise<GamePage> {
     const url = `${servedUrl('e2eUrl')}?agent=1${o.lockstep === false ? '' : '&lockstep=1'}${o.mono === true ? '&mono=1' : ''}`;
-    const { context, page, errors } = await newPage(browser, { eat: [...(o.eat ?? [])], eatUp: [...(o.eatUp ?? [])], clipboard: o.clipboard ?? 'resolve' }, url);
+    const { context, page, errors } = await newPage(browser, { eat: [...(o.eat ?? [])], eatUp: [...(o.eatUp ?? [])], clipboard: o.clipboard ?? 'resolve', pump: false }, url);
     try {
       await page.waitForFunction(() => window.__glyph?.session != null && document.querySelector('#stage[data-layout]') !== null, undefined, { timeout: 30_000 });
       const layout = await page.evaluate(() => window.__glyph?.layout() ?? null);
@@ -840,7 +926,7 @@ async function launch(): Promise<Browser> {
 }
 
 /** The engine for this file, and a fresh page per open() or openProduction(); every page a test opened is checked and closed after it. */
-export function useBrowser(): { open(o?: OpenOptions): Promise<Game>; openProduction(): Promise<ProductionGame> } {
+export function useBrowser(): { open(o?: OpenOptions): Promise<Game>; openProduction(o?: ProductionOptions): Promise<ProductionGame> } {
   let browser: Browser | null = null;
   const opened: OpenedPage[] = [];
   beforeAll(async () => {
@@ -867,8 +953,8 @@ export function useBrowser(): { open(o?: OpenOptions): Promise<Game>; openProduc
       opened.push(g);
       return g;
     },
-    async openProduction(): Promise<ProductionGame> {
-      const p = await ProductionPage.open(launched());
+    async openProduction(o: ProductionOptions = {}): Promise<ProductionGame> {
+      const p = await ProductionPage.open(launched(), o);
       opened.push(p);
       return p;
     },
