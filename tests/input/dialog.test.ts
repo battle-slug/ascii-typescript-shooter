@@ -2,11 +2,12 @@
 // src/web/ui/dialog.ts, tested in tests/gl/dialog.browser.test.ts): its text,
 // string by string and printable ASCII, the start's intro with the key
 // legend's sentence on Shift in its one paragraph (startIntro, FAST_HINT); the
-// pause key, Escape, plain and not a repeat; and what the open dialog does
-// with a key: Enter and Space close it (Start or Resume), Escape closes it
-// only when paused, Tab keeps focus on its button, repeats and chords of
-// those four are swallowed, and every other key passes (Shift+C, the dev
-// keys, the game keys).
+// pause key, Escape, with Shift held or not (players hold Shift through play
+// for the full turn and strafe rates), never a repeat or a Ctrl, Meta or Alt
+// chord; and what the open dialog does with a key: Enter and Space close it
+// (Start or Resume), Escape, Shift or not, closes it only when paused, Tab
+// keeps focus on its button, repeats and chords of those four are swallowed,
+// and every other key passes (Shift+C, the dev keys, the game keys).
 
 import { describe, expect, it } from 'vitest';
 import { DIALOG_TEXT, dialogKeyAction, isPauseKey, PAUSE_KEY_CODE, startIntro, type DialogKey, type DialogKeyAction, type DialogState } from '../../src/core/input/dialog.ts';
@@ -57,12 +58,15 @@ describe('the dialog text (the key list goes between the intro and the prompt)',
 });
 
 describe('the pause key', () => {
-  it('is Escape by physical key, plain and not a repeat', () => {
+  it('is Escape by physical key, with Shift held or not (players hold Shift through play), never a repeat or a Ctrl, Meta or Alt chord, Shift or not', () => {
     expect(PAUSE_KEY_CODE).toBe('Escape');
     expect(isPauseKey(key('Escape'))).toBe(true);
-    expect(isPauseKey(key('Escape', { repeat: true }))).toBe(false);
-    for (const chord of [...CHORDS, { shiftKey: true }]) expect(isPauseKey(key('Escape', chord)), JSON.stringify(chord)).toBe(false);
-    for (const code of ['KeyP', 'Space', 'Enter', 'Backquote', 'F1']) expect(isPauseKey(key(code)), code).toBe(false);
+    expect(isPauseKey(key('Escape', { shiftKey: true })), 'Shift+Escape').toBe(true);
+    for (const shiftKey of [false, true]) {
+      expect(isPauseKey(key('Escape', { repeat: true, shiftKey })), `a repeat, shiftKey ${shiftKey}`).toBe(false);
+      for (const chord of CHORDS) expect(isPauseKey(key('Escape', { ...chord, shiftKey })), JSON.stringify({ ...chord, shiftKey })).toBe(false);
+      for (const code of ['KeyP', 'Space', 'Enter', 'Backquote', 'F1']) expect(isPauseKey(key(code, { shiftKey })), `${code}, shiftKey ${shiftKey}`).toBe(false);
+    }
   });
 });
 
@@ -79,9 +83,11 @@ describe('keys while the dialog is open', () => {
     }
   });
 
-  it('Escape resumes when paused and does nothing at the start (both swallowed)', () => {
-    expect(action(key('Escape'), 'paused')).toBe('close');
-    expect(action(key('Escape'), 'start')).toBe('swallow');
+  it('Escape, with Shift held or not, resumes when paused and does nothing at the start (both swallowed)', () => {
+    for (const shiftKey of [false, true]) {
+      expect(action(key('Escape', { shiftKey }), 'paused'), `shiftKey ${shiftKey}`).toBe('close');
+      expect(action(key('Escape', { shiftKey }), 'start'), `shiftKey ${shiftKey}`).toBe('swallow');
+    }
   });
 
   it('a repeat or a Ctrl, Meta or Alt chord of Enter, Space or Escape is swallowed, never a close (a key held into the pause never resumes it)', () => {
@@ -91,7 +97,11 @@ describe('keys while the dialog is open', () => {
         for (const chord of CHORDS) expect(action(key(code, chord), state), `${state} ${code} ${JSON.stringify(chord)}`).toBe('swallow');
       }
     }
-    expect(action(key('Escape', { shiftKey: true }), 'paused')).toBe('swallow');
+    // With Shift held too: a repeat or a chord of Shift+Escape is swallowed, never a close.
+    for (const state of STATES) {
+      expect(action(key('Escape', { shiftKey: true, repeat: true }), state), `${state} Shift+Escape repeat`).toBe('swallow');
+      for (const chord of CHORDS) expect(action(key('Escape', { shiftKey: true, ...chord }), state), `${state} Shift+Escape ${JSON.stringify(chord)}`).toBe('swallow');
+    }
   });
 
   it('Tab and Shift+Tab keep focus on the button', () => {

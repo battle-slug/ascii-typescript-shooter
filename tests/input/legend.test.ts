@@ -12,7 +12,8 @@
 //   keys under fast; a planted stale entry fails (the negative controls).
 // - Each key does what its entry says, pressed on a fresh Controls as
 //   devices.ts presses it (Shift's level from the keydown's shiftKey, then the
-//   key), or by the copy and pause rules; the table, string by string, and
+//   key), or by the copy and pause rules (copy with exactly its Shift, the
+//   pause key with Shift held or not); the table, string by string, and
 //   every string printable ASCII. The fast entry's two keys, both labelled
 //   Shift, show as one (shownKeys); every other entry shows every key.
 // - FAST_HINT, the start dialog's sentence on Shift, names what the table
@@ -93,9 +94,10 @@ function pendingAfter(code: string, shift: boolean) {
 function effect(k: LegendKey): string {
   if (FAST_KEYS.includes(k.code)) return NAMES.get(pendingAfter(k.code, true).held) ?? 'nothing';
   if (!isGameKey(k.code)) {
-    // The page's own keys: they need exactly the listed Shift.
+    // The page's own keys: copy needs exactly its listed Shift; the pause key pauses with Shift held and without, as players
+    // hold Shift through play.
     if (isCopyShortcut(press(k, k.shift), 'other') && !isCopyShortcut(press(k, !k.shift), 'other')) return 'copy';
-    if (isPauseKey(press(k, k.shift)) && !isPauseKey(press(k, !k.shift))) return 'pause';
+    if (isPauseKey(press(k, k.shift)) && isPauseKey(press(k, !k.shift))) return 'pause';
     return 'nothing';
   }
   // The immortal toggle needs exactly its listed Shift too: Shift+I latches it, plain I nothing.

@@ -12,7 +12,11 @@
 // 4. Space, Enter and NumpadEnter resume too, each on its own, on the focused
 //    button and blurred: the queue empty, and the first keyboard tick fires
 //    nothing (Space before the pause was latched; the resume key never fires).
-// 5. Shift+Esc and an Escape key repeat do not pause.
+// 5. Esc with Shift held, either Shift key, pauses and resumes as plain Esc
+//    does (players hold Shift through play for the full turn and strafe
+//    rates), and so does Shift+Esc pressed as one chord; the resume drops
+//    Shift with the rest. Ctrl, Meta or Alt with Esc, Shift or not, and an
+//    Escape key repeat do not pause.
 //
 // Controls: Escape eaten at the DOM never pauses; a resume key eaten resumes
 // nothing; Tab eaten leaves the focus on the body.
@@ -98,11 +102,28 @@ describe('the pause, on the built page', () => {
     });
   }
 
-  it('Shift+Esc and an Escape key repeat do not pause', async () => {
+  it('Shift+Esc pauses and resumes, either Shift key held, as Esc does; Ctrl, Meta or Alt with Esc and an Escape key repeat do not pause', async () => {
     const g = await browser.open();
     await startAndSetup(g);
+    // Shift held, as a player holds it for the full rates: Esc pauses, and Esc resumes, with Shift still down.
+    for (const shift of ['ShiftLeft', 'ShiftRight']) {
+      await g.down(shift);
+      await pauseWithEsc(g);
+      await g.press('Escape');
+      await g.expectDialog(null);
+      await g.up(shift);
+      expect((await g.read()).controls, `${shift}: the resume dropped it all`).toEqual(NOTHING);
+    }
+    // Shift+Esc as one chord, then again to resume.
+    await g.press('Shift+Escape');
+    await g.expectDialog('paused');
     await g.press('Shift+Escape');
     await g.expectDialog(null);
+    // Ctrl, Meta and Alt with Esc, with Shift or without, stay the browser's.
+    for (const chord of ['Control+Escape', 'Meta+Escape', 'Alt+Escape', 'Control+Shift+Escape', 'Meta+Shift+Escape', 'Alt+Shift+Escape']) {
+      await g.press(chord);
+      await g.expectDialog(null);
+    }
     await g.advanceKeys(...idle(1));
     // Escape held: its first keydown pauses, Enter resumes, and its next keydown is a repeat, which does not.
     await g.down('Escape');

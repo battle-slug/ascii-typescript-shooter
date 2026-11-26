@@ -16,6 +16,12 @@
 //   native click from a key, and the first tick after it is idle (no Fire);
 //   Escape does nothing at the start, pauses while playing and resumes when
 //   paused; a held key never toggles it; Tab keeps focus on the button.
+// - Escape with Shift held (players hold Shift through play for the full turn
+//   and strafe rates) pauses and resumes as plain Escape does, either Shift
+//   key, its default prevented while playing as in the dialog, so the page
+//   takes the key and a browser shortcut it does not reserve never runs from
+//   the game; with Ctrl, Meta or Alt it stays the browser's, and a repeat
+//   never pauses.
 // - Other keys pass while it is open: Shift+C copies the frame behind it, and
 //   a dev key reaches a later window listener.
 // - A window blur, a hidden page or a pagehide while playing opens it in
@@ -370,6 +376,51 @@ describe('real keys and clicks', () => {
     await userEvent.keyboard('{Enter}');
     await userEvent.tab();
     expect(tabs).toEqual([false]);
+  });
+});
+
+describe('Escape with Shift held: players hold Shift through play, for the full turn and strafe rates', () => {
+  it("a synthetic Shift+Escape keydown while playing has its default prevented and pauses, as plain Escape's does; in the paused dialog it resumes, prevented too; with Ctrl, Meta or Alt, or as a repeat, it does neither, its default left to the browser", () => {
+    const r = mount();
+    r.ui.resume();
+    for (const shiftKey of [false, true]) {
+      const down = keydown('Escape', { key: 'Escape', shiftKey });
+      document.body.dispatchEvent(down);
+      expect([r.ui.state, down.defaultPrevented], `shiftKey ${shiftKey}, playing: paused, the default prevented`).toEqual(['paused', true]);
+      const again = keydown('Escape', { key: 'Escape', shiftKey });
+      document.body.dispatchEvent(again);
+      expect([r.ui.state, again.defaultPrevented], `shiftKey ${shiftKey}, paused: resumed, the default prevented`).toEqual([null, true]);
+    }
+    for (const over of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { repeat: true }] as const) {
+      const e = keydown('Escape', { key: 'Escape', shiftKey: true, ...over });
+      document.body.dispatchEvent(e);
+      expect([r.ui.state, e.defaultPrevented], `Shift+Escape ${JSON.stringify(over)}, playing`).toEqual([null, false]);
+    }
+    expect(r.log.filter((x) => x.startsWith('opened:paused'))).toHaveLength(2);
+    expect(firstTick(r)).toEqual(IDLE_INTENT);
+  });
+
+  it('real keys: Escape pressed with Shift held pauses, and again resumes, its default prevented each time; the first tick after the resume is idle', async () => {
+    // Registered before the dialog's own capture listener, so it sees each Escape keydown first; defaultPrevented is read after.
+    const seen: KeyboardEvent[] = [];
+    const record = (e: KeyboardEvent): void => {
+      if (e.code === 'Escape') seen.push(e);
+    };
+    window.addEventListener('keydown', record, { capture: true });
+    cleanups.push(() => window.removeEventListener('keydown', record, { capture: true }));
+    const r = mount();
+    await userEvent.keyboard('{Enter}');
+    expect(r.ui.state).toBeNull();
+    await userEvent.keyboard('{Shift>}{Escape}');
+    expect(r.ui.state, 'Shift held: Escape pauses').toBe('paused');
+    await userEvent.keyboard('{Escape}{/Shift}');
+    expect(r.ui.state, 'Shift still held: Escape resumes').toBeNull();
+    await userEvent.keyboard('{Shift>}{Escape}{/Shift}');
+    expect(r.ui.state, 'again').toBe('paused');
+    await userEvent.keyboard('{Shift>}{Escape}{/Shift}');
+    expect(r.ui.state).toBeNull();
+    expect(seen.map((e) => [e.shiftKey, e.defaultPrevented])).toEqual([[true, true], [true, true], [true, true], [true, true]]);
+    expect(firstTick(r), 'the resume dropped Shift and every key').toEqual(IDLE_INTENT);
   });
 });
 
