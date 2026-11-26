@@ -44,13 +44,16 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   columns, 1..`LAYOUT_MAX_ROWS` rows); `setLayout` builds the new caster and
   buffers before it replaces anything, so a failed call leaves the session as
   it was.
-- **Snapshots** (version `SNAPSHOT_VERSION`, 6) hold the sim, the options, the
+- **Snapshots** (version `SNAPSHOT_VERSION`, 7) hold the sim, the options, the
   degrade step, the flash governor, the actor pass's render state (the crowd's
   sticky offsets, the approach-cue and pickup-form latches and the creature
   art's size list, `typeset/actor-pass.ts encodeActorRender`, behind the grid
   they were typeset on), the shot record (below, 5,953 bytes) and, last, the
   hit record (`src/core/render/hit-record.ts`: each creature's and the
-  player's last hit tick, 8 + 4n bytes for n creatures). A restore re-renders
+  player's last hit tick, then immortal mode's ledger, the hits since the
+  switch-on and the health and armor the mode kept off them; 20 + 4n bytes for
+  n creatures, the ledger last; revised before Stage 2, on 2026-11-26, at the
+  user's request). A restore re-renders
   the frame of the snapshot tick, and the run on from it is the uninterrupted
   run's, frame for frame (`tests/session/snapshot.test.ts`). Restored into
   another grid, whatever the session held before, the snapshot is a layout
@@ -60,11 +63,12 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   the flash governor advanced by the snapshot's untypeset ticks too, so the run
   on from it is the layout change's, byte for byte
   (`tests/session/restore-grid.test.ts`); the shot record (world points) and
-  the hit record (ticks) are kept. Another version, versions 4 and 5 included,
-  is rejected (`'unsupported snapshot version'`, naming both versions), and so
-  is a bad shot record (`'snapshot has a bad shot record'`) or hit record
-  (`'snapshot has a bad hit record'`: another length, or another creature
-  count than the level's).
+  the hit record (ticks and counts) are kept. Another version, versions 4, 5
+  and 6 included, is rejected (`'unsupported snapshot version'`, naming both
+  versions), and so is a bad shot record (`'snapshot has a bad shot record'`)
+  or hit record (`'snapshot has a bad hit record'`: another length, another
+  creature count than the level's, or a ledger the snapshot's own sim, its
+  immortal mode and armor, cannot hold).
 - **The shot record** (`src/core/render/shot-record.ts`): the player's last 96
   shots, the fewest that keep a launcher shot, under continuous rifle fire
   after it, through its shell's longest flight (its time-out, about 180 cells
@@ -141,8 +145,9 @@ The sim runs at 60 ticks a second. Yaw 0 faces east (+x); y grows south.
 (the sim header's byte 54, the last tick's toggle, and the actor header's byte
 17, the mode), 0 in a stream that never toggles: every committed hash and the
 sim state version (`SIM_STATE_VERSION`, 3) stay as they were. A snapshot from
-before it (version 4) is refused all the same, since the shot record and then
-the hit record moved snapshots on (The Session, above).
+before it (version 4) is refused all the same, since the shot record, the hit
+record and then immortal mode's ledger moved snapshots on (The Session,
+above).
 
 ## Replays
 

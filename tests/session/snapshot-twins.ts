@@ -1,5 +1,5 @@
 // The snapshot tests' replays and their twin restores (tests/session/snapshot.test.ts,
-// tests/session/snapshot-dry-run.test.ts): the snapshot's sections (session.ts, v6), the controls that empty one
+// tests/session/snapshot-dry-run.test.ts): the snapshot's sections (session.ts, v7), the controls that empty one
 // of them (the actor render state, the size list, the shot record, the hit record), and everyTick, which restores
 // each tick's snapshot into a twin session and compares what it draws and reads with the source's.
 
@@ -47,7 +47,7 @@ export interface Sections {
 }
 
 /**
- * The snapshot layout of session.ts (v6): "GSES", version, sim length, sim,
+ * The snapshot layout of session.ts (v7): "GSES", version, sim length, sim,
  * option bits (4), degrade step (1), untypeset (4), governor length, governor,
  * render length, render, shot-record length, shot record, hit-record length,
  * hit record.

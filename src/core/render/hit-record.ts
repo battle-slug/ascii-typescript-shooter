@@ -25,12 +25,30 @@
 // - borderOn: the border shows for BORDER_TICKS ticks from the player's last
 //   hit; a new hit restarts it. Immortal mode's hits count (they land), and none
 //   lands on a dead player.
-// - The snapshot carries the record (encodeHitRecord, decodeHitRecord): ticks
-//   and creature indices only, so another grid keeps it, and no option or
-//   degrade step reaches it.
+// - Immortal mode's ledger (requirement R22's immortal mode, at the user's
+//   request: the IMMORTAL box shows the hits taken and the health going below
+//   0). recordHits, after its stamps, keeps while the mode is on the hits that
+//   landed since the switch-on (immHits) and the health and the armor the mode
+//   kept off them (keptHealth, keptArmor), from the sim's per-tick sums
+//   (sim/actors.ts hurtN, hurtDamage, hurtAbsorb): armor takes a hit's share
+//   while it lasts, so a tick's hits would have taken min(hurtAbsorb, the
+//   would-be armor) from armor, in any order, and the rest of their damage from
+//   health. While the mode is on nothing changes the real health or armor, so
+//   the would-be armor is the real armor less keptArmor, and the box's health,
+//   the real health less keptHealth, is the health at the switch-on less what
+//   the stint's hits would have taken: below 0 too, with no death, and no
+//   pickup moves it. Every tick that ends with the mode off zeroes the ledger,
+//   so each switch-on starts at 0, its own tick's hits counted; the switch-off
+//   tick's hits are mortal. The hits and the health kept saturate at
+//   LEDGER_MAX, and the armor's share is clamped at 0, so no ledger makes a hit
+//   take more than its damage.
+// - The snapshot carries the record (encodeHitRecord, decodeHitRecord): ticks,
+//   creature indices and the ledger only, so another grid keeps it, and no
+//   option or degrade step reaches it. A restore takes only a ledger the
+//   snapshot's own sim can hold (its immortal mode and armor; session.ts).
 //
-// Allocation-free per tick and per typeset: typed arrays only; the kill's tick,
-// a double past 2^31, stays inside fillHurtView.
+// Allocation-free per tick and per typeset: typed arrays and small integers
+// only; the kill's tick, a double past 2^31, stays inside fillHurtView.
 
 import { CreatureState } from '../sim/actors.ts';
 import type { Sim } from '../sim/state.ts';
@@ -42,6 +60,9 @@ export const HURT_TICKS = 12;
 /** Ticks the frame border shows red after the player's last hit: ages 0..BORDER_TICKS − 1 (0.27 s; 8 typesets at 30 Hz). */
 export const BORDER_TICKS = 16;
 
+/** The most the ledger counts of the hits, and of the health kept: it saturates there, exact below it. */
+export const LEDGER_MAX = 999_999;
+
 /** The tick a hit on a tick that is a multiple of 2^32 is stamped with, one tick early (its own stamp, 0, means none). */
 const WRAP_STAMP = 0xffffffff;
 
@@ -50,13 +71,19 @@ export interface HitRecord {
   readonly creature: Uint32Array;
   /** The player's last hit's tick mod 2^32; 0 for none. */
   player: number;
+  /** Immortal mode's ledger (see the header), all 0 while the mode is off: the hits landed since the switch-on, at most LEDGER_MAX. */
+  immHits: number;
+  /** The health the mode kept off those hits (their damage less the would-be armor's share), at most LEDGER_MAX. */
+  keptHealth: number;
+  /** The armor the mode kept off them: the would-be armor is the real armor less it. */
+  keptArmor: number;
   /** Scratch: each creature's health before the tick being run (hitBeforeTick). */
   readonly prev: Int32Array;
 }
 
 /** A record for a level of `n` creatures, with no hit in it. */
 export function createHitRecord(n: number): HitRecord {
-  return { creature: new Uint32Array(n), player: 0, prev: new Int32Array(n) };
+  return { creature: new Uint32Array(n), player: 0, immHits: 0, keptHealth: 0, keptArmor: 0, prev: new Int32Array(n) };
 }
 
 /** Before a stepSim: the creatures' health, for recordHits to compare. */
@@ -64,13 +91,28 @@ export function hitBeforeTick(r: HitRecord, sim: Sim): void {
   r.prev.set(sim.act.cHealth);
 }
 
-/** After that stepSim: stamps each creature whose health fell, and the player if a hit landed, with the tick just run. */
+/**
+ * After that stepSim: stamps each creature whose health fell, and the player if a hit landed, with the tick just run;
+ * then immortal mode's ledger, 0 after a tick that ends with the mode off, or the tick's hits kept against the
+ * would-be armor (the real armor, which the mode freezes, less the armor kept; never below 0).
+ */
 export function recordHits(r: HitRecord, sim: Sim): void {
   const a = sim.act;
   let now = sim.tick >>> 0;
   if (now === 0) now = WRAP_STAMP;
   for (let i = 0; i < a.n; i++) if ((a.cHealth[i] ?? 0) < (r.prev[i] ?? 0)) r.creature[i] = now;
   if (a.hurtN > 0) r.player = now;
+  if (a.immortal !== 1) {
+    r.immHits = 0;
+    r.keptHealth = 0;
+    r.keptArmor = 0;
+    return;
+  }
+  if (a.hurtN === 0) return;
+  const absorbed = Math.max(0, Math.min(a.hurtAbsorb, a.armor - r.keptArmor));
+  r.keptArmor += absorbed;
+  r.keptHealth = Math.min(LEDGER_MAX, r.keptHealth + a.hurtDamage - absorbed);
+  r.immHits = Math.min(LEDGER_MAX, r.immHits + a.hurtN);
 }
 
 /** Whether the frame border shows at `tick`: within BORDER_TICKS ticks of the player's last hit. */
@@ -118,8 +160,8 @@ export function fillHurtView(r: HitRecord, sim: Sim, tick: number, v: HurtView):
 // ---------------------------------------------------------------------------
 // Snapshot bytes (Session.snapshot: the last section)
 
-/** The record's bytes for `n` creatures: u32 player, u32 n, then n × u32 creature ticks. */
-export const hitRecordBytes = (n: number): number => 8 + 4 * n;
+/** The record's bytes for `n` creatures: u32 player, u32 n, n × u32 creature ticks, then the ledger: u32 hits, u32 health kept, u32 armor kept. */
+export const hitRecordBytes = (n: number): number => 20 + 4 * n;
 
 /** The record as deterministic little-endian bytes (hitRecordBytes). Allocates (snapshots only). */
 export function encodeHitRecord(r: HitRecord): Uint8Array<ArrayBuffer> {
@@ -129,16 +171,34 @@ export function encodeHitRecord(r: HitRecord): Uint8Array<ArrayBuffer> {
   v.setUint32(0, r.player, true);
   v.setUint32(4, n, true);
   for (let i = 0; i < n; i++) v.setUint32(8 + 4 * i, r.creature[i] ?? 0, true);
+  const o = 8 + 4 * n;
+  v.setUint32(o, r.immHits, true);
+  v.setUint32(o + 4, r.keptHealth, true);
+  v.setUint32(o + 8, r.keptArmor, true);
   return out;
 }
 
-/** Restores encodeHitRecord's bytes; false (and no change) when they are not a record of r's creature count: another length or another n. */
-export function decodeHitRecord(r: HitRecord, bytes: Uint8Array): boolean {
+/**
+ * Restores encodeHitRecord's bytes into a record for a sim whose immortal mode is `on`, with `armor` armor (the
+ * snapshot's own); false, and no change, when they are not a record of r's creature count (another length or another
+ * n), or hold a ledger no tick of that sim leaves: hits or health kept over LEDGER_MAX; hits with no health kept, or
+ * health or armor kept with no hit (a hit always takes more than armor's share); anything kept while the mode is off;
+ * more armor kept than the sim's armor.
+ */
+export function decodeHitRecord(r: HitRecord, bytes: Uint8Array, on: boolean, armor: number): boolean {
   const n = r.creature.length;
   if (bytes.length !== hitRecordBytes(n)) return false;
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (v.getUint32(4, true) !== n) return false;
+  const o = 8 + 4 * n;
+  const hits = v.getUint32(o, true);
+  const health = v.getUint32(o + 4, true);
+  const kept = v.getUint32(o + 8, true);
+  if (hits > LEDGER_MAX || health > LEDGER_MAX || (hits === 0) !== (health === 0) || (kept > 0 && (hits === 0 || kept > armor)) || (hits > 0 && !on)) return false;
   r.player = v.getUint32(0, true);
   for (let i = 0; i < n; i++) r.creature[i] = v.getUint32(8 + 4 * i, true);
+  r.immHits = hits;
+  r.keptHealth = health;
+  r.keptArmor = kept;
   return true;
 }

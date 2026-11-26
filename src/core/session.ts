@@ -39,10 +39,13 @@
 //   layout change keeps it.
 // - The hit record (render/hit-record.ts) keeps each creature's and the
 //   player's last hit tick, taken around every sim tick on the same paths (the
-//   creatures' health before and after, the sim's derived hurtN). Before every
-//   typeset it fills the frame's HurtView (fillHurtView, at the frame's tick),
-//   and hurtBorder reads it: the frame border's R15 cue for a player hit. It
-//   lives for the session and holds ticks, so a layout change keeps it.
+//   creatures' health before and after, the sim's derived hurtN), and immortal
+//   mode's ledger: the hits since the switch-on and the health and armor the
+//   mode kept off them (the sim's derived hurtDamage and hurtAbsorb). Before
+//   every typeset it fills the frame's HurtView (fillHurtView, at the frame's
+//   tick), and hurtBorder reads it: the frame border's R15 cue for a player
+//   hit. It lives for the session and holds ticks and counts, so a layout
+//   change keeps it.
 // - A probe view (dev only: the font-trial harness, trial/bakeoff.ts) is a
 //   typesetter input the caller owns and changes between typesets; it never
 //   touches the sim and is not in the snapshot.
@@ -75,11 +78,11 @@ import { createFlashGovernor, decodeGovernor, encodeGovernor, governLights, type
 import { borderOn, createHitRecord, decodeHitRecord, encodeHitRecord, fillHurtView, hitBeforeTick, recordHits } from './render/hit-record.ts';
 import { createProjection, renderYawOf } from './render/projection.ts';
 import { createShotRecord, decodeShotRecord, encodeShotRecord, fillShotView, recordShots, SHOT_VIEW_ROWS } from './render/shot-record.ts';
-import { killCount, type PICKUP_NAMES } from './sim/actors.ts';
+import { ACTOR_HEADER_BYTES, killCount, type PICKUP_NAMES } from './sim/actors.ts';
 import type { TickIntent } from './sim/input.ts';
 import { poseInto } from './sim/player.ts';
 import { activeWarnIds, activeWarnings, firedWarnIds } from './sim/warn.ts';
-import { createSim, decodeSimInto, encodeSim, simHash, stepSim, type Sim } from './sim/state.ts';
+import { createSim, creatureByteOffset, decodeSimInto, encodeSim, simHash, simStateBytes, stepSim, type Sim } from './sim/state.ts';
 import { FIST_PERIOD_TICKS, LAUNCHER_PERIOD_TICKS, MAX_RANGE, MAX_RANGE_CUT, RIFLE_PERIOD_TICKS } from './tuning.ts';
 import { actorRenderValid, carryActorRender, decodeActorRender, encodeActorRender, resetActorRender } from './typeset/actor-pass.ts';
 import { createTypesetter, typesetFrame, type OverlayFrame, type Typesetter } from './typeset/typesetter.ts';
@@ -386,12 +389,15 @@ function checkIntent(x: TickIntent, i: number): void {
  * change's, byte for byte. The shot record (render/shot-record.ts
  * encodeShotRecord) holds world points and the hit record
  * (render/hit-record.ts encodeHitRecord: u32 player, u32 n, n × u32 creature
- * ticks) ticks, so both are kept. Version 3 added the render section;
- * version 4 the governor's area budget and fall spacing; version 5 the shot
- * record; version 6 the hit record, the size list and the shot record's 96
- * entries. A restore takes its own version only.
+ * ticks, then immortal mode's ledger, u32 hits, u32 health kept, u32 armor
+ * kept) ticks and counts, so both are kept. A restore takes only a ledger the
+ * snapshot's own sim can hold, against its immortal mode and armor. Version 3
+ * added the render section; version 4 the governor's area budget and fall
+ * spacing; version 5 the shot record; version 6 the hit record, the size list
+ * and the shot record's 96 entries; version 7 the ledger. A restore takes its
+ * own version only.
  */
-export const SNAPSHOT_VERSION = 6;
+export const SNAPSHOT_VERSION = 7;
 const SNAP_MAGIC = [0x47, 0x53, 0x45, 0x53] as const;
 const SNAP_HEAD = 12;
 const SNAP_TAIL = 13;
@@ -693,18 +699,22 @@ export function createSession(cfg: SessionConfig): Session {
       if (!actorRenderValid(ar)) throw new SessionError('snapshot has a bad render state');
       const sb = bytes.subarray(q + 4, hq);
       if (!decodeShotRecord(createShotRecord(), sb)) throw new SessionError('snapshot has a bad shot record');
-      // Its length, and a creature count equal to this level's.
+      // Its length, a creature count equal to this level's, and a ledger the snapshot's own sim can hold: its immortal
+      // mode and armor, the actor header's u8 @17 and i32 @4, read only from a sim section of this level's length
+      // (from any other, off with no armor, which only an empty ledger passes; decodeSimInto then refuses it).
       const hb = bytes.subarray(hq + 4);
-      if (!decodeHitRecord(createHitRecord(sim.act.n), hb)) throw new SessionError('snapshot has a bad hit record');
+      const fits = n === simStateBytes(sim);
+      const ah = SNAP_HEAD + creatureByteOffset(sim, 0) - ACTOR_HEADER_BYTES;
+      if (!decodeHitRecord(createHitRecord(sim.act.n), hb, fits && v.getUint8(ah + 17) === 1, fits ? v.getInt32(ah + 4, true) : 0)) throw new SessionError('snapshot has a bad hit record');
       if (!isDegradeStep(step)) throw new SessionError('snapshot has a bad degrade step');
       const restored = optionsFromBits(bits);
       if (restored === null) throw new SessionError('snapshot has unknown option bits');
       const res = decodeSimInto(sim, bytes.subarray(SNAP_HEAD, SNAP_HEAD + n));
       if (!res.ok) throw new SessionError(`snapshot: ${res.reason}`);
       if (governor !== null) decodeGovernor(governor, gv);
-      // World points and ticks: kept on any grid. Typesets read them and never write them, so they need no second decode below.
+      // World points, ticks and counts: kept on any grid. Typesets read them and never write them, so they need no second decode below.
       decodeShotRecord(shots, sb);
-      decodeHitRecord(hits, hb);
+      decodeHitRecord(hits, hb, sim.act.immortal === 1, sim.act.armor);
       const p = caster.proj;
       const sameGrid = v.getUint16(r + 4, true) === p.N && v.getUint16(r + 6, true) === p.rows && v.getUint16(r + 8, true) === p.M;
       // On another grid the latches carry, and the bearing-keyed offsets and the size list reset, as on a layout change.

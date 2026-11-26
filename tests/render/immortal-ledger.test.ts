@@ -310,8 +310,7 @@ describe('the ledger, hit by hit: what each tick’s hits would have taken', () 
       expect(ledger(r), 'a tick ending with the mode off zeroes it').toEqual([0, 0, 0]);
       stints++;
     }
-    expect(stints).toBeGreaterThan(300);
-    expect(runOuts, 'stints whose armor ran out within a tick').toBeGreaterThan(100);
+    expect([stints, runOuts], 'the stints, and those whose armor ran out within a tick of two or more hits').toEqual([632, 620]);
   });
 
   it(`saturates at LEDGER_MAX (${LEDGER_MAX}), the hits and the health kept alike, exact below it: the box’s health stops ${LEDGER_MAX} below the switch-on’s`, () => {
@@ -602,7 +601,7 @@ describe('the per-hit reference: the box on every tick of every stint of the tog
     expect(long.bad).toEqual([]);
     expect(long.movedWithoutHit, 'ticks the ledger moved with no hit').toBe(0);
     expect([long.stints, long.on, long.end.hits]).toEqual([[2], 36_000 - 1, 2184]);
-    expect(long.multi).toBeGreaterThan(500);
+    expect([long.hitTicks, long.multi], 'ticks with a hit, and with two or three').toEqual([746, 721]);
     let partial = 0;
     let midTick = 0;
     for (let armor = 1; armor <= 40; armor++) {
@@ -612,8 +611,7 @@ describe('the per-hit reference: the box on every tick of every stint of the tog
       partial += run.partial;
       midTick += run.midTick;
     }
-    expect(partial, 'a hit took less than its share').toBeGreaterThanOrEqual(20);
-    expect(midTick, 'the armor ran out within a tick of two or more hits').toBeGreaterThanOrEqual(3);
+    expect([partial, midTick], 'ticks a hit took less than its share, and those of two or more hits: the armor ran out mid-tick').toEqual([28, 20]);
   });
 
   it('the dry run’s stint, through the launcher’s kill, the rifle taking over, the fist’s blows and kill, the drop taken and the slow refill: the ledger moves on its hit ticks only', { timeout: REPLAY_TIMEOUT_MS }, () => {

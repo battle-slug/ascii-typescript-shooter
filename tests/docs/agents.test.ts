@@ -5,11 +5,12 @@
 // - What a restore takes. A restore takes a snapshot of its own version only
 //   (src/core/session.ts restore, 'unsupported snapshot version';
 //   tests/session/snapshot.test.ts), so since the shot record made snapshots
-//   version 5 and the hit record version 6, one from before immortal mode
-//   (version 4) or before the hit record (version 5) is refused, though
-//   immortal mode left SIM_STATE_VERSION as it was. The doc names both versions'
-//   values, and every sentence about a snapshot of another version, or from
-//   before some change, says it is refused or rejected.
+//   version 5, the hit record version 6 and immortal mode's ledger version 7,
+//   one from before immortal mode (version 4), before the hit record (version
+//   5) or before the ledger (version 6) is refused, though immortal mode left
+//   SIM_STATE_VERSION as it was. The doc names both versions' values, and every
+//   sentence about a snapshot of another version, or from before some change,
+//   says it is refused or rejected.
 // - The overlay passes. The doc names them in the order typesetFrame calls them
 //   (src/core/typeset/typesetter.ts), each over the last. The order decides the
 //   glyph where a trace crosses an aim-mark cell.
@@ -78,7 +79,7 @@ describe('docs/agents.md: what a restore takes', () => {
 
   it('every sentence about a snapshot of another version, or from before a change, says it is refused', () => {
     const older = sentences(AGENTS).filter(olderSnapshot);
-    // Never vacuous: today the Snapshots bullet's sentence on versions 4 and 5, and immortal mode's note.
+    // Never vacuous: today the Snapshots bullet's sentence on versions 4, 5 and 6, and immortal mode's note.
     expect(older.length).toBeGreaterThan(0);
     expect(older.filter((s) => !REFUSED.test(s))).toEqual([]);
   });

@@ -11,10 +11,11 @@
 //   body where it fell. M is stateless: the record's kill tick fixes it.
 // - borderOn: the frame border, for BORDER_TICKS ticks from the player's last
 //   hit.
-// - Its snapshot bytes (u32 player, u32 n, n × u32 creature ticks) round-trip,
-//   and a record of another length or creature count is refused unchanged.
-// - Immortal mode's ledger (tests/render/immortal-ledger.test.ts) rides in the
-//   same bytes, and decodeHitRecord, given the immortal mode and the armor of
+// - Its snapshot bytes (u32 player, u32 n, n × u32 creature ticks, then the
+//   ledger below: u32 hits, health kept, armor kept) round-trip, and a record of
+//   another length or creature count is refused unchanged.
+// - Immortal mode's ledger (tests/render/immortal-ledger.test.ts) ends those
+//   bytes, and decodeHitRecord, given the immortal mode and the armor of
 //   the snapshot's own sim, takes only a ledger that sim can hold: refused
 //   unchanged are hits or health kept over LEDGER_MAX, hits with no health
 //   kept, health or armor kept with no hit (every hit takes more than armor's
@@ -300,22 +301,26 @@ describe('snapshot bytes', () => {
     const r = createHitRecord(5);
     r.player = 0xfffffff0;
     r.creature.set([0, 1, 77, 0xffffffff, 123456]);
+    r.immHits = 7;
+    r.keptHealth = 41;
+    r.keptArmor = 9;
     return r;
   }
 
-  it(`round-trip: 8 + 4n bytes, u32 player, u32 n, then n × u32 creature ticks`, () => {
+  it(`round-trip: 20 + 4n bytes, u32 player, u32 n, n × u32 creature ticks, then the ledger last: u32 hits, health kept, armor kept`, () => {
     const r = busy();
     const bytes = encodeHitRecord(r);
     expect(bytes).toHaveLength(hitRecordBytes(5));
-    expect(hitRecordBytes(5)).toBe(8 + 4 * 5);
+    expect(hitRecordBytes(5)).toBe(20 + 4 * 5);
     const v = new DataView(bytes.buffer);
     expect([v.getUint32(0, true), v.getUint32(4, true), v.getUint32(8 + 4 * 2, true)]).toEqual([0xfffffff0, 5, 77]);
+    expect([8, 12, 16].map((o) => v.getUint32(o + 4 * 5, true)), 'the ledger, after the creature ticks').toEqual([7, 41, 9]);
     const back = createHitRecord(5);
-    expect(decodeHitRecord(back, bytes, false, 0)).toBe(true);
-    expect([back.player, ...back.creature]).toEqual([r.player, ...r.creature]);
+    expect(decodeHitRecord(back, bytes, true, 9)).toBe(true);
+    expect([back.player, ...back.creature, back.immHits, back.keptHealth, back.keptArmor]).toEqual([r.player, ...r.creature, 7, 41, 9]);
     expect(encodeHitRecord(back)).toEqual(bytes);
-    // A level with no creatures: 8 bytes.
-    expect(encodeHitRecord(createHitRecord(0))).toEqual(new Uint8Array(8));
+    // A level with no creatures: 20 bytes, all 0 with no hit.
+    expect(encodeHitRecord(createHitRecord(0))).toEqual(new Uint8Array(20));
   });
 
   it('refuses a short, a long or a wrong-count record, and changes nothing', () => {

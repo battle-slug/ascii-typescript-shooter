@@ -29,7 +29,7 @@ import { fovFor } from '../../src/core/layout/solve.ts';
 import { BAM_TURN } from '../../src/core/math/angle.ts';
 import { parseLevel, type Level } from '../../src/core/level/format.ts';
 import { createHurtView } from '../../src/core/render/contracts.ts';
-import { createHitRecord, fillHurtView, hitBeforeTick, HURT_TICKS, recordHits } from '../../src/core/render/hit-record.ts';
+import { createHitRecord, fillHurtView, hitBeforeTick, hitRecordBytes, HURT_TICKS, recordHits } from '../../src/core/render/hit-record.ts';
 import { createProjection, type Projection } from '../../src/core/render/projection.ts';
 import { expandReplay } from '../../src/core/replay/format.ts';
 import { sessionForReplay } from '../../src/core/replay/run.ts';
@@ -549,7 +549,8 @@ describe('the replays', () => {
 
   // R5's threats first, with the dying hold: at every typeset that holds a dying row, a twin restored from the
   // snapshot with the kills' stamps taken out of its hit record (so no dying row) draws every live letter, warning
-  // and projectile exactly where, and as, the frame does.
+  // and projectile exactly where, and as, the frame does. The hit record ends the snapshot (render/hit-record.ts:
+  // u32 player, u32 n, the n creature stamps, then immortal mode's ledger).
   describe.each(gateLayouts([PORTRAIT, LANDSCAPE]))('at %s: no live letter, warning or projectile loses a cell to a dying row', (layout) => {
     it.each(['crowd-alert', 'dry-run', 'stress-arena', 'weapon-switch'])('%s', (name) => {
       const rp = replay(name);
@@ -575,7 +576,8 @@ describe('the replays', () => {
         checked++;
         const snap = s.snapshot();
         const v = new DataView(snap.buffer);
-        for (const id of dead) v.setUint32(snap.length - 4 * n + 4 * (id - 1), 0, true);
+        const stamps = snap.length - hitRecordBytes(n) + 8;
+        for (const id of dead) v.setUint32(stamps + 4 * (id - 1), 0, true);
         twin.restore(snap);
         const a = s.frame('cells');
         const b = twin.frame('cells');

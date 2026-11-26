@@ -1,10 +1,10 @@
-// Snapshots (session.ts SNAPSHOT_VERSION, 6) carry the render state: the actor
+// Snapshots (session.ts SNAPSHOT_VERSION, 7) carry the render state: the actor
 // pass's (typeset/actor-pass.ts: the crowd's sticky offsets, the
 // BANDS.approach and BANDS.pickupForm latches and, since version 6, the
 // creature art's size list), the shot record (render/shot-record.ts: the
 // player's last shots, since version 5) and, since version 6, the hit record
-// (render/hit-record.ts: each creature's and the player's last hit), the last
-// section.
+// (render/hit-record.ts: each creature's and the player's last hit, and since
+// version 7 immortal mode's ledger), the last section.
 // A restore with actors in view re-renders the frames of an uninterrupted run:
 // snapshot at tick t, run to t + K, restore, run to t + K again, and every
 // frame (golden: every plane, the overlay and the header) is the same, and at
@@ -68,7 +68,7 @@ import { createShotRecord, encodeShotRecord, recordShots, RecordKind, SHOT_ENTRY
 import { SessionError, SNAPSHOT_VERSION, type Session } from '../../src/core/session.ts';
 import { ACTOR_HEADER_BYTES } from '../../src/core/sim/actors.ts';
 import type { TickIntent } from '../../src/core/sim/input.ts';
-import { createSim, creatureByteOffset, stepSim } from '../../src/core/sim/state.ts';
+import { createSim, creatureByteOffset, decodeSimInto, simHash, stepSim } from '../../src/core/sim/state.ts';
 import { SLOT_COUNT } from '../../src/core/typeset/creature-art.ts';
 import { readLevel, readReplay, replayPath } from '../../tools/lib/files.ts';
 import {
@@ -169,15 +169,15 @@ describe('the render section', () => {
     return o.s;
   };
 
-  it(`the header carries SNAPSHOT_VERSION (6); an older version, 5 among them, is rejected with an error naming both versions, and nothing changes`, () => {
+  it(`the header carries SNAPSHOT_VERSION (7); another version, 6 and 5 among them, is rejected with an error naming both versions, and nothing changes; a sim state is no snapshot: the refused snapshot's own sim section still restores into a sim (SIM_STATE_VERSION unchanged)`, () => {
     const s = at(60);
     const snap = s.snapshot();
-    expect(SNAPSHOT_VERSION).toBe(6);
+    expect(SNAPSHOT_VERSION).toBe(7);
     expect(new DataView(snap.buffer).getUint32(4, true)).toBe(SNAPSHOT_VERSION);
     const h = s.simHash();
     const f = s.frame('golden');
     const before = s.snapshot();
-    for (const version of [5, 4, 7]) {
+    for (const version of [6, 5, 8]) {
       const old = snap.slice();
       new DataView(old.buffer).setUint32(4, version, true);
       expect(() => s.restore(old), `version ${version}`).toThrow(new RegExp(`version ${version}\\b.*\\b${SNAPSHOT_VERSION}\\b`));
@@ -185,6 +185,14 @@ describe('the render section', () => {
       expect(s.frame('golden')).toBe(f);
       expect(same(s.snapshot(), before), `version ${version}: the session unchanged`).toBe(true);
     }
+    // The version 6 snapshot's sim section, a sim state, restores into a bare sim as any sim state of this build does.
+    const old = snap.slice();
+    new DataView(old.buffer).setUint32(4, 6, true);
+    const lv = parseLevel(readLevel(CROWD.level));
+    if (!lv.ok) throw new Error(lv.reason);
+    const sim = createSim(lv.level, readReplay(replayPath(CROWD.name)).header.seed);
+    expect(decodeSimInto(sim, old.subarray(12, 12 + new DataView(old.buffer).getUint32(8, true)))).toEqual({ ok: true });
+    expect([sim.tick, simHash(sim)]).toEqual([60, h]);
   });
 
   it('a truncated, padded or corrupt render section, shot record or hit record is rejected and nothing changes', { timeout: 30_000 }, () => {
@@ -587,13 +595,14 @@ function bareHits(c: Case): { step: (i: TickIntent) => number; hits: () => Uint8
 }
 
 describe('the hit record', () => {
-  it('is the snapshot’s last section: its length, then 8 + 4n bytes, n the level’s creatures (26 on typesetter-test, 12 on stress-arena)', () => {
+  it('is the snapshot’s last section: its length, then 20 + 4n bytes, n the level’s creatures (26 on typesetter-test, 12 on stress-arena)', () => {
     for (const [c, n] of [
       [SWITCH, 26],
       [STRESS, 12],
     ] as const) {
       const snap = open(c).s.snapshot();
       const v = new DataView(snap.buffer);
+      expect(hitRecordBytes(n), c.name).toBe(20 + 4 * n);
       expect(v.getUint32(snap.length - hitRecordBytes(n) - 4, true), c.name).toBe(hitRecordBytes(n));
       expect(same(split(snap).hits, encodeHitRecord(createHitRecord(n))), `${c.name}: none yet`).toBe(true);
     }
@@ -728,8 +737,10 @@ function bareLedger(c: Case): { step: (i: TickIntent) => void; hits: () => Uint8
 }
 
 describe('immortal mode’s ledger, the end of the hit record', () => {
-  it.each([...TICK_PATHS, ...BATCH_PATHS])('stress-arena, on at tick 1, off at 401 and on again at 601: $name keeps the ledger a bare sim beside it keeps, the hit record’s last 12 bytes', (p) => {
-    const all = toggles([1, 401, 601]);
+  // stress-arena's last hit lands on tick 585: on at 2 (armor 100), off at 301 and on again at 401, both stints keep hits.
+  const CATCH_UP: StepPath = { name: "a list of 7, render 'last' (a catch-up)", ticks: 7, step: (s, xs) => s.step(xs, { render: 'last' }) };
+  it.each([...TICK_PATHS, ...BATCH_PATHS, CATCH_UP])('stress-arena, on at tick 2, off at 301 and on again at 401: $name keeps the ledger a bare sim beside it keeps, the hit record’s last 12 bytes', (p) => {
+    const all = toggles([2, 301, 401]);
     const { s } = open(STRESS);
     const bare = bareLedger(STRESS);
     const bad: number[] = [];
@@ -743,12 +754,16 @@ describe('immortal mode’s ledger, the end of the hit record', () => {
       if (bare.ledger().some((x) => x !== 0)) held++;
     }
     expect(bad.slice(0, 5), `ticks whose record differed (${bad.length})`).toEqual([]);
-    expect(held * p.ticks, 'ticks with a ledger').toBeGreaterThan(400);
+    expect(held * p.ticks, 'ticks with a ledger').toBeGreaterThan(700);
   }, 120_000);
 
-  describe.each([1, 2])('stress-arena with the mode on at tick %i, off at 401 and on again at 601', (on) => {
+  describe.each([
+    [1, 401, 601, 380],
+    [2, 401, 601, 380],
+    [2, 301, 401, 700],
+  ])('stress-arena with the mode on at tick %i, off at %i and on again at %i', (on, off, again, least) => {
     it('a twin restored at every tick holds the source’s ledger and runs on to its snapshot, byte for byte; the control, restored with the ledger zeroed, runs on to another snapshot on every tick after one that held something with the mode still on, and on no other', () => {
-      const all = toggles([on, 401, 601]);
+      const all = toggles([on, off, again]);
       const src = open(STRESS).s;
       const twin = open(STRESS).s;
       const cold = open(STRESS).s;
@@ -773,7 +788,7 @@ describe('immortal mode’s ledger, the end of the hit record', () => {
       }
       expect(restored, 'ticks whose restored record differed').toEqual([]);
       expect(ranOn, 'ticks whose twin, restored a tick before, differed').toEqual([]);
-      expect(held.length, 'ticks after one with a ledger, the mode on').toBeGreaterThan(400);
+      expect(held.length, 'ticks after one with a ledger, the mode on').toBeGreaterThan(least);
       expect(coldOn).toEqual(held);
     }, 120_000);
   });

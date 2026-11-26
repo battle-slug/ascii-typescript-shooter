@@ -52,7 +52,7 @@ const LANDSCAPE = 'pixel4a-landscape';
 /** Ticks run on after each restore: two size epochs. */
 const AHEAD = 2 * SIZE_EPOCH_TICKS;
 
-/** A snapshot's sections (session.ts, SNAPSHOT_VERSION 6), each without its length field. */
+/** A snapshot's sections (session.ts, SNAPSHOT_VERSION 7), each without its length field. */
 interface Sections {
   /** "GSES", the version, the sim, the option bits, the degrade step, the untypeset ticks and the governor's length. */
   readonly head: Uint8Array;
@@ -88,7 +88,7 @@ function sections(b: Uint8Array): Sections {
   let z = s;
   for (let l = 0; l < 2; l++) z += 2 + 3 * v.getUint16(z, true);
   const h = q + 4 + v.getUint32(q, true);
-  if (b.length !== h + 4 + v.getUint32(h, true)) throw new Error('not a version 6 snapshot');
+  if (b.length !== h + 4 + v.getUint32(h, true)) throw new Error('not a version 7 snapshot');
   return { head: b.subarray(0, t + 13), governor: b.subarray(t + 13, g), grid: b.subarray(r, r + 6), sticky: b.subarray(r + 6, s), latches: b.subarray(s, z), sizes: b.subarray(z, q), shots: b.subarray(q + 4, h), hits: b.subarray(h + 4) };
 }
 
