@@ -3,8 +3,8 @@
 // as .replay.txt text. The text parses, and replaying it gives the live run's
 // per-tick simHash; marks land at their tick; a full recorder keeps the start
 // (a replay always runs from tick 0) and counts what it dropped. The text is
-// the lowest intent= version that holds the run: v3 with the fist, v2 with an
-// immortal toggle, else v1.
+// the lowest intent= version that holds the run: v4 with a fractional strafe,
+// v3 with the fist, v2 with an immortal toggle, else v1.
 
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_RENDER_OPTIONS, withOptions } from '../../src/core/options.ts';
@@ -95,6 +95,39 @@ describe('the intent recorder', () => {
     const rifle = { ...parsed.replay, runs: parsed.replay.runs.map((r) => ({ ...r, intent: { ...r.intent, weapon: r.intent.weapon === 3 ? (0 as const) : r.intent.weapon } })) };
     expect(runReplay(rifle, LEVEL).hashes.ticks.map((h) => h.sim)).not.toEqual(sims);
   }, REPLAY_TIMEOUT_MS);
+
+  it('records the strafe as an amount: ±1, ±½ and ±⅛ come back exactly beside every other field of the tick (move, fire, use, weapon, the toggle), offered as intent=v4 text with the v2 columns comment that replays every simHash of the live run', () => {
+    const strafes = [1, 0.5, 0.125, 0, -0.125, -0.5, -1];
+    const live = createSession({ level: LEVEL, seed: 0, layout: 'pixel4a-portrait' });
+    const rec = createIntentRecorder();
+    const sims = [live.simHash()];
+    const taken: TickIntent[] = [];
+    for (let t = 0; t < 400; t++) {
+      const x: TickIntent = { ...intent(t), strafe: strafes[(t >> 2) % strafes.length] ?? 0, weapon: t === 90 ? 3 : intent(t).weapon, toggleImmortal: t === 1 || t === 300 ? 1 : 0 };
+      rec.record(x);
+      taken.push(x);
+      live.step(x, { render: 'none' });
+      sims.push(live.simHash());
+    }
+    const text = rec.text(HEADER);
+    expect(text.split('\n').slice(0, 2)).toEqual([expect.stringMatching(/^#replay format=v1 intent=v4 /), REPLAY_COLUMNS_COMMENT_V2]);
+    const parsed = parseReplay(text);
+    if (!parsed.ok) throw new Error(`${parsed.line}: ${parsed.reason}`);
+    expect(expandReplay(parsed.replay)).toEqual(taken);
+    expect(new Set(expandReplay(parsed.replay).map((x) => x.strafe))).toEqual(new Set(strafes));
+    expect(runReplay(parsed.replay, LEVEL).hashes.ticks.map((h) => h.sim)).toEqual(sims);
+    // The control: with each fractional strafe made whole the replay is another run (the sim steps the amount).
+    const whole = { ...parsed.replay, runs: parsed.replay.runs.map((r) => ({ ...r, intent: { ...r.intent, strafe: Math.sign(r.intent.strafe) } })) };
+    expect(runReplay(whole, LEVEL).hashes.ticks.map((h) => h.sim)).not.toEqual(sims);
+  }, REPLAY_TIMEOUT_MS);
+
+  it('a recording whose strafes are all whole keeps its version: v1, v2 or v3 as before', () => {
+    const rec = createIntentRecorder();
+    for (let t = 0; t < 50; t++) rec.record({ ...intent(t), strafe: [-1, 0, 1][t % 3] ?? 0 });
+    expect(rec.text(HEADER).split('\n')[0]).toMatch(/^#replay format=v1 intent=v1 /);
+    rec.record({ ...IDLE_INTENT, strafe: -0.5 });
+    expect(rec.text(HEADER).split('\n')[0]).toMatch(/^#replay format=v1 intent=v4 /);
+  });
 
   it('a recording that never toggles is intent=v1, as before; one that toggles but never selects weapon 3 is v2', () => {
     const rec = createIntentRecorder();

@@ -167,6 +167,34 @@ describe('step', () => {
     expect(s.tick).toBe(3);
   });
 
+  it('takes a strafe as an amount: every multiple of 1/8 from −1 to 1, 0 and −0 among them, steps the sim, half a walk at ±½', () => {
+    const eighths = Array.from({ length: 17 }, (_, k) => (k - 8) / 8);
+    const s = open();
+    s.step([...eighths, -0, 0.0].map((strafe) => intent({ strafe })), { render: 'none' });
+    expect(s.tick).toBe(19);
+    // The sim steps the amount: ½ is half a walk sideways (sim/player.ts), as the twin shows.
+    const half = open();
+    const whole = open();
+    half.step(intent({ strafe: 0.5 }));
+    whole.step(intent({ strafe: 1 }));
+    const start = open().state().player;
+    const [h, w] = [half.state().player, whole.state().player];
+    expect(Math.hypot(h.x - start.x, h.y - start.y)).toBeCloseTo(Math.hypot(w.x - start.x, w.y - start.y) / 2, 12);
+  });
+
+  it('refuses a strafe that is not a number, a multiple of 1/8, from −1 to 1, with its message, before any tick runs', () => {
+    const message = 'intent 0: strafe must be a multiple of 1/8 from -1 to 1';
+    const bad: unknown[] = [0.3, 1.125, -1.125, 2, -2, 1 / 16, -1 / 16, 0.1, 1e-9, NaN, Infinity, -Infinity, '0.5', '0', '0.0', '-0.0', '0.000', '1', '', true, null, undefined, {}, [0.5], 0n];
+    const s = open();
+    const before = s.simHash();
+    for (const strafe of bad) {
+      expect(() => s.step({ ...IDLE_INTENT, strafe } as unknown as TickIntent), String(strafe)).toThrow(message);
+      expect(() => s.step([IDLE_INTENT, { ...IDLE_INTENT, strafe } as unknown as TickIntent]), String(strafe)).toThrow('intent 1: strafe must be a multiple of 1/8 from -1 to 1');
+    }
+    expect(s.tick).toBe(0);
+    expect(s.simHash()).toBe(before);
+  });
+
   it('takes weapon 3, the fist, as an intent: the summary’s weapon is 3 from that tick, and 1 and 2 pick the guns again', () => {
     const s = open();
     s.step(intent({ weapon: 3 }));
