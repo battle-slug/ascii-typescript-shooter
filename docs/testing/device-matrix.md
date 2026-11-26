@@ -111,4 +111,22 @@ Revised before Stage 2, on 2026-11-24, at the user's request: the creatures' art
 - [ ] A rifle hit turns the creature red for a moment, in its pain pose, near and far (a far one's letter turns red); a launcher kill stays where it fell, red, for a moment, then vanishes.
 - [ ] With immortal mode on, each hit the player takes turns the black edge of the view and the margins dark red for a moment, never over a glyph; `HP` stays put.
 
+Revised before Stage 2, on 2026-11-26, at the user's request: ammo's look, the drops, the out-of-ammo signal, the switch, the refill, the fist and the kill counter, also checked in Firefox by hand, and after any change to `src/web/ui/status.ts`, `src/core/input/status.ts`, `src/core/sim/actors.ts` or `src/core/typeset/weapon.ts`:
+
+- [ ] `KILLS 0` shows at the bottom left from the first frame, behind the start dialog too, and counts each kill.
+- [ ] With immortal mode on, held Space with the rifle runs the ammo down: `LOW AMMO` / `2 needs 5` at 5 rounds, then `OUT OF AMMO` / `+5 in 5s` / `3 fist` at the bottom right, counting down a second at a time; 5 s later the 5 rounds turn it to `LOW AMMO` in place, never hidden in between. 2 does nothing then.
+- [ ] 3 shows the fist resting one row low; Space strikes, the fist rising and falling back inside its place, and two blows kill a gunner within reach, whose 10 rounds lie where it fell as `{=}` (or `$` far off) and are taken by walking onto them.
+- [ ] The level's ammo pickup draws `{=}` near, health and armor `{+}`.
+
+Revised before Stage 2, on 2026-11-26, at the user's request: the keyboard turns and strafes slower without Shift, and Shift held gives the full rates:
+
+- [ ] Firefox by hand, both rates: Left held turns slowly, starting fine and speeding up; with Shift held it turns at the full rate at once, and A or D strafe half as far without Shift. W, S, Up and Down move the same with Shift and without.
+- [ ] Shift+Esc while playing pauses, in Chrome on Windows, Linux and ChromeOS and in Firefox on every desktop. Record whether the browser's own task manager (Chrome's window, Firefox's about:processes tab) also opens: expected not, since the page takes the key during play. This record confirms or corrects what the docs say is expected.
+- [ ] Windows: five Shift presses (Sticky Keys) and the right Shift held 8 s (Filter Keys) pause the game through the OS question and resume cleanly; record which answer Space gives while the question has focus. With Filter Keys on, record whether a 50 ms tap of Left still turns (expected: ignored), then turn it off again (Settings, Accessibility, Keyboard). With Sticky Keys on, a latched Shift then Left turns fast.
+- [ ] Every desktop browser: both Shift keys held, then one released: at most a brief slow-down. The turn is slow until the next key event that reports Shift (a key press, or a held key's auto-repeat a few hundredths of a second later); with both released it is slow at once.
+- [ ] Linux, X11 and Wayland, Chrome and Firefox: hold ArrowLeft, press Shift: the turn speeds up at once; release it: the turn slows at once. The release checks the platform, not the page, which clears the fast rates on a Shift key's own keyup whatever it reports; the press checks the keydown direction, which has no such guard.
+- [ ] Tablets with a hardware keyboard (iPadOS Safari, Android Chrome): Shift held then Left turns fast; Shift pressed and released mid-turn speeds up and slows at once; Shift+I toggles once; Esc with Shift pauses.
+- [ ] macOS: a Shift released while Cmd is held does not leave the turn fast.
+- [ ] Every device: the slow turn shows no stepping (origin R12), and Shift with two or three other keys reaches the game (keyboard ghosting).
+
 Note the Firefox version and the OS in the stage gate notes.
