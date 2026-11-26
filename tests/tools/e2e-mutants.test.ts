@@ -111,19 +111,19 @@ describe('the e2e mutants', () => {
       typesetter: 1,
       immortalUi: 3,
       shader: 1,
-      actorPass: 2,
+      actorPass: 3,
       statusRules: 1,
       legend: 3,
       simInput: 4,
     });
-    expect(MUTANTS).toHaveLength(62);
+    expect(MUTANTS).toHaveLength(63);
     // frame()'s own first-tick flag, apart from the keyboard tick it shares with the agent's 'keys' (the rAF-loop test).
     expect(MUTANTS.find((m) => m.find === 'keyboardTick(i === 0)')).toMatchObject({ file: 'src/web/main.ts', replace: 'keyboardTick(false)', test: { file: 'frame-loop.e2e.test.ts' } });
   });
 
-  it("the red cues' mutants (R9's tint and dying hold, R15's border): the border's getter both ways, its upload, the band's ink rule, the sim's count of a hit and immortal mode's, the tick's record, the tint and the hold, one for each of the two cues' e2e tests at least", () => {
+  it("the red cues' mutants (R9's tint and dying hold, R15's border): the border's getter both ways, its upload, the band's ink rule, the sim's count of a hit and immortal mode's, the tick's record, the tint, the hold and its place, one for each of the two cues' e2e tests at least", () => {
     const red = MUTANTS.filter((m) => m.test.file === 'hurt-border.e2e.test.ts' || m.test.file === 'hurt-creature.e2e.test.ts');
-    expect(red.map((m) => m.id).sort()).toEqual(['band-over-ink', 'border-off', 'border-on', 'border-unset', 'immortal-unhurt', 'no-dying', 'no-hits', 'no-hurt', 'tint-species']);
+    expect(red.map((m) => m.id).sort()).toEqual(['band-over-ink', 'border-off', 'border-on', 'border-unset', 'dying-moved', 'immortal-unhurt', 'no-dying', 'no-hits', 'no-hurt', 'tint-species']);
     // The four border tests and the three creature tests: each catches one at least.
     expect(new Set(red.filter((m) => m.test.file === 'hurt-border.e2e.test.ts').map((m) => m.test.title)).size, 'the border tests').toBe(4);
     expect(new Set(red.filter((m) => m.test.file === 'hurt-creature.e2e.test.ts').map((m) => m.test.title)).size, 'the creature tests').toBe(3);
@@ -132,6 +132,9 @@ describe('the e2e mutants', () => {
     expect(red.find((m) => m.id === 'band-over-ink')?.replace).toContain('uBorder != 0');
     // recordHits dropped from tick() only, which every lockstep and rAF step runs: the batch loop keeps its own.
     expect(red.find((m) => m.id === 'no-hits')).toMatchObject({ file: 'src/core/session.ts', replace: 'untypeset += 1;' });
+    // The hold's place: the dying row drawn off the point the creature fell on, which the kill test's cells catch.
+    expect(red.find((m) => m.id === 'dying-moved')).toMatchObject({ file: 'src/core/typeset/actor-pass.ts', find: 'f[F_AX] = hurt.x[k] ?? 0;', test: { file: 'hurt-creature.e2e.test.ts' } });
+    expect(red.find((m) => m.id === 'dying-moved')?.test).toEqual(red.find((m) => m.id === 'no-dying')?.test);
   });
 
   it("R24's mutants (the out-of-ammo signal, the refill, the switch, the fist, the drops and the kill counter): each of their five e2e files catches one at least, and the labels' mount behind __DEV_TOOLS__ is built for production", () => {

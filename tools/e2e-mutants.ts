@@ -285,6 +285,14 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
     test: T.tint,
   },
   { id: 'no-dying', file: 'src/core/typeset/actor-pass.ts', find: 'for (let k = 0; k < hurt.count; k++) {', replace: 'for (let k = 0; k < 0; k++) {', breaks: 'a killed creature never held: the dying rows skipped', test: T.kill },
+  {
+    id: 'dying-moved',
+    file: 'src/core/typeset/actor-pass.ts',
+    find: 'f[F_AX] = hurt.x[k] ?? 0;',
+    replace: 'f[F_AX] = (hurt.x[k] ?? 0) + 0.6;',
+    breaks: 'a killed creature held 0.6 cells east of where it fell',
+    test: T.kill,
+  },
   // R24's: the kill counter, the out-of-ammo signal, the refill, the launcher's rule and the switch, the fist and the drops.
   { id: 'kills-zero', file: SESSION, find: 'get kills() {\n      return killCount(sim.act);', replace: 'get kills() {\n      return 0;', breaks: 'Session.kills reads 0: the counter never counts a kill', test: T.kills },
   { id: 'status-unshown', file: 'src/web/main.ts', find: 'statusUi.show(session.kills, session.ammoState);', replace: '', breaks: "the page never shows the Session's kills and ammo state: no signal", test: T.drain },
