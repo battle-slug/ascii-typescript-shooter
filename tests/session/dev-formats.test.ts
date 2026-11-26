@@ -9,9 +9,12 @@
 //   makes its own) throws SessionError for each, naming the dev formats, and
 //   the throw changes nothing.
 // - Everything else it serves exactly as the Session made with them does, tick
-//   for tick through a replay's hits, warnings and frame border: the copy
-//   text, the cells, the overlay, every getter, the warning ids, the sim hash,
-//   snapshots both ways, option and layout changes.
+//   for tick through a replay's hits, warnings, kills and frame border: the
+//   copy text, the cells, the overlay, every getter (the kill count, the ammo
+//   state and immortal mode's ledger, its hits taken and would-be health,
+//   among them: the replay never turns the mode on, so the snapshots' case
+//   turns it on at tick 2), the warning ids, the sim hash, snapshots both
+//   ways, option and layout changes.
 // - Tests, tools and the dev and preview builds make their Sessions with them
 //   (dev-formats.ts createSession), and the formats read the frame the
 //   Session holds.
@@ -30,6 +33,8 @@ if (!OPTIONS.ok) throw new Error(OPTIONS.reason);
 /** The replay's Session, as replay/run.ts sessionForReplay makes it. */
 const CFG: SessionConfig = { level: level(RP.header.level), seed: RP.header.seed, layout: RP.header.layout, options: OPTIONS.options, degradeStep: OPTIONS.degradeStep, name: NAME };
 const INTENTS = RP.runs.flatMap((r) => Array.from({ length: r.count }, () => r.intent));
+/** The same with immortal mode turned on at tick 2 (after tick 1's armor pickups), so its ledger counts the hits from tick 16. */
+const IMMORTAL = INTENTS.map((x, i) => (i === 1 ? { ...x, toggleImmortal: 1 as const } : x));
 /** The ticks run side by side: the border shows on 169 of them, warnings are in progress on 75 and 5 land. */
 const RUN = 300;
 
@@ -74,7 +79,11 @@ function served(s: Session): Record<string, unknown> {
     overlay: planeOf(s.overlay.gpu),
     activeWarnings: s.activeWarnings,
     immortal: s.immortal,
+    immortalHits: s.immortalHits,
+    wouldHealth: s.wouldHealth,
     hurtBorder: s.hurtBorder,
+    kills: s.kills,
+    ammoState: s.ammoState,
     warnIds: [...warn.subarray(0, nWarn)],
     firedWarnIds: [...fired.subarray(0, nFired)],
     sim: s.simHash(),
@@ -114,7 +123,7 @@ describe('a Session made without the dev formats', () => {
       const bare = createBareSession(CFG);
       const dev = createSession(CFG);
       expect(served(bare)).toEqual(served(dev));
-      const seen = { border: 0, warnings: 0, fired: 0 };
+      const seen = { border: 0, warnings: 0, fired: 0, kills: 0 };
       for (const intent of INTENTS.slice(0, RUN)) {
         bare.step(intent, { render: 'every' });
         dev.step(intent, { render: 'every' });
@@ -123,20 +132,24 @@ describe('a Session made without the dev formats', () => {
         if (bare.hurtBorder) seen.border++;
         if (bare.activeWarnings > 0) seen.warnings++;
         if ((b['firedWarnIds'] as readonly number[]).length > 0) seen.fired++;
+        if (bare.kills > 0) seen.kills++;
       }
       expect(bare.tick).toBe(RUN);
-      // Never vacuous: the run shows the frame border, warnings in progress and landed warnings.
+      // Never vacuous: the run shows the frame border, warnings in progress and landed warnings, and counts kills.
       expect(seen.border).toBeGreaterThan(0);
       expect(seen.warnings).toBeGreaterThan(0);
       expect(seen.fired).toBeGreaterThan(0);
+      expect(seen.kills).toBeGreaterThan(0);
     },
     REPLAY_TIMEOUT_MS,
   );
 
-  it("its snapshots are the other's, both ways; restores, option and layout changes, re-renders and batches serve the same", () => {
+  it("its snapshots are the other's, both ways, immortal mode's ledger in them; restores, option and layout changes, re-renders and batches serve the same", { timeout: REPLAY_TIMEOUT_MS }, () => {
     const bare = createBareSession(CFG);
     const dev = createSession(CFG);
-    for (const s of [bare, dev]) s.step(INTENTS.slice(0, 120), { render: 'every' });
+    for (const s of [bare, dev]) s.step(IMMORTAL.slice(0, 120), { render: 'every' });
+    // Never vacuous: the ledger has hits, and the would-be health is below the real one.
+    expect([dev.immortal, dev.immortalHits > 0, dev.wouldHealth < dev.state().player.health]).toEqual([true, true, true]);
     expect([...bare.snapshot()]).toEqual([...dev.snapshot()]);
     // Each restores the other's snapshot into a fresh Session, and both run on from it.
     const twinBare = createBareSession(CFG);
@@ -145,12 +158,12 @@ describe('a Session made without the dev formats', () => {
     twinDev.restore(bare.snapshot());
     expect(served(twinBare)).toEqual(served(twinDev));
     for (const s of [bare, dev, twinBare, twinDev]) {
-      s.step(INTENTS.slice(120, 160), { render: 'last' });
+      s.step(IMMORTAL.slice(120, 160), { render: 'last' });
       s.setOptions({ mono: true, degradeStep: 1 });
       s.setLayout('pixel4a-landscape');
       s.render();
-      s.step(INTENTS.slice(160, 200), { render: 'none' });
-      s.step(INTENTS[200]!);
+      s.step(IMMORTAL.slice(160, 200), { render: 'none' });
+      s.step(IMMORTAL[200]!);
     }
     expect(bare.typesets).toBe(dev.typesets);
     expect(twinBare.typesets).toBe(twinDev.typesets);
