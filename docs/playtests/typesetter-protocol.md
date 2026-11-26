@@ -39,7 +39,7 @@ These exist:
 
 Two things are still missing:
 - the preview deploy, which is written up in [../testing/preview-deploy.md](../testing/preview-deploy.md) but not set up yet;
-- for the hitscan trials, a preview-only trial trigger that starts the far gunner's warning at a set delay. It is needed before the first gate. Player damage can already be turned off: immortal mode, Shift+I, in every build.
+- for the hitscan trials, a preview-only trial trigger that starts the far gunner's warning at a set delay. It is needed before the first gate. Player damage can already be turned off: immortal mode, Shift+I, in every build. While the ten trials run the trigger must also hide the frame border and the `IMMORTAL` box's numbers (revised before Stage 2, on 2026-11-26, at the user's request): each warning's shot lands at its end, 15 ticks (0.25 s) after its first frame, inside the 1.0 s window that counts a "now", and at that moment the border turns red and the box's numbers change, so a tester could answer the hit, not the warning. Nothing in the game changes for it.
 
 ## Scenes
 
@@ -91,7 +91,7 @@ Scored separately: the tester names all 7 creatures (species and alert state), f
 
 ### Hitscan warning: 10 trials (portrait phone)
 
-- **Setup:** the far hitscan gunner in the corridor, at (76.5, 14.5), facing west. That is the farthest point in the test level from which a hitscan enemy can attack. The tester stands at the farthest distance from which it can still hit them: the corridor's west end at (3.5, 14.5), 73 cells away, or closer if the Stage 1 hitscan range is shorter. The tester faces east and strafes side to side across the corridor for the whole trial. Player damage is off: press Shift+I before the first trial, and check that `IMMORTAL` shows.
+- **Setup:** the far hitscan gunner in the corridor, at (76.5, 14.5), facing west. That is the farthest point in the test level from which a hitscan enemy can attack. The tester stands at the farthest distance from which it can still hit them: the corridor's west end at (3.5, 14.5), 73 cells away, or closer if the Stage 1 hitscan range is shorter. The tester faces east and strafes side to side across the corridor for the whole trial. Player damage is off: press Shift+I before the first trial, and check that `IMMORTAL` shows. The trial trigger hides the border and the box's numbers during the trials (Harness status).
 - **Trial:** the developer starts a trial and says "go". The warning (15 ticks, 250 ms, a single reverse-video letter cell) begins after a fixed delay. Use this delay list, in order, for every tester: 4.2, 6.8, 3.5, 7.4, 5.1, 3.9, 6.2, 7.9, 4.6, 5.7 s. The tester says "now" as soon as they notice a warning.
 - **Scoring:** *noticed* = "now" within 1.0 s of the warning's first frame. A "now" with no warning in the previous 1.0 s is a false alarm, recorded but not counted as a notice.
 - **Pass:** at least 9 of 10 noticed, for each tester.
@@ -106,6 +106,14 @@ Added before Stage 2, when the weapon art, the aim mark, the shot trace and immo
 - **Impacts read** on a wall and beside a creature, near (in `lit`) and far (down the corridor).
 - **A near hit's muzzle cell reads.** Shoot a creature within about 3 cells: the tester says whether the `'` at the weapon's tip shows on each shot.
 - **The `IMMORTAL` label** (once per tester, desktop block): Shift+I shows it at the top right, and Shift+I again hides it. With a screen reader running (VoiceOver or NVDA), each toggle is announced: "Immortal mode on", "Immortal mode off".
+- **Immortal mode's stats** (revised before Stage 2, on 2026-11-26, at the user's request; on a phone held upright and on a desktop, in colour and in the monochrome block). With the mode on, the box shows `HITS n` over `HP n`. After the lit-room gunner's next hit (it lands within a second of Start), ask: how many hits, and what health would be left? The tester reads both within about 1 s. Play on until `HP` goes below 0 (the box reads `HP -n`): the tester says whether that reads as "dead, had the mode been off". The dev readout's `HP` (top left, the real health) stays put throughout.
+- **Health stays as it was** (revised before Stage 2, on 2026-11-26, at the user's request; once per tester, desktop block). typesetter-test's only health pack (37.5, 30.5) is in a small room behind the `!` key door, so:
+  1. take a hit while mortal (the lit room's gunner lands its first shot within a second of Start), so the health is below 100;
+  2. press Shift+I;
+  3. take key1 at (35.5, 20.5) (keys are still taken in immortal mode);
+  4. in the same room, face the `!` door in its south wall at (37, 28) and press E;
+  5. step onto the health pack: it stays on the floor, the dev readout's `HP` stays put, and the box's `HP` does not rise;
+  6. press Shift+I again where you stand: the pack is taken at once.
 
 Pass: every tester names the weapon right at every size, and says yes to the rest. A no gets a note with the replay and tick.
 
@@ -186,7 +194,7 @@ Keyboard (model, paired or built in): ______  Chord check (Up+Left+Space, A+Righ
 
 Total noticed: ___ / 10 (pass ≥ 9).
 
-**The weapon, the aim mark and the trace** (per block): weapon named at each size: large ☐ medium ☐ small ☐ tiny ☐  kick ☐  rifle lowered reads ☐  aim mark: lit wall ☐ dark floor ☐ mono ☐  a trace per shot ☐  impacts near ☐ far ☐ beside a creature ☐  muzzle cell ☐  `IMMORTAL` shown ☐ announced ☐  notes: ______
+**The weapon, the aim mark and the trace** (per block): weapon named at each size: large ☐ medium ☐ small ☐ tiny ☐  kick ☐  rifle lowered reads ☐  aim mark: lit wall ☐ dark floor ☐ mono ☐  a trace per shot ☐  impacts near ☐ far ☐ beside a creature ☐  muzzle cell ☐  `IMMORTAL` shown ☐ announced ☐  stats read ≤ 1 s: phone ☐ desktop ☐ mono ☐  `HP -n` reads as "would be dead" ☐  health pack stays, taken at the switch-off ☐  notes: ______
 
 **Shapes and the red cues** (per block): head, arms and legs named, gunner and spitter, at 2 rows ☐ 3 ☐ 5 ☐ 8 ☐ 12 ☐ 16 ☐  poses ☐  red hit near ☐ far (letter alone) ☐ warning's ink ☐  mono: hit shows ☐  kill held ☐  border noticed ___ / 5 (pass ≥ 4; portrait, landscape, desktop)  missed hits (replay + tick): ______  "a moment"? ______  edge mark reads under the border ☐
 

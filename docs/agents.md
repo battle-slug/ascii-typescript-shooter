@@ -21,12 +21,15 @@ s.frame('annotated');  // JSON: text rows, fg as family.shade, reverse cells, en
 s.frame('golden');     // golden frame v1 (header, glyph, fg and semantic planes)
 s.frame('cells');      // the CellView (typed arrays)
 s.state();             // debug truth: player (health, armor, ammo, weapon, keys, immortal, fireCooldown, refill,
-                       // shot, struck, kills), doors and lifts, creatures, projectiles, pickups (the drops among
-                       // them), hitscan warnings, the warn queue and this tick's hits
+                       // shot, struck, kills, immortalHits, wouldHealth, wouldArmor), doors and lifts, creatures,
+                       // projectiles, pickups (the drops among them), hitscan warnings, the warn queue and this
+                       // tick's hits
 s.immortal;            // immortal mode is on (a getter that allocates nothing, unlike state())
 s.hurtBorder;          // the frame border shows a player hit (BORDER_TICKS from the last; allocates nothing)
 s.kills;               // the creatures killed, every one the player's (allocates nothing)
 s.ammoState;           // the out-of-ammo signal's state (core/input/status.ts; allocates nothing)
+s.immortalHits;        // immortal mode's hits since the switch-on, 0 while off (allocates nothing)
+s.wouldHealth;         // the health at the switch-on less what those hits would have taken (allocates nothing)
 s.setOptions({ mono: true, degradeStep: 1 });     // render only; never touches the sim
 s.setLayout('pixel4a-landscape');                 // or { devW, devH } in device pixels
 const snap = s.snapshot(); s.restore(snap);       // deterministic bytes: sim + render state (below)
@@ -111,7 +114,23 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   a hit. `ActorState.hurtN` (`sim/actors.ts damagePlayer`) counts this tick's
   hits that landed on the live player, a gunner's shot, a spit or a spawner's
   shell, immortal mode's included and none after death; it is derived and
-  never encoded, so `simHash` and every hash file are unchanged. Before every
+  never encoded, so `simHash` and every hash file are unchanged. Beside it
+  `ActorState.hurtDamage` and `.hurtAbsorb` sum the same hits' damage and the
+  share of it armor would take (each hit's `floor(damage /
+  ARMOR_ABSORB_DIVISOR)`), derived and never encoded too. From them
+  `recordHits` keeps immortal mode's ledger (revised before Stage 2, on 2026-11-26, at the user's request): while the mode is on, the
+  hits landed since the switch-on (`immHits`) and the health and armor the
+  mode kept off them (`keptHealth`, `keptArmor`), armor taking a tick's share,
+  `min(hurtAbsorb, the would-be armor)`, while it lasts and health the rest.
+  Nothing changes the real health or armor then, so the would-be health is
+  the real health less `keptHealth`: the health at the switch-on less what the
+  hits would have taken, below 0 too, with no pickup moving it. Every tick
+  that ends with the mode off zeroes the ledger, so each switch-on starts at 0
+  with its own tick's hits counted, and the switch-off tick's hits are mortal.
+  The hits and the health kept saturate at `LEDGER_MAX` (999,999).
+  `Session.immortalHits` and `Session.wouldHealth` read it without
+  allocating (the real health while the mode is off), and so do
+  `state().player.immortalHits`, `.wouldHealth` and `.wouldArmor`. Before every
   typeset `fillHurtView` fills the frame's `HurtView` (`render/contracts.ts`):
   each live creature's ticks since its last hit while under `HURT_TICKS` (12),
   by entity id (`HURT_NONE` otherwise), and the dying rows, each killed
@@ -154,7 +173,7 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
 | `fire` | 0, 1 | fire the selected weapon while held (weapon 1 every `RIFLE_PERIOD_TICKS`, 6, for 1 ammo; weapon 2 every `LAUNCHER_PERIOD_TICKS`, 40, for 5), if there is ammo; with weapon 3 strike with the fist every `FIST_PERIOD_TICKS` (20) at any ammo (revised before Stage 2, on 2026-11-26, at the user's request): the blow lands at once on the creature the rifle would hit (`aimTarget`: the nearest live one in front whose centre lies within its radius of the aim ray) when it stands within `FIST_REACH` (1 cell) along the aim, for `FIST_DAMAGE` (10), so 2 blows kill a gunner and 3 a spitter. A strike spends no ammo and is no shot: no shot report, trace, muzzle light or noise (a creature it hurts is alerted). The player walks and turns through it, as through any shot. One cooldown serves every weapon, so a switch never skips the recovery of the shot just fired: after a launcher shot the rifle first fires 40 ticks later (the weapon view draws it lowered meanwhile). A launcher shot that finds all `MAX_PROJECTILES` (64) projectile slots in use is not fired: no ammo is spent, no cooldown starts, and there is no muzzle light, kick or shot report; a held fire tries again on the next tick |
 | `use` | 0, 1 | use, edge-triggered: a tick with 1 after a tick with 0 uses the first door, lift or switch within `USE_REACH` ahead |
 | `weapon` | 0, 1, 2, 3 | weapon select (0 = no change): 1 the rapid-fire hitscan, 2 the projectile launcher, 3 the fist (revised before Stage 2, on 2026-11-26, at the user's request). 2 under `LAUNCHER_AMMO` (5) rounds is refused, and the weapon in hand stays; a launcher left under 5 rounds by its shot becomes the rifle on the next live tick (`sim/actors.ts selectWeapon`), lowered and rising as after any swap. Nothing switches back, and nothing selects the fist but 3 |
-| `toggleImmortal` | 0, 1, or absent (0) | immortal mode's toggle, edge-triggered like `use`: a tick with 1 after a tick with 0 turns the mode on or off, first in its tick, so a hit or a pickup later in the same tick already sees it. While on, nothing changes health or armor (revised before Stage 2, on 2026-11-26, at the user's request), so the player cannot die and leaves the mode with the health and armor it entered with. No hit lowers them, but every shot still lands (a projectile is consumed, a gunner's hit is in `state().hits`). No health or armor pickup is taken: it stays on the floor, as a health pickup does at full health and an armor pickup at full armor (`state().pickups` lists it as not taken), and the switch-off tick, mortal from its start, takes one the player stands on. Ammo pickups, keys and drops are taken as usual. Turning it off leaves health and armor as they are. Off at every session start; a dead player's toggle does nothing. A batch that repeats one intent (`step` with a list, `advance(n)`, a replay's `xN`) toggles once: two toggles need a tick with 0 between them |
+| `toggleImmortal` | 0, 1, or absent (0) | immortal mode's toggle, edge-triggered like `use`: a tick with 1 after a tick with 0 turns the mode on or off, first in its tick, so a hit or a pickup later in the same tick already sees it. While on, nothing changes health or armor (revised before Stage 2, on 2026-11-26, at the user's request), so the player cannot die and leaves the mode with the health and armor it entered with. No hit lowers them, but every shot still lands (a projectile is consumed, a gunner's hit is in `state().hits`). No health or armor pickup is taken: it stays on the floor, as a health pickup does at full health and an armor pickup at full armor (`state().pickups` lists it as not taken), and the switch-off tick, mortal from its start, takes one the player stands on. Ammo pickups, keys and drops are taken as usual. Turning it off leaves health and armor as they are. Off at every session start; a dead player's toggle does nothing. Each switch-on starts the hit count and the would-be health of the label's stats again, from the health at that switch-on (the hit record's ledger). A batch that repeats one intent (`step` with a list, `advance(n)`, a replay's `xN`) toggles once: two toggles need a tick with 0 between them |
 
 The sim runs at 60 ticks a second. Yaw 0 faces east (+x); y grows south.
 `toggleImmortal` is optional, so an intent written before it is still valid;
@@ -200,7 +219,10 @@ committed hash file's tick and sim columns are unchanged
 (`tests/sim/combat-bytes.test.ts`). Immortal mode is sim state
 (the sim header's byte 54, the last tick's toggle, and the actor header's byte
 17, the mode), 0 in a stream that never toggles: every committed hash and the
-sim state version (`SIM_STATE_VERSION`, 3) stay as they were. A snapshot from
+sim state version (`SIM_STATE_VERSION`, 3) stay as they were. A sim state with
+health over `PLAYER_MAX_HEALTH`, armor outside 0 to `ARMOR_MAX`, or immortal
+mode on a dead player is a bad combat state, which `decodeSimInto` (so every
+restore) refuses: no tick can reach one (revised before Stage 2, on 2026-11-26, at the user's request). A snapshot from
 before it (version 4) is refused all the same, since the shot record, the hit
 record and then immortal mode's ledger moved snapshots on (The Session,
 above).
@@ -401,16 +423,33 @@ controls). To change one of these replays, change its bot and re-record.
   `IMMORTAL` in a black box at the top right of the 3D view
   (`#glyph-immortal`, a plain element a screen reader reads on demand,
   neither aria-hidden nor a live region; revised before Stage 2, on
-  2026-11-26, at the user's request), and on each change a visually hidden
+  2026-11-26, at the user's request), with its stats under it
+  (`#glyph-immortal-stats`, revised before Stage 2, on 2026-11-26, at the user's request): `HITS n` over `HP n`, the hits taken since
+  the switch-on (`Session.immortalHits`) and the health at the switch-on less
+  what they would have taken (`Session.wouldHealth`), below 0 with no death,
+  as `HP -4`; each line at most 11 characters, since the ledger stops at
+  `LEDGER_MAX`. A screen reader finds `IMMORTAL HITS n HP n` in browse mode
+  and never hears it per hit. The stats are written only when a number
+  changes while the mode is on, and cleared at the switch-off, so no stint's
+  numbers stay in the hidden box. `IMMORTAL` is 12 px, and from 1600 CSS px
+  wide the labels' size (16 px, 20 px from 2400); the stats are the labels'
+  size (9 px under 360 CSS px, 10 px to 599, 12 px) up to 16 px, where they
+  stop. Three lines from a viewport 300 CSS px tall, one below it
+  (`--status-ws`); the text is left-aligned in a box anchored at the right, so
+  as the numbers gain digits the box widens to the left. On each change a visually hidden
   `role=status` line (`#glyph-immortal-status`) says `Immortal mode on` or
-  `Immortal mode off`. main.ts shows the Session's mode (`Session.immortal`)
-  on every frame it uploads and writes the DOM only on a change, so the label
+  `Immortal mode off`. main.ts shows the Session's mode and stats (`Session.immortal`,
+  `.immortalHits` and `.wouldHealth`) on every frame it uploads and writes
+  the DOM only on a change, so the label
   follows the sim, never the keydown: a toggle dropped at a resume, cancelled
   by a second press, or pressed by a dead player shows nothing. It is page
   DOM, never cells: not in the copy text, the goldens or the hashes. At the
-  top right it never meets the dev HUD (top left) from 320 CSS px wide; it is
-  under the dialog, the bottom dev bars and the copy fallback, and a
-  `?perf=1` run's bar covers it.
+  top right it never meets the dev HUD (top left) from 320 CSS px wide, the
+  widest stats included (21.7 CSS px apart in Chromium and 13.7 in WebKit at
+  320 px, against the longest readout); it is under the dialog, the bottom
+  dev bars and the copy fallback, and a `?perf=1` run's bar, one row of two
+  buttons, covers its first line, so the stats show below the bar in a perf
+  run with the mode on.
 - **The kill counter and the out-of-ammo signal** (`src/web/ui/status.ts`,
   their text, state and status rule `src/core/input/status.ts`; revised before Stage 2, on 2026-11-26, at the user's request), in
   every build: two labels over the 3D view's bottom corners, IMMORTAL's
@@ -1252,6 +1291,16 @@ bit, health) and the shot record (in the snapshot), so a re-render,
   struck every 20 ticks at 15360×8640 at DPR 1 in all 8 palette rows PASSes
   with 0 transitions, and its dark-red control WARNs at 6 a second (3 blows a
   second, each an onset and an end, so it cannot FAIL).
+- **The labels over the view** (`IMMORTAL` and its stats, the kill counter
+  and the out-of-ammo signal; revised before Stage 2, on 2026-11-26, at the
+  user's request) are page DOM, so the checker never sees them, and neutral
+  (R = G = B), so never red. They are bounded by area: their largest summed
+  area in any 341 × 256 CSS px window stays under 21,824 CSS px² at every
+  breakpoint (`tests/gl/status.browser.test.ts`; at most 20,801, 95.3%, with
+  both one-line boxes of a view 2560 or 3840 px wide and under 300 px tall),
+  and a label appears or goes only on an edge-triggered event (Shift+I, a dry
+  spell's start or end). The flash solution's gap 8 has the steps and the
+  accepted gap: the bound reserves nothing for the cells' own flashes.
 - **The frame border is never a flash per pixel** (revised before Stage 2, on
   2026-11-24): every pixel it changes goes from black to `BORDER_FG`, whose Y
   is at most 0.0890 in every palette row (under `?cvd=d`), under
