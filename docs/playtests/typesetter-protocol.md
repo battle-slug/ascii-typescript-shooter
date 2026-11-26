@@ -21,7 +21,7 @@ The playtest run at each stage gate. It measures the origin's Success Criteria t
 - **Binding device:** the iPhone 11 or SE 2020 in portrait.
 - **Recording:** the screen and the tester's voice, for the whole session (the phone's screen recorder plus a microphone, or a video call recording). The game records the session with `?record=1`, so every failed trial can cite `replay + tick`. A failure that reproduces from its replay becomes a regression replay in `tests/replays/`.
 - **Controls:** the keyboard only, on every device (origin R22's stand-in until #4's controls land). A phone needs a paired hardware keyboard (Bluetooth or USB), with the phone in a stand at the measured distance so both hands are free.
-  - The page opens on the start dialog: press Enter or Space, or tap Start. The keys are listed on that dialog and, for the whole session, in the strip below the 3D view: W/Up forward, S/Down back, A/D strafe, Left/Right turn, Space fire, E use, 1/2 weapon, Shift+I immortal, Shift+C copy, Esc pause.
+  - The page opens on the start dialog: press Enter or Space, or tap Start. The keys are listed on that dialog and, for the whole session, in the strip below the 3D view: W/Up forward, S/Down back, A/D strafe, Left/Right turn, Space fire, E use, 1/2 weapon, 3 fist, Shift+I immortal, Shift+C copy, Esc pause.
   - **Immortal mode** (Shift+I) is off at every start, and while it is on `IMMORTAL` shows at the top right of the 3D view. It is how a tester turns player damage off, as the hitscan trials need (below).
   - Esc pauses, and Esc, Enter, Space or Resume resumes. Leaving the page pauses too.
   - The keys are physical positions, named for a US layout: on AZERTY, the keys the legend calls W and A are marked Z and Q.
@@ -34,7 +34,8 @@ These exist:
 - `?record=1` session recording (preview builds);
 - the `?mono=1` view (every build) and the `?cvd=d` and `?cvd=t` simulations (preview builds);
 - the Stage 1 creatures, alert states, hitscan warnings and projectiles;
-- the creatures' art at its six sizes and five poses, the red hit, the dying hold and the red frame border (revised before Stage 2, on 2026-11-24, at the user's request).
+- the creatures' art at its six sizes and five poses, the red hit, the dying hold and the red frame border (revised before Stage 2, on 2026-11-24, at the user's request);
+- ammo's own look (`{=}`), the kills' drops, the out-of-ammo signal, the automatic switch, the slow refill, the fist and the kill counter (revised before Stage 2, on 2026-11-26, at the user's request).
 
 Two things are still missing:
 - the preview deploy, which is written up in [../testing/preview-deploy.md](../testing/preview-deploy.md) but not set up yet;
@@ -123,6 +124,21 @@ Added before Stage 2, on 2026-11-24, when the creatures' art, the red hit and th
 
 Pass: every tester names the head, arms and legs of both kinds at every size the block shows, the border passes its bar, and the tester says yes to the rest. A no gets a note with the replay and tick.
 
+### Ammo, the drops, the out-of-ammo signal and the fist (all blocks)
+
+Added before Stage 2, on 2026-11-26, when ammo's own look, the kills' drops, the out-of-ammo signal, the automatic switch, the slow refill, the fist and the kill counter arrived at the user's request (the plan's Phase 1 status, "Ammo's own look, drops, an out-of-ammo signal, the automatic switch, a slow refill, a fist and a kill counter"). The level's pickups stand side by side in the `pickups` room behind the key doors (R6): health `{+}` at (37.5, 30.5), ammo `{=}` at (41.5, 30.5), armor `{+}` at (45.5, 30.5). In each block the developer asks and notes the answers:
+- **`{=}` against `{+}`: trial 8 with braces** (portrait and monochrome blocks; the font protocol's flagged pair, `=` against `+`, which `docs/testing/device-protocol.md` runs as a single glyph, here with its braces, as the game draws a pickup). In the `pickups` room, with its doors open and before anything is walked over, the tester stands at about 4 cells from the pickups, the phone upright at arm's length. Ten presentations in this fixed order, the same for every tester: health, ammo, ammo, health, ammo, health, health, ammo, health, ammo. For each the tester looks away while the developer turns the view to put that pickup at the view's centre, then says "ammo" or "health". **Pass:** at least 9 of 10 right, in colour and in monochrome, for each tester. If it fails, ammo becomes `{:}` in the next build (`AMMO_MID` in `src/core/typeset/actor-pass.ts`, one constant and its tests; no rule changes), and the trial runs again.
+- **Ammo told from health** at a glance, at arm's length on an upright phone, in colour and monochrome: from the `pickups` room's doorway the tester names the three pickups' kinds without being told the look. A killed creature's drop (below) looks the same as the level's ammo.
+- **The out-of-ammo box is noticed.** Turn immortal mode on (Shift+I), then hold Space with the rifle until the ammo runs out (the preview build's readout, top left, shows `AM`). The tester, not told where the cue appears, says "out" as soon as they see the gun is out of ammo: noticed within about 1 s of the last round (the replay's tick against the call), on a phone held upright at arm's length and on a desktop, in colour and in monochrome. The tester says whether the white box could be taken for a hit (it is never red).
+- **The countdown is understood.** With the box showing `OUT OF AMMO`, `+5 in Ns` and `3 fist`, the tester says what will happen and when: 5 rounds come back after the seconds counted down (5 s of play; a pause stops the count), and 3 is the fist. When the 5 rounds land the box turns to `LOW AMMO` / `2 needs 5`: the tester says why 2 does nothing.
+- **The fist is found from the legend.** Before the ammo first runs out, ask how to fight without ammo: the tester finds `3 fist` in the strip below the view or on the start dialog, without being shown.
+- **A punch reads as a punch** at every size the block shows (on the desktop, lower the window's height as for the weapon above). Press 3 and tap Space: the fist rises, falls back and comes to rest one row low, with a one-cell dark rim above its knuckles at rest; the tester says whether it reads as a punch and whether the rim at rest looks wrong. Then punch a gunner until it dies (2 blows) while walking and turning: the tester says whether moving during a strike feels right.
+- **The fist's numbers** (tuning keys, judged here: `FIST_PERIOD_TICKS` 20, a strike every third of a second; `FIST_DAMAGE` 10; `FIST_REACH` 1 cell; the blow lands at once): the tester says whether the fist is too slow or too fast, too weak or too strong, and whether its reach feels like arm's length. A retune is a tuning change bounded by its tests plus the session goldens' `tuning=` re-bless.
+- **A drop is seen and taken.** Kill a creature: its 10 rounds lie where it fell, drawn as ammo; walking onto it takes it, and with the box up the box changes (hidden at 6 rounds or more).
+- **The kill count reads at a glance.** At any moment, ask how many creatures the tester has killed: they read `KILLS n` at the bottom left without searching.
+
+Pass: trial 8 with braces passes, every tester finds the fist from the legend, and says yes to the rest. A no gets a note with the replay and tick. These items sit beside the red border's bar above, which comes from the previous change.
+
 ### Turning and strafing (all blocks)
 
 After each block, ask: "Did anything make you uncomfortable, dizzy or tired? Did the walls seem to crawl or shimmer while you strafed? Did the view step or jump while you turned?" Pass: no tester reports discomfort, nobody reports crawling walls, and nobody sees stepping while turning at the key rate (origin R12).
@@ -173,6 +189,8 @@ Total noticed: ___ / 10 (pass ≥ 9).
 **The weapon, the aim mark and the trace** (per block): weapon named at each size: large ☐ medium ☐ small ☐ tiny ☐  kick ☐  rifle lowered reads ☐  aim mark: lit wall ☐ dark floor ☐ mono ☐  a trace per shot ☐  impacts near ☐ far ☐ beside a creature ☐  muzzle cell ☐  `IMMORTAL` shown ☐ announced ☐  notes: ______
 
 **Shapes and the red cues** (per block): head, arms and legs named, gunner and spitter, at 2 rows ☐ 3 ☐ 5 ☐ 8 ☐ 12 ☐ 16 ☐  poses ☐  red hit near ☐ far (letter alone) ☐ warning's ink ☐  mono: hit shows ☐  kill held ☐  border noticed ___ / 5 (pass ≥ 4; portrait, landscape, desktop)  missed hits (replay + tick): ______  "a moment"? ______  edge mark reads under the border ☐
+
+**Ammo and the fist** (per block): trial 8 with braces, colour ___ / 10, mono ___ / 10 (pass ≥ 9; portrait and mono blocks)  ammo told from health ☐ mono ☐  out-of-ammo box noticed ☐ (≤ 1 s; replay + tick: ______) mono ☐  never taken for a hit ☐  countdown understood ☐  fist found from the legend ☐  punch reads, at each size: large ☐ medium ☐ small ☐ tiny ☐  rest rim acceptable ☐  fist's numbers: speed ______ damage ______ reach ______  drop seen and taken ☐  kill count read at a glance ☐  notes: ______
 
 **Comfort** (per block): discomfort? ______  crawling or shimmering walls? ______
 

@@ -10,7 +10,8 @@ byte-for-byte the frame the browser shows in lockstep.
 ## The Session
 
 ```ts
-import { createSession, createLockstepClock } from './src/core/session.ts';
+import { createLockstepClock } from './src/core/session.ts';
+import { createSession } from './src/core/dev-formats.ts';   // a Session with the dev formats (below)
 
 const s = createSession({ level: levelText, seed: 42, layout: 'pixel4a-portrait', name: 'my-run' });
 s.step({ move: 1, strafe: 0, turnBam: 0, fire: 0, use: 0, weapon: 0 });   // one tick, then a typeset
@@ -19,10 +20,13 @@ s.frame('text');       // copy text: the 3D view band, ASCII only
 s.frame('annotated');  // JSON: text rows, fg as family.shade, reverse cells, entities
 s.frame('golden');     // golden frame v1 (header, glyph, fg and semantic planes)
 s.frame('cells');      // the CellView (typed arrays)
-s.state();             // debug truth: player (health, armor, ammo, weapon, keys, immortal, fireCooldown), doors and
-                       // lifts, creatures, projectiles, pickups, hitscan warnings, the warn queue and this tick's hits
+s.state();             // debug truth: player (health, armor, ammo, weapon, keys, immortal, fireCooldown, refill,
+                       // shot, struck, kills), doors and lifts, creatures, projectiles, pickups (the drops among
+                       // them), hitscan warnings, the warn queue and this tick's hits
 s.immortal;            // immortal mode is on (a getter that allocates nothing, unlike state())
 s.hurtBorder;          // the frame border shows a player hit (BORDER_TICKS from the last; allocates nothing)
+s.kills;               // the creatures killed, every one the player's (allocates nothing)
+s.ammoState;           // the out-of-ammo signal's state (core/input/status.ts; allocates nothing)
 s.setOptions({ mono: true, degradeStep: 1 });     // render only; never touches the sim
 s.setLayout('pixel4a-landscape');                 // or { devW, devH } in device pixels
 const snap = s.snapshot(); s.restore(snap);       // deterministic bytes: sim + render state (below)
@@ -37,6 +41,18 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   frame's first tick takes the keyboard's latched presses.
 - **Errors.** A bad level, layout, option, intent or snapshot throws
   `SessionError` and changes nothing.
+- **The dev formats** (revised before Stage 2, on 2026-11-26, at the user's request; the plan's page-size follow-up): the golden and
+  annotated frames, `planeHashes()` and `state()`'s summary live in
+  `src/core/dev-formats.ts` (`DEV_FORMATS`), which `SessionConfig.devFormats`
+  hands the Session. Its `createSession` is `session.ts`'s with them, and every
+  test, tool and helper that reads them makes its Session through it
+  (`replay/run.ts`, `tools/play.ts`, the bots, `web/harness.ts`); `main.ts`
+  passes them only behind `__DEV_TOOLS__`, so the dev and preview builds have
+  the whole API and production bundles none of their code
+  (`tests/build/dist.test.ts`; `tools/dist-check.ts DEV_FORMAT_MARKS`). Without
+  them `frame('golden')`, `frame('annotated')`, `planeHashes()` and `state()`
+  throw `SessionError`; the copy text, the cells, snapshots, `simHash` and
+  every getter are the same either way (`tests/session/dev-formats.test.ts`).
 - **Layouts** are the presets in `src/core/layout/presets.ts` (one per device row
   of the plan's layout table), or a size the solver turns into a grid, or a
   solved `Layout` (the browser's). A layout object must pass
@@ -90,7 +106,7 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   the two hit cues, each creature's and the player's last hit tick (mod 2^32,
   0 for none). Around every sim tick on every `step()` path, `hitBeforeTick`
   copies the creatures' health and `recordHits` stamps each creature whose
-  health fell (only the player's rifle and shells lower it, so a dead
+  health fell (only the player's rifle, shells and fist lower it, so a dead
   creature's stamp is its kill) and the player when the sim's `hurtN` counted
   a hit. `ActorState.hurtN` (`sim/actors.ts damagePlayer`) counts this tick's
   hits that landed on the live player, a gunner's shot, a spit or a spawner's
@@ -135,14 +151,53 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
 | `move` | −1, 0, 1 | back, stop, forward (`PLAYER_WALK_PER_TICK` cells a tick) |
 | `strafe` | a multiple of 1/8 from −1 to 1 | the step screen-right this tick (negative: left), as a fraction of `PLAYER_WALK_PER_TICK`: −1 and 1 a walk left or right, 0 none, 0.5 half a walk. The keyboard strafes half a walk (`KEY_STRAFE_SLOW`) without Shift and a whole walk with either Shift key held; `Session.step` rejects anything else (a string, NaN, 0.3, 1/16, 2). A replay with a fractional strafe is written `intent=v4` |
 | `turnBam` | Int32 | turn this tick in BAM, 2^32 per full turn; positive turns right (screen-right). The keyboard turns `KEY_TURN_BAM_PER_TICK` = 23,860,929 a tick (120°/s) with either Shift key held (revised before Stage 2, on 2026-11-26, at the user's request). Without Shift a held turn key starts fine and speeds up, by the ticks it has been held (`src/core/sim/input.ts keyTurnBam`): `KEY_FINE_TURN_BAM_PER_TICK` = 795,364 a tick (4°/s) for its first `KEY_FINE_TURN_TICKS` (8) ticks, then a straight ramp over `KEY_TURN_RAMP_TICKS` (24) ticks to `KEY_SLOW_TURN_BAM_PER_TICK` = 7,953,643 (40°/s), which it keeps: 90° in 2.55 s. A quarter turn is 1,073,741,824 |
-| `fire` | 0, 1 | fire the selected weapon while held (weapon 1 every `RIFLE_PERIOD_TICKS`, 6, for 1 ammo; weapon 2 every `LAUNCHER_PERIOD_TICKS`, 40, for 5), if there is ammo. One cooldown serves both weapons, so a switch never skips the recovery of the shot just fired: after a launcher shot the rifle first fires 40 ticks later (the weapon view draws it lowered meanwhile). A launcher shot that finds all `MAX_PROJECTILES` (64) projectile slots in use is not fired: no ammo is spent, no cooldown starts, and there is no muzzle light, kick or shot report; a held fire tries again on the next tick |
+| `fire` | 0, 1 | fire the selected weapon while held (weapon 1 every `RIFLE_PERIOD_TICKS`, 6, for 1 ammo; weapon 2 every `LAUNCHER_PERIOD_TICKS`, 40, for 5), if there is ammo; with weapon 3 strike with the fist every `FIST_PERIOD_TICKS` (20) at any ammo (revised before Stage 2, on 2026-11-26, at the user's request): the blow lands at once on the creature the rifle would hit (`aimTarget`: the nearest live one in front whose centre lies within its radius of the aim ray) when it stands within `FIST_REACH` (1 cell) along the aim, for `FIST_DAMAGE` (10), so 2 blows kill a gunner and 3 a spitter. A strike spends no ammo and is no shot: no shot report, trace, muzzle light or noise (a creature it hurts is alerted). The player walks and turns through it, as through any shot. One cooldown serves every weapon, so a switch never skips the recovery of the shot just fired: after a launcher shot the rifle first fires 40 ticks later (the weapon view draws it lowered meanwhile). A launcher shot that finds all `MAX_PROJECTILES` (64) projectile slots in use is not fired: no ammo is spent, no cooldown starts, and there is no muzzle light, kick or shot report; a held fire tries again on the next tick |
 | `use` | 0, 1 | use, edge-triggered: a tick with 1 after a tick with 0 uses the first door, lift or switch within `USE_REACH` ahead |
-| `weapon` | 0, 1, 2 | weapon select (0 = no change): 1 the rapid-fire hitscan, 2 the projectile launcher |
+| `weapon` | 0, 1, 2, 3 | weapon select (0 = no change): 1 the rapid-fire hitscan, 2 the projectile launcher, 3 the fist (revised before Stage 2, on 2026-11-26, at the user's request). 2 under `LAUNCHER_AMMO` (5) rounds is refused, and the weapon in hand stays; a launcher left under 5 rounds by its shot becomes the rifle on the next live tick (`sim/actors.ts selectWeapon`), lowered and rising as after any swap. Nothing switches back, and nothing selects the fist but 3 |
 | `toggleImmortal` | 0, 1, or absent (0) | immortal mode's toggle, edge-triggered like `use`: a tick with 1 after a tick with 0 turns the mode on or off, first in its tick, so a hit or a pickup later in the same tick already sees it. While on, nothing changes health or armor (revised before Stage 2, on 2026-11-26, at the user's request), so the player cannot die and leaves the mode with the health and armor it entered with. No hit lowers them, but every shot still lands (a projectile is consumed, a gunner's hit is in `state().hits`). No health or armor pickup is taken: it stays on the floor, as a health pickup does at full health and an armor pickup at full armor (`state().pickups` lists it as not taken), and the switch-off tick, mortal from its start, takes one the player stands on. Ammo pickups, keys and drops are taken as usual. Turning it off leaves health and armor as they are. Off at every session start; a dead player's toggle does nothing. A batch that repeats one intent (`step` with a list, `advance(n)`, a replay's `xN`) toggles once: two toggles need a tick with 0 between them |
 
 The sim runs at 60 ticks a second. Yaw 0 faces east (+x); y grows south.
 `toggleImmortal` is optional, so an intent written before it is still valid;
-`Session.step` rejects any value but 0, 1 or absent. Immortal mode is sim state
+`Session.step` rejects any value but 0, 1 or absent.
+
+**Drops, the refill and the switch** (revised before Stage 2, on 2026-11-26, at the user's request; `sim/actors.ts`, step 9 and 9b of
+`sim/state.ts`'s tick):
+- **Every creature that dies leaves `AMMO_DROP` (10) rounds where it fell,**
+  whoever killed it: the rifle, a shell (one that lands after the player
+  died included) or the fist. Only the player's weapons lower a creature's
+  health (`tests/sim/only-the-player-kills.test.ts`). The drop can be taken
+  from the kill's own tick, never expires and is taken as an ammo pickup is:
+  within 0.5 cells of the player's centre (its radius plus `PICKUP_RADIUS`),
+  in 2D, after the level's pickups and in creature order, left on the floor
+  at `AMMO_MAX` (200) and clamped to it below; a shut door over its cell holds
+  it until the door opens. The drop is the dead creature's own slot: it
+  exists while the creature is dead and its taken byte is 0, at the death
+  point (`ActorState.dX`, `dY`, derived from the body and never encoded). It
+  joins `state().pickups` and the `PickupView` (entity `pickupId(a, nPickups +
+  k)` for creature k), drawn as level ammo is. On the shipped level 19 of the
+  26 creatures can die, so drops add at most 190 rounds there: the crowd
+  pen's 7 stand behind a sill no shot crosses, and
+  `tests/level/drop-reach.test.ts` keeps every creature the player can hurt
+  dying where its drop can be taken, on every level.
+- **The slow refill** (`stepRefill`, after the pickups): a live player out of
+  ammo counts the ticks, the last round's own tick counting 1, and
+  `REFILL_TICKS` (300, 5 s of sim time) ticks after ammo first read 0 gets
+  `REFILL_AMMO` (5) rounds; while it stays dry the count starts again. Any
+  ammo (a pickup, a drop, the refill itself) ends the count, a dead player's
+  stops where it was, and paused time runs no ticks. On the shipped level,
+  fire held from tick 2 leaves 0 rounds on tick 296 and the refill lands on
+  596.
+- **The kill count** (`Session.kills`, `sim/actors.ts killCount`) is the
+  creatures in state dead, from the encoded sim, so a restore restores it.
+
+The new facts sit in bytes that stay 0 in every committed stream but the dry
+run: the actor header's u16 @18 (the refill count in bits 0-8, the strike bit
+at bit 9, bits 10-15 reserved and 0) and each creature's u8 @37 (its drop
+taken, 1 only on a dead creature). `checkActors` refuses any other value, and
+a state from before them restores with no count, no strike and every dead
+creature's drop on the floor. So `SIM_STATE_VERSION` stays 3, and every
+committed hash file's tick and sim columns are unchanged
+(`tests/sim/combat-bytes.test.ts`). Immortal mode is sim state
 (the sim header's byte 54, the last tick's toggle, and the actor header's byte
 17, the mode), 0 in a stream that never toggles: every committed hash and the
 sim state version (`SIM_STATE_VERSION`, 3) stay as they were. A snapshot from
@@ -164,7 +219,8 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
 
 - Six integers per line and an optional `xN` (N ≤ 216,000); `#` comments; a
   `# mark <note>` line marks the current tick. At most 128 characters a line,
-  216,000 ticks in all. `format=` must match and `intent=` be `v1` or `v2`;
+  216,000 ticks in all. `format=` must match and `intent=` be `v1`, `v2` or
+  `v3`;
   `build=` is informational. `options=` takes each option's value index
   (`threatPreset:N` and `cvd:N` are written only when not 0) and
   `degradeStep:N`.
@@ -178,6 +234,13 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
   before, so every committed replay is unchanged and an older build rejects a
   toggling file at line 1 (`unsupported intent version`), never silently. A
   `#` comment never carries a toggle.
+- `intent=v3` (revised before Stage 2, on 2026-11-26, at the user's request) is v2 plus weapon 3, the fist: the weapon field takes 0
+  to 3, and under v1 and v2 a line that selects 3 fails (`weapon 3 needs
+  intent=v3`). The seventh field is allowed under v2 and v3 alike, and a v3
+  stream is written with v2's columns comment. The writer picks the lowest
+  version that holds the stream (v3 only when some tick selects the fist, else
+  v2 when some tick toggles, else v1), so every other stream stays as it was,
+  and a build that reads only v1 and v2 rejects a fist file at line 1.
 - Committed replays: `turn-sweep` (turning in place), `walk-route` (lit room to
   the corridor), `door-use` (the mech-room door), `lift-ride` (through the door,
   ride the mech-room lift up, walk off at z 16), `warn-at-tick-100` (the
@@ -191,7 +254,16 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
   weapons fired and swapped: 5 rifle shots at the lit-room gunner, 2 launcher
   shots, the rifle drawn lowered after them, rising and firing once, the
   launcher again, then a turn to the spitter closing in; 230 ticks, written by
-  hand). A replay runs on the level its header names.
+  hand) and `dry-run` (revised before Stage 2, on 2026-11-26, at the user's
+  request; `intent=v3`, 1,061 ticks, recorded by `tools/bots/dry-run.ts`:
+  every path the ammo and fist requests added. Immortal mode on at tick 1;
+  three rifle shots, then the launcher, whose first shell kills the lit-room
+  spitter on tick 39, the first committed shell hit; the rifle taking over
+  at 2 rounds on tick 341; 2 refused at 0 rounds; the fist striking as the
+  player walks, its two blows killing the dim-room gunner, whose drop is
+  taken on the kill tick; ten rifle rounds to 0 on tick 674; the refill on
+  974, exactly 300 ticks later; 4 kills in all). A replay runs on the level
+  its header names.
   Their per-tick hashes are in
   `tests/golden/hashes/<replay>.json`, one tick per line:
   `[tick, sim, glyph, fg, semantic, entity, depth]`. On a mismatch the test names
@@ -226,7 +298,8 @@ REPL commands (an optional `"id"` is echoed back; missing intent fields are 0):
 Answers are `{"ok":true,"tick":N,...}` or `{"ok":false,"error":"..."}`; a bad
 command never ends the REPL. `--replay <file> --to <tick>` starts the REPL from a
 replay. `--record` writes every tick taken (from tick 0) as a replay when stdin
-closes (`intent=v2` if a tick toggled immortal mode); a `restore` takes the
+closes (`intent=v3` if a tick selected the fist, else `intent=v2` if a tick
+toggled immortal mode); a `restore` takes the
 recording back to the intents taken up to its snapshot, across branches, and
 with `--record` only a snapshot this REPL took can be restored (any other has
 unknown intents before it).
@@ -245,8 +318,8 @@ the baseline, one per mutant and a summary (its usage errors are still one
 | `tools/play.ts` | `play` | 0 ok; 1 bad replay or level; 2 usage, or a bad REPL command |
 | `tools/frame-diff.ts a b` | `frame-diff` | 0 equal; 1 different (side by side, `^` under changed cells); 2 |
 | `tools/size.ts` | `size` | 0 within budget; 1 over budget or a node_modules module; 2 |
-| `tools/dist-check.ts` | `dist-check` | 0 clean; 1 a dev-only string, a string no page may ship (pointer lock, `movementX`, a hidden cursor, or "doom" in any case), a missing font notice, or a CSP mismatch (the sha256 of every inline script and style, recomputed from the page, must be exactly its policy's, one policy meta before them, no `'unsafe-*'`); 2 |
-| `tools/bots/crowd-alert.ts`, `tools/bots/stress-arena.ts` `[--out f] [--check]` | | 0 written, or identical to the committed replay; 1 `--check` and different; 2 |
+| `tools/dist-check.ts` | `dist-check` | 0 clean; 1 a dev-only string (the Session's dev formats among them, `DEV_FORMAT_MARKS`), a string no page may ship (pointer lock, `movementX`, a hidden cursor, or "doom" in any case), a missing font notice or label (`REQUIRED`: the kill counter's and the out-of-ammo signal's ids and words), or a CSP mismatch (the sha256 of every inline script and style, recomputed from the page, must be exactly its policy's, one policy meta before them, no `'unsafe-*'`); 2 |
+| `tools/bots/crowd-alert.ts`, `tools/bots/stress-arena.ts`, `tools/bots/dry-run.ts` `[--out f] [--check]` | | 0 written, or identical to the committed replay; 1 `--check` and different; 2 |
 | `tools/alloc-check.ts [--replay f] [--layout id] [--tier 60\|120\|30] [--warmup N] [--frames N]` | `alloc-check` (no `--replay`, `--tier` or `--layout`: the CI matrix) | 0 every case passes; 1 a minor GC or heap growth over 64 KB in a case; 2 (needs `--expose-gc`) |
 | `tools/alloc-typeset.ts [--warmup N] [--typesets N] [--inject-bytes N]` | none: `tests/tools/bench-alloc.test.ts` runs it with `--expose-gc` | 0 the case passes; 1 a minor GC or heap growth over 64 KB; 2 (needs `--expose-gc`) |
 | `tools/bench.ts` | `bench` | 0 (advisory); 1 only with `--strict` and a regression; 2 |
@@ -261,7 +334,7 @@ the baseline, one per mutant and a summary (its usage errors are still one
 
 ## The replay-recording bots (tools/bots/)
 
-Two committed replays were recorded by scripts, not by hand; each bot prints
+Three committed replays were recorded by scripts, not by hand; each bot prints
 its replay (or writes it with `--out`), and `--check` compares it byte for byte
 with the committed file (`tests/tools/bots.test.ts` does both, with negative
 controls). To change one of these replays, change its bot and re-record.
@@ -278,12 +351,20 @@ controls). To change one of these replays, change its bot and re-record.
   tick, at most twice `KEY_TURN_BAM_PER_TICK` (the replay's comment says the
   keyboard rate; `turnFactor` 1 does not reproduce it), and holds fire; with
   all dead it fires bursts, taps, pauses, then holds fire. 900 ticks.
+- `dry-run.ts` (revised before Stage 2, on 2026-11-26, at the user's
+  request): the bare sim on the test level, seed 42, immortal from tick 1:
+  the rifle and the launcher at the lit-room spitter, the switch, 2 refused,
+  the fist walked to the dim-room gunner and its two blows, the drop, then
+  rifle rounds at creatures at least `POINT_BLANK` (2) cells off, the refill
+  and five rounds more; it turns immortal mode off on its last ticks, so the
+  stream looped (`tools/alloc-check.ts`) turns it on again. 1,061 ticks.
 
 ## Input and pause (the page)
 
 - **Keyboard only**, on every device (`src/core/input/controls.ts`, wired by
   `src/web/input/devices.ts`): W S A D move and strafe, the arrows turn (Up
-  and Down move), Space fires, E uses, 1 and 2 pick a weapon, and Shift+I
+  and Down move), Space fires (or strikes, with the fist), E uses, 1 and 2
+  pick a gun and 3 the fist, and Shift+I
   (`IMMORTAL_KEY`) toggles immortal mode, by `KeyboardEvent.code`. Nothing
   captures or hides the cursor, and page buttons take clicks and taps as
   usual.
@@ -330,6 +411,40 @@ controls). To change one of these replays, change its bot and re-record.
   top right it never meets the dev HUD (top left) from 320 CSS px wide; it is
   under the dialog, the bottom dev bars and the copy fallback, and a
   `?perf=1` run's bar covers it.
+- **The kill counter and the out-of-ammo signal** (`src/web/ui/status.ts`,
+  their text, state and status rule `src/core/input/status.ts`; revised before Stage 2, on 2026-11-26, at the user's request), in
+  every build: two labels over the 3D view's bottom corners, IMMORTAL's
+  style (`#ccc` and white on black, R = G = B, so never red), at
+  `index.html`'s `--status-font` (9 px under 360 CSS px wide, 10 px under
+  600, 12 px, 16 px from 1600 and 20 px from 2400). main.ts shows
+  `Session.kills` and `Session.ammoState` on every frame it uploads, and
+  `show()` writes the DOM only when one changed.
+  - `#glyph-kills`, bottom left: `KILLS n`, mounted as `KILLS 0`, a plain
+    element a screen reader reads on demand, never announced.
+  - `#glyph-ammo`, bottom right, bold white in a white border, aria-hidden:
+    `LOW AMMO` / `2 needs 5` at 1 to 5 rounds (`LAUNCHER_AMMO`), where 2 is
+    refused; at 0 `OUT OF AMMO` / `+5 in Ns` / `3 fist` with a gun in hand, the
+    last line left out with the fist, N the whole seconds to the refill, 5 on
+    the last round's own tick down to 1; hidden from 6 rounds and while dead.
+    So the refill's 5 rounds turn OUT into LOW in place, and with fire held the
+    box never blinks off. Under 300 CSS px tall `--status-ws` makes it one
+    line. The keys and numbers come from the bindings and `tuning.ts`.
+  - `#glyph-ammo-status` (role=status, visually hidden) speaks by dry spell, a
+    spell lasting from the signal's first showing to 6 rounds or a death:
+    `Low ammo: 2 needs 5.` once on entering low, `Out of ammo. 5 more in 5
+    seconds; 3 is the fist; kills drop ammo.` on the spell's first out, and
+    `Ammo back.` on reaching 6 rounds after an out. Nothing else speaks: the
+    refill, a later out, a swap at 0, the countdown or a death.
+  - Both sit 4 px in, lifted above `#hint` while it shows (a ResizeObserver
+    on it sets `--status-bottom`), at z-index 15 with IMMORTAL, under the
+    dialog, the bottom dev bars and the copy UI. They are page DOM, never
+    cells: not in the copy text, the goldens or the hashes. Measured at every
+    preset and on 9- and 10-row grids, they never meet the centre, the aim
+    mark, the weapon or each other (`tests/gl/status.browser.test.ts`), but
+    they can sit over a few cells of the view's bottom corners: a close
+    creature's feet, a side pickup, a projectile or a trace, and in the
+    committed replays 15 frames of one spitter's letter, never a warning, the
+    weapon, the aim mark or an edge mark.
 - **Game keys count only while the game runs:** while the pause mask
   (`src/core/sim/pause.ts`) is 0, and for keys not aimed at a form field or a
   button. Otherwise a key latches nothing and keeps its default, so the copy
@@ -395,8 +510,11 @@ controls). To change one of these replays, change its bot and re-record.
 - **The key legend** (`src/web/ui/legend.ts`, its table
   `src/core/input/legend.ts`) is `#legend`, a strip below `#view` in `#shell`,
   for the whole session: `W/Up forward`, `S/Down back`, `A/D strafe`,
-  `Left/Right turn`, `Space fire`, `E use`, `1/2 weapon`, `Shift+I immortal`,
-  `Shift+C copy` (the view as text), `Esc pause`.
+  `Left/Right turn`, `Space fire`, `E use`, `1/2 weapon`, `3 fist`,
+  `Shift+I immortal`, `Shift+C copy` (the view as text), `Esc pause`. `3 fist`
+  (revised before Stage 2, on 2026-11-26, at the user's request) names the
+  melee attack before the ammo runs out; it and `1/2 weapon` take their keys
+  from `KEY_WEAPONS`, so a rebinding moves both.
   - The table is generated from the bindings (`controls.ts KEY_BUTTONS`,
     `KEY_WEAPONS` and `IMMORTAL_KEY`, `copy.ts COPY_KEY_CODE` with Shift,
     `dialog.ts PAUSE_KEY_CODE`), so it never lists a key the page does not
@@ -655,6 +773,12 @@ one; `npx playwright install chromium webkit` once):
   copy as text never taking it.
   `tests/gl/dev-bars.browser.test.ts`: the dev bars give the keys back after a
   click, and the bottom ones sit in `#view`, usable over the open dialog.
+- `tests/gl/status.browser.test.ts` (revised before Stage 2, on 2026-11-26, at the user's request): the kill counter and the
+  out-of-ammo signal on the page's own layout at every preset, the pins and
+  9- and 10-row grids: their rects clear of the centre, the aim mark, the
+  weapon and each other, lifted above `#hint` (a re-wrap included), their
+  text written once a change, never red in any palette or CVD row, and the
+  box shown through a refill with fire held.
 - `tests/gl/frame-border.browser.test.ts` (revised before Stage 2, on
   2026-11-24): the shader equals the mirror at zero tolerance with the frame
   border on and off, in every palette row, at even and odd margins; a context
@@ -787,8 +911,15 @@ latch, per present the pan. The matrix is `stress-arena` and `crowd-alert`
 on the creature-free `levels/alloc-range.txt`, the one case whose measured
 window holds shots (both replays' shots fall in the warm-up): a far, a wall
 and a launcher shot every 480 ticks, the swaps, the lowered rifle, and every
-phase of their traces and impact marks; plus `stress-arena` with a layout
-change to the tallest preset during the warm-up. Each case runs 4,500 warm-up typesets,
+phase of their traces and impact marks; `dry-arena` at 60
+(`tests/fixtures/alloc/dry-arena.replay.txt`, revised before Stage 2, on 2026-11-26, at the user's request), on the stress arena
+with its creatures dead before the window and their 12 drops on the floor,
+its player still and immortal, striking with the fist, swapping, and firing
+the refill's rounds as they land; and `stress-arena` with a layout
+change to the tallest preset during the warm-up. The refill puts rifle shots
+into stress-arena's windows too (dry from tick 1,004 of the looped stream).
+Per typeset the tool reads what main.ts reads, `hurtBorder`, `immortal`,
+`kills` and `ammoState` among them. Each case runs 4,500 warm-up typesets,
 `gc()`, then 3,000 typesets with no minor GC and at most 64 KB of heap growth.
 It lowers V8's tier-up thresholds (`V8_FLAGS` in the tool): the check is about
 the optimized steady state, which the once-a-frame functions reach only after
@@ -812,7 +943,9 @@ Keeping it green, in `src/core` code that runs every frame or tick:
 - no double, and no uint32 above 2^30 (a yaw, a hash), passed to or returned
   from a function: the JIT boxes it whenever it does not inline the call, and
   whether it does depends on the caller's inlining budget. Pass doubles in a
-  `Float64Array` scratch (`ActorPass.f`, `Walk.f`, `LightPass.p`, `pl.sc`), read
+  `Float64Array` scratch (`ActorPass.f`, `Walk.f`, `LightPass.p`, `pl.sc`, the
+  flash governor's light-area estimate `cellsAt`, the pickup rows' floor
+  height `world.ts floorUnderIn`), read
   them from their holder (`renderYawInto(player)`, `emitLights(l, sim, body)`),
   or return an integer (`mix3`, `p95Top`);
 - size per-entity arrays for the views when the Session builds the typesetter.
@@ -833,7 +966,10 @@ player at the start, every replay on the test level has creatures chasing and
 shooting. `state().actors` lists every creature by id (its entity id in
 `frame('annotated').entities`), with its letter, state and wind-up tick;
 `state().projectiles` and `state().pickups` the rest. Health, ammo, armor and
-the three keys are pickups; a dead player stops moving, using and firing.
+the three keys are pickups, and a killed creature's drop is one more ammo
+pickup where it fell; a dead player stops moving, using and firing. Three
+weapons (revised before Stage 2, on 2026-11-26, at the user's request: the fist is the third): the rifle and the launcher draw on one
+ammo pool, and the fist needs none.
 
 Dev and preview builds show a debug health readout over the stage
 (`src/web/debug-hud.ts`, compiled out of production).
@@ -945,8 +1081,12 @@ the frame's border red for a moment when the player is hit.
   world-space history. Self-lit, depth-clipped, never drawn inside the player's
   radius. `ProjectileView.fromPlayer` is 1 for the player's shells (the
   launcher's) and 0 for the creatures' projectiles.
-- **Pickups**: `{+}` once wide enough (`PICKUP_FORM_ENTER_COLS`), else `$`, with
-  hysteresis; key pickups show their door glyph, `{!}` `{?}` `{&}`, in key colour.
+- **Pickups**: their symbol in braces once wide enough (`PICKUP_FORM_ENTER_COLS`),
+  else `$` for every kind, with hysteresis: `{+}` for health and armor, `{=}`
+  for ammo, a killed creature's drop included (revised before Stage 2, on 2026-11-26, at the user's request: the door's `=`, inside
+  braces only, the pickup's second sanctioned share, `{:}` its fallback as
+  one constant, `typeset/actor-pass.ts AMMO_MID`), and key pickups their door
+  glyph, `{!}` `{?}` `{&}`, in key colour.
 
 ## The weapon, the aim mark and the shot trace
 
@@ -956,8 +1096,9 @@ each over the last, and then the debug edge marks
 (`src/core/typeset/typesetter.ts typesetFrame`). The weapon and the mark are
 there alive or dead, paused or behind the dialog; a Session with a probe view
 (the dev bakeoff) draws neither. They read only sim state that is already
-encoded and the shot record (in the snapshot), so a re-render, `setLayout` and
-a restore draw them the same, and no option changes them.
+encoded (the weapon, the shared fire cooldown, the muzzle count, the strike
+bit, health) and the shot record (in the snapshot), so a re-render,
+`setLayout` and a restore draw them the same, and no option changes them.
 
 - **The weapon** (`src/core/typeset/weapon.ts`; art in `src/core/art/weapons/`):
   the selected weapon at the bottom centre of the 3D view, its barrel on the aim
@@ -966,7 +1107,16 @@ a restore draw them the same, and no option changes them.
   under 9 rows or under `#hint`. The six portrait presets get large, the
   landscape phones and desktops medium, `a51-landscape` small. After its own
   shot it kicks inside its fixed footprint (the rifle 1 row for 2 frames, the
-  launcher 2, 2, 1, 1), never for a dead player. The fire cooldown is shared, so
+  launcher 2, 2, 1, 1), never for a dead player. The fist (revised before Stage 2, on 2026-11-26, at the user's request; art in
+  `art/weapons/fist.ts`, knuckles over a seamed sleeve in the wood family, at
+  the guns' four sizes and inside their size boxes) rests 1 row down
+  (`WEAPON_REST`), the top cell of each column an opaque blank above its
+  knuckles; a strike raises it to the footprint's top for 8 frames, then its
+  recoil drops it 2 rows for 4 (`WEAPON_KICK[3]`), so it moves inside its
+  fixed footprint on every strike, blow first, the blow on the hit's own
+  frame. The strike bit (the actor header's bit 9 at @18) marks the last
+  attack as the fist's, so a launcher's cooldown never plays a phantom punch.
+  A gun with no round is drawn as it is with rounds, whole. The fire cooldown is shared, so
   after a launcher shot a selected rifle is drawn lowered while the cooldown is
   above its period and rises a row a tick to rest, then fires in its own
   rhythm. A swap shows on the first frame after the selecting tick. Every scene
@@ -1052,14 +1202,16 @@ a restore draw them the same, and no option changes them.
   row's luminance of the cell's colour), the weapon's brightest cell, the
   rifle's `[` (metal, shade 3), is 0.0414 in colour and in the threat-preset
   rows, 0.0410 in mono, and at most 0.0424 in any row (under `?cvd=p`); the
-  aim mark is 0.0694 and the shot marks at most 0.0833 (`"`) in every row. So
+  aim mark is 0.0694 and the shot marks at most 0.0833 (`"`) in every row; the
+  fist's brightest cell, its `(` (wood, shade 3), is 0.0306 in colour, 0.0307
+  in mono and at most 0.0313 in any row (under `?cvd=d`; revised before Stage 2, on 2026-11-26, at the user's request). So
   all are below `FLASH_DELTA`, and so is every cell they cover or reveal: the
   brightest surface cell is 0.0552 in colour, 0.0560 in mono, and at most
   0.0571 in any row (under `?cvd=d`). No cell they touch can make a gain-1
   transition on any display (`tests/typeset/weapon.test.ts`, `aim.test.ts`
   and `shots.test.ts` pin it below `FLASH_DELTA`).
-  The weapon's footprint is fixed through a kick, so the headroom check never
-  counts one. `tests/replay/flash-check.test.ts` runs the stress replay with its
+  The weapon's footprint is fixed through a kick and through the fist's
+  strike, so the headroom check never counts one. `tests/replay/flash-check.test.ts` runs the stress replay with its
   traces at 3840×2160, 7680×4320 and 15360×8640 at DPR 1 (N_thr 9, 3 and 1):
   it PASSes at gain 1, and FAILs with every shot cell a reverse-video `#`.
   At the headroom gain the traces have no margin at N_thr 3 or below, so a
@@ -1083,13 +1235,31 @@ a restore draw them the same, and no option changes them.
   alerted frame. The identity rule covers genuine motion and the size
   epochs. It never excuses the alert step or warnings: both are counted, and
   bounded by rate, the step once per creature and the warnings by `WARN_MAX`.
+- **A drop is bounded by count** (revised before Stage 2, on 2026-11-26, at the user's request). Its `{` and `}` are at most 0.0920
+  and its `=` at most 0.0657, but its far `$` is 0.1301 to 0.1512, over
+  `FLASH_DELTA`: its appearance and its take are real transitions in its cell,
+  and the identity rule does not excuse them. In place a drop cell rises once,
+  when the drop appears (on the kill tick in the dying figure's holes, or as
+  the figure leaves at M), and falls once, when it is taken; drops at one
+  point share one look and one step takes them all. So drops give a cell at
+  most one flash a session, but where the dying creature's size latch lags and
+  a size epoch falls inside its hold: there the re-sized figure covers a drop
+  cell that has shown since the kill and uncovers it at M, a second rise and
+  fall on epoch typesets, which rests on the epochs' rate (at most 3 a second
+  for the whole frame). Every other change of a drop's cells is motion, and
+  the form switch moves no cell by `FLASH_DELTA`. Sustained punching has its
+  in-place fixture in `tests/replay/flash-check.test.ts`: a 16-row figure
+  struck every 20 ticks at 15360×8640 at DPR 1 in all 8 palette rows PASSes
+  with 0 transitions, and its dark-red control WARNs at 6 a second (3 blows a
+  second, each an onset and an end, so it cannot FAIL).
 - **The frame border is never a flash per pixel** (revised before Stage 2, on
   2026-11-24): every pixel it changes goes from black to `BORDER_FG`, whose Y
   is at most 0.0890 in every palette row (under `?cvd=d`), under
   `FLASH_DELTA`, with a red ratio of at most 0.728, under the palette lint's
   0.75 for splatter and hurt. It never changes an ink pixel, so it can only
   shrink a swing. The checker judges cells and never sees it.
-- **The gate** (`npm run flash`): every committed replay on every preset in
+- **The gate** (`npm run flash`): every committed replay (the dry run among
+  them since 2026-11-25: 459 runs) on every preset in
   colour, mono and reduced-flash, every cell (scene and overlay) against the
   layout's own threshold, at gain 1, and the stress replay at the headroom gain
   too; and the negative control, the stress replay with no governor, which must
@@ -1143,8 +1313,9 @@ a restore draw them the same, and no option changes them.
   (200); a write still pending at `COPY_PENDING_MS` shows a pending message and
   opens nothing, so a slow write that succeeds never pauses the game.
   `__glyph.copy()` takes the same path.
-- **Copy as text never includes the key legend**: the text is the frame, and
-  the legend is page DOM outside it. The legend is `user-select: none`, so a
+- **Copy as text never includes the key legend** or the labels over the view
+  (IMMORTAL, the kill counter and the out-of-ammo signal): the text is the
+  frame, and they are page DOM outside it. The legend is `user-select: none`, so a
   stray double-click on it selects nothing and Ctrl/Cmd+C still copies the
   frame, not a key name (`tests/gl/legend.browser.test.ts`).
 - The manual paste checks (Discord, Slack, VS Code, TextEdit) are
