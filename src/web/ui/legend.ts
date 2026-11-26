@@ -13,22 +13,24 @@
 //   it, with the whole shell.
 // - A list labelled Controls (role=list: Safari drops a list's role under
 //   list-style: none), one item per entry: its keys as kbd elements joined by
-//   '/', then its action (W/Up forward). An item never splits across lines;
-//   the list wraps between items.
+//   '/', then its action (W/Up forward). The keys are the ones it shows
+//   (core/input/legend.ts shownKeys): Shift fast's two Shift keys are one
+//   Shift box, so the item's text, what a screen reader reads, is "Shift
+//   fast". An item never splits across lines; the list wraps between items.
 // - Its height comes out of the grid's rows. Production's strip takes at most
 //   3 on every layout preset and on a 320 px phone at dpr 2 or 3; a dev or
 //   preview build's, with the dev group, at most 5 on every preset
 //   (tests/gl/legend.browser.test.ts). Off the presets the bound is in CSS px:
 //   at most 36 on any view 320 CSS px wide or more, and from 280 px (the
-//   folded Fold, the floor) to 319 px at most 4 lines and 48 px; below 280 px
-//   only the 9 px text floor holds (4 lines down to about 215 px, then 5). The
-//   text size is the page's (index.html #legend): 12 px, one or two lines;
-//   under 600 CSS px wide (a portrait phone, and a 568x320 phone at scale 1;
-//   no layout preset is 560 to 599 px wide) 10 px in compact lines, at most
-//   three (35 CSS px) for the eleven entries, where three lines of 12 px
-//   would be 53; under 360 px (a 320 px phone, narrower than the device
-//   matrix) 9 px in key boxes with no side padding (--legend-key-pad), three
-//   compact lines.
+//   folded Fold, the floor) to 319 px at most 4 lines and 48 px (the Fold's
+//   twelve entries take 4, 41.56 px); below 280 px only the 9 px text floor
+//   holds (4 lines down to about 225 px, 231 in WebKit, then 5). The text size
+//   is the page's (index.html #legend): 12 px, one or two lines; under 600 CSS
+//   px wide (a portrait phone, and a 568x320 phone at scale 1; no layout
+//   preset is 560 to 599 px wide) 10 px in compact lines, at most three (35
+//   CSS px) for the twelve entries, where three lines of 12 px would be 53;
+//   under 360 px (a 320 px phone, narrower than the device matrix) 9 px in key
+//   boxes with no side padding (--legend-key-pad), three compact lines.
 //   The compact lines have line-height 1.1, no row gap, 1 px vertical padding
 //   and key boxes with side borders only, so no key box's top or bottom edge
 //   crosses into the next line; index.html sets them through --legend-gap,
@@ -38,7 +40,7 @@
 //   CSS px the strip costs more rows than on a preset: 6 CSS px rows at scale
 //   1 on a 2x landscape phone under 600 CSS px wide, so 4 rows at 568x320 for
 //   its two compact lines (24 CSS px), where 3 rows are 18 CSS px and the
-//   eleven entries take two lines even at 9 px; 8 CSS px rows on a 1.5-dpr
+//   twelve entries take two lines even at 9 px; 8 CSS px rows on a 1.5-dpr
 //   phone (scale 1) and the folded 280 px Fold (dpr 3), so 4 or 5 rows.
 // - user-select: none, so a stray double-click never selects a key name that
 //   Ctrl/Cmd+C would then copy instead of the frame. Nothing in it is
@@ -56,7 +58,7 @@
 // - Built with createElement and textContent and styled through the CSSOM, as
 //   the CSP requires (no style attributes, no HTML strings).
 
-import { legendGroupsWith, legendKey, type LegendEntry, type LegendGroup, type LegendKey, type LegendRun } from '../../core/input/legend.ts';
+import { legendGroupsWith, legendKey, shownKeys, type LegendEntry, type LegendGroup, type LegendKey, type LegendRun } from '../../core/input/legend.ts';
 import { OPTION_DEFS } from '../../core/options.ts';
 import { CONTEXT_LOSS_KEY, MARK_KEY } from '../dev-keys.ts';
 import { TRIAL_KEYS } from '../font-trial.ts';
@@ -117,7 +119,7 @@ export function renderLegend(doc: Document, groups: readonly LegendGroup[]): HTM
       item.dataset['group'] = g.kind;
       item.style.whiteSpace = 'nowrap';
       if (g.kind === 'dev') item.style.color = '#888';
-      e.keys.forEach((k, i) => {
+      shownKeys(e).forEach((k, i) => {
         if (i > 0) item.append('/');
         const kbd = doc.createElement('kbd');
         kbd.textContent = k.label;

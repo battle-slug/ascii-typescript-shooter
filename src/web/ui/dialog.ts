@@ -41,11 +41,16 @@
 //   dev keys. Built once at mount: kbd keys, user-select: none (the text
 //   lines stay selectable), nothing focusable, so Tab stays on the button.
 //   aria-describedby names the intro, the list, then the prompt.
+// - The start's intro says to hold Shift for the full turn and strafe rates
+//   (core/input/legend.ts FAST_HINT, in the intro's one paragraph:
+//   core/input/dialog.ts startIntro) while deps.keys lists a game key; under
+//   ?bakeoff=1, whose list has none, it is the intro without it.
 // - dispose() removes it and its listeners without resuming (main.ts: the
 //   text screen).
 
-import { DIALOG_TEXT, dialogKeyAction, isPauseKey, type DialogState } from '../../core/input/dialog.ts';
-import type { LegendEntry } from '../../core/input/legend.ts';
+import { isGameKey } from '../../core/input/controls.ts';
+import { DIALOG_TEXT, dialogKeyAction, isPauseKey, startIntro, type DialogState } from '../../core/input/dialog.ts';
+import { FAST_HINT, type LegendEntry } from '../../core/input/legend.ts';
 import { renderLegend } from './legend.ts';
 
 /** The overlay's element id (production UI: never on tools/dist-check.ts's FORBIDDEN list). */
@@ -128,11 +133,14 @@ export function mountDialog(host: HTMLElement, deps: DialogDeps): DialogUi {
   overlay.append(box);
   host.append(overlay);
 
+  // The start's intro says to hold Shift while the box lists the game keys; not under ?bakeoff=1, whose list has none.
+  const hint = deps.keys.some((e) => e.keys.some((k) => isGameKey(k.code))) ? FAST_HINT : '';
   function render(s: DialogState): void {
     const t = DIALOG_TEXT[s];
     title.textContent = t.title;
+    const intro = s === 'start' ? startIntro(hint) : t.intro;
     text.replaceChildren(
-      ...t.intro.map((line) => {
+      ...intro.map((line) => {
         const p = doc.createElement('p');
         p.style.margin = '0';
         p.textContent = line;
@@ -140,7 +148,7 @@ export function mountDialog(host: HTMLElement, deps: DialogDeps): DialogUi {
       }),
     );
     // No intro (paused): no empty row in the box.
-    text.style.display = t.intro.length === 0 ? 'none' : 'flex';
+    text.style.display = intro.length === 0 ? 'none' : 'flex';
     prompt.textContent = t.prompt;
     button.textContent = t.button;
   }

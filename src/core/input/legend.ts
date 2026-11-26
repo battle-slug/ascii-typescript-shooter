@@ -4,29 +4,43 @@
 // the bindings, so the legend never lists a key the page does not bind and
 // never misses one it does (tests/input/legend.test.ts, with a discovery test
 // that presses every letter, digit, arrow and function key, with and without
-// Shift):
+// Shift, and the Shift keys themselves):
 // - the game keys: controls.ts KEY_BUTTONS and KEY_WEAPONS;
+// - the Shift keys, held for the full turn and strafe rates: controls.ts
+//   FAST_KEYS;
 // - the immortal mode toggle: controls.ts IMMORTAL_KEY, Shift+I;
 // - the copy shortcut: copy.ts COPY_KEY_CODE, with Shift (isCopyShortcut);
 // - the pause key: dialog.ts PAUSE_KEY_CODE, Escape (isPauseKey).
 //
 // - Entries group pairs: A/D strafe (left, right), Left/Right turn, 1/2 weapon.
+//   Shift fast comes right after the turn (R22's keyboard stand-ins, at the
+//   user's request: either Shift key held turns and strafes at the full rates,
+//   and without it both are slower). Its keys are both Shift keys, ShiftLeft
+//   and ShiftRight, each labelled Shift: the strip and the dialog show them as
+//   one (shownKeys), and the entry keeps both codes, so every bound key is
+//   still listed exactly once. Shift is no game key: it speeds the turn and
+//   the strafe, and changes no other key.
 //   The fist's key has an entry of its own after the guns', 3 fist, so the
 //   strip and the dialog name the melee attack (requirement R24's inventory,
 //   at the user's request) before the ammo runs out; a rebinding moves both
 //   entries, which take their keys from KEY_WEAPONS. Space stays "fire": it
 //   fires or strikes with the weapon in hand. A button with no key drops its
 //   entry, which the tests catch.
-// - Actions are short: Shift+C, which copies the view as text, is "copy". On a
-//   360 px phone the eleven entries take three compact lines of the strip
-//   (index.html), so production's strip takes at most 3 rows of the grid on
-//   every layout preset; a dev or preview build's, with its dev keys, at most
-//   5 (tests/gl/legend.browser.test.ts).
+// - Actions are short: Shift+C, which copies the view as text, is "copy", and
+//   Shift is "fast", after the user's "faster". On a 360 px phone the twelve
+//   entries take three compact lines of the strip (index.html), so
+//   production's strip takes at most 3 rows of the grid on every layout
+//   preset; a dev or preview build's, with its dev keys, at most 5
+//   (tests/gl/legend.browser.test.ts).
+// - FAST_HINT is the start dialog's sentence on Shift (core/input/dialog.ts
+//   startIntro): it names the Shift keys' label and the two actions they
+//   speed, as the table does.
 // - Labels name the physical key, as the bindings do (KeyboardEvent.code): W is
 //   the key in the W position of a US layout, whatever another layout prints
 //   on it. They are printable ASCII: Up, not an arrow glyph.
 // - Under ?bakeoff=1 the harness turns the view and the game keys drive
-//   nothing, so that legend leaves them out (playerLegend, gameKeys false).
+//   nothing, so that legend leaves them out, and Shift with them, since it
+//   only speeds them (playerLegend, gameKeys false).
 // - The dev and preview keys (F6 to F10, Shift+L, N, R and T) are not here:
 //   OPTION_DEFS is core-render's and TRIAL_KEYS is src/web's, and this project
 //   imports neither. src/web/ui/legend.ts adds them behind __DEV_TOOLS__, and
@@ -36,7 +50,7 @@
 //   every golden header.
 
 import { Button, type ButtonBit } from '../sim/input.ts';
-import { IMMORTAL_KEY, isGameKey, KEY_BUTTONS, KEY_WEAPONS } from './controls.ts';
+import { FAST_KEYS, IMMORTAL_KEY, isGameKey, KEY_BUTTONS, KEY_WEAPONS } from './controls.ts';
 import { COPY_KEY_CODE } from './copy.ts';
 import { PAUSE_KEY_CODE } from './dialog.ts';
 
@@ -46,27 +60,38 @@ export interface LegendKey {
   readonly code: string;
   /** Held with Shift (the immortal toggle, the copy shortcut). */
   readonly shift: boolean;
-  /** Its name, printable ASCII: W, Up, Space, Shift+I, Shift+C, Esc. */
+  /** Its name, printable ASCII: W, Up, Space, Shift (either Shift key), Shift+I, Shift+C, Esc. */
   readonly label: string;
 }
 
-/** One entry: its keys in the order shown (a pair: left then right, or 1 then 2) and what they do. */
+/** One entry: its keys in the order shown (a pair: left then right, or 1 then 2; two keys labelled alike show once: shownKeys) and what they do. */
 export interface LegendEntry {
   readonly keys: readonly LegendKey[];
   /** Printable ASCII, one or two short words: forward, copy. */
   readonly action: string;
 }
 
-/** A key's name from its KeyboardEvent.code: KeyW is W, Digit1 is 1, ArrowUp is Up, Escape is Esc; any other code names itself (Space, F6). */
+/**
+ * A key's name from its KeyboardEvent.code: KeyW is W, Digit1 is 1, ArrowUp is Up, ShiftLeft and ShiftRight are Shift,
+ * Escape is Esc; any other code names itself (Space, F6).
+ */
 export function keyLabel(code: string): string {
-  const m = /^(?:Key([A-Z])|Digit([0-9])|Arrow(Up|Down|Left|Right))$/.exec(code);
-  if (m !== null) return m[1] ?? m[2] ?? m[3] ?? code;
+  const m = /^(?:Key([A-Z])|Digit([0-9])|Arrow(Up|Down|Left|Right)|(Shift)(?:Left|Right))$/.exec(code);
+  if (m !== null) return m[1] ?? m[2] ?? m[3] ?? m[4] ?? code;
   return code === 'Escape' ? 'Esc' : code;
 }
 
 /** A legend key: `code`, held with Shift or not, labelled Shift+<name> when it is. */
 export function legendKey(code: string, shift = false): LegendKey {
   return Object.freeze({ code, shift, label: shift ? `Shift+${keyLabel(code)}` : keyLabel(code) });
+}
+
+/**
+ * The keys an entry shows, in order: a key whose label the key before it already shows is left out, so the fast entry's
+ * ShiftLeft and ShiftRight show as one Shift. The entry itself keeps every key it lists.
+ */
+export function shownKeys(e: LegendEntry): readonly LegendKey[] {
+  return e.keys.filter((k, i) => k.label !== e.keys[i - 1]?.label);
 }
 
 const entry = (action: string, keys: readonly LegendKey[]): LegendEntry => Object.freeze({ keys: Object.freeze([...keys]), action });
@@ -77,19 +102,22 @@ const BUTTON_ENTRIES: readonly (readonly [action: string, buttons: readonly Butt
   ['back', [Button.Back]],
   ['strafe', [Button.StrafeLeft, Button.StrafeRight]],
   ['turn', [Button.TurnLeft, Button.TurnRight]],
+  ['fast', [Button.Fast]],
   ['fire', [Button.Fire]],
   ['use', [Button.Use]],
 ];
 
-const buttonKeys = (buttons: readonly ButtonBit[]): LegendKey[] => buttons.flatMap((b) => KEY_BUTTONS.filter((k) => k.button === b).map((k) => legendKey(k.code)));
+/** A button's keys: Fast's are the Shift keys (controls.ts FAST_KEYS: a level, no game key), every other button's the game keys that drive it. */
+const buttonKeys = (buttons: readonly ButtonBit[]): LegendKey[] =>
+  buttons.flatMap((b) => (b === Button.Fast ? FAST_KEYS : KEY_BUTTONS.filter((k) => k.button === b).map((k) => k.code)).map((code) => legendKey(code)));
 
 /** The fist's weapon id (TickIntent.weapon 3): its key is listed as fist, the guns' keys as weapon. */
 const FIST = 3;
 const weaponKeys = (fist: boolean): LegendKey[] => KEY_WEAPONS.filter((k) => (k.weapon === FIST) === fist).map((k) => legendKey(k.code));
 
 /**
- * The player's keys: the game keys (the guns' 1/2 weapon, then 3 fist, then immortal mode's Shift+I), then copy (the view as
- * text: Shift+C, as isCopyShortcut wants) and pause (Esc).
+ * The player's keys: the game keys (Shift fast after the turn, the guns' 1/2 weapon, then 3 fist, then immortal mode's
+ * Shift+I), then copy (the view as text: Shift+C, as isCopyShortcut wants) and pause (Esc).
  */
 export const PLAYER_LEGEND: readonly LegendEntry[] = Object.freeze(
   [
@@ -102,8 +130,14 @@ export const PLAYER_LEGEND: readonly LegendEntry[] = Object.freeze(
   ].filter((e) => e.keys.length > 0),
 );
 
-/** The page's own keys, copy and pause: the entries with no game key. */
-const PAGE_LEGEND: readonly LegendEntry[] = Object.freeze(PLAYER_LEGEND.filter((e) => !e.keys.some((k) => isGameKey(k.code))));
+/**
+ * The start dialog's sentence on Shift (core/input/dialog.ts startIntro), while the dialog lists the game keys: the fast
+ * entry's key and the two entries it speeds, turn and strafe (tests/input/legend.test.ts checks it against the table).
+ */
+export const FAST_HINT = 'Hold Shift to turn and strafe fast.';
+
+/** The page's own keys, copy and pause: the entries with no game key and no Shift key (Shift only speeds game keys). */
+const PAGE_LEGEND: readonly LegendEntry[] = Object.freeze(PLAYER_LEGEND.filter((e) => !e.keys.some((k) => isGameKey(k.code) || FAST_KEYS.includes(k.code))));
 
 /**
  * The player's legend for a run: every entry, or, with gameKeys false (?bakeoff=1,

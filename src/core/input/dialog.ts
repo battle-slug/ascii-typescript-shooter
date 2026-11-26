@@ -15,6 +15,11 @@
 //   name is undecided. In both states the box lists the player's keys (the key
 //   legend's player entries, input/legend.ts) between the intro and the
 //   prompt: title, intro (start only), the keys, prompt, button.
+// - The start's intro is one paragraph (startIntro). While the box lists the
+//   game keys, src/web/ui/dialog.ts gives it the key legend's sentence on
+//   Shift (input/legend.ts FAST_HINT; R22's keyboard stand-ins, at the user's
+//   request) after its first sentence, so the sentence costs the box no line
+//   on a landscape phone; DIALOG_TEXT.start's intro is the one without it.
 
 /** The pause key's physical key (KeyboardEvent.code); the legend lists it. */
 export const PAUSE_KEY_CODE = 'Escape';
@@ -30,10 +35,18 @@ export interface DialogText {
   readonly button: string;
 }
 
+/**
+ * The start's intro, one paragraph: `hint` (the key legend's sentence on Shift, input/legend.ts FAST_HINT, or '' for none)
+ * after its first sentence, so the sentence costs the box no line on a landscape phone.
+ */
+export function startIntro(hint: string): readonly string[] {
+  return Object.freeze([`Keyboard only.${hint === '' ? '' : ` ${hint}`} These keys stay listed at the bottom of the screen.`]);
+}
+
 export const DIALOG_TEXT: { readonly [K in DialogState]: DialogText } = Object.freeze({
   start: Object.freeze({
     title: 'glyph',
-    intro: Object.freeze(['Keyboard only. These keys stay listed at the bottom of the screen.']),
+    intro: startIntro(''),
     prompt: 'Press Enter or Space, or click Start.',
     button: 'Start',
   }),
