@@ -13,7 +13,9 @@
 // - E at the mech-room door (door-use's first 186 ticks put the player there,
 //   facing it) opens it on that tick, by DOOR_SPEED;
 // - the trace's controls: Space latched, then dropped by a pause and its resume,
-//   fires nothing and leaves no trace; nor does Space with no ammo left.
+//   fires nothing and leaves no trace; nor does Space with no ammo left, a
+//   tick inside the refill's wait (REFILL_TICKS from the last round), where the
+//   rifle stays whole and at rest, the twin's frame.
 //
 // Each case runs as written, with KeyQ (the idle twin; the effect fails) and
 // under its key-eater (the positive assertion fails).
@@ -24,9 +26,10 @@ import { Role } from '../../src/core/cells/roles.ts';
 import { parseReplay } from '../../src/core/replay/format.ts';
 import type { SimSummary } from '../../src/core/session.ts';
 import type { TickIntent } from '../../src/core/sim/input.ts';
-import { DOOR_SPEED, GUNNER_HEALTH, KEY_TURN_BAM_PER_TICK as K, PLAYER_START_AMMO, RIFLE_AMMO, RIFLE_DAMAGE, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
+import { DOOR_SPEED, GUNNER_HEALTH, KEY_TURN_BAM_PER_TICK as K, PLAYER_START_AMMO, REFILL_TICKS, RIFLE_AMMO, RIFLE_DAMAGE, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { frame, frames, hold, idle, intent, press, runCase, runCaseEaten, runCaseWithQ, startAndSetup, type ControlCase } from './keys.ts';
 import { cellsOf, charAt, expectNoShot, stateOf, useBrowser, type Look } from './page.ts';
+import { expectWeaponAtRest } from './weapon-art.ts';
 
 const FIRE = intent({ fire: 1 });
 const LEFT = intent({ turnBam: -K });
@@ -138,8 +141,13 @@ describe('firing and using, real keys on the built page', () => {
     expect(stateOf(await g.look('spent')).player.ammo).toBe(0);
     await g.press('Space');
     const empty = await g.advanceKeys(FIRE);
-    expect(stateOf(empty).player.ammo).toBe(0);
+    // Inside the refill's wait: its count is 1 on the last round's tick, and RIFLE_PERIOD_TICKS + 1 ticks have run since.
+    expect(stateOf(empty).player, 'no shot, out of ammo').toMatchObject({ ammo: 0, shot: 0 });
+    expect(stateOf(empty).player.refill, "inside the refill's wait").toBe(RIFLE_PERIOD_TICKS + 2);
+    expect(RIFLE_PERIOD_TICKS + 2, 'short of the refill').toBeLessThan(REFILL_TICKS);
     expectNoShot(empty, 'Space with no ammo');
+    expectWeaponAtRest(empty, 1, 'Space with no ammo');
     await g.expectTwin('no ammo');
+    await g.expectTwinFrame('no ammo');
   });
 });
