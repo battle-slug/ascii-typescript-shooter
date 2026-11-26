@@ -8,8 +8,14 @@
 //   there, and each of the cues' seven e2e tests must catch one at least;
 // - R24's mutants (the out-of-ammo signal, the refill, the switch, the fist,
 //   the drops and the kill counter): each of their five e2e files catches one
-//   at least, and only the labels' mount behind __DEV_TOOLS__ is built for
+//   at least, and the labels' mount behind __DEV_TOOLS__ is built for
 //   production, the one build that can catch it (prod.e2e's control);
+// - R22's immortal-mode stats mutants (the sim's damage sum, the ledger's
+//   health and its reset at the switch-off, the stats' write): the immortal
+//   e2e test catches each, on its exact numbers; and the stats' mount behind
+//   __DEV_TOOLS__ is built for production, where prod.e2e's stats test, not
+//   the labels' one, catches it. Those two mounts are the only mutants built
+//   for production;
 // - a mutant's build reaches its test: the run gives the e2e globalSetup that
 //   build's URL, '' for the other, which it takes as given, building nothing;
 // - the transform plugin replaces the one occurrence in its module only, and
@@ -27,6 +33,9 @@ import { ROOT } from '../../tools/lib/files.ts';
 import { givenPages } from '../../tools/lib/preview-server.ts';
 
 const occurrences = (text: string, find: string): number => text.split(find).length - 1;
+
+/** R22's immortal-mode stats mutants, by id. */
+const STATS = ['hurt-damage', 'ledger-health', 'ledger-reset', 'stats-dev-only', 'stats-write'];
 
 /** The plugin hooks with a context whose error() throws, as the bundler's does. */
 function hooks(m: Mutant): { transform: (code: string, id: string) => { code: string } | null; buildStart: () => void; buildEnd: (err?: Error) => void } {
@@ -60,6 +69,7 @@ describe('the e2e mutants', () => {
     expect({
       controls: count('src/core/input/controls.ts'),
       actors: count('src/core/sim/actors.ts'),
+      hitRecord: count('src/core/render/hit-record.ts'),
       simState: count('src/core/sim/state.ts'),
       main: count('src/web/main.ts'),
       devices: count('src/web/input/devices.ts'),
@@ -77,7 +87,8 @@ describe('the e2e mutants', () => {
       legend: count('src/core/input/legend.ts'),
     }).toEqual({
       controls: 8,
-      actors: 7,
+      actors: 8,
+      hitRecord: 2,
       simState: 1,
       main: 6,
       devices: 1,
@@ -88,13 +99,13 @@ describe('the e2e mutants', () => {
       session: 8,
       shotRecord: 2,
       typesetter: 1,
-      immortalUi: 1,
+      immortalUi: 3,
       shader: 1,
       actorPass: 2,
       statusRules: 1,
       legend: 1,
     });
-    expect(MUTANTS).toHaveLength(46);
+    expect(MUTANTS).toHaveLength(51);
     // frame()'s own first-tick flag, apart from the keyboard tick it shares with the agent's 'keys' (the rAF-loop test).
     expect(MUTANTS.find((m) => m.find === 'keyboardTick(i === 0)')).toMatchObject({ file: 'src/web/main.ts', replace: 'keyboardTick(false)', test: { file: 'frame-loop.e2e.test.ts' } });
   });
@@ -112,9 +123,9 @@ describe('the e2e mutants', () => {
     expect(red.find((m) => m.id === 'no-hits')).toMatchObject({ file: 'src/core/session.ts', replace: 'untypeset += 1;' });
   });
 
-  it("R24's mutants (the out-of-ammo signal, the refill, the switch, the fist, the drops and the kill counter): each of their five e2e files catches one at least, and only the labels' mount behind __DEV_TOOLS__ is built for production", () => {
+  it("R24's mutants (the out-of-ammo signal, the refill, the switch, the fist, the drops and the kill counter): each of their five e2e files catches one at least, and the labels' mount behind __DEV_TOOLS__ is built for production", () => {
     const files = ['economy.e2e.test.ts', 'switch.e2e.test.ts', 'fist.e2e.test.ts', 'kills.e2e.test.ts', 'prod.e2e.test.ts'];
-    const ours = MUTANTS.filter((m) => files.includes(m.test.file));
+    const ours = MUTANTS.filter((m) => files.includes(m.test.file) && !STATS.includes(m.id));
     expect(ours.map((m) => m.id).sort()).toEqual([
       'digit3-rifle',
       'drop-untaken',
@@ -131,11 +142,32 @@ describe('the e2e mutants', () => {
     ]);
     for (const f of files) expect(ours.filter((m) => m.test.file === f).length, `${f} catches one at least`).toBeGreaterThan(0);
     // A preview build keeps the mount (__DEV_TOOLS__ is true there): only the production build can catch it, and prod.e2e must.
-    expect(MUTANTS.filter((m) => buildOf(m) === 'production').map((m) => m.id), 'the mutants built for production').toEqual(['labels-dev-only']);
+    expect(MUTANTS.filter((m) => buildOf(m) === 'production').map((m) => m.id), "the mutants built for production: the labels' mount and the stats'").toEqual(['labels-dev-only', 'stats-dev-only']);
     const dev = ours.find((m) => m.id === 'labels-dev-only');
     expect(dev).toMatchObject({ file: 'src/web/main.ts', build: 'production', test: { file: 'prod.e2e.test.ts' } });
     expect(dev?.replace).toMatch(/^const statusUi = __DEV_TOOLS__ \? mountStatus\(view \?\? document\.body, hint\) : /);
-    expect(MUTANTS.filter((m) => m.build === undefined).length + 1, 'every other mutant is built in the preview, the default').toBe(MUTANTS.length);
+    expect(MUTANTS.filter((m) => m.build === undefined).length + 2, 'every other mutant is built in the preview, the default').toBe(MUTANTS.length);
+  });
+
+  it("R22's immortal-mode stats mutants: the sim's damage sum, the ledger's health and its reset at the switch-off, and the stats' write, each caught by the immortal e2e test's exact numbers; the stats' mount behind __DEV_TOOLS__, built for production, by prod.e2e's stats test, not the labels' one", () => {
+    const ours = MUTANTS.filter((m) => STATS.includes(m.id));
+    expect(ours.map((m) => m.id).sort()).toEqual(STATS);
+    const byId = (id: string): Mutant | undefined => ours.find((m) => m.id === id);
+    // The sum the ledger's health is kept from, and the ledger's two lines: the health kept, and the hits zeroed while the mode is off.
+    expect(byId('hurt-damage')).toMatchObject({ file: 'src/core/sim/actors.ts', find: 'a.hurtDamage += dmg;', replace: '' });
+    expect(byId('ledger-health')).toMatchObject({ file: 'src/core/render/hit-record.ts', find: 'r.keptHealth + a.hurtDamage - absorbed', replace: 'r.keptHealth' });
+    expect(byId('ledger-reset')).toMatchObject({ file: 'src/core/render/hit-record.ts', find: 'r.immHits = 0;', replace: '' });
+    expect(byId('stats-write')).toMatchObject({ file: 'src/web/ui/immortal.ts', find: 'stats.textContent = immortalStats(hits, health);', replace: '' });
+    // One test catches the four in the preview: the immortal file's first, which reads HITS 0 / HP 100, HITS 1 / HP 94, the clear and HITS 0 again.
+    const lockstep = ours.filter((m) => m.id !== 'stats-dev-only');
+    expect(lockstep.map((m) => [m.test.file, buildOf(m)]), 'the immortal e2e file, in the preview').toEqual(lockstep.map(() => ['immortal.e2e.test.ts', 'preview']));
+    expect(new Set(lockstep.map((m) => m.test.title)).size, 'one test').toBe(1);
+    expect(MUTANTS.find((m) => m.id === 'shift-i')?.test, "the toggle's own mutant names it too").toEqual(lockstep[0]?.test);
+    // The mount: the stats appended to the box only behind __DEV_TOOLS__, so every preview build keeps them; production, where only the stats' test sees them gone.
+    const dev = byId('stats-dev-only');
+    expect(dev).toMatchObject({ file: 'src/web/ui/immortal.ts', find: "label.append('\\n', stats);", build: 'production', test: { file: 'prod.e2e.test.ts' } });
+    expect(dev?.replace).toBe(`if (__DEV_TOOLS__) ${dev?.find ?? ''}`);
+    expect(dev?.test.title, "prod.e2e's stats test, not the labels' one (which waits for IMMORTAL alone, and passes it)").not.toBe(MUTANTS.find((m) => m.id === 'labels-dev-only')?.test.title);
   });
 
   it("a mutant's build reaches its test: the run gives the e2e globalSetup that build's URL, '' for the other, which it takes as given (preview-server.ts givenPages), building nothing", () => {

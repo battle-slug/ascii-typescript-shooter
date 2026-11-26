@@ -3,8 +3,9 @@
 // the page; the tool builds the page with that change (a transform plugin
 // through tools/lib/preview-server.ts buildPage) in the mutant's build mode,
 // the preview by default, or production for a change only the production
-// build shows (the labels' mount put behind __DEV_TOOLS__, which a preview
-// build keeps), serves it, and runs the one e2e test that must catch it
+// build shows (the labels' mount, or the IMMORTAL label's stats, put behind
+// __DEV_TOOLS__, which a preview build keeps), serves it, and runs the one
+// e2e test that must catch it
 // against that URL (GLYPH_E2E_URL, or GLYPH_E2E_PROD_URL for production: the
 // e2e globalSetup builds nothing then), in Chromium by default. A mutant is
 // killed when its test fails.
@@ -51,6 +52,8 @@ export interface Mutant {
 const CONTROLS = 'src/core/input/controls.ts';
 const SESSION = 'src/core/session.ts';
 const ACTORS = 'src/core/sim/actors.ts';
+const HIT_RECORD = 'src/core/render/hit-record.ts';
+const IMMORTAL_UI = 'src/web/ui/immortal.ts';
 
 /** The tests the mutants run (their exact titles in tests/e2e/). */
 const T = Object.freeze({
@@ -129,6 +132,11 @@ const T = Object.freeze({
   prod: {
     file: 'prod.e2e.test.ts',
     title: "Start: KILLS 0 at the bottom left, no signal; Shift+I, then Space held: LOW AMMO, then OUT OF AMMO counting down to the refill's LOW AMMO; 3, then Space: the fist drawn, striking, no page error; the strip names 3 fist",
+  },
+  prodStats: {
+    file: 'prod.e2e.test.ts',
+    title:
+      'Shift+I: IMMORTAL over its stats, HITS n over HP n, the first reading the baseline whatever it reads; every later one more hits and 4 to 8 less health a hit since; Shift+I again hides the box, clears its stats and says so; no page error, no CSP violation',
   },
 });
 
@@ -282,6 +290,20 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
     build: 'production' as const,
   },
   { id: 'no-fist-entry', file: 'src/core/input/legend.ts', find: "entry('fist', weaponKeys(true)),", replace: '', breaks: 'the legend never names the fist', test: T.fistLegend },
+  // R22's immortal-mode stats: the sim's damage sum, the ledger's health and its reset, the stats' write and their mount.
+  { id: 'hurt-damage', file: ACTORS, find: 'a.hurtDamage += dmg;', replace: '', breaks: "a landed hit's damage never summed: the box's health never falls", test: T.immortal },
+  { id: 'ledger-health', file: HIT_RECORD, find: 'r.keptHealth + a.hurtDamage - absorbed', replace: 'r.keptHealth', breaks: "the ledger keeps no health off the hits: HP stays the switch-on's", test: T.immortal },
+  { id: 'ledger-reset', file: HIT_RECORD, find: 'r.immHits = 0;', replace: '', breaks: "the ledger's hits never zeroed while the mode is off: HITS carries over to the next switch-on", test: T.immortal },
+  { id: 'stats-write', file: IMMORTAL_UI, find: 'stats.textContent = immortalStats(hits, health);', replace: '', breaks: 'the IMMORTAL label never shows its stats', test: T.immortal },
+  {
+    id: 'stats-dev-only',
+    file: IMMORTAL_UI,
+    find: "label.append('\\n', stats);",
+    replace: "if (__DEV_TOOLS__) label.append('\\n', stats);",
+    breaks: "the IMMORTAL label's stats in dev and preview builds only, never in production",
+    test: T.prodStats,
+    build: 'production' as const,
+  },
 ].map((m) => Object.freeze(m)));
 
 /** A mutant's build mode: Mutant.build, the preview by default. */
