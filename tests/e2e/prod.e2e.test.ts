@@ -168,7 +168,7 @@ describe('the production build: no dev tools, its own rAF loop', () => {
       p.page.waitForFunction(
         ({ id, label }) => {
           const e = document.getElementById(id);
-          return e !== null && !e.hidden && e.textContent === label;
+          return e !== null && !e.hidden && (e.textContent ?? '').split('\n')[0] === label;
         },
         { id: IMMORTAL_ID, label: IMMORTAL_LABEL },
         o,

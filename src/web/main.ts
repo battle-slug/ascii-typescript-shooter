@@ -39,8 +39,10 @@
 //   ?perf=1 run: its strip is production's, so the grid it measures is too.
 // - Immortal mode (Shift+I, sim state): its label and screen-reader status
 //   line (ui/immortal.ts) mount in #view at boot, after the legend, and show
-//   the Session's mode on every frame uploaded (uploadCurrent), so they follow
-//   the sim, never the keydown; the text screen hides them with the shell.
+//   the Session's mode on every frame uploaded (uploadCurrent), and while it
+//   is on its stats, the hits taken since the switch-on and the would-be
+//   health (Session.immortalHits, .wouldHealth), so they follow the sim, never
+//   the keydown; the text screen hides them with the shell.
 // - The kill counter and the out-of-ammo signal (ui/status.ts, their text
 //   core/input/status.ts): mounted in #view at boot, after immortal mode's,
 //   in every build; the counter reads KILLS 0 from the mount, and
@@ -192,7 +194,7 @@ function boot(): void {
   // The dialog lists the same groups' player entries. A ?perf=1 run's is production's, so the grid it measures is too.
   const keyGroups = legendGroups({ record: rec !== null, bakeoff: bakeoff !== null, perf: url.perf });
   if (legend !== null) mountLegend(legend, keyGroups);
-  // Immortal mode's label and status line, over the 3D view: uploadCurrent shows the Session's mode.
+  // Immortal mode's label and status line, over the 3D view: uploadCurrent shows the Session's mode and, while it is on, its hits and would-be health.
   const immortalUi = mountImmortal(view ?? document.body);
   // The kill counter and the out-of-ammo signal, in the view's bottom corners (above #hint while it shows): uploadCurrent shows the Session's kills and ammo state.
   const statusUi = mountStatus(view ?? document.body, hint);
@@ -215,15 +217,15 @@ function boot(): void {
   let disturbed = true;
 
   /**
-   * Uploads the Session's current frame, and shows its frame border (no DOM), its immortal mode, its kills and its ammo
-   * state (each a DOM write only when it changed).
+   * Uploads the Session's current frame, and shows its frame border (no DOM), its immortal mode with the mode's hits and
+   * would-be health, its kills and its ammo state (each a DOM write only when it changed).
    */
   function uploadCurrent(): void {
     if (session === null) return;
     syncPalette(renderer, session.options);
     renderer.upload(session.frame('cells').gpu, session.overlay.gpu);
     renderer.setBorder(session.hurtBorder);
-    immortalUi.show(session.immortal);
+    immortalUi.show(session.immortal, session.immortalHits, session.wouldHealth);
     statusUi.show(session.kills, session.ammoState);
     if (__DEV_TOOLS__ && hud !== null) hud(session);
   }

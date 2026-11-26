@@ -31,17 +31,30 @@
 //   4 px, so both labels sit just above it while it shows, follow its text when
 //   it re-wraps, and are 4 px in again when it hides.
 // - Geometry, with the longest texts (OUT OF AMMO's three lines, or its one
-//   line on a short view, and the most kills a level can hold, four digits) at
-//   every layout preset, the pins (320x569, 360x640 and 640x360 at dpr 1.5, the
-//   folded Fold 280x653 at dpr 3, 568x320 and 568x270 at dpr 2), the 9- and
-//   10-row grids (113x9 and 113x10 at scale 2, 106x9 and 113x10 at scale 1) and
-//   a 39-column view: neither label meets the weapon's widest footprint, the
-//   aim mark or the aim cells, the view's centre, an edge-mark cell, #hint, the
-//   other label or IMMORTAL, and the three together stay under 21,824 CSS px²
-//   (WCAG G176's single-event area). Negative controls: the folded Fold at 12 px
-//   meets the launcher, and the signal at the top centre meets the centre on
-//   the 106x9 stage. The rects and the cells they cover are written to
-//   tests/.out/status-geometry.<browser>.json.
+//   line on a short view, and the most kills a level can hold, four digits)
+//   and IMMORTAL with its widest stats (immortal mode's ledger at its cap,
+//   render/hit-record.ts LEDGER_MAX) at every layout preset, the pins (320x569,
+//   360x640 and 640x360 at dpr 1.5, the folded Fold 280x653 at dpr 3, 568x320
+//   and 568x270 at dpr 2), the 9- and 10-row grids (113x9 and 113x10 at scale
+//   2, 106x9 and 113x10 at scale 1) and a 39-column view: neither label meets
+//   the weapon's widest footprint, the aim mark or the aim cells, the view's
+//   centre, an edge-mark cell, #hint, the other label or IMMORTAL. Negative
+//   controls: the folded Fold at 12 px meets the launcher, and the signal at
+//   the top centre meets the centre on the 106x9 stage. The rects and the cells
+//   they cover are written to tests/.out/status-geometry.<browser>.json.
+// - Flash by area: the three labels' largest summed area inside any 341x256
+//   CSS px window (WCAG's 10° field, as the flash checker reads it,
+//   tuning.ts FLASH_WINDOW_CSS_W and _H) stays under 21,824 CSS px² (G176's
+//   single-event area, FLASH_AREA_CSS_PX2) at every view above and on the
+//   short and tall views at 16 and 20 px where IMMORTAL's box and the signal
+//   come closest (1920x262 to 3840x262, 1600x300 to 2560x400). Computed
+//   exactly: the area inside a window is bilinear between the windows whose
+//   edges meet a label's edges, so the largest is at one of those. The
+//   reasons and the controls: at desktop-2560 the labels' plain sum is over
+//   21,824 though no window holds two of them; IMMORTAL's stats uncapped (20
+//   px on IMMORTAL's own 1.5 pitch) put more than 21,824 in one window at
+//   2560x300; and two labels a window apart are seen together, one pixel
+//   further apart not.
 // - main.ts mounts them in #view at boot, after IMMORTAL, and shows the
 //   Session's kills and ammo state on every frame it uploads: with
 //   ?agent=1&lockstep=1, a scripted kill shows on that tick's frame, LOW AMMO at
@@ -50,6 +63,7 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { commands, page as browserPage, server } from 'vitest/browser';
+import { IMMORTAL_LABEL, immortalStats } from '../../src/core/input/immortal.ts';
 import { playerLegend } from '../../src/core/input/legend.ts';
 import {
   AMMO_DEAD,
@@ -67,15 +81,16 @@ import {
 import { LAYOUT_PRESETS } from '../../src/core/layout/presets.ts';
 import { solveLayout, type Layout } from '../../src/core/layout/solve.ts';
 import { LEVEL_MAX_THINGS } from '../../src/core/level/format.ts';
+import { LEDGER_MAX } from '../../src/core/render/hit-record.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
-import { KEY_TURN_BAM_PER_TICK, WARN_MAX } from '../../src/core/tuning.ts';
+import { FLASH_AREA_CSS_PX2, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, KEY_TURN_BAM_PER_TICK, WARN_MAX } from '../../src/core/tuning.ts';
 import { aimMarkCells } from '../../src/core/typeset/aim.ts';
 import { edgeMarkRow } from '../../src/core/typeset/edge-mark.ts';
 import { WEAPON_PIECES, weaponSize } from '../../src/core/typeset/weapon.ts';
 import type { GlyphHook } from '../../src/web/agent-hook.ts';
 import { COPY_FALLBACK_ID, mountCopy } from '../../src/web/ui/copy.ts';
 import { DIALOG_ID, mountDialog } from '../../src/web/ui/dialog.ts';
-import { IMMORTAL_ID, mountImmortal, type ImmortalUi } from '../../src/web/ui/immortal.ts';
+import { IMMORTAL_ID, IMMORTAL_STATS_ID, mountImmortal, type ImmortalUi } from '../../src/web/ui/immortal.ts';
 import { mountLegend } from '../../src/web/ui/legend.ts';
 import { AMMO_ID, AMMO_STATUS_ID, KILLS_ID, mountStatus, type StatusUi } from '../../src/web/ui/status.ts';
 import { mountPage, restoreFrame, type PageLayout } from './page.ts';
@@ -95,6 +110,27 @@ interface Box {
 const meets = (a: Box, b: Box): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 const shown = (el: HTMLElement): boolean => el.getClientRects().length > 0;
 const area = (b: Box): number => (b.right - b.left) * (b.bottom - b.top);
+/**
+ * The largest summed area of `boxes` inside any FLASH_WINDOW_CSS_W x FLASH_WINDOW_CSS_H CSS px window, exact. A window
+ * at (x, y) holds of each box its overlap in x times its overlap in y, each piecewise linear in its coordinate with its
+ * breaks where a window edge meets a box edge (x at a box's left or right, or that less the window's width; y the
+ * same), so between those breaks the sum is bilinear and its largest value is at a pair of them.
+ */
+function windowArea(boxes: readonly Box[]): number {
+  const W = FLASH_WINDOW_CSS_W;
+  const H = FLASH_WINDOW_CSS_H;
+  const xs = boxes.flatMap((b) => [b.left - W, b.left, b.right - W, b.right]);
+  const ys = boxes.flatMap((b) => [b.top - H, b.top, b.bottom - H, b.bottom]);
+  let most = 0;
+  for (const x of xs) {
+    for (const y of ys) {
+      let a = 0;
+      for (const b of boxes) a += Math.max(0, Math.min(b.right, x + W) - Math.max(b.left, x)) * Math.max(0, Math.min(b.bottom, y + H) - Math.max(b.top, y));
+      if (a > most) most = a;
+    }
+  }
+  return most;
+}
 const box = (r: DOMRect): Box => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
 const round = (b: Box): number[] => [b.left, b.top, b.right - b.left, b.bottom - b.top].map((v) => Math.round(v * 10) / 10);
 
@@ -113,8 +149,10 @@ const frames = (): Promise<void> => new Promise((r) => requestAnimationFrame(() 
 const LONGEST = AMMO_OUT + 5;
 /** The most kills a level can hold: every thing but the player's start a creature. */
 const MOST_KILLS = LEVEL_MAX_THINGS - 1;
-/** WCAG G176's single-event area, in CSS px² (the flash solution doc): the labels together stay under it. */
-const G176_AREA = 21_824;
+/** WCAG G176's single-event area, in CSS px² (the flash solution doc): no 10° window holds that much of the labels. */
+const G176_AREA = FLASH_AREA_CSS_PX2;
+/** IMMORTAL's widest stats: immortal mode's hits at the ledger's cap, and the health 1 (the least while alive) less it. */
+const WIDEST_STATS = [LEDGER_MAX, 1 - LEDGER_MAX] as const;
 /** Every state the signal can be in. */
 const STATES: readonly number[] = [AMMO_OFF, AMMO_LOW, AMMO_DEAD, ...[1, 2, 3, 4, 5].flatMap((s) => [AMMO_OUT + s, AMMO_OUT_FIST + s])];
 
@@ -361,11 +399,11 @@ describe('the counter, the signal and the status line', () => {
     for (const el of labels) expect(shown(el), `${el.id}: hidden with the shell`).toBe(false);
   });
 
-  it("every colour they draw is neutral (R, G and B within 8), IMMORTAL's too, so never red; a label styled #f00 is caught (the control)", async () => {
+  it("every colour they draw is neutral (R, G and B within 8), IMMORTAL's and its stats' too, so never red; a label styled #f00 is caught (the control)", async () => {
     const { ui, immortal } = await mount();
     ui.show(5, AMMO_OUT + 2);
-    immortal.show(true);
-    for (const id of [KILLS_ID, AMMO_ID, IMMORTAL_ID]) for (const c of coloursOf(byId(id))) expect(neutral(c), `${id}: ${c}`).toBe(true);
+    immortal.show(true, ...WIDEST_STATS);
+    for (const id of [KILLS_ID, AMMO_ID, IMMORTAL_ID, IMMORTAL_STATS_ID]) for (const c of coloursOf(byId(id))) expect(neutral(c), `${id}: ${c}`).toBe(true);
     byId(AMMO_ID).style.color = '#f00';
     expect(coloursOf(byId(AMMO_ID)).every(neutral), 'the control').toBe(false);
   });
@@ -415,7 +453,7 @@ describe('the counter, the signal and the status line', () => {
     ] as const) {
       const { ui, immortal } = await mount(w, h);
       ui.show(1, AMMO_LOW);
-      immortal.show(true);
+      immortal.show(true, ...WIDEST_STATS);
       const fonts = [KILLS_ID, AMMO_ID, IMMORTAL_ID].map((id) => getComputedStyle(byId(id)).fontSize);
       expect(fonts, `${w} px wide`).toEqual([labels, labels, imm]);
       if (w < 1600) expect(getComputedStyle(byId(IMMORTAL_ID)).lineHeight, `${w} px wide: IMMORTAL's 18 px line`).toBe('18px');
@@ -451,8 +489,10 @@ interface Measured {
   readonly ammoCells: readonly number[];
   /** The CSS px between each label and the weapon's widest footprint (the larger of the two axes' gaps). */
   readonly weaponGap: readonly number[];
-  /** The three labels' area, CSS px². */
+  /** The three labels' summed area, CSS px². */
   readonly area: number;
+  /** The most of it inside one 341x256 CSS px window, CSS px². */
+  readonly window: number;
 }
 
 const report: Measured[] = [];
@@ -480,6 +520,22 @@ const CASES: readonly Case[] = [
   { id: '640x150, 106x9 at scale 1', w: 640, h: 150, dpr: 1, grid: '106x9' },
   { id: '680x160, 113x10 at scale 1', w: 680, h: 160, dpr: 1, grid: '113x10' },
   { id: 'a 39-column view, 236x420', w: 236, h: 420, dpr: 1, grid: '39x31' },
+];
+
+/**
+ * The views where IMMORTAL's box and the out-of-ammo signal come closest at 16 and 20 px: under 300 px tall, both one
+ * line in the same window; from 300 px, both three lines in a view about a window tall. Grids of 3 to 11 rows, below
+ * the labels' own geometry checks, which hold from 9 rows: here only the flash bound is checked.
+ */
+const FLASH_VIEWS: readonly Case[] = [
+  { id: '1920x262', w: 1920, h: 262, dpr: 1 },
+  { id: '2560x262', w: 2560, h: 262, dpr: 1 },
+  { id: '3840x262', w: 3840, h: 262, dpr: 1 },
+  { id: '1600x300', w: 1600, h: 300, dpr: 1 },
+  { id: '2400x300', w: 2400, h: 300, dpr: 1 },
+  { id: '2560x300', w: 2560, h: 300, dpr: 1 },
+  { id: '2560x330', w: 2560, h: 330, dpr: 1 },
+  { id: '2560x400', w: 2560, h: 400, dpr: 1 },
 ];
 
 /** The grid's cell boxes in CSS px (the stage at `st`, device px over dpr), and what each label must stay clear of. */
@@ -547,12 +603,12 @@ function cellsUnder(sc: Scene, dpr: number, b: Box): number[] {
 /** The gap between two boxes: the larger of the two axes' gaps (positive when they do not meet). */
 const gap = (a: Box, b: Box): number => Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom);
 
-/** The page at `c`'s size with the longest texts, IMMORTAL shown, #hint as main.ts would set it; its scene and the labels' boxes. */
+/** The page at `c`'s size with the longest texts, IMMORTAL shown with its widest stats, #hint as main.ts would set it; its scene and the labels' boxes. */
 async function measure(c: Case, style: Readonly<Record<string, string>> = {}): Promise<{ sc: Scene; kills: Box; ammo: Box; imm: Box; hint: Box | null; page: PageLayout }> {
   const { page, ui, immortal } = await mount(c.w, c.h);
   for (const [k, v] of Object.entries(style)) page.view.style.setProperty(k, v);
   ui.show(MOST_KILLS, LONGEST);
-  immortal.show(true);
+  immortal.show(true, ...WIDEST_STATS);
   const sc = sceneOf(page, c.dpr);
   if (sc.L.hint) {
     page.hint.hidden = false;
@@ -561,7 +617,7 @@ async function measure(c: Case, style: Readonly<Record<string, string>> = {}): P
   return { sc, kills: box(rect(byId(KILLS_ID))), ammo: box(rect(byId(AMMO_ID))), imm: box(rect(byId(IMMORTAL_ID))), hint: sc.L.hint ? box(rect(page.hint)) : null, page };
 }
 
-describe('geometry: with the longest texts, neither label meets the weapon, the aim mark, the centre, an edge mark, #hint, the other label or IMMORTAL, and the three stay under 21,824 CSS px²', () => {
+describe("geometry: with the longest texts and IMMORTAL's widest stats, neither label meets the weapon, the aim mark, the centre, an edge mark, #hint, the other label or IMMORTAL, and no 341x256 CSS px window holds 21,824 CSS px² of the three", () => {
   afterAll(async () => {
     await commands.writeFile(`tests/.out/status-geometry.${server.browser}.json`, `${report.map((r) => JSON.stringify(r)).join('\n')}\n`);
   });
@@ -575,8 +631,10 @@ describe('geometry: with the longest texts, neither label meets the weapon, the 
       expect(clashes(sc, kills, ammo, imm, hint), `${what}: the counter`).toEqual([]);
       expect(clashes(sc, ammo, kills, imm, hint), `${what}: the signal`).toEqual([]);
       for (const b of [kills, ammo]) expect(meets(b, box(rect(page.view))) && b.left >= rect(page.view).left && b.right <= rect(page.view).right, `${what}: inside the view`).toBe(true);
+      expect(byId(IMMORTAL_ID).textContent, `${what}: IMMORTAL with its widest stats`).toBe(`${IMMORTAL_LABEL}\n${immortalStats(...WIDEST_STATS)}`);
       const total = area(kills) + area(ammo) + area(imm);
-      expect(total, `${what}: the three labels' area`).toBeLessThan(G176_AREA);
+      const most = windowArea([kills, ammo, imm]);
+      expect(most, `${what}: the three labels' largest area in a 10° window`).toBeLessThan(G176_AREA);
       const v = rect(page.view);
       const rel = (b: Box): number[] => round({ left: b.left - v.left, top: b.top - v.top, right: b.right - v.left, bottom: b.bottom - v.top });
       report.push({
@@ -594,9 +652,56 @@ describe('geometry: with the longest texts, neither label meets the weapon, the 
         ammoCells: cellsUnder(sc, c.dpr, ammo),
         weaponGap: sc.weapons.length === 0 ? [] : [kills, ammo].map((b) => Math.round(Math.min(...sc.weapons.map((w) => gap(b, w.box))) * 10) / 10),
         area: Math.round(total),
+        window: Math.round(most),
       });
     });
   }
+
+  for (const c of FLASH_VIEWS) {
+    it(`the flash bound at ${c.id}: no 341x256 CSS px window holds 21,824 CSS px² of the three labels`, async () => {
+      const { sc, kills, ammo, imm, page } = await measure(c);
+      const grid = `${sc.L.cols}x${sc.L.rows}`;
+      const what = `${c.id} (${grid}, scale ${sc.L.s}): kills ${JSON.stringify(round(kills))}, ammo ${JSON.stringify(round(ammo))}, IMMORTAL ${JSON.stringify(round(imm))}`;
+      expect(byId(IMMORTAL_ID).textContent, `${what}: IMMORTAL with its widest stats`).toBe(`${IMMORTAL_LABEL}\n${immortalStats(...WIDEST_STATS)}`);
+      const most = windowArea([kills, ammo, imm]);
+      expect(most, `${what}: the three labels' largest area in a 10° window`).toBeLessThan(G176_AREA);
+      const v = rect(page.view);
+      const rel = (b: Box): number[] => round({ left: b.left - v.left, top: b.top - v.top, right: b.right - v.left, bottom: b.bottom - v.top });
+      report.push({ id: c.id, css: [c.w, c.h], dpr: c.dpr, grid: `${grid} s${sc.L.s}`, font: getComputedStyle(byId(AMMO_ID)).fontSize, hint: sc.L.hint, weapon: '', kills: rel(kills), ammo: rel(ammo), immortal: rel(imm), killsCells: [], ammoCells: [], weaponGap: [], area: Math.round(area(kills) + area(ammo) + area(imm)), window: Math.round(most) });
+    });
+  }
+
+  it("the window's arithmetic: one box is its own area; two boxes a window apart are seen together, one pixel further apart only in part", () => {
+    const at = (left: number, top: number, w = 100, h = 100): Box => ({ left, top, right: left + w, bottom: top + h });
+    expect(windowArea([at(0, 0)])).toBe(10_000);
+    expect(windowArea([at(0, 0), at(FLASH_WINDOW_CSS_W - 100, FLASH_WINDOW_CSS_H - 100)]), 'together in one window').toBe(20_000);
+    expect(windowArea([at(0, 0), at(FLASH_WINDOW_CSS_W - 99, FLASH_WINDOW_CSS_H - 99)]), 'one pixel further apart each way').toBe(10_000 + 99 * 99);
+    expect(windowArea([at(0, 0), at(5000, 5000, 300, 200)]), 'far apart: the larger alone').toBe(60_000);
+    expect(windowArea([at(0, 0, 1000, 1000)]), 'larger than a window: the window').toBe(FLASH_WINDOW_CSS_W * FLASH_WINDOW_CSS_H);
+  });
+
+  it("the reason for the window: at desktop-2560 with IMMORTAL's widest stats the three labels' plain sum is over 21,824 CSS px², but no 10° window holds two of them", async () => {
+    const c = CASES.find((k) => k.id === 'desktop-2560');
+    if (c === undefined) throw new Error('no desktop-2560');
+    const { kills, ammo, imm } = await measure(c);
+    const total = area(kills) + area(ammo) + area(imm);
+    expect(total, 'the plain sum').toBeGreaterThan(G176_AREA);
+    expect(windowArea([kills, ammo, imm]), 'the most in one window: the largest label alone').toBe(Math.max(area(kills), area(ammo), area(imm)));
+    report.push({ id: 'the plain sum at desktop-2560', css: [c.w, c.h], dpr: c.dpr, grid: '', font: '', hint: false, weapon: '', kills: round(kills), ammo: round(ammo), immortal: round(imm), killsCells: [], ammoCells: [], weaponGap: [], area: Math.round(total), window: Math.round(windowArea([kills, ammo, imm])) });
+  });
+
+  it("the control: IMMORTAL's stats uncapped, 20 px on its 1.5 pitch, put more than 21,824 CSS px² in one window at 2560x300, beside the signal", async () => {
+    const c = FLASH_VIEWS.find((k) => k.id === '2560x300');
+    if (c === undefined) throw new Error('no 2560x300');
+    const capped = await measure(c);
+    expect(windowArea([capped.kills, capped.ammo, capped.imm]), 'as built').toBeLessThan(G176_AREA);
+    Object.assign(byId(IMMORTAL_STATS_ID).style, { fontSize: 'var(--status-font, 12px)', lineHeight: '1.5' });
+    expect(getComputedStyle(byId(IMMORTAL_STATS_ID)).fontSize).toBe('20px');
+    const imm = box(rect(byId(IMMORTAL_ID)));
+    const most = windowArea([capped.kills, capped.ammo, imm]);
+    expect(most, `uncapped: IMMORTAL ${JSON.stringify(round(imm))}`).toBeGreaterThan(G176_AREA);
+    report.push({ id: 'the stats uncapped at 2560x300', css: [c.w, c.h], dpr: c.dpr, grid: '', font: '', hint: false, weapon: '', kills: round(capped.kills), ammo: round(capped.ammo), immortal: round(imm), killsCells: [], ammoCells: [], weaponGap: [], area: Math.round(area(capped.kills) + area(capped.ammo) + area(imm)), window: Math.round(most) });
+  });
 
   it('the negative control: the folded Fold at 12 px puts the signal over the launcher', async () => {
     const fold = CASES.find((c) => c.id.startsWith('the folded Fold'));
@@ -726,7 +831,7 @@ describe("main.ts shows the Session's kills and ammo state (?agent=1&lockstep=1)
 
   it("no palette row reaches them: through mono, every threat preset and every ?cvd= simulation (F6, F9, F10: main.ts's option path) the labels keep the same neutral colours", () => {
     const key = (code: string): boolean => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true }));
-    const colours = (): string[][] => [KILLS_ID, AMMO_ID, IMMORTAL_ID].map((id) => coloursOf(byId(id)));
+    const colours = (): string[][] => [KILLS_ID, AMMO_ID, IMMORTAL_ID, IMMORTAL_STATS_ID].map((id) => coloursOf(byId(id)));
     expect(shown(byId(AMMO_ID)), 'the signal shows').toBe(true);
     const before = colours();
     for (const c of before.flat()) expect(neutral(c), c).toBe(true);

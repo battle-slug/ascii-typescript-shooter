@@ -297,7 +297,9 @@ controls). To change one of these replays, change its bot and re-record.
 - **Immortal mode's indicator** (`src/web/ui/immortal.ts`, its text
   `src/core/input/immortal.ts`), in every build: while the mode is on,
   `IMMORTAL` in a black box at the top right of the 3D view
-  (`#glyph-immortal`, aria-hidden), and on each change a visually hidden
+  (`#glyph-immortal`, a plain element a screen reader reads on demand,
+  neither aria-hidden nor a live region; revised before Stage 2, on
+  2026-11-26, at the user's request), and on each change a visually hidden
   `role=status` line (`#glyph-immortal-status`) says `Immortal mode on` or
   `Immortal mode off`. main.ts shows the Session's mode (`Session.immortal`)
   on every frame it uploads and writes the DOM only on a change, so the label

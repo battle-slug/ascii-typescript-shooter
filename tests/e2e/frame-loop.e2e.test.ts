@@ -32,12 +32,12 @@ async function player(g: Game): Promise<{ weapon: number; immortal: boolean; amm
   return p === undefined ? null : { weapon: p.weapon, immortal: p.immortal, ammo: p.ammo };
 }
 
-/** The IMMORTAL label (shown or hidden, its text) and the status line's text. */
+/** The IMMORTAL label (shown or hidden, its first line) and the status line's text. */
 async function indicator(g: Game): Promise<{ hidden: boolean; label: string; status: string }> {
   return g.page.evaluate(
     ({ label, status }) => {
       const l = document.getElementById(label);
-      return { hidden: l?.hidden !== false, label: l?.textContent ?? '', status: document.getElementById(status)?.textContent ?? '' };
+      return { hidden: l?.hidden !== false, label: (l?.textContent ?? '').split('\n')[0] ?? '', status: document.getElementById(status)?.textContent ?? '' };
     },
     { label: IMMORTAL_ID, status: IMMORTAL_STATUS_ID },
   );
