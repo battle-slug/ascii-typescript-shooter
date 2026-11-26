@@ -13,8 +13,9 @@
 //   recoil), then one below it again (rest), in the frame text and the overlay;
 //   no round spent and no trace (tests/e2e/page.ts checks every strike); these
 //   rows are the test's own, not the twin's;
-// - with W and ArrowLeft held through a strike the player walks 0.08 a tick and
-//   turns KEY_TURN_BAM_PER_TICK a tick on every tick of it, as the twin does;
+// - with W and ArrowLeft held through a strike, without Shift, the player walks
+//   0.08 a tick and turns on every tick of it at the keyboard's default rate
+//   (the fine start, then the ramp: sim/input.ts keyTurnBam), as the twin does;
 // - the agent's scripted intents steer at gunner 1 with the fist, fire held: two
 //   blows FIST_PERIOD_TICKS apart take its health from 20 to 10 to 0. The first
 //   turns its cells red for HURT_TICKS ticks (tests/e2e/creature.ts, R9's cue),
@@ -27,7 +28,7 @@ import { describe, expect, it } from 'vitest';
 import { createSession } from '../../src/core/dev-formats.ts';
 import { BAM_TURN } from '../../src/core/math/angle.ts';
 import { HURT_TICKS } from '../../src/core/render/hit-record.ts';
-import type { TickIntent } from '../../src/core/sim/input.ts';
+import { keyTurnBam, type TickIntent } from '../../src/core/sim/input.ts';
 import { AMMO_DROP, FIST_DAMAGE, FIST_PERIOD_TICKS, GUNNER_HEALTH, KEY_TURN_BAM_PER_TICK as K, PLAYER_START_AMMO, PLAYER_WALK_PER_TICK as WALK } from '../../src/core/tuning.ts';
 import { SIZE_EPOCH_TICKS } from '../../src/core/typeset/creature-art.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
@@ -161,19 +162,19 @@ describe('the fist, on the built page', () => {
     await g.expectTwinFrame('after the strike');
   });
 
-  it('W and ArrowLeft held through a strike: the player walks 0.08 and turns KEY_TURN_BAM_PER_TICK on every tick of it, as the twin does', async () => {
+  it("W and ArrowLeft held through a strike, without Shift: the player walks 0.08 and turns on every tick of it at the keyboard's default rate, the fine start and then the ramp, as the twin does", async () => {
     const g = await browser.open();
     await startAndSetup(g);
     await g.press('Digit3');
     const s0 = stateOf(await g.advanceKeys(FIST));
     for (const k of ['KeyW', 'ArrowLeft', 'Space']) await g.down(k);
     const looks: Look[] = [];
-    const want = intent({ move: 1, turnBam: -K, fire: 1 });
-    for (let t = 0; t < FIST_PERIOD_TICKS; t++) looks.push(await g.advanceKeys(want));
+    for (let t = 1; t <= FIST_PERIOD_TICKS; t++) looks.push(await g.advanceKeys(intent({ move: 1, turnBam: -keyTurnBam(t, false), fire: 1 })));
     for (const k of ['KeyW', 'ArrowLeft', 'Space']) await g.up(k);
     expect(stateOf(looks[0] as Look).player, 'the strike on the first tick').toMatchObject({ struck: true, fireCooldown: FIST_PERIOD_TICKS });
     expect(moves(looks, s0).map(([dx, dy]) => Math.hypot(dx, dy)), 'a step of 0.08 on every tick').toEqual(Array(looks.length).fill(expect.closeTo(WALK, 9)));
-    expect(looks.map((v) => stateOf(v).player.yaw), 'a turn on every tick').toEqual(looks.map((_, i) => (s0.player.yaw - (i + 1) * K + BAM_TURN) % BAM_TURN));
+    let yaw = s0.player.yaw;
+    expect(looks.map((v) => stateOf(v).player.yaw), 'a turn on every tick, the profile tick by tick').toEqual(looks.map((_, i) => (yaw = (yaw - keyTurnBam(i + 1, false) + BAM_TURN) % BAM_TURN)));
     looks.forEach((v, since) => expectFist(v, poseAt(since), `walking and turning, ${since} ticks after the strike`));
     await g.expectTwin('walking and turning through a strike');
     await g.expectTwinFrame('walking and turning through a strike');

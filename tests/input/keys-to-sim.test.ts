@@ -1,9 +1,11 @@
 // From key codes to the sim: every binding and chord of
-// core/input/controls.ts, pressed as keyDown and keyUp calls (with Shift, or
-// as a key repeat), taken by sim/input.ts takeIntent as main.ts's frame loop
-// takes them (a frame's first tick takes the latched presses, the weapon and
-// the toggle; later ticks the held keys), and stepped through a Session on the
-// page's level and seed (typesetter-test, seed 0) at pixel4a-landscape.
+// core/input/controls.ts, pressed as src/web/input/devices.ts presses them
+// (each keydown, with Shift or as a key repeat, sets Shift's level from its
+// Shift, syncShift, then keyDown; each keyup, shiftUp then keyUp), taken by
+// sim/input.ts takeIntent as main.ts's frame loop takes them (a frame's first
+// tick takes the latched presses, the weapon and the toggle; later ticks the
+// held keys), and stepped through a Session on the page's level and seed
+// (typesetter-test, seed 0) at pixel4a-landscape.
 //
 // - Each case checks the sim against a twin Session stepped with the intents
 //   the keys must give (state() and simHash(), exactly), and the binding's
@@ -14,14 +16,19 @@
 //   (KEY_TURN_BAM_PER_TICK a tick, a whole walk) hold ShiftLeft through their
 //   keys, as a player does for them: its keydown, which reports Shift, Shift
 //   on every keydown and keyup between, then its keyup, which does not, as the
-//   browser reports them.
+//   browser reports them. Without Shift (R22, at the user's request: slower to
+//   aim at far creatures) A and D strafe KEY_STRAFE_SLOW of a walk and the turn
+//   follows the profile, keyTurnBam: the slow cases pin both, the hit on gunner
+//   1 after a slow hold among them, and Shift pressed and released mid-hold.
 // - Negative controls in every case: the same script with each key replaced
 //   by KeyQ (no game key), and with no key at all, gives the idle twin, and the
 //   named effect fails there. Plain I, Shift+I as a key repeat, Shift+I
 //   dropped by a resume and two Shift+I before a tick toggle nothing (their
 //   controls: the same script with one fresh Shift+I toggles). The chords that
 //   cancel give the idle twin (their controls: each key alone does not).
-//   Shift changes no other binding: every case gives its twin with Shift held.
+//   Shift changes only the turn and the strafe: every case with no turn or
+//   strafe key gives its twin with ShiftLeft held, and every Shift case gives
+//   its slow twin, not its own, with KeyQ in Shift's place.
 // - The page's own wiring, real keys into main.ts in lockstep, is checked on the
 //   page (tests/gl/agent-hook.browser.test.ts).
 
@@ -29,14 +36,14 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { createSession } from '../../src/core/dev-formats.ts';
-import { IMMORTAL_KEY, KEY_BUTTONS, KEY_WEAPONS, createControls, dropControls, keyDown, keyUp } from '../../src/core/input/controls.ts';
+import { IMMORTAL_KEY, KEY_BUTTONS, KEY_WEAPONS, createControls, dropControls, keyDown, keyUp, shiftUp, syncShift } from '../../src/core/input/controls.ts';
 import { BAM_TURN } from '../../src/core/math/angle.ts';
 import { expandReplay, parseReplay } from '../../src/core/replay/format.ts';
 import type { Session, SimSummary } from '../../src/core/session.ts';
-import { IDLE_INTENT, takeIntent, type TickIntent } from '../../src/core/sim/input.ts';
+import { IDLE_INTENT, keyTurnBam, takeIntent, type TickIntent } from '../../src/core/sim/input.ts';
 import {
-  DOOR_SPEED, FIST_PERIOD_TICKS, GUNNER_DAMAGE, GUNNER_HEALTH, KEY_TURN_BAM_PER_TICK as K, LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS, PLAYER_MAX_HEALTH, PLAYER_START_AMMO,
-  PLAYER_WALK_PER_TICK as WALK, RIFLE_AMMO, RIFLE_DAMAGE, RIFLE_PERIOD_TICKS, SPIT_DAMAGE,
+  DOOR_SPEED, FIST_PERIOD_TICKS, GUNNER_DAMAGE, GUNNER_HEALTH, KEY_SLOW_TURN_BAM_PER_TICK, KEY_STRAFE_SLOW, KEY_TURN_BAM_PER_TICK as K, LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS,
+  PLAYER_MAX_HEALTH, PLAYER_START_AMMO, PLAYER_WALK_PER_TICK as WALK, RIFLE_AMMO, RIFLE_DAMAGE, RIFLE_PERIOD_TICKS, SPIT_DAMAGE,
 } from '../../src/core/tuning.ts';
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
@@ -80,15 +87,19 @@ interface Run {
   readonly states: readonly SimSummary[];
 }
 
-/** Drives a fresh Controls with the script, and the Session with each frame's intents, as main.ts's frame loop does. */
+/** Drives a fresh Controls with the script, as devices.ts does, and the Session with each frame's intents, as main.ts's frame loop does. */
 function keys(script: readonly Step[], setup: readonly TickIntent[] = []): Run {
   const session = open(setup);
   const c = createControls();
   const states: SimSummary[] = [];
   for (const st of script) {
-    if (st.kind === 'down') keyDown(c, st.code, st.repeat, st.shift);
-    else if (st.kind === 'up') keyUp(c, st.code);
-    else if (st.kind === 'drop') dropControls(c);
+    if (st.kind === 'down') {
+      syncShift(c, st.shift);
+      keyDown(c, st.code, st.repeat, st.shift);
+    } else if (st.kind === 'up') {
+      shiftUp(c, st.code, st.shift);
+      keyUp(c, st.code);
+    } else if (st.kind === 'drop') dropControls(c);
     else
       for (let i = 0; i < st.ticks; i++) {
         session.step(takeIntent(c.pending, i === 0), { render: 'none' });
@@ -116,9 +127,11 @@ const idleTicks = (n: number): TickIntent[] => Array<TickIntent>(n).fill(IDLE_IN
 const withQ = (script: readonly Step[]): Step[] => script.map((st) => (st.kind === 'down' || st.kind === 'up' ? { ...st, code: 'KeyQ' } : st));
 /** The script's frames and drops alone: no key. */
 const noKeys = (script: readonly Step[]): Step[] => script.filter((st) => st.kind === 'frame' || st.kind === 'drop');
-/** The script with Shift held on every keydown. */
-const withShift = (script: readonly Step[]): Step[] => script.map((st) => (st.kind === 'down' ? { ...st, shift: true } : st));
+/** The script with ShiftLeft replaced by KeyQ, no game key: no key event reports Shift any more. */
+const shiftAsQ = (script: readonly Step[]): Step[] => script.map((st) => (st.kind === 'down' || st.kind === 'up' ? { ...st, code: st.code === 'ShiftLeft' ? 'KeyQ' : st.code, shift: false } : st));
 const codesOf = (script: readonly Step[]): string[] => script.flatMap((st) => (st.kind === 'down' ? [st.code] : []));
+/** The keys whose rate Shift sets: the turn and the strafe. */
+const TURN_AND_STRAFE: readonly string[] = ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'];
 
 // ---------------------------------------------------------------------------
 // What the effects read
@@ -129,6 +142,11 @@ const BACK = intent({ move: -1 });
 const LEFT = intent({ turnBam: -K });
 const FIRE = intent({ fire: 1 });
 const TOGGLE = intent({ toggleImmortal: 1 });
+/** The keyboard's turn without Shift on the nth tick of a hold of ArrowLeft (sim/input.ts keyTurnBam). */
+const slowLeft = (n: number): TickIntent => intent({ turnBam: -keyTurnBam(n, false) });
+/** The slow turns of a hold of ArrowLeft's first `n` ticks. */
+const slowLefts = (n: number): TickIntent[] => Array.from({ length: n }, (_, i) => slowLeft(i + 1));
+const DEG_PER_BAM = 360 / BAM_TURN;
 const near = (v: number, digits = 9): number => expect.closeTo(v, digits) as number;
 /** Each script tick's step of the player, [dx, dy], from the state before it. */
 const moves = (r: Run, s0: SimSummary): [number, number][] =>
@@ -162,6 +180,8 @@ interface Case {
   readonly script: readonly Step[];
   /** The intents the keys must give, a tick each. */
   readonly want: readonly TickIntent[];
+  /** A Shift case's: the intents the same keys give without Shift (the slow rates). */
+  readonly slow?: readonly TickIntent[];
   readonly setup?: readonly TickIntent[];
   /** The binding's named effect, from the state before the script; it must fail on the idle run (the control). */
   readonly effect: (r: Run, s0: SimSummary) => void;
@@ -169,18 +189,38 @@ interface Case {
 
 /**
  * One key held for 2 frames, then a frame with it released: each held tick steps the player by `step` (dx, dy) and
- * turns it by `turn` BAM, and the released tick does neither. With `shift` ShiftLeft is held around the key, and the
- * name says Shift+.
+ * turns it by `turn` BAM, and the released tick does neither. With `slow`, the intents of its two ticks without Shift,
+ * ShiftLeft is held around the key, and the name says Shift+.
  */
-function moveCase(code: string, does: string, want: TickIntent, step: readonly [number, number], turn: number, shift = false): Case {
+function moveCase(code: string, does: string, want: TickIntent, step: readonly [number, number], turn: number, slow?: readonly [TickIntent, TickIntent]): Case {
   const keys = hold([code], 2);
   return {
-    name: `${shift ? 'Shift+' : ''}${code} ${does} a tick while held, and nothing once released`,
-    script: [...(shift ? shifted(keys) : keys), frame()],
+    name: `${slow !== undefined ? 'Shift+' : ''}${code} ${does} a tick while held, and nothing once released`,
+    script: [...(slow !== undefined ? shifted(keys) : keys), frame()],
     want: [want, want, IDLE_INTENT],
+    ...(slow !== undefined ? { slow: [...slow, IDLE_INTENT] } : {}),
     effect(r, s0) {
       expect(moves(r, s0), 'its step a tick').toEqual([step, step, [0, 0]]);
       expect(r.states.map((s) => s.player.yaw), 'its turn a tick').toEqual([1, 2, 2].map((n) => (s0.player.yaw + n * turn + BAM_TURN) % BAM_TURN));
+    },
+  };
+}
+
+/**
+ * One key held for `ticks` frames, then a frame with it released: the nth held tick gives `want(n)`, so the player
+ * steps by `step` (dx, dy) and turns by its turnBam each held tick, and the released tick does neither.
+ */
+function heldCase(code: string, does: string, ticks: number, want: (n: number) => TickIntent, step: readonly [number, number]): Case {
+  const wants = Array.from({ length: ticks }, (_, i) => want(i + 1));
+  return {
+    name: `${code} ${does} a tick while held, and nothing once released`,
+    script: [...hold([code], ticks), frame()],
+    want: [...wants, IDLE_INTENT],
+    effect(r, s0) {
+      expect(moves(r, s0), 'its step a tick').toEqual([...wants.map(() => step), [0, 0]]);
+      let yaw = s0.player.yaw;
+      const yaws = [...wants, IDLE_INTENT].map((x) => (yaw = (yaw + x.turnBam + BAM_TURN) % BAM_TURN));
+      expect(r.states.map((s) => s.player.yaw), 'its turn a tick').toEqual(yaws);
     },
   };
 }
@@ -191,10 +231,65 @@ const CASES: readonly Case[] = [
   moveCase('ArrowUp', 'moves 0.08 forward', FWD, [near(WALK), 0], 0),
   moveCase('KeyS', 'moves 0.08 back', BACK, [near(-WALK), 0], 0),
   moveCase('ArrowDown', 'moves 0.08 back', BACK, [near(-WALK), 0], 0),
-  moveCase('KeyA', 'strafes 0.08 left', intent({ strafe: -1 }), [0, near(-WALK)], 0, true),
-  moveCase('KeyD', 'strafes 0.08 right', intent({ strafe: 1 }), [0, near(WALK)], 0, true),
-  moveCase('ArrowLeft', 'turns KEY_TURN_BAM_PER_TICK left', LEFT, [0, 0], -K, true),
-  moveCase('ArrowRight', 'turns KEY_TURN_BAM_PER_TICK right', intent({ turnBam: K }), [0, 0], K, true),
+  moveCase('KeyA', 'strafes 0.08 left', intent({ strafe: -1 }), [0, near(-WALK)], 0, [intent({ strafe: -KEY_STRAFE_SLOW }), intent({ strafe: -KEY_STRAFE_SLOW })]),
+  moveCase('KeyD', 'strafes 0.08 right', intent({ strafe: 1 }), [0, near(WALK)], 0, [intent({ strafe: KEY_STRAFE_SLOW }), intent({ strafe: KEY_STRAFE_SLOW })]),
+  moveCase('ArrowLeft', 'turns KEY_TURN_BAM_PER_TICK left', LEFT, [0, 0], -K, [slowLeft(1), slowLeft(2)]),
+  moveCase('ArrowRight', 'turns KEY_TURN_BAM_PER_TICK right', intent({ turnBam: K }), [0, 0], K, [intent({ turnBam: keyTurnBam(1, false) }), intent({ turnBam: keyTurnBam(2, false) })]),
+  heldCase('KeyA', 'strafes 0.04 left, half a walk, without Shift', 3, () => intent({ strafe: -KEY_STRAFE_SLOW }), [0, near(-WALK * KEY_STRAFE_SLOW)]),
+  heldCase('KeyD', 'strafes 0.04 right, half a walk, without Shift', 3, () => intent({ strafe: KEY_STRAFE_SLOW }), [0, near(WALK * KEY_STRAFE_SLOW)]),
+  heldCase('ArrowLeft', 'turns left at the fine start, KEY_FINE_TURN_BAM_PER_TICK, without Shift', 3, slowLeft, [0, 0]),
+  heldCase('ArrowRight', 'turns right at the fine start, KEY_FINE_TURN_BAM_PER_TICK, without Shift', 3, (n) => intent({ turnBam: keyTurnBam(n, false) }), [0, 0]),
+  {
+    name: 'ArrowLeft held 40 ticks, Shift held with it for the next 20, then released for 20: the fine start and the ramp, KEY_TURN_BAM_PER_TICK while Shift is down, then the cruise (the hold went on), 68.30 degrees in all',
+    script: [down('ArrowLeft'), ...frames(40), down('ShiftLeft', { shift: true }), ...frames(20), up('ShiftLeft'), ...frames(20), up('ArrowLeft'), frame()],
+    want: [...slowLefts(40), ...Array<TickIntent>(20).fill(LEFT), ...slowLefts(80).slice(60), IDLE_INTENT],
+    effect(r, s0) {
+      // Each tick's turn to the left, in BAM.
+      const yaws = [s0.player.yaw, ...r.states.map((s) => s.player.yaw)];
+      const turned = yaws.slice(1).map((y, i) => ((yaws[i] ?? 0) - y + BAM_TURN) % BAM_TURN);
+      expect(turned.slice(40, 60), 'with Shift: KEY_TURN_BAM_PER_TICK a tick').toEqual(Array<number>(20).fill(K));
+      expect(turned.slice(60, 80), 'Shift released: the cruise, KEY_SLOW_TURN_BAM_PER_TICK a tick').toEqual(Array<number>(20).fill(KEY_SLOW_TURN_BAM_PER_TICK));
+      expect(turned[80], 'released').toBe(0);
+      expect(turned.reduce((a, b) => a + b, 0) * DEG_PER_BAM, 'the turn in all, in degrees').toBeCloseTo(68.3, 4);
+    },
+  },
+  {
+    name: "W+D without Shift: W's forward step is a walk's on the diagonal, as with Shift, and the strafe half of it: 0.79 of a walk in all",
+    script: hold(['KeyW', 'KeyD'], 1),
+    want: [intent({ move: 1, strafe: KEY_STRAFE_SLOW })],
+    effect(r, s0) {
+      expect(moves(r, s0)).toEqual([[near(WALK / Math.SQRT2), near((WALK / Math.SQRT2) * KEY_STRAFE_SLOW)]]);
+      const [dx, dy] = moves(r, s0)[0] ?? [0, 0];
+      expect(Math.hypot(dx, dy) / WALK).toBeCloseTo(Math.hypot(1, KEY_STRAFE_SLOW) / Math.SQRT2, 9);
+    },
+  },
+  {
+    name: 'ArrowLeft for 38 ticks without Shift, then a tap of Space: the rifle hits gunner 1 (20 to 15)',
+    script: [...hold(['ArrowLeft'], 38), ...tap('Space'), frame()],
+    want: [...slowLefts(38), FIRE],
+    effect(r) {
+      expect([gunner1(at(r, 38)), gunner1(at(r, 39))]).toEqual([GUNNER_HEALTH, GUNNER_HEALTH - RIFLE_DAMAGE]);
+      expect(at(r, 39).player.ammo).toBe(PLAYER_START_AMMO - RIFLE_AMMO);
+    },
+  },
+  {
+    name: 'ArrowLeft for 37 ticks without Shift, then a tap of Space: the shot is spent and misses gunner 1, off the aim by one tick of turn',
+    script: [...hold(['ArrowLeft'], 37), ...tap('Space'), frame()],
+    want: [...slowLefts(37), FIRE],
+    effect(r) {
+      expect(at(r, 38).player.ammo).toBe(PLAYER_START_AMMO - RIFLE_AMMO);
+      expect(gunner1(at(r, 38))).toBe(GUNNER_HEALTH);
+    },
+  },
+  {
+    name: '3, then D and Space held without Shift: the fist strikes on the first Space tick while the player strafes 0.04 a tick, half a walk, never rooted',
+    script: [...tap('Digit3'), frame(), down('KeyD'), down('Space'), ...frames(5), up('Space'), up('KeyD')],
+    want: [intent({ weapon: 3 }), ...Array<TickIntent>(5).fill(intent({ strafe: KEY_STRAFE_SLOW, fire: 1 }))],
+    effect(r, s0) {
+      expect(at(r, 2).player, 'the strike').toMatchObject({ weapon: 3, fireCooldown: FIST_PERIOD_TICKS, struck: true, ammo: PLAYER_START_AMMO });
+      expect(moves(r, s0).slice(1), 'a slow strafe on every tick of it').toEqual(Array.from({ length: 5 }, () => [0, near(WALK * KEY_STRAFE_SLOW)]));
+    },
+  },
   {
     name: 'a tap between two frames still counts once: the first tick of a 3-tick frame takes it, the next two are idle',
     script: [...tap('KeyW'), frame(3)],
@@ -217,6 +312,7 @@ const CASES: readonly Case[] = [
     name: 'Shift+ArrowLeft for 7 ticks, then a tap of Space: the rifle hits gunner 1 (20 to 15)',
     script: [...shifted(hold(['ArrowLeft'], 7)), ...tap('Space'), frame()],
     want: [...Array<TickIntent>(7).fill(LEFT), FIRE],
+    slow: [...slowLefts(7), FIRE],
     effect(r) {
       expect([gunner1(at(r, 7)), gunner1(at(r, 8))]).toEqual([GUNNER_HEALTH, GUNNER_HEALTH - RIFLE_DAMAGE]);
       expect(at(r, 8).player.ammo).toBe(PLAYER_START_AMMO - RIFLE_AMMO);
@@ -226,6 +322,7 @@ const CASES: readonly Case[] = [
     name: 'Shift+ArrowLeft for 6 ticks, then a tap of Space: the shot is spent and misses gunner 1, off the aim by one tick of turn',
     script: [...shifted(hold(['ArrowLeft'], 6)), ...tap('Space'), frame()],
     want: [...Array<TickIntent>(6).fill(LEFT), FIRE],
+    slow: [...slowLefts(6), FIRE],
     effect(r) {
       expect(at(r, 7).player.ammo).toBe(PLAYER_START_AMMO - RIFLE_AMMO);
       expect(gunner1(at(r, 7))).toBe(GUNNER_HEALTH);
@@ -303,6 +400,7 @@ const CASES: readonly Case[] = [
     name: 'Shift+W+D moves along the diagonal, 0.08 a tick in all',
     script: shifted(hold(['KeyW', 'KeyD'], 1)),
     want: [intent({ move: 1, strafe: 1 })],
+    slow: [intent({ move: 1, strafe: KEY_STRAFE_SLOW })],
     effect(r, s0) {
       expect(moves(r, s0)).toEqual([[near(WALK / Math.SQRT2), near(WALK / Math.SQRT2)]]);
       const [dx, dy] = moves(r, s0)[0] ?? [0, 0];
@@ -319,6 +417,7 @@ const CASES: readonly Case[] = [
     name: 'Shift+W+ArrowLeft+Space: the turn first, then the step along the new bearing, and a rifle shot',
     script: shifted(hold(['KeyW', 'ArrowLeft', 'Space'], 1)),
     want: [intent({ move: 1, turnBam: -K, fire: 1 })],
+    slow: [intent({ move: 1, turnBam: -keyTurnBam(1, false), fire: 1 })],
     effect(r, s0) {
       expect(at(r, 1).player.yaw).toBe(BAM_TURN - K);
       expect(moves(r, s0)).toEqual([[near(WALK * Math.cos(LEFT_RAD), 6), near(WALK * Math.sin(LEFT_RAD), 6)]]);
@@ -329,6 +428,7 @@ const CASES: readonly Case[] = [
     name: 'Shift+W+ArrowLeft+Space+E+2, five keys in one tick with Shift held: the turn and the step, the launcher selected and fired',
     script: shifted(hold(['KeyW', 'ArrowLeft', 'Space', 'KeyE', 'Digit2'], 1)),
     want: [intent({ move: 1, turnBam: -K, fire: 1, use: 1, weapon: 2 })],
+    slow: [intent({ move: 1, turnBam: -keyTurnBam(1, false), fire: 1, use: 1, weapon: 2 })],
     effect(r, s0) {
       expect(at(r, 1).player).toMatchObject({ yaw: BAM_TURN - K, weapon: 2, ammo: PLAYER_START_AMMO - LAUNCHER_AMMO });
       expect(moves(r, s0)).toEqual([[near(WALK * Math.cos(LEFT_RAD), 6), near(WALK * Math.sin(LEFT_RAD), 6)]]);
@@ -353,9 +453,26 @@ describe('every binding and chord, from key codes to the sim', () => {
     }
   });
 
-  it.each(CASES.filter((c) => !codesOf(c.script).includes(IMMORTAL_KEY.code)))('Shift changes nothing: $name', (c) => {
-    expectTwin(keys(withShift(c.script), c.setup), twin(c.want, c.setup), 'with Shift held');
+  it.each(CASES.filter((c) => !codesOf(c.script).some((k) => TURN_AND_STRAFE.includes(k) || k === IMMORTAL_KEY.code || k === 'ShiftLeft')))('Shift changes only the turn and the strafe: with ShiftLeft held, $name', (c) => {
+    expectTwin(keys(shifted(c.script), c.setup), twin(c.want, c.setup), 'with Shift held');
   });
+
+  it.each(CASES.filter((c) => c.slow !== undefined))("KeyQ in Shift's place: the slow twin, not the case's own ($name)", (c) => {
+    const slow = c.slow ?? [];
+    expect(slow, 'a tick each').toHaveLength(c.want.length);
+    const q = keys(shiftAsQ(c.script), c.setup);
+    expectTwin(q, twin(slow, c.setup), 'the slow twin');
+    expect(q.session.simHash(), "not the twin with Shift's rates").not.toBe(twin(c.want, c.setup).simHash());
+  });
+
+  it("without Shift the fire test's 7 ticks of ArrowLeft miss gunner 1, KeyQ in Shift's place: the fine start is a thirtieth of the full turn", () => {
+    const c = CASES.find((x) => x.name.startsWith('Shift+ArrowLeft for 7 ticks'));
+    if (c === undefined) throw new Error('no 7-tick hit case');
+    const q = keys(shiftAsQ(c.script));
+    expect(at(q, 8).player.ammo, 'the shot spent').toBe(PLAYER_START_AMMO - RIFLE_AMMO);
+    expect(gunner1(at(q, 8)), 'and gunner 1 missed').toBe(GUNNER_HEALTH);
+  });
+
 
   it('every key the controls bind is pressed by some case: each button key, each weapon key and the immortal key', () => {
     const pressed = new Set(CASES.flatMap((c) => codesOf(c.script)));

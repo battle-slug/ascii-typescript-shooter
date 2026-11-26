@@ -15,10 +15,17 @@
 // - Shift+I latches the immortal toggle, with its Shift read from the event;
 //   plain I is a game key that latches nothing. With Ctrl, Meta or Alt it is
 //   the browser's (Ctrl+Shift+I opens DevTools), and a repeat does nothing.
+// - Shift, either key, is a level the key events set (Button.Fast in the held
+//   buttons, never a press): every keydown the game takes sets it from its
+//   shiftKey, Shift's own and repeats included, and a keyup clears it when it
+//   reports no Shift or is a Shift key's own, whatever it reports, in any
+//   state; blur, a hidden page and pagehide release it, and while paused no
+//   keydown sets it. Shift's events keep their defaults: it is no game key.
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { createControls, type Controls } from '../../src/core/input/controls.ts';
-import { Button, createPendingInput } from '../../src/core/sim/input.ts';
+import { Button, createPendingInput, keyTurnBam, takeIntent } from '../../src/core/sim/input.ts';
+import { KEY_TURN_BAM_PER_TICK } from '../../src/core/tuning.ts';
 import { attachDevices, type Devices } from '../../src/web/input/devices.ts';
 
 let devices: Devices | null = null;
@@ -44,6 +51,8 @@ function spy(proto: object, name: string): { calls: number } {
 }
 
 function mount(active: () => boolean = () => true): { c: Controls; s: HTMLElement } {
+  devices?.dispose();
+  stage?.remove();
   const s = document.createElement('div');
   Object.assign(s.style, { position: 'fixed', left: '0', top: '0', width: '400px', height: '300px' });
   document.body.append(s);
@@ -114,10 +123,10 @@ describe('keyboard only', () => {
 });
 
 describe('Shift+I', () => {
-  it('latches the immortal toggle and prevents its default; plain I prevents its default and latches nothing; with Ctrl, Meta or Alt it is the browser\'s; a repeat latches nothing', () => {
+  it("latches the immortal toggle and prevents its default; plain I prevents its default and latches nothing; with Ctrl, Meta or Alt it is the browser's; a repeat latches nothing; while a keydown reports Shift, Fast is held, as on every key", () => {
     const { c } = mount(() => true);
     expect(key(window, 'keydown', 'KeyI', { key: 'I', shiftKey: true }), 'Shift+I').toBe(true);
-    expect(c.pending).toEqual({ ...createPendingInput(), immortal: 1 });
+    expect(c.pending).toEqual({ ...createPendingInput(), held: Button.Fast, immortal: 1 });
     expect(key(window, 'keyup', 'KeyI', { key: 'I', shiftKey: true })).toBe(true);
     c.pending.immortal = 0;
     expect(key(window, 'keydown', 'KeyI', { key: 'i' }), 'plain I').toBe(true);
@@ -127,7 +136,98 @@ describe('Shift+I', () => {
       expect(c.pending.immortal, JSON.stringify(chord)).toBe(0);
     }
     expect(key(window, 'keydown', 'KeyI', { key: 'I', shiftKey: true, repeat: true }), 'a repeat').toBe(true);
-    expect(c.pending).toEqual(createPendingInput());
+    expect(c.pending, 'a repeat: no toggle, Fast held while it reports Shift').toEqual({ ...createPendingInput(), held: Button.Fast });
+  });
+});
+
+describe('Shift, either key: a level the key events set', () => {
+  const shiftDown = (code: string, over: KeyboardEventInit = {}): boolean => key(window, 'keydown', code, { key: 'Shift', shiftKey: true, ...over });
+
+  it("a Shift keydown holds Fast, never as a press, and its keyup releases it; either key; Shift's own events keep their defaults", () => {
+    const { c } = mount(() => true);
+    for (const code of ['ShiftLeft', 'ShiftRight']) {
+      expect(shiftDown(code), `${code} down: its default kept`).toBe(false);
+      expect({ held: c.pending.held, pressed: c.pending.pressed, keys: c.keys }, `${code} down`).toEqual({ held: Button.Fast, pressed: 0, keys: [] });
+      expect(key(window, 'keydown', 'ArrowLeft', { key: 'ArrowLeft', shiftKey: true }), 'ArrowLeft with Shift').toBe(true);
+      expect({ held: c.pending.held, pressed: c.pending.pressed }, 'Fast held with the turn, never pressed').toEqual({ held: Button.TurnLeft | Button.Fast, pressed: Button.TurnLeft });
+      expect(takeIntent(c.pending, true).turnBam, `${code}: the full turn`).toBe(-KEY_TURN_BAM_PER_TICK);
+      key(window, 'keyup', 'ArrowLeft', { key: 'ArrowLeft', shiftKey: true });
+      expect(c.pending.held, "ArrowLeft's keyup with Shift: Fast kept").toBe(Button.Fast);
+      expect(key(window, 'keyup', code, { key: 'Shift' }), `${code} up: its default kept`).toBe(false);
+      expect(c.pending.held, `${code} up`).toBe(0);
+      takeIntent(c.pending, true);
+    }
+  });
+
+  it('a ShiftLeft or ShiftRight keyup that still reports Shift releases it too, with ArrowLeft still held: no keyup leaves the fast rates on', () => {
+    for (const code of ['ShiftLeft', 'ShiftRight']) {
+      const { c } = mount(() => true);
+      shiftDown(code);
+      key(window, 'keydown', 'ArrowLeft', { key: 'ArrowLeft', shiftKey: true });
+      expect(c.pending.held, code).toBe(Button.TurnLeft | Button.Fast);
+      key(window, 'keyup', code, { key: 'Shift', shiftKey: true });
+      expect({ held: c.pending.held, keys: c.keys }, `${code} up, reporting Shift still`).toEqual({ held: Button.TurnLeft, keys: ['ArrowLeft'] });
+      expect(takeIntent(c.pending, true).turnBam, `${code} up: the slow turn`).toBe(-keyTurnBam(1, false));
+    }
+  });
+
+  it('a Shift whose keyup was lost is released by the next keyup that reports no Shift, or by the next keydown that reports none; a Shift repeat sets it again', () => {
+    const { c } = mount(() => true);
+    shiftDown('ShiftLeft');
+    key(window, 'keydown', 'KeyW', { key: 'W', shiftKey: true });
+    // ShiftLeft's keyup is lost (another window took it); W's keyup reports no Shift.
+    key(window, 'keyup', 'KeyW', { key: 'w' });
+    expect(c.pending.held, 'the next keyup without Shift').toBe(0);
+    shiftDown('ShiftLeft');
+    expect(c.pending.held).toBe(Button.Fast);
+    // Lost again; the next keydown reports no Shift.
+    key(window, 'keydown', 'ArrowLeft', { key: 'ArrowLeft' });
+    expect(c.pending.held, 'the next keydown without Shift').toBe(Button.TurnLeft);
+    // A held Shift's key repeat (Windows repeats it) sets the level again.
+    shiftDown('ShiftLeft', { repeat: true });
+    expect(c.pending.held, 'a Shift repeat').toBe(Button.TurnLeft | Button.Fast);
+  });
+
+  it('while paused no keydown sets it, Shift\'s own or another key\'s; running again, the next key that reports Shift does (a Shift held through the dialog counts from the next key); a keyup without Shift clears it in any state', () => {
+    let running = false;
+    const { c } = mount(() => running);
+    expect(shiftDown('ShiftLeft'), 'paused: its default kept').toBe(false);
+    key(document.body, 'keydown', 'KeyW', { key: 'W', shiftKey: true });
+    expect(c.pending, 'paused').toEqual(createPendingInput());
+    running = true;
+    key(window, 'keydown', 'ArrowLeft', { key: 'ArrowLeft', shiftKey: true });
+    expect(c.pending.held, 'the next key, Shift still down').toBe(Button.TurnLeft | Button.Fast);
+    running = false;
+    key(window, 'keyup', 'ShiftLeft', { key: 'Shift' });
+    expect(c.pending.held, "Shift's keyup while paused clears it").toBe(Button.TurnLeft);
+    running = true;
+    shiftDown('ShiftRight');
+    running = false;
+    key(window, 'keyup', 'KeyQ', { key: 'q' });
+    expect(c.pending.held, 'any keyup without Shift, while paused').toBe(Button.TurnLeft);
+  });
+
+  it('blur, a hidden page and pagehide release it with the keys; with Ctrl, Meta or Alt its keydown holds nothing (the browser\'s)', () => {
+    for (const how of ['blur', 'pagehide', 'hidden'] as const) {
+      const { c } = mount(() => true);
+      shiftDown('ShiftLeft');
+      key(window, 'keydown', 'ArrowLeft', { key: 'ArrowLeft', shiftKey: true });
+      expect(c.pending.held, how).toBe(Button.TurnLeft | Button.Fast);
+      if (how === 'hidden') {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        try {
+          document.dispatchEvent(new Event('visibilitychange'));
+        } finally {
+          delete (document as { hidden?: boolean }).hidden;
+        }
+      } else window.dispatchEvent(new Event(how));
+      expect({ held: c.pending.held, shift: c.shift, keys: c.keys }, how).toEqual({ held: 0, shift: false, keys: [] });
+    }
+    const { c } = mount(() => true);
+    for (const chord of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+      expect(shiftDown('ShiftLeft', chord), JSON.stringify(chord)).toBe(false);
+      expect(c.pending.held, JSON.stringify(chord)).toBe(0);
+    }
   });
 });
 
@@ -152,7 +252,7 @@ describe('the keyboard takes game keys only while the game runs', () => {
     c.pending.pressed = 0;
     running = true;
     expect(key(document.body, 'keydown', 'Space')).toBe(true);
-    expect(c.pending).toEqual({ held: Button.Fire, pressed: Button.Fire, weapon: 0, immortal: 0 });
+    expect(c.pending).toEqual({ held: Button.Fire, pressed: Button.Fire, weapon: 0, immortal: 0, turn: 0 });
     // The control: running, every key above is a game key, its keydown and keyup prevented, so none passed the paused
     // check by being no game key at all; 3 latches the fist.
     for (const code of GAME_KEYS) {

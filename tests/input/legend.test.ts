@@ -49,7 +49,8 @@ function problems(table: readonly LegendEntry[], bound: readonly string[] = BOUN
   }
   for (const x of listed) if (!bound.includes(x)) out.push(`${x} is not bound`);
   const keys = table.flatMap((e) => e.keys).filter((k) => !k.shift);
-  for (const [name, bit] of Object.entries(Button)) if (!keys.some((k) => KEY_BUTTONS.some((b) => b.code === k.code && b.button === bit))) out.push(`${name} has no key`);
+  // Fast is no game key's button: the Shift keys hold it as a level (controls.ts FAST_KEYS), and no KEY_BUTTONS key does.
+  for (const [name, bit] of Object.entries(Button)) if (bit !== Button.Fast && !keys.some((k) => KEY_BUTTONS.some((b) => b.code === k.code && b.button === bit))) out.push(`${name} has no key`);
   for (const w of [1, 2, 3]) if (!keys.some((k) => KEY_WEAPONS.some((b) => b.code === k.code && b.weapon === w))) out.push(`weapon ${w} has no key`);
   for (const e of table) {
     if (e.keys.length === 0) out.push(`${e.action} lists no key`);
