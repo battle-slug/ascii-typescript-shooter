@@ -1,6 +1,7 @@
 // The Session (task 0.9): the one DOM-free entry point. Behavior first; the
 // frame goldens recorded through it live in golden.test.ts.
 
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -16,16 +17,20 @@ import { BAM_QUARTER } from '../../src/core/math/angle.ts';
 import { DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, optionBits, withOptions } from '../../src/core/options.ts';
 import { castFrame, createCaster } from '../../src/core/render/caster.ts';
 import { createShotView } from '../../src/core/render/contracts.ts';
+import { createHitRecord, hitBeforeTick, recordHits } from '../../src/core/render/hit-record.ts';
 import { createProjection, renderYawFor } from '../../src/core/render/projection.ts';
-import { createLockstepClock, SessionError, type Session } from '../../src/core/session.ts';
+import { expandReplay } from '../../src/core/replay/format.ts';
+import { sessionForReplay } from '../../src/core/replay/run.ts';
+import { createSession as createBareSession, createLockstepClock, SessionError, type RenderMode, type Session } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { GEN_HASH as RAMP_HASH } from '../../src/core/typeset/tone-ramp.gen.ts';
 import { aimMarkCells } from '../../src/core/typeset/aim.ts';
 import { createTypesetter, typesetFrame, type OverlayFrame } from '../../src/core/typeset/typesetter.ts';
 import { poseInto } from '../../src/core/sim/player.ts';
-import { createSim } from '../../src/core/sim/state.ts';
+import { createSim, stepSim } from '../../src/core/sim/state.ts';
 import { KEY_TURN_BAM_PER_TICK, LAYOUT_MAX_COLS_LANDSCAPE, MAX_RANGE, PICKUP_DRAW_RADIUS, PICKUP_FORM_ENTER_COLS, PICKUP_FORM_EXIT_COLS, PLAYER_MAX_HEALTH, PLAYER_START_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { SPECIES_LETTERS } from '../../src/core/typeset/classes.ts';
+import { level as levelText, replay, REPLAY_NAMES, REPLAY_TIMEOUT_MS } from '../determinism/shared.ts';
 
 const LEVEL = readFileSync(fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url)), 'utf8');
 const PORTRAIT = 'pixel4a-portrait';
@@ -218,6 +223,225 @@ describe('immortal mode through the Session', () => {
     c.step([IDLE_INTENT, ...walkTicks(30), ...more]);
     expect(c.state().player.health).toBeLessThan(PLAYER_MAX_HEALTH);
   });
+});
+
+// Immortal mode's reads (requirement R22's immortal mode, at the user's request: the IMMORTAL box shows the hits taken
+// and the health going below 0). Session.immortalHits and Session.wouldHealth read the hit record's ledger
+// (render/hit-record.ts) without allocating, so the page can read them on every upload: the hits landed since the
+// switch-on, and the health at the switch-on less what those hits would have taken, armor absorbing its usual share
+// while the would-be armor lasts, below 0 too; no pickup moves it. state().player carries both, and the would-be
+// armor, which the box never shows. While the mode is off they read 0 hits and the real health and armor. A tick is
+// named by the sim.tick it ends with: the first stepSim is tick 1.
+
+/** A stream's intents with immortal mode's toggle on the given ticks. */
+const toggledOn = (xs: readonly TickIntent[], ticks: readonly number[]): TickIntent[] => xs.map((x, t) => (ticks.includes(t + 1) ? { ...x, toggleImmortal: 1 } : x));
+
+interface ReadStream {
+  readonly name: string;
+  readonly level: string;
+  readonly seed: number;
+  readonly intents: readonly TickIntent[];
+  readonly open: () => Session;
+}
+const STRESS_ARENA = replay('stress-arena');
+/**
+ * The toggled streams. Each stint keeps hits: the page's through armor 0, stress-arena's on at tick 1 through armor 0
+ * (its armor pickups underfoot stay on the floor) and then 100 (taken on the switch-off tick, mortal), and on at tick 2
+ * through armor 100 (tick 1 takes them, mortal).
+ */
+const READ_STREAMS: readonly ReadStream[] = [
+  { name: 'the page’s level at seed 0, idle, on at 2, off at 401 and on again at 601', level: 'typesetter-test', seed: 0, intents: toggledOn(Array<TickIntent>(1500).fill(IDLE_INTENT), [2, 401, 601]), open: () => open(PORTRAIT, 0) },
+  ...[
+    [1, 301, 401],
+    [2, 301, 401],
+  ].map(
+    (on): ReadStream => ({
+      name: `stress-arena, on at ${on[0]}, off at ${on[1]} and on again at ${on[2]}`,
+      level: STRESS_ARENA.header.level,
+      seed: STRESS_ARENA.header.seed,
+      intents: toggledOn(expandReplay(STRESS_ARENA), on),
+      open: () => sessionForReplay(STRESS_ARENA, levelText(STRESS_ARENA.header.level), { name: 'stress-arena' }),
+    }),
+  ),
+];
+
+/**
+ * What a bare sim and a hit record around every stepSim, as the Session keeps them, read after each tick (index 0:
+ * before any): the hits kept, the real health less the health kept, and the real armor less the armor kept.
+ */
+function ledgerReads(c: ReadStream): (readonly [number, number, number])[] {
+  const lv = parseLevel(levelText(c.level));
+  if (!lv.ok) throw new Error(lv.reason);
+  const sim = createSim(lv.level, c.seed);
+  const r = createHitRecord(sim.act.n);
+  const out: (readonly [number, number, number])[] = [[0, sim.act.health, sim.act.armor]];
+  for (const x of c.intents) {
+    hitBeforeTick(r, sim);
+    stepSim(sim, x);
+    recordHits(r, sim);
+    out.push([r.immHits, sim.act.health - r.keptHealth, sim.act.armor - r.keptArmor]);
+  }
+  return out;
+}
+
+/** The step paths: one intent a call runs the Session's tick(), as a list with render 'every' does; other lists run its batch loop. */
+const READ_PATHS: readonly { readonly name: string; readonly ticks: number; readonly render: RenderMode }[] = [
+  { name: "one intent a call, render 'none'", ticks: 1, render: 'none' },
+  { name: "one intent a call, render 'every'", ticks: 1, render: 'every' },
+  { name: "one intent a call, render 'last'", ticks: 1, render: 'last' },
+  { name: "a list of 2, render 'every'", ticks: 2, render: 'every' },
+  { name: "a list of 2, render 'last' (the 30 Hz tier)", ticks: 2, render: 'last' },
+  { name: "a list of 3, render 'none'", ticks: 3, render: 'none' },
+  { name: "a list of 7, render 'last' (a catch-up)", ticks: 7, render: 'last' },
+];
+
+/** The page's idle stream at seed 0, on at tick 1: each change of the box's two numbers (hits/health), the mortal twin dying on tick 683 at −4. */
+const PAGE_CHANGES = [
+  't16 1/94',
+  't74 2/86',
+  't106 3/80',
+  't163 4/72',
+  't196 5/66',
+  't258 6/58',
+  't286 7/52',
+  't353 8/44',
+  't376 9/38',
+  't463 10/30',
+  't466 11/24',
+  't556 12/18',
+  't573 13/10',
+  't646 14/4',
+  't683 15/-4',
+  't736 16/-10',
+  't793 17/-18',
+];
+
+describe('immortal mode’s reads: Session.immortalHits, Session.wouldHealth and state().player’s ledger fields', () => {
+  it.each(READ_PATHS)(
+    '$name: after every call on each toggled stream, the getters are state().player’s immortalHits and wouldHealth, and its three fields the ledger a bare sim and a hit record beside the session keep (the hits, the real health less the health kept, the real armor less the armor kept): 0 hits and the real health and armor whenever the mode is off',
+    { timeout: 120_000 },
+    (p) => {
+      let absorbed = 0;
+      for (const c of READ_STREAMS) {
+        const ref = ledgerReads(c);
+        const s = c.open();
+        const wrong: string[] = [];
+        let held = 0;
+        for (let t = 0; t < c.intents.length; t += p.ticks) {
+          const xs = c.intents.slice(t, t + p.ticks);
+          if (p.ticks === 1) s.step(xs[0]!, { render: p.render });
+          else s.step(xs, { render: p.render });
+          const pl = s.state().player;
+          const got = [s.immortalHits, s.wouldHealth, pl.immortalHits, pl.wouldHealth, pl.wouldArmor];
+          const [hits, health, armor] = ref[s.tick]!;
+          if (got.join() !== [hits, health, hits, health, armor].join()) wrong.push(`tick ${s.tick}: ${got.join(' ')} for ${[hits, health, armor].join(' ')}`);
+          if (!pl.immortal && got.join() !== [0, pl.health, 0, pl.health, pl.armor].join()) wrong.push(`tick ${s.tick}, the mode off: ${got.join(' ')}`);
+          if (pl.immortalHits > 0) held += xs.length;
+          if (pl.wouldArmor < pl.armor) absorbed += xs.length;
+        }
+        expect(s.tick).toBe(c.intents.length);
+        expect(wrong.slice(0, 5), `${c.name}: ${wrong.length} calls read otherwise`).toEqual([]);
+        expect(held, `${c.name}: ticks with hits kept`).toBeGreaterThan(700);
+      }
+      expect(absorbed, 'ticks with the armor’s share kept').toBeGreaterThan(400);
+    },
+  );
+
+  it.each(REPLAY_NAMES)(
+    'normal mode, %s: on every tick that ends with the mode off (all of them, but the dry run’s stint from tick 1 to 1059), the getters read 0 hits and the real health, and state().player 0 hits, the real health and the real armor',
+    { timeout: REPLAY_TIMEOUT_MS },
+    (name) => {
+      const rp = replay(name);
+      const xs = expandReplay(rp);
+      const s = sessionForReplay(rp, levelText(rp.header.level), { name });
+      const wrong: number[] = [];
+      let off = 0;
+      const check = (): void => {
+        const pl = s.state().player;
+        if (pl.immortal) return;
+        off++;
+        if ([s.immortalHits, s.wouldHealth, pl.immortalHits, pl.wouldHealth, pl.wouldArmor].join() !== [0, pl.health, 0, pl.health, pl.armor].join()) wrong.push(s.tick);
+      };
+      check();
+      for (const x of xs) {
+        s.step(x, { render: 'none' });
+        check();
+      }
+      expect(wrong).toEqual([]);
+      expect(off, 'ticks checked, tick 0 included').toBe(name === 'dry-run' ? 3 : xs.length + 1);
+    },
+  );
+
+  it('the mortal twin, an oracle the ledger’s code never runs: on the page’s level at seed 0, idle, on at tick 1, the box’s numbers change only on the twin’s hit ticks, t16 1/94 to the twin’s death on t683 at 15/−4, and on after it; to that death wouldHealth and state().player’s are the twin’s health on every tick, immortalHits its hits so far, and the would-be armor its armor; the real health and armor stay 100/0, and the dead twin reads 0 hits and its own health, −4', () => {
+    const s = open(PORTRAIT, 0);
+    const twin = open(PORTRAIT, 0);
+    const changes: string[] = [];
+    const wrong: string[] = [];
+    let last = `${s.immortalHits}/${s.wouldHealth}`;
+    let hits = 0;
+    let health = twin.state().player.health;
+    for (let t = 1; t <= 800; t++) {
+      s.step(t === 1 ? intent({ toggleImmortal: 1 }) : IDLE_INTENT, { render: 'none' });
+      twin.step(IDLE_INTENT, { render: 'none' });
+      const tw = twin.state().player;
+      const pl = s.state().player;
+      if (t <= 683) {
+        if (tw.health < health) hits++;
+        const got = [s.immortalHits, s.wouldHealth, pl.immortalHits, pl.wouldHealth, pl.wouldArmor];
+        if (got.join() !== [hits, tw.health, hits, tw.health, tw.armor].join()) wrong.push(`tick ${t}: ${got.join(' ')} for the twin’s ${hits} ${tw.health} ${tw.armor}`);
+      }
+      health = tw.health;
+      const box = `${s.immortalHits}/${s.wouldHealth}`;
+      if (box !== last) changes.push(`t${t} ${box}`);
+      last = box;
+      expect([pl.health, pl.armor], `tick ${t}: the real health and armor`).toEqual([PLAYER_MAX_HEALTH, 0]);
+    }
+    expect(wrong.slice(0, 5), `${wrong.length} ticks read otherwise`).toEqual([]);
+    expect(changes).toEqual(PAGE_CHANGES);
+    expect(twin.state().player).toMatchObject({ health: -4, alive: false, immortal: false, immortalHits: 0, wouldHealth: -4, wouldArmor: 0 });
+    expect([twin.immortalHits, twin.wouldHealth]).toEqual([0, -4]);
+  });
+
+  it('a Session without the dev formats, the production page’s kind: state() throws SessionError, and the getters answer as the dev Session’s on every tick of the page’s stream on at tick 1 (15/−4 on tick 683), then off and on again', () => {
+    const bare = createBareSession({ level: LEVEL, seed: 0, layout: PORTRAIT });
+    const dev = open(PORTRAIT, 0);
+    const wrong: number[] = [];
+    for (let t = 1; t <= 900; t++) {
+      const x = t === 1 || t === 700 || t === 750 ? intent({ toggleImmortal: 1 }) : IDLE_INTENT;
+      bare.step(x, { render: 'none' });
+      dev.step(x, { render: 'none' });
+      if (bare.immortalHits !== dev.immortalHits || bare.wouldHealth !== dev.wouldHealth) wrong.push(t);
+      if (t === 683) {
+        expect([bare.immortalHits, bare.wouldHealth], 'tick 683').toEqual([15, -4]);
+        expect(() => bare.state(), 'tick 683').toThrow(SessionError);
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(() => bare.state()).toThrow(/state\(\) needs the dev formats/);
+    expect(dev.state().player).toMatchObject({ immortal: true, immortalHits: bare.immortalHits, wouldHealth: bare.wouldHealth });
+  });
+});
+
+describe('Session.immortalHits and Session.wouldHealth allocate nothing', () => {
+  const READS = fileURLToPath(new URL('./immortal-reads.ts', import.meta.url));
+  const measure = (control: boolean): { reads: number; ledger: number[]; getters: number[]; counted: number; minorGc: number; heapGrowth: number; baseline: number } =>
+    JSON.parse(execFileSync(process.execPath, ['--expose-gc', READS, ...(control ? ['--control'] : [])], { encoding: 'utf8' }));
+
+  it('10,000 calls of recordHits on a 3-hit immortal tick (stress-arena’s tick 16, on at tick 2: 18 damage through armor 100, 6 of it the armor’s share), each with both getters read, in their own process: no minor GC, and the heap flat (under 1 KB over the measurement’s own cost)', () => {
+    const r = measure(false);
+    expect(r.getters, 'the getters at tick 16').toEqual([3, 88]);
+    // From an empty ledger: 3 hits a call; the armor's 6 a call until 100 is kept (the 17th takes 4), the rest to health.
+    expect(r.ledger).toEqual([30_000, 18 * 10_000 - 100, 100]);
+    expect([r.reads, r.counted]).toEqual([10_000, 10_000 * (3 + 88)]);
+    expect(r.minorGc).toBe(0);
+    expect(r.heapGrowth - r.baseline).toBeLessThan(1024);
+  }, 60_000);
+
+  it('the control: a fresh object kept per read is caught (a minor GC, or 1 KB or more over the measurement’s own cost)', () => {
+    const r = measure(true);
+    expect(r.counted).toBe(10_000 * (3 + 88));
+    expect(r.minorGc > 0 || r.heapGrowth - r.baseline >= 1024).toBe(true);
+  }, 60_000);
 });
 
 describe('setLayout', () => {

@@ -186,7 +186,7 @@ export interface EveryTick {
   /** Ticks whose frame draws a creature that has no size in the list. */
   readonly unlatched: number[];
   readonly withActors: number;
-  /** Ticks whose twin, restored there, read another Session.kills or Session.ammoState than the source. */
+  /** Ticks whose twin, restored there, read another Session.kills, Session.ammoState, Session.immortalHits or Session.wouldHealth than the source. */
   readonly getters: number[];
 }
 
@@ -239,7 +239,7 @@ export function everyTick(c: Case): EveryTick {
     if (twin.frame('golden') !== f || twin.hurtBorder !== s.hurtBorder) hitsMatter.push(t + 1);
     twin.restore(snap);
     if (twin.frame('golden') !== f || twin.hurtBorder !== s.hurtBorder) differed.push(t + 1);
-    if (twin.kills !== s.kills || twin.ammoState !== s.ammoState) getters.push(t + 1);
+    if (twin.kills !== s.kills || twin.ammoState !== s.ammoState || twin.immortalHits !== s.immortalHits || twin.wouldHealth !== s.wouldHealth) getters.push(t + 1);
     cold.restore(sizesEmptied(snap));
   }
   return { differed, ranOn, matters, ringMatters, hitsMatter, sizesMatter, border, cues, sized, drawn, unlatched, withActors, getters };
