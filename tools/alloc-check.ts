@@ -9,11 +9,12 @@
 // period: per tick a Session step with render 'none' (and the sim phase time
 // and the fired-warning ids read); per typeset render(), the options (the
 // palette sync), the cell and overlay texels (the upload), the getters the
-// upload reads for the page (the frame border, immortal mode, the kill count
-// and the ammo signal's state) and the degrade latch fed; per present the pan
-// read (the draw); and every frame the warning
-// ids (the ?perf=1 warning log). Intents come from a replay, looped. No
-// clock is injected (main.ts passes one only with ?perf=1).
+// page reads on every upload (the frame border, immortal mode and its
+// ledger's hits taken and would-be health, the kill count and the ammo
+// signal's state) and the degrade latch fed; per present the pan read (the
+// draw); and every frame the warning ids (the ?perf=1 warning log). Intents
+// come from a replay, looped. No clock is injected (main.ts passes one only
+// with ?perf=1).
 //
 // Without --replay and --tier it runs the CI matrix (CASES): the stress-arena
 // and crowd-alert replays at each pacing tier (60: one tick per typeset; 120:
@@ -202,8 +203,9 @@ async function runCase(file: string, tier: 60 | 120 | 30, layouts: readonly stri
       session.render();
       const o = session.options;
       sink[0] = (sink[0] ?? 0) + (session.phaseMs[PhaseIndex.typeset] ?? 0) + (o.mono ? 1 : 0) + session.frame('cells').gpu.length + session.overlay.gpu.length;
-      // The page's per-upload getters: the frame border, immortal mode's label, the kill counter and the ammo signal.
-      sink[0] = (sink[0] ?? 0) + (session.hurtBorder ? 1 : 0) + (session.immortal ? 1 : 0) + session.kills + session.ammoState;
+      // The page's per-upload getters: the frame border, immortal mode's label and its ledger (the hits taken and the
+      // would-be health), the kill counter and the ammo signal.
+      sink[0] = (sink[0] ?? 0) + (session.hurtBorder ? 1 : 0) + (session.immortal ? 1 : 0) + session.immortalHits + session.wouldHealth + session.kills + session.ammoState;
       feedWork(latch, t, 1, budget, false, session.activeWarnings > 0);
       if (inject > 0) junk[0] = new Array<number>(inject >> 3).fill(0);
     }

@@ -94,8 +94,9 @@ describe('tools/alloc-check.ts', () => {
 
   // main.ts's uploadCurrent runs on every typeset; alloc-check's typeset branch must read each Session getter it reads
   // (the palette sync's options, the cells and overlay texels, the frame border, immortal mode, the kill count and the
-  // ammo signal's state), so an allocating getter fails the gate, not only its own heap test.
-  it("reads on every typeset each Session getter main.ts's uploadCurrent reads; a getter it misses is caught (the control)", () => {
+  // ammo signal's state), and immortal mode's ledger getters, made for the page to read on every upload (the hits
+  // taken and the would-be health), so an allocating getter fails the gate, not only its own heap test.
+  it("reads on every typeset each Session getter main.ts's uploadCurrent reads, and immortal mode's ledger getters; a getter it misses is caught (the control)", () => {
     const main = readFileSync(fileURLToPath(new URL('../../src/web/main.ts', import.meta.url)), 'utf8');
     const alloc = readFileSync(ALLOC, 'utf8');
     /** The `session.<name>` reads in the text between `from` and the first `to` after it. */
@@ -109,6 +110,7 @@ describe('tools/alloc-check.ts', () => {
     const typeset = readsIn(alloc, 'if (r.typeset) {', '\n    }\n');
     expect(upload).toEqual(['ammoState', 'frame', 'hurtBorder', 'immortal', 'kills', 'options', 'overlay']);
     expect(upload.filter((g) => !typeset.includes(g)), `alloc-check's typeset reads ${typeset.join(', ')}`).toEqual([]);
+    expect(['immortalHits', 'wouldHealth'].filter((g) => !typeset.includes(g)), `alloc-check's typeset reads ${typeset.join(', ')}`).toEqual([]);
     // The control: a getter uploadCurrent read that alloc-check does not.
     expect([...upload, 'planeHashes'].filter((g) => !typeset.includes(g))).toEqual(['planeHashes']);
   });
