@@ -5,7 +5,8 @@
 // takes the presses latched since the last first tick, later ticks the held
 // keys). A step that pins the keyboard's full turn or strafe rate
 // (KEY_TURN_BAM_PER_TICK, a whole walk) holds ShiftLeft through its keys
-// (holdingShift), as a player does for them.
+// (holdingShift), as a player does for them; without Shift a turn key's hold
+// turns slowTurn's ticks (sim/input.ts keyTurnBam).
 //
 // A case runs three ways (the first two planned layers), each on a fresh page:
 // - as written: the page's sim is the twin's for the intents the keys must give,
@@ -17,7 +18,7 @@
 //   the DOM, so the positive assertion (the twin and the effect) fails.
 
 import { expect } from 'vitest';
-import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
+import { IDLE_INTENT, keyTurnBam, type TickIntent } from '../../src/core/sim/input.ts';
 import { type Capture, type Game, type Look, type OpenOptions, stateOf } from './page.ts';
 import type { SimSummary } from '../../src/core/session.ts';
 
@@ -40,6 +41,13 @@ export const holdingShift = (steps: readonly KeyStep[]): KeyStep[] => [down(SHIF
 
 export const intent = (o: Partial<TickIntent>): TickIntent => ({ ...IDLE_INTENT, ...o });
 export const idle = (n: number): TickIntent[] => Array<TickIntent>(n).fill(IDLE_INTENT);
+
+/**
+ * The turn, in BAM (positive; a left turn is its negative), of each of `n` ticks of a turn key's hold without Shift,
+ * from the hold's tick `from` on (its first, 1, by default): sim/input.ts keyTurnBam, the fine start, the ramp, then
+ * the cruise. A test's expectations come from it, never from the rates' values, so a retune moves no e2e line.
+ */
+export const slowTurn = (n: number, from = 1): number[] => Array.from({ length: n }, (_, i) => keyTurnBam(from + i, false));
 
 /** Each frame's step of the player, [dx, dy], from the state before it (`s0` before the first). */
 export const moves = (looks: readonly Look[], s0: SimSummary): [number, number][] =>

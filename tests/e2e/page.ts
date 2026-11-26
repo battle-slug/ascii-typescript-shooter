@@ -26,7 +26,10 @@
 //   permission); and an optional key-eater, capture key listeners on the
 //   window, added before the page's, that stop the given codes' keydown,
 //   keypress and keyup and prevent their defaults (a focused button's own
-//   activation too): a binding broken at the DOM with no rebuild.
+//   activation too): a binding broken at the DOM with no rebuild. Its
+//   keyup-only form (eatUp) stops a key's keyup alone: the key goes up where
+//   the page never sees it, as a Shift keyup lost to the OS or another window
+//   (tests/e2e/rates.e2e.test.ts).
 // - After each test, every page it opened has logged no CSP violation and no
 //   uncaught error, from before its boot on. allowCsp() and allowErrors() take
 //   the ones a test planted and checked (the boot controls, and a WebKit
@@ -121,6 +124,11 @@ declare global {
 export interface OpenOptions {
   /** KeyboardEvent.code values the key-eater stops before the page sees any of their events. */
   readonly eat?: readonly string[];
+  /**
+   * KeyboardEvent.code values whose keyup alone the key-eater stops (and its default): the key released where the page
+   * never saw it, as a keyup lost to the OS or another window is. Its keydown still reaches the page.
+   */
+  readonly eatUp?: readonly string[];
   /** What navigator.clipboard.writeText does after recording the text (default: resolve). */
   readonly clipboard?: 'resolve' | 'reject';
   /**
@@ -134,6 +142,7 @@ export interface OpenOptions {
 
 interface InitArgs {
   readonly eat: readonly string[];
+  readonly eatUp: readonly string[];
   readonly clipboard: 'resolve' | 'reject';
 }
 
@@ -163,6 +172,18 @@ function initPage(a: InitArgs): void {
       e.stopImmediatePropagation();
     };
     for (const type of ['keydown', 'keypress', 'keyup'] as const) window.addEventListener(type, eat, true);
+  }
+  if (a.eatUp.length > 0) {
+    // Only the keyup, and its default: the key went up where the page never saw it.
+    window.addEventListener(
+      'keyup',
+      (e) => {
+        if (!a.eatUp.includes(e.code)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      },
+      true,
+    );
   }
 }
 
@@ -541,7 +562,7 @@ class OpenedPage {
 class ProductionPage extends OpenedPage implements ProductionGame {
   /** Opens the production page at ?agent=1&lockstep=1, which it ignores, and waits for its boot: the first layout applied, the start dialog up. */
   static async open(browser: Browser): Promise<ProductionPage> {
-    const { context, page, errors } = await newPage(browser, { eat: [], clipboard: 'resolve' }, `${servedUrl('e2eProdUrl')}?agent=1&lockstep=1`);
+    const { context, page, errors } = await newPage(browser, { eat: [], eatUp: [], clipboard: 'resolve' }, `${servedUrl('e2eProdUrl')}?agent=1&lockstep=1`);
     try {
       // The first layout gives the canvas's backing store the stage's size (CSS px are device px at dpr 1); the dialog opens with its button focused.
       await page.waitForFunction(
@@ -578,7 +599,7 @@ class GamePage extends OpenedPage implements Game {
 
   static async open(browser: Browser, o: OpenOptions): Promise<GamePage> {
     const url = `${servedUrl('e2eUrl')}?agent=1${o.lockstep === false ? '' : '&lockstep=1'}${o.mono === true ? '&mono=1' : ''}`;
-    const { context, page, errors } = await newPage(browser, { eat: [...(o.eat ?? [])], clipboard: o.clipboard ?? 'resolve' }, url);
+    const { context, page, errors } = await newPage(browser, { eat: [...(o.eat ?? [])], eatUp: [...(o.eatUp ?? [])], clipboard: o.clipboard ?? 'resolve' }, url);
     try {
       await page.waitForFunction(() => window.__glyph?.session != null && document.querySelector('#stage[data-layout]') !== null, undefined, { timeout: 30_000 });
       const layout = await page.evaluate(() => window.__glyph?.layout() ?? null);
