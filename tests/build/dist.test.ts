@@ -9,9 +9,12 @@
 // production must not). Neither build
 // ships what BANNED lists: pointer lock, mouse look, a hidden cursor (the game
 // is keyboard-only) or "doom" (an original game). Production ships the page
-// shell, the start and pause dialog, the key legend strip, immortal mode's
-// label with its stats, and the kill counter and the out-of-ammo signal,
-// which are production UI; the legend's dev group is compiled out.
+// shell, the start and pause dialog (the start's sentence on Shift among its
+// text, which core/input/dialog.ts startIntro puts together at run time, so
+// the page carries its sentences, not the whole intro), the key legend strip,
+// immortal mode's label with its stats, and the kill counter and the
+// out-of-ammo signal, which are production UI; the legend's dev group is
+// compiled out.
 // dist-check requires the counter's and the signal's ids and words and the
 // stats' id and word (REQUIRED), so a production page built without them
 // fails it, as it fails one without the font notice.
@@ -25,9 +28,9 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSession } from '../../src/core/dev-formats.ts';
 import { FONT_CREDITS } from '../../src/core/font/credits.ts';
-import { DIALOG_TEXT } from '../../src/core/input/dialog.ts';
+import { DIALOG_TEXT, startIntro } from '../../src/core/input/dialog.ts';
 import { IMMORTAL_LABEL, immortalMessage, immortalStats } from '../../src/core/input/immortal.ts';
-import { PLAYER_LEGEND } from '../../src/core/input/legend.ts';
+import { FAST_HINT, PLAYER_LEGEND } from '../../src/core/input/legend.ts';
 import { AMMO_BACK_MESSAGE, AMMO_LOW, AMMO_OUT, ammoText, killsText } from '../../src/core/input/status.ts';
 import { CVD_RGB, ENTRIES } from '../../src/core/typeset/palette.gen.ts';
 import { stampCsp } from '../../tools/csp.ts';
@@ -211,9 +214,13 @@ describe('the built page', () => {
     expect(checkDist(production)).toEqual({ ok: true, forbidden: [], banned: [], missing: [] });
   });
 
-  it('production ships the page shell and the start and pause dialog: its id, every string of its text, and its tighter spacing in a view under 300 px tall', () => {
-    const strings = Object.values(DIALOG_TEXT).flatMap((t) => [t.title, ...t.intro, t.prompt, t.button]);
-    for (const s of ['<div id="shell">', '<div id="view">', '<div id="stage" hidden>', DIALOG_ID, ...strings]) expect(production, s).toContain(s);
+  it("production ships the page shell and the start and pause dialog: its id, every string of its text (the start's intro sentence by sentence, the Shift sentence among them), and its tighter spacing in a view under 300 px tall", () => {
+    /** A paragraph's sentences: startIntro puts the start's intro together at run time, so the page carries each sentence, not the whole. */
+    const sentences = (p: string): string[] => p.split(/(?<=\.) /);
+    const strings = Object.values(DIALOG_TEXT).flatMap((t) => [t.title, ...t.intro.flatMap(sentences), t.prompt, t.button]);
+    const intro = startIntro(FAST_HINT).flatMap(sentences);
+    expect(intro, "the start's intro as the box shows it").toEqual(['Keyboard only.', FAST_HINT, 'These keys stay listed at the bottom of the screen.']);
+    for (const s of ['<div id="shell">', '<div id="view">', '<div id="stage" hidden>', DIALOG_ID, ...strings, ...intro]) expect(production, s).toContain(s);
     expect(FORBIDDEN.filter((f) => DIALOG_ID.includes(f) || 'shell view'.includes(f))).toEqual([]);
     // The minifier may write the query as (max-height:299px) or (height<=299px), and reorder the declarations.
     for (const [name, tight, full] of [['inset', '4px', '8px'], ['pad', '6px 16px', '12px 16px'], ['gap', '4px', '8px']] as const) {

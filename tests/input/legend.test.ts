@@ -1,27 +1,35 @@
 // The key legend's table (src/core/input/legend.ts; the strip under the 3D view
 // is src/web/ui/legend.ts, tested in tests/gl/legend.browser.test.ts). It is
 // generated from the bindings: the game keys (controls.ts KEY_BUTTONS and
-// KEY_WEAPONS), the immortal toggle (controls.ts IMMORTAL_KEY, with Shift),
-// the copy shortcut (copy.ts COPY_KEY_CODE, with Shift) and the pause key
+// KEY_WEAPONS), the Shift keys that turn and strafe fast (controls.ts
+// FAST_KEYS), the immortal toggle (controls.ts IMMORTAL_KEY, with Shift), the
+// copy shortcut (copy.ts COPY_KEY_CODE, with Shift) and the pause key
 // (dialog.ts PAUSE_KEY_CODE).
 //
 // - Every key the page binds is listed exactly once, no entry names a key it
 //   does not bind, and every button and every weapon has a key, listed with
-//   its action: the guns' keys under weapon, the fist's under fist; a planted
-//   stale entry fails (the negative controls).
-// - Each key does what its entry says, on a fresh Controls or by the copy and
-//   pause rules; the table, string by string, and every string printable ASCII.
+//   its action: the guns' keys under weapon, the fist's under fist, both Shift
+//   keys under fast; a planted stale entry fails (the negative controls).
+// - Each key does what its entry says, pressed on a fresh Controls as
+//   devices.ts presses it (Shift's level from the keydown's shiftKey, then the
+//   key), or by the copy and pause rules; the table, string by string, and
+//   every string printable ASCII. The fast entry's two keys, both labelled
+//   Shift, show as one (shownKeys); every other entry shows every key.
+// - FAST_HINT, the start dialog's sentence on Shift, names what the table
+//   names: the Shift keys' label and the two actions Shift speeds.
 // - Discovery: every key from A to Z, 0 to 9, the arrows, Space, Enter,
-//   NumpadEnter, Escape, Tab and F1 to F12, with and without Shift, that does
-//   anything on a fresh Controls or by the copy and pause rules is a bound key,
-//   so a binding added without its legend entry fails here (negative control:
-//   with Shift+I left out of the bound keys, it is found).
+//   NumpadEnter, Escape, Tab and F1 to F12, with and without Shift, and the
+//   Shift keys themselves, that does anything on a fresh Controls or by the
+//   copy and pause rules is a bound key, so a binding added without its
+//   legend entry fails here (negative controls: with Shift+I or the Shift keys
+//   left out of the bound keys, they are found). Fast counts as Shift's own,
+//   never as the key pressed with it.
 
 import { describe, expect, it } from 'vitest';
-import { createControls, IMMORTAL_KEY, isGameKey, KEY_BUTTONS, KEY_WEAPONS, keyDown } from '../../src/core/input/controls.ts';
+import { createControls, FAST_KEYS, IMMORTAL_KEY, isGameKey, KEY_BUTTONS, KEY_WEAPONS, keyDown, syncShift } from '../../src/core/input/controls.ts';
 import { COPY_KEY_CODE, isCopyShortcut } from '../../src/core/input/copy.ts';
 import { isPauseKey, PAUSE_KEY_CODE } from '../../src/core/input/dialog.ts';
-import { keyLabel, legendGroupsWith, legendKey, PLAYER_LEGEND, playerLegend, type LegendEntry, type LegendKey, type LegendRun } from '../../src/core/input/legend.ts';
+import { FAST_HINT, keyLabel, legendGroupsWith, legendKey, PLAYER_LEGEND, playerLegend, shownKeys, type LegendEntry, type LegendKey, type LegendRun } from '../../src/core/input/legend.ts';
 import { Button, createPendingInput } from '../../src/core/sim/input.ts';
 
 const PRINTABLE = /^[\x20-\x7E]+$/;
@@ -29,8 +37,8 @@ const PRINTABLE = /^[\x20-\x7E]+$/;
 /** A listed key as one string: its code, with `Shift+` when it is held with Shift. */
 const keyId = (k: LegendKey): string => (k.shift ? `Shift+${k.code}` : k.code);
 
-/** Every key the page binds, as keyId writes it: the game keys, the immortal toggle and the copy shortcut (with Shift) and the pause key. */
-const BOUND: readonly string[] = [...KEY_BUTTONS.map((k) => k.code), ...KEY_WEAPONS.map((k) => k.code), `Shift+${IMMORTAL_KEY.code}`, `Shift+${COPY_KEY_CODE}`, PAUSE_KEY_CODE];
+/** Every key the page binds, as keyId writes it: the game keys, the Shift keys, the immortal toggle and the copy shortcut (with Shift) and the pause key. */
+const BOUND: readonly string[] = [...KEY_BUTTONS.map((k) => k.code), ...FAST_KEYS, ...KEY_WEAPONS.map((k) => k.code), `Shift+${IMMORTAL_KEY.code}`, `Shift+${COPY_KEY_CODE}`, PAUSE_KEY_CODE];
 
 /** The entry a weapon's keys are listed under: the rifle's and the launcher's under weapon, the fist's under its own. */
 const WEAPON_ACTION: ReadonlyMap<number, string> = new Map([
@@ -38,6 +46,9 @@ const WEAPON_ACTION: ReadonlyMap<number, string> = new Map([
   [2, 'weapon'],
   [3, 'fist'],
 ]);
+
+/** Whether a listed key drives button `bit`: Fast's keys are the Shift keys (controls.ts FAST_KEYS, a level, no game key), every other button's KEY_BUTTONS'. */
+const drives = (k: LegendKey, bit: number): boolean => (bit === Button.Fast ? FAST_KEYS.includes(k.code) : KEY_BUTTONS.some((b) => b.code === k.code && b.button === bit));
 
 /** What is wrong with a legend table, against the bindings (`bound`, BOUND by default); [] when nothing is. */
 function problems(table: readonly LegendEntry[], bound: readonly string[] = BOUND): string[] {
@@ -49,14 +60,14 @@ function problems(table: readonly LegendEntry[], bound: readonly string[] = BOUN
   }
   for (const x of listed) if (!bound.includes(x)) out.push(`${x} is not bound`);
   const keys = table.flatMap((e) => e.keys).filter((k) => !k.shift);
-  // Fast is no game key's button: the Shift keys hold it as a level (controls.ts FAST_KEYS), and no KEY_BUTTONS key does.
-  for (const [name, bit] of Object.entries(Button)) if (bit !== Button.Fast && !keys.some((k) => KEY_BUTTONS.some((b) => b.code === k.code && b.button === bit))) out.push(`${name} has no key`);
+  for (const [name, bit] of Object.entries(Button)) if (!keys.some((k) => drives(k, bit))) out.push(`${name} has no key`);
   for (const w of [1, 2, 3]) if (!keys.some((k) => KEY_WEAPONS.some((b) => b.code === k.code && b.weapon === w))) out.push(`weapon ${w} has no key`);
   for (const e of table) {
     if (e.keys.length === 0) out.push(`${e.action} lists no key`);
     for (const k of e.keys) {
       const w = k.shift ? undefined : KEY_WEAPONS.find((b) => b.code === k.code)?.weapon;
       if (w !== undefined && e.action !== WEAPON_ACTION.get(w)) out.push(`${keyId(k)} picks weapon ${w} but is listed under ${e.action}`);
+      if (!k.shift && FAST_KEYS.includes(k.code) && e.action !== 'fast') out.push(`${keyId(k)} holds Fast but is listed under ${e.action}`);
     }
     for (const k of e.keys) if (k.label !== legendKey(k.code, k.shift).label) out.push(`${JSON.stringify(k.label)} does not name ${keyId(k)}`);
     for (const s of [e.action, ...e.keys.map((k) => k.label)]) if (!PRINTABLE.test(s)) out.push(`${JSON.stringify(s)} is not printable ASCII`);
@@ -67,15 +78,20 @@ function problems(table: readonly LegendEntry[], bound: readonly string[] = BOUN
 const NAMES = new Map<number, string>(Object.entries(Button).map(([name, bit]) => [bit, name]));
 const press = (k: LegendKey, shift: boolean) => ({ code: k.code, shiftKey: shift, ctrlKey: false, metaKey: false, altKey: false, repeat: false });
 
-/** A fresh Controls' pending input after one keydown of `code`, with Shift or not. */
+/** A fresh Controls' pending input after one keydown of `code`, with Shift or not, as devices.ts takes it: Shift's level from its shiftKey, then the key. */
 function pendingAfter(code: string, shift: boolean) {
   const c = createControls();
+  syncShift(c, shift);
   keyDown(c, code, false, shift);
   return c.pending;
 }
 
-/** What a listed key does: the button it holds, the weapon it picks or the immortal toggle it latches on a fresh Controls, or 'copy' or 'pause' by those rules. */
+/**
+ * What a listed key does: the button it holds (a Shift key's own keydown, which reports Shift, holds Fast), the weapon it
+ * picks or the immortal toggle it latches on a fresh Controls, or 'copy' or 'pause' by those rules.
+ */
 function effect(k: LegendKey): string {
+  if (FAST_KEYS.includes(k.code)) return NAMES.get(pendingAfter(k.code, true).held) ?? 'nothing';
   if (!isGameKey(k.code)) {
     // The page's own keys: they need exactly the listed Shift.
     if (isCopyShortcut(press(k, k.shift), 'other') && !isCopyShortcut(press(k, !k.shift), 'other')) return 'copy';
@@ -89,22 +105,30 @@ function effect(k: LegendKey): string {
   return p.weapon !== 0 ? `weapon ${p.weapon}` : (NAMES.get(p.held) ?? `buttons ${p.held}`);
 }
 
-/** The codes the discovery test presses: A to Z, 0 to 9, the arrows, Space, Enter, NumpadEnter, Escape, Tab and F1 to F12. */
+/** The codes the discovery test presses: A to Z, 0 to 9, the arrows, Space, Enter, NumpadEnter, Escape, Tab, F1 to F12 and the Shift keys. */
 const CODES: readonly string[] = [
   ...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((l) => `Key${l}`),
   ...Array.from({ length: 10 }, (_, d) => `Digit${d}`),
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Enter', 'NumpadEnter', 'Escape', 'Tab',
   ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`),
+  'ShiftLeft', 'ShiftRight',
 ];
 
-/** Every key, as keyId writes it, that does anything: changes a fresh Controls' pending input, or is the copy or pause key. */
+/**
+ * Every key, as keyId writes it, that does anything: changes a fresh Controls' pending input, or is the copy or pause key.
+ * Fast is Shift's own (a Shift key's keydown reports Shift, and holds it), never the key pressed with Shift: Shift+Q holds
+ * Fast, as Shift alone does, and Q nothing, so it is not found.
+ */
 function discovered(): string[] {
   const idle = JSON.stringify(createPendingInput());
   const out: string[] = [];
   for (const code of CODES) {
+    const shiftKey = FAST_KEYS.includes(code);
     for (const shift of [false, true]) {
       const k = press({ code, shift, label: '' }, shift);
-      if (JSON.stringify(pendingAfter(code, shift)) !== idle || isCopyShortcut(k, 'other') || isPauseKey(k)) out.push(shift ? `Shift+${code}` : code);
+      const p = pendingAfter(code, shift);
+      const own = shiftKey ? p : { ...p, held: p.held & ~Button.Fast };
+      if (JSON.stringify(own) !== idle || isCopyShortcut(k, 'other') || isPauseKey(k)) out.push(shift && !shiftKey ? `Shift+${code}` : code);
     }
   }
   return out;
@@ -113,8 +137,19 @@ function discovered(): string[] {
 /** The discovered keys `bound` misses. A game key that does the same with Shift (Shift+W moves like W) is bound by its plain code. */
 const unbound = (bound: readonly string[]): string[] => discovered().filter((id) => !bound.includes(id) && !(id.startsWith('Shift+') && bound.includes(id.slice(6)) && discovered().includes(id.slice(6))));
 
+/** The table's entry that lists a key driving `bit`. */
+const entryOf = (bit: number): LegendEntry | undefined => PLAYER_LEGEND.find((e) => e.keys.some((k) => !k.shift && drives(k, bit)));
+
+/** What a sentence on Shift fails to name, against the table: the fast entry's key as shown (Shift), the turn's and the strafe's actions, and its own. */
+function hintProblems(hint: string): string[] {
+  const [fast, turn, strafe] = [Button.Fast, Button.TurnLeft, Button.StrafeLeft].map(entryOf);
+  if (fast === undefined || turn === undefined || strafe === undefined) return ['the table has no fast, turn or strafe entry'];
+  const words = [...shownKeys(fast).map((k: LegendKey) => k.label), turn.action, strafe.action, fast.action];
+  return words.filter((w) => !new RegExp(`\\b${w}\\b`).test(hint)).map((w) => `${JSON.stringify(hint)} does not name ${w}`);
+}
+
 describe('the key legend', () => {
-  it('lists every key the page binds exactly once and nothing else; every button and every weapon has a key, under its action (the fist under fist)', () => {
+  it('lists every key the page binds exactly once and nothing else; every button and every weapon has a key, under its action (the fist under fist, both Shift keys under fast)', () => {
     expect(problems(PLAYER_LEGEND)).toEqual([]);
   });
 
@@ -126,6 +161,9 @@ describe('the key legend', () => {
       ['a stale entry: a key the game does not bind', [...PLAYER_LEGEND, entry('jump', legendKey('KeyQ'))], ['KeyQ is not bound']],
       ['a stale code: use on F, not E', PLAYER_LEGEND.map((e) => (e.action === 'use' ? entry('use', legendKey('KeyF')) : e)), ['KeyE is listed 0 times', 'KeyF is not bound', 'Use has no key']],
       ['a dropped entry: no use', without('use'), ['KeyE is listed 0 times', 'Use has no key']],
+      ['no fast entry', without('fast'), ['ShiftLeft is listed 0 times', 'ShiftRight is listed 0 times', 'Fast has no key']],
+      ['one Shift key only', PLAYER_LEGEND.map((e) => (e.action === 'fast' ? entry('fast', legendKey(FAST_KEYS[0] ?? '')) : e)), ['ShiftRight is listed 0 times']],
+      ['the Shift keys under turn', without('fast').map((e) => (e.action === 'turn' ? { ...e, keys: [...e.keys, ...FAST_KEYS.map((c) => legendKey(c))] } : e)), ['ShiftLeft holds Fast but is listed under turn', 'ShiftRight holds Fast but is listed under turn']],
       ['a dropped weapon key', PLAYER_LEGEND.map((e) => (e.action === 'weapon' ? { ...e, keys: e.keys.slice(0, 1) } : e)), ['Digit2 is listed 0 times', 'weapon 2 has no key']],
       ['no fist entry: 1/2 weapon alone', without('fist'), ['Digit3 is listed 0 times', 'weapon 3 has no key']],
       [
@@ -152,6 +190,7 @@ describe('the key legend', () => {
       ['back', ['Back', 'Back']],
       ['strafe', ['StrafeLeft', 'StrafeRight']],
       ['turn', ['TurnLeft', 'TurnRight']],
+      ['fast', ['Fast', 'Fast']],
       ['fire', ['Fire']],
       ['use', ['Use']],
       ['weapon', ['weapon 1', 'weapon 2']],
@@ -162,23 +201,30 @@ describe('the key legend', () => {
     ]);
   });
 
-  it('discovery: every key that does anything, with or without Shift, is a bound key, and every bound key does something; a binding left out of BOUND, or a legend without the fist, is found (the controls)', () => {
+  it('discovery: every key that does anything, with or without Shift, is a bound key, and every bound key does something; a binding left out of BOUND, or a legend without the fist or Shift, is found (the controls)', () => {
     expect(unbound(BOUND)).toEqual([]);
     const found = discovered();
     for (const b of BOUND) expect(found, b).toContain(b);
     expect(found, '3 picks the fist (Shift+3 too)').toEqual(expect.arrayContaining(['Digit3', 'Shift+Digit3']));
-    // The negative controls: the bound keys without Shift+I; the legend without its fist entry.
+    // Fast is Shift's own: either Shift key's keydown holds it, and Q pressed with Shift does nothing more.
+    expect(found, 'either Shift key holds Fast').toEqual(expect.arrayContaining([...FAST_KEYS]));
+    expect(pendingAfter('KeyQ', true).held, 'Shift+Q holds what Shift alone does').toBe(Button.Fast);
+    expect(found, 'and Q nothing').not.toContain('Shift+KeyQ');
+    // The negative controls: the bound keys without Shift+I, or without the Shift keys; the legend without its fist or fast entry.
     expect(unbound(BOUND.filter((b) => b !== `Shift+${IMMORTAL_KEY.code}`))).toEqual(['Shift+KeyI']);
     expect(problems(PLAYER_LEGEND, BOUND.filter((b) => b !== `Shift+${IMMORTAL_KEY.code}`))).toEqual(['Shift+KeyI is not bound']);
+    expect(unbound(BOUND.filter((b) => !FAST_KEYS.includes(b)))).toEqual([...FAST_KEYS]);
     expect(problems(PLAYER_LEGEND.filter((e) => e.action !== 'fist'))).toEqual(['Digit3 is listed 0 times', 'weapon 3 has no key']);
+    expect(problems(PLAYER_LEGEND.filter((e) => e.action !== 'fast'))).toEqual(['ShiftLeft is listed 0 times', 'ShiftRight is listed 0 times', 'Fast has no key']);
   });
 
-  it('the table, string by string: the pairs grouped (A/D strafe, Left/Right turn, 1/2 weapon), then 3 fist; Shift+I after the weapons; Shift+C, which copies the view as text, is "copy"', () => {
+  it('the table, string by string: the pairs grouped (A/D strafe, Left/Right turn, 1/2 weapon), Shift fast after the turn (both Shift keys), then 3 fist; Shift+I after the weapons; Shift+C, which copies the view as text, is "copy"', () => {
     expect(PLAYER_LEGEND.map((e) => [e.keys.map((k) => k.label), e.action])).toEqual([
       [['W', 'Up'], 'forward'],
       [['S', 'Down'], 'back'],
       [['A', 'D'], 'strafe'],
       [['Left', 'Right'], 'turn'],
+      [['Shift', 'Shift'], 'fast'],
       [['Space'], 'fire'],
       [['E'], 'use'],
       [['1', '2'], 'weapon'],
@@ -187,6 +233,36 @@ describe('the key legend', () => {
       [['Shift+C'], 'copy'],
       [['Esc'], 'pause'],
     ]);
+  });
+
+  it('shows the fast entry as one Shift and every other entry whole (shownKeys); the entry keeps both Shift keys, so the strip shows Shift fast, not Shift/Shift fast (the control: the labels as listed)', () => {
+    expect(PLAYER_LEGEND.map((e) => [shownKeys(e).map((k: LegendKey) => k.label), e.action])).toEqual([
+      [['W', 'Up'], 'forward'],
+      [['S', 'Down'], 'back'],
+      [['A', 'D'], 'strafe'],
+      [['Left', 'Right'], 'turn'],
+      [['Shift'], 'fast'],
+      [['Space'], 'fire'],
+      [['E'], 'use'],
+      [['1', '2'], 'weapon'],
+      [['3'], 'fist'],
+      [['Shift+I'], 'immortal'],
+      [['Shift+C'], 'copy'],
+      [['Esc'], 'pause'],
+    ]);
+    for (const e of PLAYER_LEGEND) if (e.action !== 'fast') expect(shownKeys(e), e.action).toEqual(e.keys);
+    const fast = PLAYER_LEGEND.find((e) => e.action === 'fast');
+    expect(fast?.keys.map((k) => k.code), 'both Shift keys, in the table').toEqual([...FAST_KEYS]);
+    expect(fast === undefined ? [] : shownKeys(fast).map((k: LegendKey) => k.code), 'the first shows').toEqual([FAST_KEYS[0]]);
+    // The control: every key as listed prints the label twice.
+    expect(fast?.keys.map((k) => k.label).join('/')).toBe('Shift/Shift');
+  });
+
+  it("FAST_HINT, the start dialog's sentence on Shift, names the Shift keys' label and the actions Shift speeds, as the table has them; printable ASCII (negative control: a sentence naming Alt fails)", () => {
+    expect(hintProblems(FAST_HINT)).toEqual([]);
+    expect(FAST_HINT).toMatch(PRINTABLE);
+    expect(hintProblems('Hold Alt to turn and strafe fast.')).toEqual(['"Hold Alt to turn and strafe fast." does not name Shift']);
+    expect(hintProblems('Hold Shift to turn fast.')).toEqual(['"Hold Shift to turn fast." does not name strafe']);
   });
 
   it('every label and action is printable ASCII (negative control: an arrow or an ellipsis is not)', () => {
@@ -218,6 +294,8 @@ describe('key labels', () => {
       ['Digit2', '2'],
       ['Digit3', '3'],
       ['Space', 'Space'],
+      ['ShiftLeft', 'Shift'],
+      ['ShiftRight', 'Shift'],
       ['Escape', 'Esc'],
       ['F6', 'F6'],
       ['F10', 'F10'],
@@ -236,11 +314,11 @@ describe('key labels', () => {
 });
 
 describe('the player legend for a run', () => {
-  it('lists every entry; without the game keys (?bakeoff=1: the harness turns the view, the keys drive nothing) only copy and pause', () => {
+  it('lists every entry; without the game keys (?bakeoff=1: the harness turns the view, the keys drive nothing) only copy and pause, and no Shift, which only speeds them', () => {
     expect(playerLegend({ gameKeys: true })).toBe(PLAYER_LEGEND);
     const pageKeys = playerLegend({ gameKeys: false });
     expect(pageKeys.map((e) => e.action)).toEqual(['copy', 'pause']);
-    for (const e of pageKeys) for (const k of e.keys) expect(isGameKey(k.code), k.code).toBe(false);
+    for (const e of pageKeys) for (const k of e.keys) expect(isGameKey(k.code) || FAST_KEYS.includes(k.code), k.code).toBe(false);
     expect(Object.isFrozen(pageKeys)).toBe(true);
   });
 });

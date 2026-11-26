@@ -6,7 +6,10 @@
 //
 // - At mount: open in 'start' with the button focused, and Pause.user set
 //   before the first kick, so no frame is requested; role=dialog, aria-modal
-//   and aria-labelledby its title.
+//   and aria-labelledby its title. Its intro is one paragraph that says to
+//   hold Shift (the key legend's FAST_HINT after its first sentence:
+//   startIntro), while the box lists the game keys; with the ?bakeoff=1 keys,
+//   which hold none, it is the intro without it.
 // - Real keys and clicks (userEvent from vitest/browser: a synthetic
 //   KeyboardEvent never activates a native button, nor the browser's own
 //   Escape handling): Enter, Space and a click each start exactly once, with no
@@ -28,24 +31,26 @@
 //   focus is left on the body); focus() does nothing while the fallback is
 //   open or the dialog closed.
 // - The key list, in both states: exactly the strip's player entries, the
-//   same text in the same order (one renderer), never the dev entries the
-//   strip has in this dev build (negative control: a list built from another
-//   table fails the same check); between the intro and the prompt, named by
-//   aria-describedby after the intro; not selectable while the text is;
-//   nothing focusable, so Tab stays on the button.
+//   same text in the same order (one renderer), Shift fast after Left/Right
+//   turn in one key box, never the dev entries the strip has in this dev
+//   build (negative control: a list built from another table fails the same
+//   check); between the intro and the prompt, named by aria-describedby after
+//   the intro; not selectable while the text is; nothing focusable, so Tab
+//   stays on the button.
 // - It covers its host (the 3D view) and nothing else, never moves the stage,
 //   and the box, button included, fits without scrolling in the view of every
 //   layout preset, at its CSS size less the key legend strip (the page's own
 //   layout, tests/gl/page.ts), in both states; and in a 568x270 view below
-//   them, where its spacing is tighter (negative control: the full spacing
-//   scrolls there).
+//   them, where its spacing is tighter (negative controls: the full spacing
+//   scrolls there, and so, in WebKit, does the Shift sentence set as an intro
+//   line of its own rather than in the first paragraph).
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { server, userEvent } from 'vitest/browser';
 import { createControls, dropControls, releaseControls, type Controls } from '../../src/core/input/controls.ts';
 import { COPY_GIVE_UP_MS } from '../../src/core/input/copy.ts';
-import { DIALOG_TEXT, type DialogState } from '../../src/core/input/dialog.ts';
-import { PLAYER_LEGEND, playerLegend, type LegendEntry } from '../../src/core/input/legend.ts';
+import { DIALOG_TEXT, startIntro, type DialogState } from '../../src/core/input/dialog.ts';
+import { FAST_HINT, PLAYER_LEGEND, playerLegend, shownKeys, type LegendEntry, type LegendKey } from '../../src/core/input/legend.ts';
 import { LAYOUT_PRESETS } from '../../src/core/layout/presets.ts';
 import { IDLE_INTENT, takeIntent } from '../../src/core/sim/input.ts';
 import { createPauseMask, kick, Pause, setPause, type FrameScheduler, type PauseBit, type PauseMask } from '../../src/core/sim/pause.ts';
@@ -138,8 +143,8 @@ const button = (): HTMLButtonElement => {
   return b;
 };
 const shown = (): boolean => getComputedStyle(overlay()).display !== 'none';
-/** An entry as the strip prints it: its key labels joined by '/', then its action. */
-const line = (e: LegendEntry): string => `${e.keys.map((k) => k.label).join('/')} ${e.action}`;
+/** An entry as the strip prints it: its shown keys' labels (the two Shift keys as one) joined by '/', then its action. */
+const line = (e: LegendEntry): string => `${shownKeys(e).map((k: LegendKey) => k.label).join('/')} ${e.action}`;
 /** The elements aria-describedby names, in order: the intro, the key list, the prompt. */
 const described = (): HTMLElement[] => (overlay().getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id) ?? document.createElement('missing'));
 /** The dialog's list items as the strip prints them. */
@@ -157,7 +162,8 @@ function text(): Shown {
   const [intro, , prompt] = described();
   return { title: title?.textContent ?? '', intro: [...(intro?.children ?? [])].map((p) => p.textContent ?? ''), keys: listed(), prompt: prompt?.textContent ?? '', button: button().textContent ?? '' };
 }
-const asText = (s: DialogState): Shown => ({ title: DIALOG_TEXT[s].title, intro: [...DIALOG_TEXT[s].intro], keys: PLAYER_LEGEND.map(line), prompt: DIALOG_TEXT[s].prompt, button: DIALOG_TEXT[s].button });
+/** What the box shows in state `s` with the player's keys: the start's intro says to hold Shift (startIntro with FAST_HINT), as the box lists the game keys. */
+const asText = (s: DialogState): Shown => ({ title: DIALOG_TEXT[s].title, intro: [...(s === 'start' ? startIntro(FAST_HINT) : DIALOG_TEXT[s].intro)], keys: PLAYER_LEGEND.map(line), prompt: DIALOG_TEXT[s].prompt, button: DIALOG_TEXT[s].button });
 const firstTick = (r: Rig) => takeIntent(r.controls.pending, true);
 const keydown = (code: string, over: KeyboardEventInit = {}): KeyboardEvent => new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true, ...over });
 
@@ -212,6 +218,22 @@ describe('the start dialog at mount', () => {
     expect(document.activeElement).toBe(button());
     expect(text()).toEqual(asText('start'));
     expect(button().type).toBe('button');
+  });
+
+  it("its intro is one paragraph that says to hold Shift: the key legend's sentence after the first, as the box lists the game keys; with the ?bakeoff=1 keys (no game key) the intro without it; paused, no intro", () => {
+    const r = mount();
+    const paragraphs = (): Element[] => [...(described()[0]?.children ?? [])];
+    expect(paragraphs().map((p) => p.tagName)).toEqual(['P']);
+    expect(text().intro).toEqual(['Keyboard only. Hold Shift to turn and strafe fast. These keys stay listed at the bottom of the screen.']);
+    expect(text().intro[0]).toContain(FAST_HINT);
+    expect(text().intro).toEqual([...startIntro(FAST_HINT)]);
+    r.ui.resume();
+    r.ui.pause();
+    expect(text().intro, 'paused: no intro').toEqual([]);
+    r.ui.dispose();
+    mount({ keys: playerLegend({ gameKeys: false }) });
+    expect(text().intro, '?bakeoff=1: no game key, no Shift').toEqual([...DIALOG_TEXT.start.intro]);
+    expect(text().intro[0]).not.toContain(FAST_HINT);
   });
 
   it('is a modal dialog labelled by its title, inside its host and outside the stage', () => {
@@ -698,6 +720,23 @@ describe('the key list', () => {
     expect(stripped.slice(stripped.indexOf('1/2 weapon'), stripped.indexOf('1/2 weapon') + 2)).toEqual(['1/2 weapon', '3 fist']);
   });
 
+  it('names Shift fast in both states: right after Left/Right turn, one Shift key box, as the strip does (the dialog is where a player learns the keys)', () => {
+    const { rig, strip } = withStrip(PLAIN);
+    for (const state of ['start', 'paused'] as const) {
+      if (state === 'paused') {
+        rig.ui.resume();
+        rig.ui.pause();
+      }
+      const keys = listed();
+      const at = keys.indexOf('Left/Right turn');
+      expect(keys.slice(at, at + 2), state).toEqual(['Left/Right turn', 'Shift fast']);
+      const item = [...(described()[1]?.querySelectorAll('li') ?? [])].find((li) => li.textContent === 'Shift fast');
+      expect(item === undefined ? [] : [...item.querySelectorAll('kbd')].map((k) => k.textContent), state).toEqual(['Shift']);
+    }
+    const stripped = stripItems(strip, 'player');
+    expect(stripped.slice(stripped.indexOf('Left/Right turn'), stripped.indexOf('Left/Right turn') + 2)).toEqual(['Left/Right turn', 'Shift fast']);
+  });
+
   it('negative control: a list built from another table fails the same check (a stale action, or the ?bakeoff=1 table)', () => {
     const stale = PLAYER_LEGEND.map((e) => (e.action === 'use' ? { ...e, action: 'open' } : e));
     const { strip } = withStrip(PLAIN, stale);
@@ -725,7 +764,7 @@ describe('the key list', () => {
     if (list === undefined || intro === undefined || prompt === undefined) throw new Error('no list');
     expect(getComputedStyle(list).userSelect).toBe('none');
     for (const el of [document.getElementById('glyph-dialog-title'), ...intro.children, prompt]) expect(el === null ? 'missing' : getComputedStyle(el).userSelect, el?.textContent ?? '').not.toBe('none');
-    expect(list.querySelectorAll('kbd').length).toBe(PLAYER_LEGEND.flatMap((e) => e.keys).length);
+    expect(list.querySelectorAll('kbd').length, 'one box a shown key: both Shift keys in one').toBe(PLAYER_LEGEND.flatMap((e) => shownKeys(e)).length);
     for (const el of list.querySelectorAll('*')) expect((el as HTMLElement).tabIndex, el.tagName).toBe(-1);
     for (let i = 0; i < 3; i++) {
       await userEvent.tab();
@@ -841,5 +880,24 @@ describe('layout', () => {
     const [start] = await fitIn(SHORT.w, SHORT.h, PRODUCTION_STRIP, full);
     expect(start?.state).toBe('start');
     expect(start?.fits, start?.what).toBe(false);
+  });
+
+  it(`negative control: at ${SHORT.w}x${SHORT.h} CSS px, the Shift sentence as an intro line of its own, not in the first paragraph, scrolls the start box in WebKit (Chromium's narrower text still fits it): so the intro keeps it in one paragraph`, async () => {
+    /** The start's intro as two lines: the intro without the sentence, then the sentence alone. */
+    const ownLine = (el: HTMLElement): void => {
+      const intro = el.querySelector('#glyph-dialog-text');
+      if (intro === null) throw new Error('no intro');
+      intro.replaceChildren(
+        ...[...DIALOG_TEXT.start.intro, FAST_HINT].map((t) => {
+          const p = document.createElement('p');
+          p.style.margin = '0';
+          p.textContent = t;
+          return p;
+        }),
+      );
+    };
+    const [start] = await fitIn(SHORT.w, SHORT.h, PRODUCTION_STRIP, ownLine);
+    expect(start?.state).toBe('start');
+    expect(start?.fits, start?.what).toBe(server.browser !== 'webkit');
   });
 });

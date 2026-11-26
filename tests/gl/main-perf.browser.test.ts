@@ -9,7 +9,8 @@
 //
 // - The key legend is production's: the player's keys, never the dev group
 //   the other dev and preview runs show (core/input/legend.ts
-//   legendGroupsWith), and the start dialog lists the same keys. So the grid
+//   legendGroupsWith), Shift fast among them as one Shift key, and the start
+//   dialog lists the same keys. So the grid
 //   the run measures is production's: its first layout is the stage and the
 //   grid that production's strip leaves of this view, measured before the
 //   boot (negative control: the dev strip, measured the same way, leaves a
@@ -25,7 +26,7 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
-import { PLAYER_LEGEND, playerLegend, type LegendEntry } from '../../src/core/input/legend.ts';
+import { PLAYER_LEGEND, playerLegend, shownKeys, type LegendEntry, type LegendKey } from '../../src/core/input/legend.ts';
 import { AMMO_OUT, ammoText } from '../../src/core/input/status.ts';
 import { LAYOUT_PRESETS } from '../../src/core/layout/presets.ts';
 import { solveLayout } from '../../src/core/layout/solve.ts';
@@ -65,8 +66,8 @@ let production: View;
 let dev: View;
 
 const rect = (el: Element): DOMRect => el.getBoundingClientRect();
-/** An entry as the strip prints it: its key labels joined by '/', then its action. */
-const line = (e: LegendEntry): string => `${e.keys.map((k) => k.label).join('/')} ${e.action}`;
+/** An entry as the strip prints it: its shown keys' labels (the two Shift keys as one) joined by '/', then its action. */
+const line = (e: LegendEntry): string => `${shownKeys(e).map((k: LegendKey) => k.label).join('/')} ${e.action}`;
 const viewNow = (): View => ({ w: rect(page.view).width, h: rect(page.view).height, strip: rect(page.legend).height });
 /** The grid the solver gives a view of w x h CSS px at this dpr, as main.ts measures the stage (device px, rounded). */
 const gridOf = (v: View): [number, number] => {
@@ -117,11 +118,12 @@ beforeAll(async () => {
 });
 
 describe('main.ts with ?perf=1, on a portrait phone', () => {
-  it("the key legend is production's, the player's keys with no dev group, and the start dialog lists the same", () => {
+  it("the key legend is production's, the player's keys with no dev group, Shift fast after the turn, and the start dialog lists the same", () => {
     const strip = [...page.legend.querySelectorAll('li')].map((li) => [li.dataset['group'], li.textContent]);
     expect(strip).toEqual(PLAYER_LEGEND.map((e) => ['player', line(e)]));
     const listed = [...(document.getElementById(DIALOG_ID)?.querySelectorAll('[role="list"] li') ?? [])].map((li) => li.textContent);
     expect(listed).toEqual(PLAYER_LEGEND.map(line));
+    for (const items of [strip.map(([, t]) => t), listed]) expect(items.slice(items.indexOf('Left/Right turn'), items.indexOf('Left/Right turn') + 2)).toEqual(['Left/Right turn', 'Shift fast']);
   });
 
   it("its first layout is the stage and grid production's strip leaves of this view; the dev strip leaves a shorter stage (the control)", () => {

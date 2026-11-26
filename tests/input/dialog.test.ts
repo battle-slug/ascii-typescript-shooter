@@ -1,13 +1,16 @@
 // The start and pause dialog's rules (src/core/input/dialog.ts; the DOM is
 // src/web/ui/dialog.ts, tested in tests/gl/dialog.browser.test.ts): its text,
-// string by string and printable ASCII; the pause key, Escape, plain and not a
-// repeat; and what the open dialog does with a key: Enter and Space close it
-// (Start or Resume), Escape closes it only when paused, Tab keeps focus on its
-// button, repeats and chords of those four are swallowed, and every other key
-// passes (Shift+C, the dev keys, the game keys).
+// string by string and printable ASCII, the start's intro with the key
+// legend's sentence on Shift in its one paragraph (startIntro, FAST_HINT); the
+// pause key, Escape, plain and not a repeat; and what the open dialog does
+// with a key: Enter and Space close it (Start or Resume), Escape closes it
+// only when paused, Tab keeps focus on its button, repeats and chords of
+// those four are swallowed, and every other key passes (Shift+C, the dev
+// keys, the game keys).
 
 import { describe, expect, it } from 'vitest';
-import { DIALOG_TEXT, dialogKeyAction, isPauseKey, PAUSE_KEY_CODE, type DialogKey, type DialogKeyAction, type DialogState } from '../../src/core/input/dialog.ts';
+import { DIALOG_TEXT, dialogKeyAction, isPauseKey, PAUSE_KEY_CODE, startIntro, type DialogKey, type DialogKeyAction, type DialogState } from '../../src/core/input/dialog.ts';
+import { FAST_HINT } from '../../src/core/input/legend.ts';
 
 const key = (code: string, over: Partial<DialogKey> = {}): DialogKey => ({ code, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, repeat: false, ...over });
 const PRINTABLE = /^[\x20-\x7E]+$/;
@@ -23,6 +26,13 @@ describe('the dialog text (the key list goes between the intro and the prompt)',
     });
   });
 
+  it("start, as the box shows it while it lists the game keys: the key legend's sentence on Shift after the first sentence, in the one paragraph (startIntro); with no sentence, the intro above", () => {
+    expect(startIntro(FAST_HINT)).toEqual(['Keyboard only. Hold Shift to turn and strafe fast. These keys stay listed at the bottom of the screen.']);
+    expect(FAST_HINT).toBe('Hold Shift to turn and strafe fast.');
+    expect(startIntro('')).toEqual(DIALOG_TEXT.start.intro);
+    expect(Object.isFrozen(startIntro(FAST_HINT))).toBe(true);
+  });
+
   it('paused: no intro, then (after the keys) how to resume', () => {
     expect(DIALOG_TEXT.paused).toEqual({ title: 'Paused', intro: [], prompt: 'Press Esc, Enter or Space, or click Resume.', button: 'Resume' });
   });
@@ -32,6 +42,7 @@ describe('the dialog text (the key list goes between the intro and the prompt)',
       const t = DIALOG_TEXT[state];
       for (const s of [t.title, ...t.intro, t.prompt, t.button]) expect(s, `${state}: ${s}`).toMatch(PRINTABLE);
     }
+    for (const s of startIntro(FAST_HINT)) expect(s).toMatch(PRINTABLE);
     expect('glyph — press Start').not.toMatch(PRINTABLE);
     expect('Paused…').not.toMatch(PRINTABLE);
   });

@@ -7,17 +7,24 @@
 // it.
 //
 // The key legend strip's player items are the dialog's list, Shift+I immortal
-// among them, in 'start' and again in 'paused': the user's "in the legend and
-// the dialog", on the built page (tests/gl/main.browser.test.ts boots with
-// ?bakeoff=1, whose strip leaves the game keys out).
+// among them, and Shift fast right after Left/Right turn, in 'start' and again
+// in 'paused': the user's "in the legend and the dialog", on the built page
+// (tests/gl/main.browser.test.ts boots with ?bakeoff=1, whose strip leaves the
+// game keys out). The start dialog's intro says to hold Shift, in its one
+// paragraph; the paused dialog has no intro.
 
 import { describe, expect, it } from 'vitest';
+import { startIntro } from '../../src/core/input/dialog.ts';
+import { FAST_HINT } from '../../src/core/input/legend.ts';
 import { Pause } from '../../src/core/sim/pause.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { useBrowser } from './page.ts';
 
 /** The immortal toggle's item, as the player reads it. */
 const IMMORTAL_ITEM = 'Shift+I immortal';
+/** The turn's item, and Shift's right after it: either Shift key turns and strafes fast, shown as one Shift key. */
+const TURN_ITEM = 'Left/Right turn';
+const FAST_ITEM = 'Shift fast';
 
 describe('the built page boots', () => {
   const browser = useBrowser();
@@ -81,22 +88,32 @@ describe('the built page boots', () => {
     g.allowErrors(1);
   });
 
-  it("the strip's player items are the dialog's list, Shift+I immortal among them, in 'start' and in 'paused'", async () => {
+  it("the strip's player items are the dialog's list, Shift+I immortal among them and Shift fast after the turn, in 'start' and in 'paused'; the start's intro says to hold Shift", async () => {
     const g = await browser.open();
-    const items = (): Promise<{ strip: string[]; dialog: string[] }> =>
-      g.page.evaluate((id) => {
-        const text = (q: string): string[] => [...document.querySelectorAll(q)].map((li) => li.textContent ?? '');
-        return { strip: text('#legend li[data-group="player"]'), dialog: text(`#${id} li`) };
-      }, DIALOG_ID);
+    const items = (): Promise<{ strip: string[]; dialog: string[]; fastKeys: string[]; intro: string[] }> =>
+      g.page.evaluate(
+        ({ id, fast }) => {
+          const text = (q: string): string[] => [...document.querySelectorAll(q)].map((li) => li.textContent ?? '');
+          const item = [...document.querySelectorAll('#legend li[data-group="player"]')].find((li) => li.textContent === fast);
+          const fastKeys = [...(item?.querySelectorAll('kbd') ?? [])].map((k) => k.textContent ?? '');
+          return { strip: text('#legend li[data-group="player"]'), dialog: text(`#${id} li`), fastKeys, intro: text(`#${id}-text p`) };
+        },
+        { id: DIALOG_ID, fast: FAST_ITEM },
+      );
     const start = await items();
     expect(start.strip).toContain(IMMORTAL_ITEM);
+    expect(start.strip.slice(start.strip.indexOf(TURN_ITEM), start.strip.indexOf(TURN_ITEM) + 2), 'Shift fast after the turn').toEqual([TURN_ITEM, FAST_ITEM]);
+    expect(start.fastKeys, 'one Shift key box').toEqual(['Shift']);
     expect(start.dialog, "'start'").toEqual(start.strip);
+    expect(start.intro, "the start's intro, one paragraph").toEqual([...startIntro(FAST_HINT)]);
+    expect(start.intro[0]).toContain(FAST_HINT);
     await g.press('Enter');
     await g.expectDialog(null);
     await g.press('Escape');
     await g.expectDialog('paused');
     const paused = await items();
     expect(paused.dialog, "'paused'").toEqual(start.strip);
+    expect(paused.intro, "'paused': no intro").toEqual([]);
     expect(paused.strip, 'the strip never changes').toEqual(start.strip);
   });
 });
