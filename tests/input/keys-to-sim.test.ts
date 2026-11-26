@@ -517,3 +517,93 @@ describe('what never toggles immortal mode, and the chords that cancel', () => {
     }
   });
 });
+
+describe("a scripted session's intents, tick by tick: with Shift held today's keyboard exactly; without it the slow rates, W, S, Up and Down unchanged", () => {
+  /** The keys a session presses: every game key, KeyI among them, and KeyQ, which is none. */
+  const CODES: readonly string[] = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyE', 'Digit1', 'Digit2', 'Digit3', 'KeyI', 'KeyQ'];
+
+  /** A seeded session: keydowns (some of them repeats), keyups of held keys, and frames of 0 to 3 ticks. */
+  function session(seed: number, events: number): Step[] {
+    let x = seed >>> 0;
+    const next = (n: number): number => {
+      x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+      return x % n;
+    };
+    const held: string[] = [];
+    const out: Step[] = [];
+    for (let i = 0; i < events; i++) {
+      const r = next(10);
+      if (r < 4) {
+        const code = CODES[next(CODES.length)] ?? 'KeyQ';
+        out.push(down(code, { repeat: held.includes(code) }));
+        if (!held.includes(code)) held.push(code);
+      } else if (r < 6 && held.length > 0) {
+        const [code] = held.splice(next(held.length), 1);
+        out.push(up(code ?? 'KeyQ'));
+      } else out.push(frame(next(4)));
+    }
+    return [...out, ...held.map((c) => up(c)), frame()];
+  }
+
+  /** Today's keyboard, independent of sim/input.ts takeIntent: from the pending input before the tick, a turn of KEY_TURN_BAM_PER_TICK and a whole walk's strafe. */
+  function today(p: { readonly held: number; readonly pressed: number; readonly weapon: 0 | 1 | 2 | 3; readonly immortal: 0 | 1 }, first: boolean): TickIntent {
+    const bits = first ? p.held | p.pressed : p.held;
+    const axis = (plus: number, minus: number): -1 | 0 | 1 => {
+      const v = ((bits & plus) !== 0 ? 1 : 0) - ((bits & minus) !== 0 ? 1 : 0);
+      return v === 1 ? 1 : v === -1 ? -1 : 0;
+    };
+    return {
+      move: axis(1, 2),
+      strafe: axis(8, 4),
+      turnBam: axis(32, 16) * K,
+      fire: (bits & 64) !== 0 ? 1 : 0,
+      use: (bits & 128) !== 0 ? 1 : 0,
+      weapon: first ? p.weapon : 0,
+      toggleImmortal: first ? p.immortal : 0,
+    };
+  }
+
+  /** Runs the script's key events as devices.ts does and its frames' ticks through takeIntent; each tick's intent and today's for the same pending input. */
+  function intents(script: readonly Step[]): { readonly got: TickIntent[]; readonly want: TickIntent[] } {
+    const c = createControls();
+    const got: TickIntent[] = [];
+    const want: TickIntent[] = [];
+    for (const st of script) {
+      if (st.kind === 'down') {
+        syncShift(c, st.shift);
+        keyDown(c, st.code, st.repeat, st.shift);
+      } else if (st.kind === 'up') {
+        shiftUp(c, st.code, st.shift);
+        keyUp(c, st.code);
+      } else if (st.kind === 'frame') {
+        for (let i = 0; i < st.ticks; i++) {
+          want.push(today({ ...c.pending }, i === 0));
+          got.push(takeIntent(c.pending, i === 0));
+        }
+      }
+    }
+    return { got, want };
+  }
+
+  it.each([1, 2, 3, 42, 2026])('seed %i, 2,000 events with ShiftLeft held throughout: every intent is the one today\'s keyboard builds', (seed) => {
+    const { got, want } = intents(shifted(session(seed, 2000)));
+    expect(got.length, 'ticks run').toBeGreaterThan(500);
+    expect(got.filter((x) => x.turnBam !== 0).length, 'it turns').toBeGreaterThan(50);
+    expect(got.filter((x) => x.strafe !== 0).length, 'it strafes').toBeGreaterThan(50);
+    expect(got).toEqual(want);
+  });
+
+  it.each([1, 2, 3, 42, 2026])('seed %i, the same events without Shift: move, fire, use, the weapon and the toggle are today\'s; the strafe is half; the turn follows the hold, counted here on its own', (seed) => {
+    const { got, want } = intents(session(seed, 2000));
+    let hold = 0;
+    for (let t = 0; t < got.length; t++) {
+      const g = got[t] as TickIntent;
+      const w = want[t] as TickIntent;
+      const way = Math.sign(w.turnBam);
+      hold = way === 0 ? 0 : Math.sign(hold) === way ? hold + way : way;
+      expect({ ...g, strafe: g.strafe / KEY_STRAFE_SLOW, turnBam: Math.sign(g.turnBam) }, `tick ${t + 1}`).toEqual({ ...w, turnBam: way });
+      expect(Math.abs(g.turnBam), `tick ${t + 1}: the turn, the hold's ${Math.abs(hold)}th tick`).toBe(way === 0 ? 0 : keyTurnBam(Math.abs(hold), false));
+    }
+    expect(got.some((x) => Math.abs(x.turnBam) === KEY_SLOW_TURN_BAM_PER_TICK), 'some hold reaches the cruise').toBe(true);
+  });
+});

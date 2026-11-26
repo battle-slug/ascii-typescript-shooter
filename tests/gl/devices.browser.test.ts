@@ -207,6 +207,21 @@ describe('Shift, either key: a level the key events set', () => {
     expect(c.pending.held, 'any keyup without Shift, while paused').toBe(Button.TurnLeft);
   });
 
+  it('after a blur a Shift still down counts again from the next key that reports it; one released while the window was blurred, its keyup lost, is slow from the next key, which reports none', () => {
+    const { c } = mount(() => true);
+    shiftDown('ShiftLeft');
+    window.dispatchEvent(new Event('blur'));
+    expect(c.pending.held, 'the blur released it').toBe(0);
+    key(window, 'keydown', 'ArrowLeft', { key: 'ArrowLeft', shiftKey: true });
+    expect(c.pending.held, 'still down: the next key reports Shift').toBe(Button.TurnLeft | Button.Fast);
+    window.dispatchEvent(new Event('blur'));
+    // A frame takes the press the blur kept; Shift is released while blurred, its keyup sent to another window.
+    takeIntent(c.pending, true);
+    key(window, 'keydown', 'ArrowRight', { key: 'ArrowRight' });
+    expect(c.pending.held, 'released while blurred').toBe(Button.TurnRight);
+    expect(takeIntent(c.pending, true).turnBam, 'the slow turn').toBe(keyTurnBam(1, false));
+  });
+
   it('blur, a hidden page and pagehide release it with the keys; with Ctrl, Meta or Alt its keydown holds nothing (the browser\'s)', () => {
     for (const how of ['blur', 'pagehide', 'hidden'] as const) {
       const { c } = mount(() => true);

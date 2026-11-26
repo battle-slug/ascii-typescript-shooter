@@ -305,6 +305,23 @@ describe("window.__glyph.clock.advance(n, 'keys')", () => {
     expectTwin('after the three pauses');
   });
 
+  it("a Shift held through a pause and its resume (Shift+Enter) counts from the next key: nothing while paused, the first tick after the resume idle, then ArrowLeft turns at the full rate", async () => {
+    const g = hook();
+    await userEvent.keyboard('{Escape}');
+    expect(g.read().dialog).toBe('paused');
+    await userEvent.keyboard('{Shift>}');
+    expect(g.read().controls, 'while paused Shift holds nothing').toEqual(NOTHING);
+    await userEvent.keyboard('{Enter}');
+    expect(g.read(), 'Shift+Enter resumed; the resume dropped everything').toMatchObject({ mask: 0, dialog: null, controls: NOTHING });
+    advance('keys', IDLE);
+    await userEvent.keyboard('{ArrowLeft>}');
+    expect(g.read().controls, 'the next key reports Shift').toEqual({ keys: ['ArrowLeft'], held: Button.TurnLeft | Button.Fast, pressed: Button.TurnLeft, weapon: 0, immortal: 0 });
+    advance('keys', intent({ turnBam: -K }), intent({ turnBam: -K }));
+    await userEvent.keyboard('{/ArrowLeft}{/Shift}');
+    advance('keys', IDLE);
+    expectTwin('Shift held through the pause');
+  });
+
   it("?record=1 records the keyboard's ticks with the agent's, its half strafe as intent=v4: the replay text is every tick the page ran, and run at seed 0 it ends on the page's simHash", async () => {
     let text = '';
     const capture = (t: string): Promise<void> => {
