@@ -21,7 +21,9 @@ The playtest run at each stage gate. It measures the origin's Success Criteria t
 - **Binding device:** the iPhone 11 or SE 2020 in portrait.
 - **Recording:** the screen and the tester's voice, for the whole session (the phone's screen recorder plus a microphone, or a video call recording). The game records the session with `?record=1`, so every failed trial can cite `replay + tick`. A failure that reproduces from its replay becomes a regression replay in `tests/replays/`.
 - **Controls:** the keyboard only, on every device (origin R22's stand-in until #4's controls land). A phone needs a paired hardware keyboard (Bluetooth or USB), with the phone in a stand at the measured distance so both hands are free.
-  - The page opens on the start dialog: press Enter or Space, or tap Start. The keys are listed on that dialog and, for the whole session, in the strip below the 3D view: W/Up forward, S/Down back, A/D strafe, Left/Right turn, Space fire, E use, 1/2 weapon, 3 fist, Shift+I immortal, Shift+C copy, Esc pause.
+  - The page opens on the start dialog: press Enter or Space, or tap Start. The keys are listed on that dialog and, for the whole session, in the strip below the 3D view: W/Up forward, S/Down back, A/D strafe, Left/Right turn, Shift (held) fast, Space fire, E use, 1/2 weapon, 3 fist, Shift+I immortal, Shift+C copy, Esc pause.
+  - **Turning and strafing have two rates** (revised before Stage 2, on 2026-11-26, at the user's request). Without Shift a turn starts fine (4°/s for its first 8 ticks), speeds up over 24 ticks and cruises at 40°/s, and the strafe is half a walk (2.4 cells/s); with either Shift key held both run at the full rates, 120°/s and 4.8 cells/s. W, S, Up and Down never change. Esc pauses with Shift held too. While Shift is held, C alone copies and I alone toggles immortal mode, since they are then Shift+C and Shift+I.
+  - **Windows' Shift shortcuts.** Holding the right Shift for 8 s brings up Windows' Filter Keys question, and five Shift presses its Sticky Keys question; either pauses the game through the blur. Answer No. If Filter Keys came on anyway, turn it off (Settings, Accessibility, Keyboard): it ignores the short taps the slow turn aims with. The left Shift has no such shortcut.
   - **Immortal mode** (Shift+I) is off at every start, and while it is on `IMMORTAL` shows at the top right of the 3D view. It is how a tester turns player damage off, as the hitscan trials need (below).
   - Esc pauses, and Esc, Enter, Space or Resume resumes. Leaving the page pauses too.
   - The keys are physical positions, named for a US layout: on AZERTY, the keys the legend calls W and A are marked Z and Q.
@@ -61,18 +63,18 @@ From `levels/typesetter-test.txt` (`[scenes]`, in cells; x grows east, y grows s
 
 ## Scripted routes
 
-Every tester plays the same routes in the same order, so the recordings compare. The waypoints are cell centres. "Look" means stop and turn across the room for about 2 s at the key rate. The keyboard turns at one rate, 120°/s, so turn in short presses of Left or Right rather than one long one (a slow-turn key is a possible follow-up).
+Every tester plays the same routes in the same order, so the recordings compare. The waypoints are cell centres. "Look" means stop and turn across the room for about 2 s, without Shift, at the slow rates (the fine start, then the 40°/s cruise; revised before Stage 2, on 2026-11-26, at the user's request). Where a step says "with Shift", hold either Shift key: the turn is 120°/s and the strafe a whole walk, as the routes were first calibrated.
 
 | Route | Path | Notes |
 |---|---|---|
 | **R1 Three rooms** | Start (3.5, 6.5), yaw 0. Walk east along y = 6.5 through `lit`, `dim` and `dark` to (36.5, 6.5). Look at the centre of each room: (8, 6.5), (21, 6.5), (33, 6.5). | 2 creatures per room. Call each one as it becomes visible. |
 | **R2 Lamp** | From (36.5, 6.5) north-east through the gap at (38.5, 4.5) into `lamp`; stand at (42.5, 4.5) for 5 s; return. | Say whether anything other than walls and floor flickers. |
-| **R3 Corridor** | Back west to (6.5, 6.5), south through (6.5, 12.5) to the corridor at (6.5, 14.5); face east; strafe side to side while walking east to (40.5, 14.5); turn around; return to (6.5, 14.5). | The far gunner is visible when alerted. |
+| **R3 Corridor** | Back west to (6.5, 6.5), south through (6.5, 12.5) to the corridor at (6.5, 14.5); face east; strafe side to side with Shift while walking east to (40.5, 14.5); turn around; return to (6.5, 14.5). | The far gunner is visible when alerted. |
 | **R4 Mech** | From (7.5, 15) south through the door (7, 16–17) into the mech room; use the switch at (3, 28); ride the lift at (10.5, 21). | Name the door, switch and lift glyphs when first seen. |
 | **R5 Heights** | From the corridor south through (19.5, 16.5); climb the stairs (17–24, 24–26) to the ledge (23.5, 20.5); look east through the window (32, 20). | |
 | **R6 Keys** | From the corridor south through (40.5, 16.5); take the keys at (35.5, 20.5), (39.5, 20.5) and (43.5, 20.5); open the key doors on the south wall (row 28, x = 37, 41, 45); walk over the pickups (36–46, 29–31). | Name each key's door before opening it. |
 | **R7 Crowd** | From the corridor south through (58.5, 16.5) to (58.5, 18.5), facing south (yaw 90) over the sill. Look for 5 s, then fire once to alert the pen and look for 5 s more. | Scored separately (below). |
-| **R8 Stress** | From the crowd room south through (60.5, 29.5) into `stress`; circle-strafe around (63.5, 44.5) with continuous turning for 60 s. | Threat calls continue; also the perf route. Holding a strafe key and the opposite turn key (A with Right, or D with Left) circles the point about 2.3 cells ahead; tap the turn key for a wider circle. |
+| **R8 Stress** | From the crowd room south through (60.5, 29.5) into `stress`; circle-strafe around (63.5, 44.5) with continuous turning for 60 s, at full speed: with Shift. | Threat calls continue; also the perf route. Holding Shift, a strafe key and the opposite turn key (A with Right, or D with Left) circles the point about 2.3 cells ahead, as before Shift existed; tap the turn key for a wider circle. |
 
 **Perf route** (used by the device protocol's 10-minute run): R3 to (40.5, 14.5), then R7 and R8, looping R8 for the rest of the run.
 
@@ -81,7 +83,7 @@ Every tester plays the same routes in the same order, so the recordings compare.
 ### Threat readability (R1, R3, R7, R8, every block)
 
 - **Task:** the tester names the species and alert state of every *visible* enemy ("small t", "big Y") while moving, including while circle-strafing in R8, without losing track. A visible enemy is one that is alerted, lit, or inside the darkness floor range (origin definition).
-- **Scoring from the recording:** for each enemy, the time from its first visible tick to the first correct call. Record ω (the turn rate in °/s at that moment, from the replay) as a diagnostic. With the keyboard, ω is 0 or the key rate, 120°/s, so every call made while turning is above the 20°/s limit below.
+- **Scoring from the recording:** for each enemy, the time from its first visible tick to the first correct call. Record ω (the turn rate in °/s at that moment, from the replay) as a diagnostic. With the keyboard ω comes from the replay's `turnBam`: 0, the slow profile (4°/s at first, up to the 40°/s cruise) or 120°/s with Shift (revised before Stage 2, on 2026-11-26, at the user's request), so a call made while cruising or with Shift is above the 20°/s limit below.
 - **Pass:** every visible enemy is called correctly within about 1 s (≤ 1.2 s) by every tester, in every block, monochrome included.
 - If failures cluster above the 20°/s motion-legibility limit, escalate to the user as a criterion question; do not retune glyphs.
 
@@ -91,7 +93,7 @@ Scored separately: the tester names all 7 creatures (species and alert state), f
 
 ### Hitscan warning: 10 trials (portrait phone)
 
-- **Setup:** the far hitscan gunner in the corridor, at (76.5, 14.5), facing west. That is the farthest point in the test level from which a hitscan enemy can attack. The tester stands at the farthest distance from which it can still hit them: the corridor's west end at (3.5, 14.5), 73 cells away, or closer if the Stage 1 hitscan range is shorter. The tester faces east and strafes side to side across the corridor for the whole trial. Player damage is off: press Shift+I before the first trial, and check that `IMMORTAL` shows. The trial trigger hides the border and the box's numbers during the trials (Harness status).
+- **Setup:** the far hitscan gunner in the corridor, at (76.5, 14.5), facing west. That is the farthest point in the test level from which a hitscan enemy can attack. The tester stands at the farthest distance from which it can still hit them: the corridor's west end at (3.5, 14.5), 73 cells away, or closer if the Stage 1 hitscan range is shorter. The tester faces east and strafes side to side across the corridor for the whole trial, with Shift, as the trial was calibrated. Player damage is off: press Shift+I before the first trial, and check that `IMMORTAL` shows. The trial trigger hides the border and the box's numbers during the trials (Harness status).
 - **Trial:** the developer starts a trial and says "go". The warning (15 ticks, 250 ms, a single reverse-video letter cell) begins after a fixed delay. Use this delay list, in order, for every tester: 4.2, 6.8, 3.5, 7.4, 5.1, 3.9, 6.2, 7.9, 4.6, 5.7 s. The tester says "now" as soon as they notice a warning.
 - **Scoring:** *noticed* = "now" within 1.0 s of the warning's first frame. A "now" with no warning in the previous 1.0 s is a false alarm, recorded but not counted as a notice.
 - **Pass:** at least 9 of 10 noticed, for each tester.
@@ -147,9 +149,20 @@ Added before Stage 2, on 2026-11-26, when ammo's own look, the kills' drops, the
 
 Pass: trial 8 with braces passes, every tester finds the fist from the legend, and says yes to the rest. A no gets a note with the replay and tick. These items sit beside the red border's bar above, which comes from the previous change.
 
+### The slow turn and strafe, and Shift (all blocks)
+
+Added before Stage 2, on 2026-11-26, when the keyboard's turn and strafe became slower without Shift at the user's request (the plan's Phase 1 status, "A slower keyboard turn and strafe, with Shift for the full rates"). The numbers to judge: the fine phase (4°/s for 8 ticks), the ramp (24 ticks), the cruise (40°/s; the legibility alternative is 20°/s) and the strafe (half a walk; the alternative is three eighths). A retune is a tuning change bounded by its tests plus the session goldens' `tuning=` re-bless; no replay moves, since replays carry their own amounts. The developer asks and notes:
+- **Aiming far, by taps** (portrait phone and desktop blocks). From the corridor's west end (3.5, 14.5), facing east, with immortal mode on, the tester puts the aim on the corridor's far gunner (76.5, 14.5) by taps of Left or Right without Shift, firing after each tap, and the developer records the shots and the seconds to the first hit (from the replay). Read the portrait figure against the design's scripted aiming session: 97.3–99.5% of its runs hit within 8 shots with a quarter-column eye, 89.2–97.7% with a half-column eye.
+- **A half turn** without Shift and with it: the tester turns 180° each way and says how each feels (about 4.8 s without Shift, 1.5 s with it).
+- **Releasing Shift near a target.** The tester sweeps toward a far target with Shift held, releases Shift near it while still holding the turn key, and says whether the turn slows enough to stop on it (the turn goes on at the hold's own slow rate, the cruise after about half a second, not the fine start).
+- **The feel:** the tester says whether the start feels too sticky, the cruise too slow or too fast, and the strafe too slow.
+- **Shift is found** from the legend or the start dialog without being told.
+- **Accidents with Shift held:** note any accidental copy (C) or immortal toggle (I) while the tester holds Shift for speed.
+- **Windows** (once per gate, a Windows tester): play a minute holding the right Shift (Controls, above), and note whether the Filter Keys question came up and was answered.
+
 ### Turning and strafing (all blocks)
 
-After each block, ask: "Did anything make you uncomfortable, dizzy or tired? Did the walls seem to crawl or shimmer while you strafed? Did the view step or jump while you turned?" Pass: no tester reports discomfort, nobody reports crawling walls, and nobody sees stepping while turning at the key rate (origin R12).
+After each block, ask: "Did anything make you uncomfortable, dizzy or tired? Did the walls seem to crawl or shimmer while you strafed? Did the view step or jump while you turned?" Pass: no tester reports discomfort, nobody reports crawling walls, and nobody sees stepping while turning at either keyboard rate, without Shift and with it (origin R12).
 
 ### Look check (once per gate)
 
@@ -200,7 +213,9 @@ Total noticed: ___ / 10 (pass ≥ 9).
 
 **Ammo and the fist** (per block): trial 8 with braces, colour ___ / 10, mono ___ / 10 (pass ≥ 9; portrait and mono blocks)  ammo told from health ☐ mono ☐  out-of-ammo box noticed ☐ (≤ 1 s; replay + tick: ______) mono ☐  never taken for a hit ☐  countdown understood ☐  fist found from the legend ☐  punch reads, at each size: large ☐ medium ☐ small ☐ tiny ☐  rest rim acceptable ☐  fist's numbers: speed ______ damage ______ reach ______  drop seen and taken ☐  kill count read at a glance ☐  notes: ______
 
-**Comfort** (per block): discomfort? ______  crawling or shimmering walls? ______
+**The slow turn and Shift** (per block): far gunner by taps, shots ___ seconds ___ (portrait and desktop)  half turn without Shift ______ with Shift ______  Shift released near a target slows enough ☐  start too sticky? ______ cruise ______ strafe ______  Shift found unprompted ☐  accidental C or I with Shift held: ______  Windows, a minute of right Shift: Filter Keys question? ______
+
+**Comfort** (per block): discomfort? ______  crawling or shimmering walls? ______  stepping while turning without Shift? ______ with Shift? ______
 
 **Look check** (gate reviewer only): still → approved / note.
 

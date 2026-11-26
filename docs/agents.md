@@ -239,10 +239,11 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
 0 0 1073741824 0 0 0
 ```
 
-- Six integers per line and an optional `xN` (N ≤ 216,000); `#` comments; a
+- Six fields per line, integers but for a v4 strafe (below), and an optional
+  `xN` (N ≤ 216,000); `#` comments; a
   `# mark <note>` line marks the current tick. At most 128 characters a line,
-  216,000 ticks in all. `format=` must match and `intent=` be `v1`, `v2` or
-  `v3`;
+  216,000 ticks in all. `format=` must match and `intent=` be `v1`, `v2`, `v3`
+  or `v4`;
   `build=` is informational. `options=` takes each option's value index
   (`threatPreset:N` and `cvd:N` are written only when not 0) and
   `degradeStep:N`.
@@ -263,6 +264,19 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
   version that holds the stream (v3 only when some tick selects the fist, else
   v2 when some tick toggles, else v1), so every other stream stays as it was,
   and a build that reads only v1 and v2 rejects a fist file at line 1.
+- `intent=v4` (revised before Stage 2, on 2026-11-26, at the user's request) is v3 plus a fractional strafe: the strafe field is an
+  amount (`TickIntent.strafe`, a multiple of 1/8 of a walk), written as an
+  integer, `-1`, `0` or `1` as before, or as the canonical decimal of an
+  eighth strictly between −1 and 1, the one a number prints as (`0.5`,
+  `-0.125`). Outside v4 such a decimal fails its line (`a fractional strafe
+  needs intent=v4`), and inside it unless it is canonical and an eighth
+  (`strafe must be a multiple of 1/8, written canonically`), so `0.50`, `0.0`
+  and `0.3` never parse; a decimal in another field fails the line's grammar.
+  The writer says v4, with v2's columns comment, only when some tick strafes a
+  fraction of a walk, as the keyboard does without Shift, so `?record=1` and
+  `tools/play.ts --record` write a slow strafe in eighths and every other
+  stream stays as it was; a build that reads only v1 to v3 rejects such a file
+  at line 1.
 - Committed replays: `turn-sweep` (turning in place), `walk-route` (lit room to
   the corridor), `door-use` (the mech-room door), `lift-ride` (through the door,
   ride the mech-room lift up, walk off at z 16), `warn-at-tick-100` (the
@@ -320,8 +334,9 @@ REPL commands (an optional `"id"` is echoed back; missing intent fields are 0):
 Answers are `{"ok":true,"tick":N,...}` or `{"ok":false,"error":"..."}`; a bad
 command never ends the REPL. `--replay <file> --to <tick>` starts the REPL from a
 replay. `--record` writes every tick taken (from tick 0) as a replay when stdin
-closes (`intent=v3` if a tick selected the fist, else `intent=v2` if a tick
-toggled immortal mode); a `restore` takes the
+closes (`intent=v4` if a tick strafed a fraction of a walk, else `intent=v3`
+if a tick selected the fist, else `intent=v2` if a tick toggled immortal
+mode); a `restore` takes the
 recording back to the intents taken up to its snapshot, across branches, and
 with `--record` only a snapshot this REPL took can be restored (any other has
 unknown intents before it).
@@ -371,7 +386,8 @@ controls). To change one of these replays, change its bot and re-record.
   Standing still, it locks on one creature (awake ones first, by bearing,
   distance, gunners and attackers first), turns by 0.35 of the bearing error a
   tick, at most twice `KEY_TURN_BAM_PER_TICK` (the replay's comment says the
-  keyboard rate; `turnFactor` 1 does not reproduce it), and holds fire; with
+  keyboard rate; `turnFactor` 1 does not reproduce it; that constant is the
+  keyboard's full rate, with Shift held, and the bots keep it), and holds fire; with
   all dead it fires bursts, taps, pauses, then holds fire. 900 ticks.
 - `dry-run.ts` (revised before Stage 2, on 2026-11-26, at the user's
   request): the bare sim on the test level, seed 42, immortal from tick 1:
@@ -413,8 +429,9 @@ controls). To change one of these replays, change its bot and re-record.
     tick, never latched: a Shift tap between two ticks changes nothing.
     Releasing Shift mid-turn falls back to the slow rate for the hold's length
     (the cruise after about half a second), not to the fine start.
-    While Shift is held, `read().controls.held` carries `Button.Fast` (256),
-    never `pressed` or `keys`. Shift's own events keep their defaults.
+    While Shift's level is set (above: either Shift key down as the last key
+    event the game took reported it), `read().controls.held` carries
+    `Button.Fast` (256), never `pressed` or `keys`. Shift's own events keep their defaults.
   - The labels name US key positions: on Dvorak the KeyI key prints C. A
     screen reader's browse mode (NVDA, JAWS) takes Shift+I before the page,
     as it already takes W, A, S, D, E, 1 and 2.
@@ -511,7 +528,10 @@ controls). To change one of these replays, change its bot and re-record.
     hold Shift through play for the full turn and strafe rates, and during
     play the page takes it, Shift held or not, its default prevented as the
     dialog's own keys' are (revised before Stage 2, on 2026-11-26, at the
-    user's request).
+    user's request). So a browser's own Shift+Esc (Chrome's task manager on
+    Windows and Linux) is expected not to open from the game page during
+    play; until `docs/testing/device-matrix.md` records it for each browser,
+    that is expected, not verified.
     `Pause.hidden` works as before, alongside it.
   - **Keys while it is open** (a window keydown listener in the capture
     phase, before every other one): Enter or Space starts or resumes, Escape
@@ -548,20 +568,26 @@ controls). To change one of these replays, change its bot and re-record.
     and `--dialog-gap`), so it still fits there.
 - **The key legend** (`src/web/ui/legend.ts`, its table
   `src/core/input/legend.ts`) is `#legend`, a strip below `#view` in `#shell`,
-  for the whole session: `W/Up forward`, `S/Down back`, `A/D strafe`,
-  `Left/Right turn`, `Space fire`, `E use`, `1/2 weapon`, `3 fist`,
-  `Shift+I immortal`, `Shift+C copy` (the view as text), `Esc pause`. `3 fist`
+  for the whole session, twelve entries: `W/Up forward`, `S/Down back`,
+  `A/D strafe`, `Left/Right turn`, `Shift fast`, `Space fire`, `E use`,
+  `1/2 weapon`, `3 fist`, `Shift+I immortal`, `Shift+C copy` (the view as
+  text), `Esc pause`. `Shift fast` (revised before Stage 2, on 2026-11-26,
+  at the user's request) comes right after the turn it speeds: both Shift
+  keys, `ShiftLeft` and `ShiftRight` (`controls.ts FAST_KEYS`), shown as one
+  `Shift` box, and the start dialog's intro says "Hold Shift to turn and
+  strafe fast." (`legend.ts FAST_HINT`, after "Keyboard only."; production's
+  page must ship it, `tools/dist-check.ts`). `3 fist`
   (revised before Stage 2, on 2026-11-26, at the user's request) names the
   melee attack before the ammo runs out; it and `1/2 weapon` take their keys
   from `KEY_WEAPONS`, so a rebinding moves both.
   - The table is generated from the bindings (`controls.ts KEY_BUTTONS`,
-    `KEY_WEAPONS` and `IMMORTAL_KEY`, `copy.ts COPY_KEY_CODE` with Shift,
+    `FAST_KEYS`, `KEY_WEAPONS` and `IMMORTAL_KEY`, `copy.ts COPY_KEY_CODE` with Shift,
     `dialog.ts PAUSE_KEY_CODE`), so it never lists a key the page does not
     bind nor misses one it does (`tests/input/legend.test.ts`, whose
     discovery test presses every letter, digit, arrow and function key, with
-    and without Shift). Labels are printable ASCII and name physical keys
-    (`KeyboardEvent.code`), as the bindings do. `?bakeoff=1` leaves Shift+I
-    out with the other game keys.
+    and without Shift, and the Shift keys themselves). Labels are printable
+    ASCII and name physical keys (`KeyboardEvent.code`), as the bindings do.
+    `?bakeoff=1` leaves Shift+I and Shift fast out with the other game keys.
   - It is static: built once at boot, before the stage is first measured, so
     it is in the first layout, with no DOM write after it. A list labelled
     `Controls` of `kbd` keys, `user-select: none`, nothing focusable; a key
@@ -576,7 +602,7 @@ controls). To change one of these replays, change its bot and re-record.
     Under 600 CSS px wide (`index.html`) its text is 10 px in compact lines:
     line-height 1.1, no row gap, 1 px vertical padding and key boxes with side
     borders only (`--legend-gap`, `--legend-pad` and `--legend-key-border`,
-    which the strip's inline styles read), so its ten entries take three
+    which the strip's inline styles read), so its twelve entries take three
     lines, 35 CSS px, and no key box's top or bottom edge crosses into the
     next line. The breakpoint is 599 px, not 479 as first designed (a view
     480 to 503 CSS px wide then took three lines of 12 px, 53 px), nor 559,
@@ -597,24 +623,31 @@ controls). To change one of these replays, change its bot and re-record.
     36 CSS px tall on any view 320 CSS px wide or more (two lines of 12 px, or
     three compact lines of 10 px), and from 280 CSS px (the folded Fold, the
     bound's floor) to 319 px at most 4 lines and 48 px; its text is never
-    under 9 px, the one bound below 280 px, where it takes 4 lines down to
-    about 215 px and 5 below that (the test sweeps every width from 200 to
-    1100 CSS px). The rows that costs follow from the row height: where a
+    under 9 px, the one bound below 280 px (the test sweeps every width from
+    200 to 1100 CSS px). With the twelve entries it takes 1 line from 1063
+    CSS px wide in Chromium (1093 in WebKit), two from 485 px (498: compact
+    lines of 10 px under 600 px, lines of 12 px, 36 px, from 600), three from
+    300 px (308), four from 225 px (231) and five below that, and six below
+    206 px in WebKit (measured 2026-11-26; each
+    added entry moved these widths: with eleven, a window 925 to 979 px wide
+    in Chromium, 951 to 1006 in WebKit, took two lines of 12 px, 36 px, where
+    ten took one, and one 253 to 264 px wide, 260 to 271 in WebKit, four
+    lines, 41.56 px, where ten took three). The rows that costs follow from the row height: where a
     grid row is under 12 CSS px it costs more than 3 rows, reported for the
     user's sign-off.
     - The scale-1 class. On a 2x landscape phone under about 600 CSS px wide
       (the 568x320 iPhone SE of 2016) the grid is at scale 1 with rows of 6
-      CSS px, so 3 rows are 18 px, and the ten entries take two lines there
+      CSS px, so 3 rows are 18 px, and the entries take two lines there
       even at 9 px: its two compact lines of 10 px (24 px) cost 4 rows (6
       while the breakpoint was 559 px). On a 1.5-dpr phone the grid is at
       scale 1 with rows of 8 CSS px: 320x569 (three compact lines, 31.67 px)
       costs 4 rows, 360x640 (three, 35 px) 5, and 640x360 (two lines of 12
       px, 36 px) 5. A folded Galaxy Fold (280x653 at dpr 3) has rows of 8 CSS
-      px at scale 2: its three compact lines of 9 px cost 4.
-    - With ten entries no one-line strip of 9 px fits a 1.5-dpr landscape
-      phone: one 9 px line is 711 to 730 CSS px wide, so it does not fit a
-      640 px view, and 8 px is under the 9 px floor. So there is no such
-      rule.
+      px at scale 2: its four compact lines of 9 px (41.56 px, with the twelve
+      entries; three, 31.67 px, with ten) cost 5.
+    - No one-line strip of 9 px fits a 1.5-dpr landscape phone: with ten
+      entries one 9 px line was already 711 to 730 CSS px wide, over a 640 px
+      view, and 8 px is under the 9 px floor. So there is no such rule.
   - Dev and preview builds add the dev keys after the player's: F6 to F10
     (`OPTION_DEFS`), Shift+L and, with `?record=1`, N (`src/web/dev-keys.ts`,
     which main.ts's handler reads too), and with `?bakeoff=1` R and T
@@ -706,7 +739,10 @@ production build compiles it out (`tests/build/dist.test.ts` checks).
   `.replay.txt` (the header has the level, seed 0, `?layout=` or
   `pixel4a-portrait` for a measured grid, the options in force at Start, and
   `build=dev|preview`); key N adds a `# mark n<k>` at the current tick. No
-  tick runs before Start, so the first recorded tick is still tick 0.
+  tick runs before Start, so the first recorded tick is still tick 0. A run
+  that strafes without Shift records its half strafes as eighths, so it is
+  written `intent=v4` (revised before Stage 2, on 2026-11-26, at the user's
+  request).
 - `?tier=30` starts in the 30 Hz pacing tier (the floor gate protocol).
 - **The URL** (`src/core/url-params.ts`, read by `src/web/url.ts`): the first
   256 characters, raw text against fixed allowlists. In every build
