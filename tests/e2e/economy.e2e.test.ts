@@ -23,11 +23,15 @@
 // - Mortal, the player dies on tick 683 at 0 rounds: the box hides, and the
 //   status line says nothing.
 // Immortal mode (Shift+I on tick 1): the same ticks, health and armor never
-// lowered, and the wait runs on past the mortal player's death.
-// Every frame the box shows on, it never meets the weapon's rectangle, and it
-// is never red: its computed colours and its pixels on screen are greys (R, G
-// and B within 8 of each other). The kill counter reads KILLS 0 throughout.
-// The state is the twin's at each change, and the frames there too.
+// lowered; then, fire held on past tick 683, the player lives at full health,
+// and the box shows on every tick, counting down to the next refill
+// (REFILL_TICKS after out again), with nothing more said.
+// The box's place and colours are checked on each state's frame (low, out,
+// the countdown on tick 400, the refill, out again, and immortal past tick
+// 683): it never meets the weapon's rectangle, and it is never red, its
+// computed colours and its pixels on screen greys (R, G and B within 8 of each
+// other). Every frame of the waits checks its text, and the kill counter's
+// KILLS 0. The state is the twin's at each change, and the frames there too.
 
 import { describe, expect, it } from 'vitest';
 import type { TickIntent } from '../../src/core/sim/input.ts';
@@ -55,6 +59,9 @@ const OUT_AGAIN = REFILL + 1 + RIFLE_PERIOD_TICKS * (REFILL_AMMO / RIFLE_AMMO - 
 const AT_REST = OUT + RIFLE_PERIOD_TICKS;
 /** Esc. */
 const PAUSE_AT = 400;
+/** The tick the mortal player dies on, at 0 rounds; immortal, the drain runs on PAST_DEATH ticks beyond it. */
+const MORTAL_DEATH = 683;
+const PAST_DEATH = 30;
 
 /** The signal's lines, as the player reads them: low, and out with a gun in hand, `s` whole seconds to the refill. */
 const LOW_TEXT = `LOW AMMO\n2 needs ${LAUNCHER_AMMO}`;
@@ -62,8 +69,8 @@ const outText = (s: number): string => `OUT OF AMMO\n+${REFILL_AMMO} in ${s}s\n3
 /** What its status line says, once each in a dry spell: the low, and the spell's first out. */
 const SAYS_LOW = `Low ammo: 2 needs ${LAUNCHER_AMMO}.`;
 const SAYS_OUT = `Out of ammo. ${REFILL_AMMO} more in ${REFILL_TICKS / TICK_HZ} seconds; 3 is the fist; kills drop ammo.`;
-/** The countdown on tick t of the wait: the whole seconds of sim time to the refill. */
-const secondsAt = (t: number): number => Math.ceil((REFILL - t) / TICK_HZ);
+/** The countdown on tick t of a wait: the whole seconds of sim time to its refill (the first's by default). */
+const secondsAt = (t: number, refill = REFILL): number => Math.ceil((refill - t) / TICK_HZ);
 
 /** The box shows `text` on this frame, clear of the weapon's rectangle and grey, on screen too. */
 async function expectSignal(g: Game, v: Look, text: string, what: string): Promise<void> {
@@ -132,7 +139,7 @@ async function drain(g: Game, immortal: boolean): Promise<void> {
       const p = stateOf(v).player;
       expect({ ammo: p.ammo, weapon: p.weapon, shot: p.shot }, `tick ${t}: dry, the rifle in hand, no shot`).toEqual({ ammo: 0, weapon: 1, shot: 0 });
       if (t >= AT_REST) expectWeaponAtRest(v, 1, `tick ${t}: the wait`);
-      expect(v.labels.ammo, `tick ${t}: the countdown`).toBe(outText(secondsAt(t)));
+      expect([v.labels.ammo, v.labels.kills], `tick ${t}: the countdown, and no kill`).toEqual([outText(secondsAt(t)), 'KILLS 0']);
     }
   };
   await wait(OUT + 1, PAUSE_AT);
@@ -194,17 +201,38 @@ describe('the drain, the out-of-ammo signal and the refill, on the built page', 
       v = await g.advanceLook(1, FIRE);
     }
     const p = stateOf(v).player;
-    expect({ ammo: p.ammo, tick: v.read.tick }, 'dead at 0 rounds, on tick 683').toEqual({ ammo: 0, tick: 683 });
+    expect({ ammo: p.ammo, tick: v.read.tick }, `dead at 0 rounds, on tick ${MORTAL_DEATH}`).toEqual({ ammo: 0, tick: MORTAL_DEATH });
     expect(v.labels, 'dead: the box hidden').toMatchObject({ ammo: null, kills: 'KILLS 0' });
     expect(await writes(g), 'dead: hidden once, and nothing said').toMatchObject({ ammo: { hidden: 2 }, said: [SAYS_LOW, SAYS_OUT] });
     await g.expectTwin('dead');
   });
 
-  it('immortal mode (Shift+I on tick 1): the same ticks, no hit lowering health or armor', async () => {
+  it(`immortal mode (Shift+I on tick 1): the same ticks, no hit lowering health or armor; fire held on past tick ${MORTAL_DEATH}, where the mortal player dies, alive at full health, the box shown and counting down to the next refill, nothing more said`, async () => {
     const g = await browser.open();
     await g.press('Enter');
     await g.expectDialog(null);
     await drain(g, true);
-    await g.expectTwin('immortal');
+    // On past the mortal player's death: the next refill is REFILL_TICKS after out again.
+    const next = OUT_AGAIN + REFILL_TICKS;
+    const end = MORTAL_DEATH + PAST_DEATH;
+    expect(end, 'past the death, before the next refill').toBeLessThan(next);
+    for (let t = OUT_AGAIN + 1; t <= end; t++) {
+      const v = await g.advanceLook(1, FIRE);
+      expect(v.read.tick).toBe(t);
+      const p = stateOf(v).player;
+      expect({ alive: p.alive, immortal: p.immortal, health: p.health, armor: p.armor, ammo: p.ammo, weapon: p.weapon }, `tick ${t}: alive, nothing lowered, dry`).toEqual({
+        alive: true,
+        immortal: true,
+        health: PLAYER_MAX_HEALTH,
+        armor: 0,
+        ammo: 0,
+        weapon: 1,
+      });
+      expect([v.labels.ammo, v.labels.kills], `tick ${t}: the countdown to the next refill, and no kill`).toEqual([outText(secondsAt(t, next)), 'KILLS 0']);
+    }
+    const past = await g.look(`tick ${end}`);
+    await expectSignal(g, past, outText(secondsAt(end, next)), `tick ${end}: immortal, past the mortal death`);
+    expect(await writes(g), `tick ${end}: never hidden, nothing more said`).toMatchObject({ ammo: { hidden: 1 }, said: [SAYS_LOW, SAYS_OUT] });
+    await g.expectTwin('immortal, past the mortal death');
   });
 });

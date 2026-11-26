@@ -118,7 +118,11 @@ const T = Object.freeze({
     title:
       "the agent's fire drains the rifle: LOW AMMO at 5 rounds and OUT OF AMMO on the last round's frame, each said once; the rifle whole and at rest through the wait, its countdown in sim time, frozen by a pause; the refill's 5 rounds turn the box to LOW in place, OUT again says nothing, and the death at 0 hides it silently",
   },
-  drainImmortal: { file: 'economy.e2e.test.ts', title: 'immortal mode (Shift+I on tick 1): the same ticks, no hit lowering health or armor' },
+  drainImmortal: {
+    file: 'economy.e2e.test.ts',
+    title:
+      'immortal mode (Shift+I on tick 1): the same ticks, no hit lowering health or armor; fire held on past tick 683, where the mortal player dies, alive at full health, the box shown and counting down to the next refill, nothing more said',
+  },
   refused: { file: 'switch.e2e.test.ts', title: 'spent to 5 rounds: LOW AMMO / 2 needs 5, and 2 still selects the launcher; at 4, after 1, 2 is refused and the rifle stays in hand at rest' },
   takeover: {
     file: 'switch.e2e.test.ts',
