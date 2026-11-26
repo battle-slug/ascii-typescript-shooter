@@ -10,8 +10,9 @@
 // cursor, since the game is keyboard-only, and "doom" in any case, since it is
 // an original game), and must carry the full Spleen BSD-2 notice (font/credits.ts),
 // so a single-file distribution keeps it, and the kill counter and the
-// out-of-ammo signal (STATUS_MARKS) and immortal mode's stats in the IMMORTAL
-// label (IMMORTAL_STATS_MARKS), production UI. Its CSP (stamped by tools/csp.ts) is
+// out-of-ammo signal (STATUS_MARKS), immortal mode's stats in the IMMORTAL
+// label (IMMORTAL_STATS_MARKS) and the start dialog's sentence on Shift
+// (FAST_HINT_MARKS), production UI. Its CSP (stamped by tools/csp.ts) is
 // checked from the page itself: the hashes recomputed from every inline script
 // and style are exactly the policy's, one policy meta precedes them all, and
 // nothing is 'unsafe-*'.
@@ -83,8 +84,15 @@ export const STATUS_MARKS = Object.freeze(['glyph-kills', 'glyph-ammo', 'glyph-a
  */
 export const IMMORTAL_STATS_MARKS = Object.freeze(['glyph-immortal-stats', 'HITS ']);
 
-/** What every production page must carry: the font notice, the labels and immortal mode's stats. */
-export const REQUIRED = Object.freeze([...NOTICE, ...STATUS_MARKS, ...IMMORTAL_STATS_MARKS]);
+/**
+ * The start dialog's sentence on Shift, production UI in every build (core/input/legend.ts FAST_HINT, which
+ * src/web/ui/dialog.ts puts in the start's intro: R22's keyboard stand-ins). A production page without it, the hint left
+ * behind __DEV_TOOLS__, fails here as well as in the browser.
+ */
+export const FAST_HINT_MARKS = Object.freeze(['Hold Shift to turn and strafe fast.']);
+
+/** What every production page must carry: the font notice, the labels, immortal mode's stats and the start dialog's Shift sentence. */
+export const REQUIRED = Object.freeze([...NOTICE, ...STATUS_MARKS, ...IMMORTAL_STATS_MARKS, ...FAST_HINT_MARKS]);
 
 export interface DistCheck {
   readonly ok: boolean;
@@ -164,7 +172,7 @@ function main(argv: readonly string[]): number {
     args.json,
     { ok: true, file, clean, forbidden: r.forbidden, banned: r.banned, missing: r.missing, csp: csp.errors },
     clean
-      ? `dist-check: ${file} is clean, carries the font notice, the labels and immortal mode's stats, and its CSP hashes match the page`
+      ? `dist-check: ${file} is clean, carries the font notice, the labels, immortal mode's stats and the start dialog's Shift sentence, and its CSP hashes match the page`
       : [
           `dist-check: ${file}`,
           ...r.forbidden.map((s) => `  forbidden: ${s}`),
