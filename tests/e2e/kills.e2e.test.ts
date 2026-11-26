@@ -10,7 +10,9 @@
 //   once, and no live region in the page (role status, alert or log, or
 //   aria-live) is written at all: a kill is never announced.
 // - Behind the start dialog it reads KILLS 0, a plain element (no role, not
-//   live, not aria-hidden) that the dialog covers. Idle, the player dies on
+//   live, not aria-hidden) that the dialog covers: with its pointer events on
+//   for the probe (the labels take none), its centre hits the dialog's
+//   backdrop, and after Start the counter itself. Idle, the player dies on
 //   tick 683: the counter still reads KILLS 0, unwritten, and the death writes
 //   no live region.
 
@@ -21,7 +23,7 @@ import { KILLS_ID } from '../../src/web/ui/status.ts';
 import { gunnerOf } from './creature.ts';
 import { idle, intent, SHIFT, startAndSetup } from './keys.ts';
 import { watchWrites, writes } from './labels.ts';
-import { stateOf, useBrowser, type Look } from './page.ts';
+import { stateOf, useBrowser, type Game, type Look } from './page.ts';
 
 const LEFT = intent({ turnBam: -K });
 const FIRE = intent({ fire: 1 });
@@ -30,6 +32,27 @@ const DEATH_TICK = 683;
 
 /** The dead creatures in the look's state. */
 const dead = (v: Look): number => stateOf(v).actors.filter((a) => a.state === 'dead').length;
+
+/**
+ * What the counter's centre hits: the counter itself, or an element of the dialog. The labels take no pointer events
+ * (ui/immortal.ts LABEL_STYLE), so a hit test passes the counter by wherever it paints; the probe turns them on for
+ * the test and back, as tests/gl/status.browser.test.ts does, so whatever paints over the counter there is the hit.
+ */
+function hitAtCounter(g: Game): Promise<{ counter: boolean; dialog: boolean }> {
+  return g.page.evaluate(
+    ({ id, dialog }) => {
+      const el = document.getElementById(id);
+      if (el === null) throw new Error(`no #${id}`);
+      const r = el.getBoundingClientRect();
+      const was = el.style.pointerEvents;
+      el.style.pointerEvents = 'auto';
+      const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+      el.style.pointerEvents = was;
+      return { counter: hit === el, dialog: document.getElementById(dialog)?.contains(hit) === true };
+    },
+    { id: KILLS_ID, dialog: DIALOG_ID },
+  );
+}
 
 describe('the kill counter, on the built page', () => {
   const browser = useBrowser();
@@ -65,23 +88,23 @@ describe('the kill counter, on the built page', () => {
   it('KILLS 0 behind the start dialog, a plain element the dialog covers; idle, the player dies on tick 683 and the counter still reads KILLS 0, unwritten, and the death writes no live region', async () => {
     const g = await browser.open();
     const before = await g.page.evaluate(
-      ({ id, dialog }) => {
+      (id) => {
         const el = document.getElementById(id);
         if (el === null) throw new Error(`no #${id}`);
         const r = el.getBoundingClientRect();
-        const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
         return {
           text: el.textContent,
           shown: !el.hidden && r.width > 0 && r.height > 0,
           plain: ['role', 'aria-live', 'aria-hidden'].map((a) => el.getAttribute(a)),
-          covered: document.getElementById(dialog)?.contains(hit) === true,
         };
       },
-      { id: KILLS_ID, dialog: DIALOG_ID },
+      KILLS_ID,
     );
-    expect(before, "behind the start dialog: KILLS 0, a plain element, under the dialog's backdrop").toEqual({ text: 'KILLS 0', shown: true, plain: [null, null, null], covered: true });
+    expect(before, 'behind the start dialog: KILLS 0, a plain element').toEqual({ text: 'KILLS 0', shown: true, plain: [null, null, null] });
+    expect(await hitAtCounter(g), "behind the start dialog: the dialog's backdrop covers it").toEqual({ counter: false, dialog: true });
     expect((await g.read()).dialog).toBe('start');
     await startAndSetup(g);
+    expect(await hitAtCounter(g), 'the control: the dialog closed, the counter is what its centre hits').toEqual({ counter: true, dialog: false });
     await watchWrites(g);
     expect(await g.advance(DEATH_TICK - 1)).toBe(DEATH_TICK - 1);
     expect(stateOf(await g.look('the tick before')).player.alive, 'alive on the tick before').toBe(true);
