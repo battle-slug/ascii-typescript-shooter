@@ -27,6 +27,7 @@ import type { Session } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createSim, stepSim } from '../../src/core/sim/state.ts';
 import { readLevel } from '../../tools/lib/files.ts';
+import { REPLAY_TIMEOUT_MS } from '../determinism/shared.ts';
 
 const LEVEL = readLevel('typesetter-test');
 const open = (): Session => createSession({ level: LEVEL, seed: 42, layout: 'pixel4a-portrait' });
@@ -68,7 +69,7 @@ describe('Session.hurtBorder on typesetter-test’s idle stream', () => {
     ["one intent at a time, render 'every'", 1, 'every'],
     ["30 Hz: lists of 2, render 'last'", 2, 'last'],
     ["a catch-up: lists of 3, render 'last'", 3, 'last'],
-  ] as const)('%s: false at tick 15, true from 16, and on every tick true exactly within BORDER_TICKS of a hit', (_, per, render) => {
+  ] as const)('%s: false at tick 15, true from 16, and on every tick true exactly within BORDER_TICKS of a hit', { timeout: REPLAY_TIMEOUT_MS }, (_, per, render) => {
     const s = open();
     expect(s.hurtBorder, 'at the start').toBe(false);
     const wrong: number[] = [];

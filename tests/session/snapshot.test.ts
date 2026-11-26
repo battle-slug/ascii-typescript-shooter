@@ -97,6 +97,11 @@ import {
 } from './snapshot-twins.ts';
 
 const CASES: readonly Case[] = [CROWD, STRESS];
+/**
+ * The tests over a replay's every tick (the twin restores, and the restores into another grid): the first to run in
+ * each case computes it for all, up to half a minute on an idle machine, and several times that beside other suites.
+ */
+const EVERY_TICK_TIMEOUT_MS = 300_000;
 
 describe.each(CASES)('$name: restore re-renders the uninterrupted frames', (c) => {
   let cached: ReturnType<typeof everyTick> | undefined;
@@ -105,37 +110,37 @@ describe.each(CASES)('$name: restore re-renders the uninterrupted frames', (c) =
   it('at every tick, the snapshot restored into a twin session gives the same frame and hurtBorder, with actors in view', () => {
     expect(every().withActors).toBeGreaterThan(intents(c).length / 2);
     expect(every().differed, 'ticks whose restored frame or hurtBorder differed').toEqual([]);
-  }, 120_000);
+  }, EVERY_TICK_TIMEOUT_MS);
 
   it('at every tick, the twin restored the tick before runs on to the source’s frame and state, byte for byte, its size list filled: every creature a frame draws has a latched size', () => {
     expect(every().drawn, 'ticks that draw a creature').toBeGreaterThan(intents(c).length / 10);
     expect(every().unlatched, 'ticks that draw a creature with no latched size').toEqual([]);
     expect(every().sized, 'ticks with a latched size').toBeGreaterThanOrEqual(every().drawn);
     expect(every().ranOn, 'ticks whose twin, restored a tick before, differed').toEqual([]);
-  }, 120_000);
+  }, EVERY_TICK_TIMEOUT_MS);
 
   it('negative control: with its size list emptied, a restored twin latches other sizes on its next tick, at some tick', () => {
     expect(every().sizesMatter.length).toBeGreaterThan(0);
-  }, 120_000);
+  }, EVERY_TICK_TIMEOUT_MS);
 
   it('negative control: with its render state emptied, a snapshot restores a different frame at some tick', () => {
     expect(every().matters.length).toBeGreaterThan(0);
-  }, 120_000);
+  }, EVERY_TICK_TIMEOUT_MS);
 
   it('negative control: with its shot record emptied, a snapshot restores a different frame at each tick a trace or an impact is drawn', () => {
     expect(every().ringMatters.length).toBeGreaterThanOrEqual(RING_FRAMES[c.name]!);
-  }, 120_000);
+  }, EVERY_TICK_TIMEOUT_MS);
 
   it('negative control: with its hit record emptied, a snapshot restores without the frame border on every tick it showed and without the hit cues on every tick its frame drew one, and on no other', () => {
     expect(every().border.length).toBeGreaterThanOrEqual(BORDER_FRAMES[c.name]!);
     expect(every().cues.length).toBeGreaterThanOrEqual(CUE_FRAMES[c.name]!);
     expect(every().hitsMatter).toEqual([...new Set([...every().border, ...every().cues])].sort((a, b) => a - b));
-  }, 120_000);
+  }, EVERY_TICK_TIMEOUT_MS);
 
   it(`snapshot at t, run to t + ${K}, restore, run again: every frame is the same (t every ${STRIDE} ticks and where the render state matters)`, () => {
     const points = [...every().matters.flatMap((t) => [t - 1, t]), ...Array.from({ length: Math.ceil(intents(c).length / STRIDE) }, (_, i) => i * STRIDE)];
     expect(rerun(c, points), 'first diverging tick after each restore').toEqual([]);
-  }, 120_000);
+  }, EVERY_TICK_TIMEOUT_MS);
 });
 
 describe.each(CASES)('$name: a snapshot taken after untypeset ticks', (c) => {
@@ -433,12 +438,12 @@ describe.each([CROWD, STRESS, SWITCH])('$name: restored into another grid at eve
 
   it('the restore draws the layout change’s frame', () => {
     expect(other().frames, 'ticks whose frame differed').toEqual([]);
-  }, 120_000);
+  }, EVERY_TICK_TIMEOUT_MS);
 
   it('the restore is in the layout change’s state, byte for byte, the size list filled', () => {
     expect(other().sized, 'ticks with a latched size').toBeGreaterThan(intents(c).length / 3);
     expect(other().state, 'ticks whose state differed').toEqual([]);
-  }, 120_000);
+  }, EVERY_TICK_TIMEOUT_MS);
 });
 
 /** A bare sim beside the session, recording as it does: recordShots after every stepSim. */

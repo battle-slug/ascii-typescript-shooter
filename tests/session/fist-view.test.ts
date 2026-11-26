@@ -35,6 +35,7 @@ import { FIST_DAMAGE, FIST_PERIOD_TICKS, GUNNER_HEALTH, LAUNCHER_AMMO, LAUNCHER_
 import { drawAim } from '../../src/core/typeset/aim.ts';
 import type { OverlayFrame } from '../../src/core/typeset/typesetter.ts';
 import { createWeaponPass, drawWeapon, WEAPON_KICK, WEAPON_PIECES, weaponSize } from '../../src/core/typeset/weapon.ts';
+import { REPLAY_TIMEOUT_MS } from '../determinism/shared.ts';
 
 const PORTRAIT = 'pixel4a-portrait';
 const LANDSCAPE = 'pixel4a-landscape';
@@ -307,7 +308,8 @@ describe('the strike bit in the summary, and the same fist on a re-render, a lay
     expect(s.state().player).toMatchObject({ weapon: 1, struck: false, shot: 1 });
   });
 
-  it('a twin restored at every tick of a stream of strikes, blows, a kill, swaps and gun shots draws the same frame, and the next one', () => {
+  // Two Sessions, a restore and two golden frames a tick for 160 ticks: a replay's length of work, timed as one.
+  it('a twin restored at every tick of a stream of strikes, blows, a kill, swaps and gun shots draws the same frame, and the next one', { timeout: REPLAY_TIMEOUT_MS }, () => {
     // Ticks 1-50 the fist, fire held (it kills the gunner within reach); 51-70 the rifle, fire held; 71-80 the
     // launcher, fire on 76; 81-85 the fist, lowered; then fire every third tick, walking back and forth.
     const text = roomText(['gunner 2.4 3.5 0', 'spitter 9.5 1.5 0']);
