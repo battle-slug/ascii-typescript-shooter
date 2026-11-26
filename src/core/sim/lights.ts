@@ -112,10 +112,11 @@ export function stepMuzzle(l: Lights, shot: number): void {
   if (shot === 1) l.muzzle = MUZZLE_TICKS;
 }
 
-function put(e: LightEvent, tick: number, x: number, y: number, radius: number, intensity: number, kind: LightKindId): void {
+/** Writes one event, its position read from its holder (a light source, the player's body): no double crosses the call. */
+function put(e: LightEvent, tick: number, at: { readonly x: number; readonly y: number }, radius: number, intensity: number, kind: LightKindId): void {
   e.tick = tick;
-  e.x = x;
-  e.y = y;
+  e.x = at.x;
+  e.y = at.y;
   e.radius = radius;
   e.intensity = intensity;
   e.kind = kind;
@@ -124,8 +125,9 @@ function put(e: LightEvent, tick: number, x: number, y: number, radius: number, 
 /**
  * Rewrites the events for of.tick from the sources, of.seed and the muzzle
  * state (the player at `at`). The seed, tick and position are read from their
- * holders (the sim and the player's body): a double or a uint32 above 2^30
- * passed to a call the JIT does not inline is boxed.
+ * holders (the sim and the player's body), and put reads each light's position
+ * from its source: a double or a uint32 above 2^30 passed to a call the JIT
+ * does not inline is boxed (a lamp's put, left uninlined, boxed two a tick).
  */
 export function emitLights(l: Lights, of: { readonly seed: number; readonly tick: number }, at: { readonly x: number; readonly y: number }): void {
   const seed = of.seed;
@@ -135,9 +137,9 @@ export function emitLights(l: Lights, of: { readonly seed: number; readonly tick
   for (let i = 0; i < l.sources.length; i++) {
     const s = l.sources[i] as LightSource;
     const e = l.events[n++] as LightEvent;
-    if (s.kind === LightKind.lamp) put(e, tick, s.x, s.y, LAMP_RADIUS, lampIntensity(seed, lamp++, tick), LightKind.lamp);
-    else put(e, tick, s.x, s.y, POINT_LIGHT_RADIUS, POINT_LIGHT_INTENSITY, LightKind.point);
+    if (s.kind === LightKind.lamp) put(e, tick, s, LAMP_RADIUS, lampIntensity(seed, lamp++, tick), LightKind.lamp);
+    else put(e, tick, s, POINT_LIGHT_RADIUS, POINT_LIGHT_INTENSITY, LightKind.point);
   }
-  if (l.muzzle > 0) put(l.events[n++] as LightEvent, tick, at.x, at.y, MUZZLE_RADIUS, ((MUZZLE_INTENSITY * l.muzzle) / MUZZLE_TICKS) | 0, LightKind.muzzle);
+  if (l.muzzle > 0) put(l.events[n++] as LightEvent, tick, at, MUZZLE_RADIUS, ((MUZZLE_INTENSITY * l.muzzle) / MUZZLE_TICKS) | 0, LightKind.muzzle);
   l.count = n;
 }
