@@ -3,8 +3,9 @@
 // does what these rules say.
 //
 // - The page opens on the dialog in 'start', and nothing ticks until Start.
-//   While playing, the pause key (Escape, plain, not a repeat) reopens it in
-//   'paused'; so do a window blur and a hidden page.
+//   While playing, the pause key (Escape with no Ctrl, Meta or Alt, not a
+//   repeat; Shift may be held, as players hold it for the full turn and strafe
+//   rates) reopens it in 'paused'; so do a window blur and a hidden page.
 // - While it is open, Enter and Space close it (Start or Resume), Escape
 //   closes it only when paused, and Tab keeps focus on its button. The dialog
 //   consumes all four, repeats and Ctrl, Meta or Alt chords included, so none
@@ -58,7 +59,7 @@ export const DIALOG_TEXT: { readonly [K in DialogState]: DialogText } = Object.f
   }),
 });
 
-/** The KeyboardEvent fields the rules read. */
+/** The KeyboardEvent fields the rules see. Shift held changes none of them: Shift+Esc pauses, Shift+Enter starts. */
 export interface DialogKey {
   readonly code: string;
   readonly shiftKey: boolean;
@@ -70,9 +71,12 @@ export interface DialogKey {
 
 const chord = (k: DialogKey): boolean => k.ctrlKey || k.metaKey || k.altKey;
 
-/** The pause key: Escape with no Ctrl, Meta, Alt or Shift, and not a repeat. */
+/**
+ * The pause key: Escape with no Ctrl, Meta or Alt, and not a repeat. Shift may be held: players hold it through play for the
+ * full turn and strafe rates (R22's keyboard stand-ins), so Esc pauses and resumes with it.
+ */
 export function isPauseKey(k: DialogKey): boolean {
-  return k.code === PAUSE_KEY_CODE && !chord(k) && !k.shiftKey && !k.repeat;
+  return k.code === PAUSE_KEY_CODE && !chord(k) && !k.repeat;
 }
 
 /**

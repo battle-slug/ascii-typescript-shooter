@@ -17,7 +17,10 @@
 //   closes it when paused, and Tab keeps focus on its button; it consumes those
 //   four (preventDefault and stopImmediatePropagation), so the keyboard's
 //   listener never latches them and the key that starts the game never reaches
-//   the sim. Other keys pass. While playing, the pause key opens it in 'paused'.
+//   the sim. Other keys pass. While playing, the pause key opens it in
+//   'paused', consumed the same way, with Shift held or not
+//   (core/input/dialog.ts isPauseKey): Ctrl, Meta and Alt chords and repeats
+//   pass, their defaults left to the browser.
 //   While the copy fallback is open (deps.modalOpen) it leaves every key to the
 //   fallback: the fallback's Escape closes the fallback only.
 // - A window blur, or the page being hidden (visibilitychange, pagehide), while

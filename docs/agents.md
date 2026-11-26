@@ -348,10 +348,15 @@ controls). To change one of these replays, change its bot and re-record.
   Start; the tick-0 frame shows behind it, and a layout change, an option
   change or a context restore re-presents it with no tick. Start is a resume
   like any other: P is measured over the 2 s after it.
-  - **Pause:** while playing, Esc (`PAUSE_KEY_CODE`, with no Ctrl, Meta, Alt
-    or Shift, not a repeat) opens it in `paused` (button Resume); so do a
-    window blur and a hidden page (`visibilitychange`, `pagehide`), except in
-    `?lockstep=1`, and the game stays paused when the page is back.
+  - **Pause:** while playing, Esc (`PAUSE_KEY_CODE`, with no Ctrl, Meta or
+    Alt (Shift may be held), not a repeat) opens it in `paused` (button
+    Resume); so do a window blur and a hidden page (`visibilitychange`,
+    `pagehide`), except in `?lockstep=1`, and the game stays paused when the
+    page is back. Esc pauses and resumes with Shift held too, since players
+    hold Shift through play for the full turn and strafe rates, and during
+    play the page takes it, Shift held or not, its default prevented as the
+    dialog's own keys' are (revised before Stage 2, on 2026-11-26, at the
+    user's request).
     `Pause.hidden` works as before, alongside it.
   - **Keys while it is open** (a window keydown listener in the capture
     phase, before every other one): Enter or Space starts or resumes, Escape
@@ -712,7 +717,7 @@ runs them). They are Node tests that drive the built page through the
   click: the first tick is idle), `pause` (Esc; held keys released and
   latched presses kept; nothing latches while paused, blurred or on the
   button; the resume drops it all; Space, Enter and NumpadEnter resume;
-  Shift+Esc and a repeat do not pause), `move` (WASD and the arrows),
+  a repeat does not pause; Shift+Esc does), `move` (WASD and the arrows),
   `fire-use` (Space's shots, the hit on gunner 1 and a wall shot frame by
   frame, E at the mech-room door), `chords`, `weapon` (1 and 2; the rifle
   lowered after a launcher shot, rising to rest, firing 40 ticks after it: the
