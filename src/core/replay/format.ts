@@ -18,7 +18,7 @@
 //
 // intent=v2 adds a seventh field, toggleImmortal, before the xN: written ` 1`
 // on a toggling tick's line and left out at 0 (so `0` is no valid seventh
-// field), and accepted under v2 and v3: under v1 a seventh field fails its
+// field), and accepted under v2, v3 and v4: under v1 a seventh field fails its
 // line. intent=v3 is v2 plus weapon 3, the fist: the weapon field takes 0 to
 // 3, and under v1 and v2 a line that selects 3 fails ('weapon 3 needs
 // intent=v3'). intent=v4 is v3 plus a fractional strafe: the strafe field is
