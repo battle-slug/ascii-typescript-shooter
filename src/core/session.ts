@@ -44,8 +44,9 @@
 //   mode kept off them (the sim's derived hurtDamage and hurtAbsorb). Before
 //   every typeset it fills the frame's HurtView (fillHurtView, at the frame's
 //   tick), and hurtBorder reads it: the frame border's R15 cue for a player
-//   hit. It lives for the session and holds ticks and counts, so a layout
-//   change keeps it.
+//   hit. immortalHits and wouldHealth read the ledger, the hits taken and the
+//   would-be health of R22's immortal mode, and state() reads it too. It lives
+//   for the session and holds ticks and counts, so a layout change keeps it.
 // - A probe view (dev only: the font-trial harness, trial/bakeoff.ts) is a
 //   typesetter input the caller owns and changes between typesets; it never
 //   touches the sim and is not in the snapshot.
@@ -75,7 +76,7 @@ import { checkOptionPatch, DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, isDegradeStep, l
 import { castFrame, createCaster, type Caster } from './render/caster.ts';
 import { createHurtView, createShotView, type ProbeView } from './render/contracts.ts';
 import { createFlashGovernor, decodeGovernor, encodeGovernor, governLights, type FlashGovernor } from './render/flash-governor.ts';
-import { borderOn, createHitRecord, decodeHitRecord, encodeHitRecord, fillHurtView, hitBeforeTick, recordHits } from './render/hit-record.ts';
+import { borderOn, createHitRecord, decodeHitRecord, encodeHitRecord, fillHurtView, hitBeforeTick, recordHits, type HitRecord } from './render/hit-record.ts';
 import { createProjection, renderYawOf } from './render/projection.ts';
 import { createShotRecord, decodeShotRecord, encodeShotRecord, fillShotView, recordShots, SHOT_VIEW_ROWS } from './render/shot-record.ts';
 import { ACTOR_HEADER_BYTES, killCount, type PICKUP_NAMES } from './sim/actors.ts';
@@ -133,8 +134,8 @@ export type GoldenRun = Pick<GoldenHeader, 'replay' | 'seed' | 'layout' | 'degra
 
 /**
  * The Session's dev-only formats (core/dev-formats.ts DEV_FORMATS), for tests,
- * tools and the dev and preview builds. Each reads the Session's current frame
- * or sim, and never changes either.
+ * tools and the dev and preview builds. Each reads the Session's current frame,
+ * or its sim and hit record, and never changes them.
  */
 export interface DevFormats {
   /** frame('golden'): the composite frame as a golden frame (cells/text.ts serializeFrame), its header naming `run` and the content hashes. */
@@ -143,8 +144,8 @@ export interface DevFormats {
   annotated(cells: CellView, overlay: OverlayView): FrameJSON;
   /** planeHashes() (cells/planes.ts). */
   planeHashes(cells: CellView, overlay: OverlayView): PlaneHashes;
-  /** state(): the debug summary of the sim (allocates; never on the per-frame path). */
-  summary(sim: Sim): SimSummary;
+  /** state(): the debug summary of the sim, immortal mode's ledger read from the hit record (allocates; never on the per-frame path). */
+  summary(sim: Sim, record: HitRecord): SimSummary;
 }
 
 /** Indices into Session.phaseMs. */
@@ -201,6 +202,20 @@ export interface PlayerSummary {
   readonly struck: boolean;
   /** The creatures killed (Session.kills). */
   readonly kills: number;
+  /** Immortal mode's hits (Session.immortalHits): those landed since the switch-on, at most LEDGER_MAX (render/hit-record.ts); 0 while the mode is off. */
+  readonly immortalHits: number;
+  /**
+   * Immortal mode's would-be health (Session.wouldHealth): the health at the switch-on less what the hits since would
+   * have taken (armor absorbing its usual share while the would-be armor lasts), below 0 too; no pickup moves it; the
+   * real health while the mode is off.
+   */
+  readonly wouldHealth: number;
+  /**
+   * Immortal mode's would-be armor: the armor at the switch-on less the share the hits since would have taken from it
+   * (their usual share, while it lasts; never below 0); no pickup moves it; the real armor while the mode is off. Kept
+   * for agents; the page never shows it.
+   */
+  readonly wouldArmor: number;
 }
 
 /** A stand-in creature (sim/actors.ts). Its id is its entity id in the frame. */
@@ -303,6 +318,17 @@ export interface Session {
    * immortal mode's included. No allocation, so the page can read it on every upload.
    */
   readonly hurtBorder: boolean;
+  /**
+   * Immortal mode's hits: those landed on the player since the switch-on (render/hit-record.ts, its ledger), at most
+   * LEDGER_MAX; 0 while the mode is off. A restore restores it. No allocation, so the page can read it on every upload.
+   */
+  readonly immortalHits: number;
+  /**
+   * Immortal mode's would-be health: the health at the switch-on less what the hits since would have taken (armor
+   * absorbing its usual share while the would-be armor lasts), below 0 too; no pickup moves it; the real health while
+   * the mode is off. A restore restores it. No allocation, so the page can read it on every upload.
+   */
+  readonly wouldHealth: number;
   /** The ids of the hitscan warnings in progress, in slot order (at most WARN_MAX), into out; returns how many. No allocation (the ?perf=1 warning log). */
   warnIds(out: Uint32Array): number;
   /** The ids of the warnings whose shot landed on the last sim tick, into out; returns how many. No allocation. */
@@ -580,6 +606,12 @@ export function createSession(cfg: SessionConfig): Session {
     get hurtBorder() {
       return borderOn(hits, sim.tick);
     },
+    get immortalHits() {
+      return hits.immHits;
+    },
+    get wouldHealth() {
+      return sim.act.health - hits.keptHealth;
+    },
     warnIds: (out) => activeWarnIds(sim.act.warn, out),
     firedWarnIds: (out) => firedWarnIds(sim.act.warn, out),
     step(intents, opts) {
@@ -738,7 +770,7 @@ export function createSession(cfg: SessionConfig): Session {
         decodeActorRender(typesetter.actors, ar);
       }
     },
-    state: () => devFormats('state()').summary(sim),
+    state: () => devFormats('state()').summary(sim, hits),
     simHash: () => simHash(sim),
     planeHashes: () => devFormats('planeHashes()').planeHashes(buf, overlay),
   };

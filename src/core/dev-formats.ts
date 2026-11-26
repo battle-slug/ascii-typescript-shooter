@@ -17,8 +17,9 @@
 // - createSession here is core/session.ts createSession with them: every test,
 //   tool and helper that reads them makes its Session through it (replay/run.ts,
 //   tools/play.ts, the bots, web/harness.ts, the tests). The formats only read
-//   the Session's current frame or sim, so a Session with them serves
-//   everything else exactly as one without them (tests/session/dev-formats.test.ts).
+//   the Session's current frame, or its sim and hit record, so a Session with
+//   them serves everything else exactly as one without them
+//   (tests/session/dev-formats.test.ts).
 
 import { annotateFrame } from './cells/annotate.ts';
 import { planeHashes } from './cells/planes.ts';
@@ -27,6 +28,7 @@ import { GEN_HASH as FONT_HASH } from './font/glyphs.gen.ts';
 import { BAM_TURN } from './math/angle.ts';
 import { fnv1a32, hex32 } from './math/hash.ts';
 import { Species } from './render/contracts.ts';
+import type { HitRecord } from './render/hit-record.ts';
 import { createSession as createBareSession, type ActorSummary, type DevFormats, type PickupSummary, type ProjectileSummary, type Session, type SessionConfig, type SimSummary, type WarningSummary } from './session.ts';
 import { CreatureState, killCount, PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
 import type { Sim } from './sim/state.ts';
@@ -39,8 +41,14 @@ import { GEN_HASH as RAMP_HASH } from './typeset/tone-ramp.gen.ts';
 const PHASES = ['rest', 'active', 'wait', 'returning'] as const;
 const CREATURE_STATES = ['unaware', 'alerted', 'attacking', 'dead'] as const;
 
-/** The debug summary of a sim (allocates; never on the per-frame path). */
-function summarise(sim: Sim): SimSummary {
+/**
+ * The debug summary of a sim, with immortal mode's ledger from its hit record (render/hit-record.ts): the hits since
+ * the switch-on; the would-be health, the health at the switch-on less what those hits would have taken (armor
+ * absorbing its usual share while the would-be armor lasts), below 0 too; and the would-be armor, the armor at the
+ * switch-on less that share. No pickup moves either, and while the mode is off they read 0 hits and the real health
+ * and armor. Allocates; never on the per-frame path.
+ */
+function summarise(sim: Sim, record: HitRecord): SimSummary {
   const b = sim.player.body;
   const w = sim.world.grid.w;
   const a = sim.act;
@@ -76,6 +84,7 @@ function summarise(sim: Sim): SimSummary {
     player: {
       x: b.x, y: b.y, z: b.z, yaw: sim.player.yaw, yawDeg: (sim.player.yaw * 360) / BAM_TURN, health: a.health, armor: a.armor, ammo: a.ammo, weapon: a.weapon, keys: sim.keys,
       alive: a.health > 0, immortal: a.immortal === 1, fireCooldown: a.fireCooldown, refill: a.refillT, shot: a.shotWeapon, struck: a.struck === 1, kills: killCount(a),
+      immortalHits: record.immHits, wouldHealth: a.health - record.keptHealth, wouldArmor: a.armor - record.keptArmor,
     },
     movers: sim.world.movers.map((m) => {
       const c = m.cells[0] ?? 0;
