@@ -8,15 +8,15 @@
 // servers and removes the directory, the builds' module lists with it.
 //
 // With GLYPH_E2E_URL or GLYPH_E2E_PROD_URL set (preview-server.ts
-// PAGE_URL_ENV) it builds nothing and provides the URLs given, '' for one not
-// given: the e2e mutants (tools/e2e-mutants.ts) serve a mutated build of one
-// page, or the baseline's of both, and run a test on it.
+// PAGE_URL_ENV, read by givenPages) it builds nothing and provides the URLs
+// given, '' for one not given: the e2e mutants (tools/e2e-mutants.ts) serve a
+// mutated build of one page, or the baseline's of both, and run a test on it.
 
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestProject } from 'vitest/node';
-import { buildPage, PAGE_URL_ENV, serveDir, type BuildMode, type Served } from '../../tools/lib/preview-server.ts';
+import { buildPage, givenPages, serveDir, type BuildMode, type Served } from '../../tools/lib/preview-server.ts';
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -34,9 +34,9 @@ const PAGES: readonly (readonly [BuildMode, 'e2eUrl' | 'e2eProdUrl'])[] = [
 ];
 
 export default async function setup(project: TestProject): Promise<(() => Promise<void>) | undefined> {
-  const given = (mode: BuildMode): string => process.env[PAGE_URL_ENV[mode]] ?? '';
-  if (PAGES.some(([mode]) => given(mode) !== '')) {
-    for (const [mode, key] of PAGES) project.provide(key, given(mode));
+  const given = givenPages(process.env);
+  if (given !== null) {
+    for (const [mode, key] of PAGES) project.provide(key, given[mode]);
     return undefined;
   }
   const dir = mkdtempSync(join(tmpdir(), 'glyph-e2e-'));

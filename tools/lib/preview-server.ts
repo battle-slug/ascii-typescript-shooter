@@ -13,7 +13,8 @@
 //   here never races dist/.
 // - PAGE_URL_ENV: by build mode, the variable the e2e globalSetup
 //   (tests/e2e/setup.ts) takes that page's URL from instead of building it,
-//   which tools/e2e-mutants.ts sets to a mutated build it serves.
+//   which tools/e2e-mutants.ts sets to a mutated build it serves;
+//   givenPages(env) reads them as the globalSetup does.
 // - serveDir(dir): node:http on 127.0.0.1 at a port the OS picks. GET and HEAD
 //   of dir's files ('/' is index.html; the query is ignored), each with the
 //   headers of every rule in dir's _headers whose pattern matches its path, in
@@ -64,6 +65,12 @@ export type BuildMode = 'preview' | 'production';
 
 /** The variable a served page's URL is given in to the e2e globalSetup (tests/e2e/setup.ts), by its build mode. */
 export const PAGE_URL_ENV: Readonly<Record<BuildMode, string>> = Object.freeze({ preview: 'GLYPH_E2E_URL', production: 'GLYPH_E2E_PROD_URL' });
+
+/** The pages' URLs `env` gives (PAGE_URL_ENV), by build mode, '' for one it does not give; null when it gives none, and the globalSetup builds both. */
+export function givenPages(env: Readonly<Record<string, string | undefined>>): Readonly<Record<BuildMode, string>> | null {
+  const urls = { preview: env[PAGE_URL_ENV.preview] ?? '', production: env[PAGE_URL_ENV.production] ?? '' };
+  return urls.preview === '' && urls.production === '' ? null : urls;
+}
 
 /** Builds the page into `outDir` in `mode`, as `npm run build:preview` or `npm run build` builds dist/, with `plugins` after vite.config.ts's own. */
 export async function buildPage(outDir: string, mode: BuildMode, plugins: readonly Plugin[] = []): Promise<void> {

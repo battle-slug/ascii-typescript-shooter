@@ -1,17 +1,21 @@
 // The e2e mutants (the third planned layer: every e2e control test fails when its
 // control is broken). Each mutant replaces one exact string in one module of
-// the page; the tool builds the preview with that change (a transform plugin
-// through tools/lib/preview-server.ts buildPage), serves it, and runs the
-// one e2e test that must catch it against that URL (GLYPH_E2E_URL: the e2e
-// globalSetup builds nothing then), in Chromium by default. A mutant is killed
-// when its test fails.
+// the page; the tool builds the page with that change (a transform plugin
+// through tools/lib/preview-server.ts buildPage) in the mutant's build mode,
+// the preview by default, or production for a change only the production
+// build shows (the labels' mount put behind __DEV_TOOLS__, which a preview
+// build keeps), serves it, and runs the one e2e test that must catch it
+// against that URL (GLYPH_E2E_URL, or GLYPH_E2E_PROD_URL for production: the
+// e2e globalSetup builds nothing then), in Chromium by default. A mutant is
+// killed when its test fails.
 //
 // - The build fails unless the find string occurs exactly once in its module
 //   and that module is in the bundle, so a drifted mutant is never a silent
 //   no-op (tests/tools/e2e-mutants.test.ts checks the strings without
 //   building).
-// - First the unmutated baseline must pass every mutant's test, and each test's
-//   title must select exactly one test: a renamed test fails the run loudly.
+// - First the unmutated baseline, built in every mode the mutants use, must
+//   pass every mutant's test, and each test's title must select exactly one
+//   test: a renamed test fails the run loudly.
 // - Each test is named by its file and exact title; the run selects it with
 //   Vitest's -t (the suites, ' > ', then the title, at the end of the name).
 //
@@ -27,7 +31,7 @@ import { join, resolve } from 'node:path';
 import type { Plugin } from 'vite';
 import { emit, parseArgs, runTool, ToolError } from './lib/cli.ts';
 import { ROOT } from './lib/files.ts';
-import { buildPage, serveDir } from './lib/preview-server.ts';
+import { buildPage, PAGE_URL_ENV, serveDir, type BuildMode, type Served } from './lib/preview-server.ts';
 
 export interface Mutant {
   readonly id: string;
@@ -40,10 +44,13 @@ export interface Mutant {
   readonly breaks: string;
   /** The e2e test that must fail: its file in tests/e2e/ and its exact title. */
   readonly test: { readonly file: string; readonly title: string };
+  /** The build it is made in and its test runs on: the preview, by default, or production (tests/e2e/prod.e2e.test.ts's page). */
+  readonly build?: BuildMode;
 }
 
 const CONTROLS = 'src/core/input/controls.ts';
 const SESSION = 'src/core/session.ts';
+const ACTORS = 'src/core/sim/actors.ts';
 
 /** The tests the mutants run (their exact titles in tests/e2e/). */
 const T = Object.freeze({
@@ -91,6 +98,33 @@ const T = Object.freeze({
   tintMono: {
     file: 'hurt-creature.e2e.test.ts',
     title: "mono (?mono=1): the same hit darkens gunner 1's body to the tint's grey for HURT_TICKS ticks, and its warning letter's ink to a hit warning's grey while the warning lasts; back on tick 20",
+  },
+  kills: {
+    file: 'kills.e2e.test.ts',
+    title: "the fire test's hit path kills gunner 1 on tick 26: KILLS 0 until then and KILLS 1 on that frame, the dead count of state().actors on every frame; one text write, and no live region written",
+  },
+  drain: {
+    file: 'economy.e2e.test.ts',
+    title:
+      "the agent's fire drains the rifle: LOW AMMO at 5 rounds and OUT OF AMMO on the last round's frame, each said once; the rifle whole and at rest through the wait, its countdown in sim time, frozen by a pause; the refill's 5 rounds turn the box to LOW in place, OUT again says nothing, and the death at 0 hides it silently",
+  },
+  drainImmortal: { file: 'economy.e2e.test.ts', title: 'immortal mode (Shift+I on tick 1): the same ticks, no hit lowering health or armor' },
+  refused: { file: 'switch.e2e.test.ts', title: 'spent to 5 rounds: LOW AMMO / 2 needs 5, and 2 still selects the launcher; at 4, after 1, 2 is refused and the rifle stays in hand at rest' },
+  takeover: {
+    file: 'switch.e2e.test.ts',
+    title: 'from 50 rounds, 2 and Space held: the launcher to its tenth shell, the rifle from the next tick, lowered by the shared cooldown and rising a row a tick to rest; OUT OF AMMO from the tenth shell',
+  },
+  fistLegend: { file: 'fist.e2e.test.ts', title: "the key legend strip and the start dialog list 3 fist beside 1/2 weapon, the dialog's list the strip's" },
+  fist: { file: 'fist.e2e.test.ts', title: "3 selects the fist: at rest, its knuckles one row below its footprint's top in the frame text, the twin frame, the same on screen" },
+  strike: { file: 'fist.e2e.test.ts', title: "a tap of Space strikes: the knuckles at the footprint's top for 8 ticks, two rows below it for 4, then one below again; no round spent, no trace" },
+  blows: {
+    file: 'fist.e2e.test.ts',
+    title:
+      "the agent's scripted steering at gunner 1, fire held: two blows take it from 20 to 10 to 0, each turning it red, the second on the kill frame with KILLS 1; held red where it fell until M, gone from M; walking on takes its drop, 10 rounds",
+  },
+  prod: {
+    file: 'prod.e2e.test.ts',
+    title: "Start: KILLS 0 at the bottom left, no signal; Shift+I, then Space held: LOW AMMO, then OUT OF AMMO counting down to the refill's LOW AMMO; 3, then Space: the fist drawn, striking, no page error; the strip names 3 fist",
   },
 });
 
@@ -209,7 +243,53 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
     test: T.tint,
   },
   { id: 'no-dying', file: 'src/core/typeset/actor-pass.ts', find: 'for (let k = 0; k < hurt.count; k++) {', replace: 'for (let k = 0; k < 0; k++) {', breaks: 'a killed creature never held: the dying rows skipped', test: T.kill },
+  // R24's: the kill counter, the out-of-ammo signal, the refill, the launcher's rule and the switch, the fist and the drops.
+  { id: 'kills-zero', file: SESSION, find: 'get kills() {\n      return killCount(sim.act);', replace: 'get kills() {\n      return 0;', breaks: 'Session.kills reads 0: the counter never counts a kill', test: T.kills },
+  { id: 'status-unshown', file: 'src/web/main.ts', find: 'statusUi.show(session.kills, session.ammoState);', replace: '', breaks: "the page never shows the Session's kills and ammo state: no signal", test: T.drain },
+  { id: 'no-refill', file: 'src/core/sim/state.ts', find: 'stepRefill(act);', replace: '', breaks: 'no refill: out of ammo stays out', test: T.drainImmortal },
+  { id: 'no-switch', file: ACTORS, find: 'if (a.weapon === 2 && a.ammo < LAUNCHER_AMMO) a.weapon = 1;', replace: '', breaks: 'the launcher kept under LAUNCHER_AMMO rounds: no switch to the rifle', test: T.takeover },
+  { id: 'no-refusal', file: ACTORS, find: '(weapon === 2 && a.ammo >= LAUNCHER_AMMO)', replace: 'weapon === 2', breaks: '2 selects the launcher under LAUNCHER_AMMO rounds', test: T.refused },
+  { id: 'fist-harmless', file: ACTORS, find: 'damageCreature(a, target, FIST_DAMAGE, bodies);', replace: '{}', breaks: "the fist's blow never lands", test: T.blows },
+  { id: 'digit3-rifle', file: CONTROLS, find: "['Digit3', 3],", replace: "['Digit3', 1],", breaks: '3 picks the rifle', test: T.fist },
+  { id: 'drop-untaken', file: ACTORS, find: 'a.ammo = Math.min(AMMO_MAX, a.ammo + AMMO_DROP);\n    a.cDrop[i] = 1;', replace: 'continue;', breaks: "a kill's drop is never taken", test: T.blows },
+  {
+    id: 'out-blank',
+    file: 'src/core/input/status.ts',
+    find: 'return kind === AMMO_OUT >> 3 ? `${countdown}\\n${FIST_KEY} fist` : countdown;',
+    replace: "return '';",
+    breaks: 'the out-of-ammo signal shows a blank box',
+    test: T.drain,
+  },
+  {
+    id: 'fist-rest-top',
+    file: 'src/core/typeset/weapon.ts',
+    find: 'export const WEAPON_REST: Uint8Array = Uint8Array.of(0, 0, 0, 1);',
+    replace: 'export const WEAPON_REST: Uint8Array = Uint8Array.of(0, 0, 0, 0);',
+    breaks: "the fist rests at its footprint's top, where its blow is",
+    test: T.strike,
+  },
+  {
+    id: 'labels-dev-only',
+    file: 'src/web/main.ts',
+    find: 'const statusUi = mountStatus(view ?? document.body, hint);',
+    replace: 'const statusUi = __DEV_TOOLS__ ? mountStatus(view ?? document.body, hint) : { show() {}, dispose() {} };',
+    breaks: 'the kill counter and the out-of-ammo signal in dev and preview builds only, never in production',
+    test: T.prod,
+    build: 'production' as const,
+  },
+  { id: 'no-fist-entry', file: 'src/core/input/legend.ts', find: "entry('fist', weaponKeys(true)),", replace: '', breaks: 'the legend never names the fist', test: T.fistLegend },
 ].map((m) => Object.freeze(m)));
+
+/** A mutant's build mode: Mutant.build, the preview by default. */
+export const buildOf = (m: Mutant): BuildMode => m.build ?? 'preview';
+
+/** The modes a run builds, in this order. */
+const MODES: readonly BuildMode[] = ['preview', 'production'];
+
+/** The e2e globalSetup's variables for a run serving `urls` (lib/preview-server.ts PAGE_URL_ENV, read by its givenPages): '' for a mode it does not serve. */
+export function pageEnv(urls: Partial<Record<BuildMode, string>>): Record<string, string> {
+  return Object.fromEntries(MODES.map((mode) => [PAGE_URL_ENV[mode], urls[mode] ?? '']));
+}
 
 /** A Vite plugin that applies `m` to its module (before the TypeScript transform), failing the build unless the string occurs once there and the module is bundled. */
 export function mutantPlugin(m: Mutant): Plugin {
@@ -251,15 +331,15 @@ interface Report {
   readonly testResults?: readonly { readonly name: string; readonly assertionResults: readonly { readonly title: string; readonly status: string; readonly failureMessages?: readonly string[] }[] }[];
 }
 
-/** Runs `tests` (file, title) against `url` in one Vitest run of the engine's e2e project; their outcomes, the tests that ran. */
-function runTests(url: string, engine: Engine, tests: readonly Mutant['test'][], dir: string): Promise<Outcome[]> {
+/** Runs `tests` (file, title) against the pages `urls` serves, by build mode, in one Vitest run of the engine's e2e project; their outcomes, the tests that ran. */
+function runTests(urls: Partial<Record<BuildMode, string>>, engine: Engine, tests: readonly Mutant['test'][], dir: string): Promise<Outcome[]> {
   const files = [...new Set(tests.map((t) => `tests/e2e/${t.file}`))];
   const pattern = [...new Set(tests.map((t) => testPattern(t.title)))].map((p) => `(?:${p})`).join('|');
   const report = join(dir, 'report.json');
   const args = [join(ROOT, 'node_modules/vitest/vitest.mjs'), 'run', '--project', `e2e-${engine}`, ...files, '-t', pattern, '--reporter=json', `--outputFile=${report}`];
   return new Promise((done, fail) => {
-    // Asynchronous: this process serves the page the browser loads meanwhile.
-    const child = spawn(process.execPath, args, { cwd: ROOT, env: { ...process.env, CI: '1', GLYPH_E2E_URL: url }, stdio: ['ignore', 'ignore', 'pipe'] });
+    // Asynchronous: this process serves the pages the browser loads meanwhile.
+    const child = spawn(process.execPath, args, { cwd: ROOT, env: { ...process.env, CI: '1', ...pageEnv(urls) }, stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', (d: Buffer) => (stderr += d.toString()));
     child.on('error', fail);
@@ -290,21 +370,31 @@ function outcomeOf(outcomes: readonly Outcome[], t: Mutant['test']): Outcome {
   return hits[0] as Outcome;
 }
 
-/** Builds (with `plugins`), serves and runs `tests`; the outcomes. The build is removed after. */
-async function buildAndRun(dir: string, name: string, engine: Engine, tests: readonly Mutant['test'][], plugins: readonly Plugin[]): Promise<Outcome[]> {
-  const site = join(dir, name);
+/** Builds the page in each of `modes` (with `plugins`), serves each and runs `tests` on them; the outcomes. The builds are removed after. */
+async function buildAndRun(dir: string, name: string, engine: Engine, tests: readonly Mutant['test'][], modes: readonly BuildMode[], plugins: readonly Plugin[]): Promise<Outcome[]> {
+  const sites: string[] = [];
+  const served: Served[] = [];
+  const urls: Partial<Record<BuildMode, string>> = {};
   try {
-    await buildPage(site, 'preview', plugins);
-  } catch (err) {
-    throw new ToolError(`${name}: the build failed: ${err instanceof Error ? err.message : String(err)}`, 2);
-  }
-  const served = await serveDir(site);
-  try {
-    return await runTests(served.url, engine, tests, dir);
+    for (const mode of modes) {
+      const site = join(dir, `${name}-${mode}`);
+      sites.push(site);
+      try {
+        await buildPage(site, mode, plugins);
+      } catch (err) {
+        throw new ToolError(`${name}: the ${mode} build failed: ${err instanceof Error ? err.message : String(err)}`, 2);
+      }
+      const s = await serveDir(site);
+      served.push(s);
+      urls[mode] = s.url;
+    }
+    return await runTests(urls, engine, tests, dir);
   } finally {
-    await served.close();
-    rmSync(site, { recursive: true, force: true });
-    rmSync(`${site}.modules.json`, { force: true });
+    for (const s of served) await s.close();
+    for (const site of sites) {
+      rmSync(site, { recursive: true, force: true });
+      rmSync(`${site}.modules.json`, { force: true });
+    }
   }
 }
 
@@ -319,18 +409,21 @@ async function main(argv: readonly string[]): Promise<number> {
   const dir = mkdtempSync(join(tmpdir(), 'glyph-mutants-'));
   try {
     const t0 = performance.now();
-    const base = await buildAndRun(dir, 'baseline', engine, mutants.map((m) => m.test), []);
+    // The baseline: every mode the mutants use, unmutated, each mutant's test on its own build's page.
+    const builds = MODES.filter((mode) => mutants.some((m) => buildOf(m) === mode));
+    const base = await buildAndRun(dir, 'baseline', engine, mutants.map((m) => m.test), builds, []);
     const failing = mutants.map((m) => outcomeOf(base, m.test)).filter((o) => o.status !== 'passed');
     const baseline = failing.length === 0 ? 'passed' : 'failed';
-    emit(args.json, { kind: 'baseline', engine, result: baseline, tests: new Set(mutants.map((m) => m.test.title)).size, failing: failing.map((o) => ({ title: o.title, failure: o.failure })), ms: Math.round(performance.now() - t0) }, `baseline (${engine}): ${baseline}${failing.map((o) => `\n  failing: ${o.title}: ${o.failure}`).join('')}`);
+    emit(args.json, { kind: 'baseline', engine, builds, result: baseline, tests: new Set(mutants.map((m) => m.test.title)).size, failing: failing.map((o) => ({ title: o.title, failure: o.failure })), ms: Math.round(performance.now() - t0) }, `baseline (${engine}; ${builds.join(' and ')}): ${baseline}${failing.map((o) => `\n  failing: ${o.title}: ${o.failure}`).join('')}`);
     if (failing.length > 0) return 1;
     let survived = 0;
     for (const m of mutants) {
       const t1 = performance.now();
-      const o = outcomeOf(await buildAndRun(dir, m.id, engine, [m.test], [mutantPlugin(m)]), m.test);
+      const build = buildOf(m);
+      const o = outcomeOf(await buildAndRun(dir, m.id, engine, [m.test], [build], [mutantPlugin(m)]), m.test);
       const result = o.status === 'failed' ? 'killed' : 'survived';
       if (result === 'survived') survived++;
-      emit(args.json, { kind: 'mutant', id: m.id, file: m.file, breaks: m.breaks, test: m.test, result, reason: o.failure, ms: Math.round(performance.now() - t1) }, `${result.padEnd(8)} ${m.id.padEnd(16)} ${m.breaks} (${m.test.file}${result === 'killed' ? `: ${o.failure}` : ''})`);
+      emit(args.json, { kind: 'mutant', id: m.id, file: m.file, build, breaks: m.breaks, test: m.test, result, reason: o.failure, ms: Math.round(performance.now() - t1) }, `${result.padEnd(8)} ${m.id.padEnd(16)} ${m.breaks} (${build === 'production' ? 'production: ' : ''}${m.test.file}${result === 'killed' ? `: ${o.failure}` : ''})`);
     }
     emit(args.json, { kind: 'summary', ok: survived === 0, mutants: mutants.length, killed: mutants.length - survived, survived }, `${mutants.length - survived} of ${mutants.length} mutants killed${survived > 0 ? `, ${survived} survived` : ''}`);
     return survived === 0 ? 0 : 1;

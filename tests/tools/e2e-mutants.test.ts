@@ -6,6 +6,12 @@
 //   each mutant names an e2e test file that exists;
 // - the red cues' mutants (R15's border, R9's tint and dying hold) are all
 //   there, and each of the cues' seven e2e tests must catch one at least;
+// - R24's mutants (the out-of-ammo signal, the refill, the switch, the fist,
+//   the drops and the kill counter): each of their five e2e files catches one
+//   at least, and only the labels' mount behind __DEV_TOOLS__ is built for
+//   production, the one build that can catch it (prod.e2e's control);
+// - a mutant's build reaches its test: the run gives the e2e globalSetup that
+//   build's URL, '' for the other, which it takes as given, building nothing;
 // - the transform plugin replaces the one occurrence in its module only, and
 //   fails the build when the string occurs 0 or 2 times, or when the module was
 //   never transformed (not in the bundle);
@@ -16,8 +22,9 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { MUTANTS, mutantPlugin, testPattern, type Mutant } from '../../tools/e2e-mutants.ts';
+import { buildOf, MUTANTS, mutantPlugin, pageEnv, testPattern, type Mutant } from '../../tools/e2e-mutants.ts';
 import { ROOT } from '../../tools/lib/files.ts';
+import { givenPages } from '../../tools/lib/preview-server.ts';
 
 const occurrences = (text: string, find: string): number => text.split(find).length - 1;
 
@@ -53,6 +60,7 @@ describe('the e2e mutants', () => {
     expect({
       controls: count('src/core/input/controls.ts'),
       actors: count('src/core/sim/actors.ts'),
+      simState: count('src/core/sim/state.ts'),
       main: count('src/web/main.ts'),
       devices: count('src/web/input/devices.ts'),
       dialogRules: count('src/core/input/dialog.ts'),
@@ -65,8 +73,28 @@ describe('the e2e mutants', () => {
       immortalUi: count('src/web/ui/immortal.ts'),
       shader: count('src/web/gl/shader.ts'),
       actorPass: count('src/core/typeset/actor-pass.ts'),
-    }).toEqual({ controls: 7, actors: 3, main: 4, devices: 1, dialogRules: 1, dialogUi: 2, copy: 1, weapon: 1, session: 7, shotRecord: 2, typesetter: 1, immortalUi: 1, shader: 1, actorPass: 2 });
-    expect(MUTANTS).toHaveLength(34);
+      statusRules: count('src/core/input/status.ts'),
+      legend: count('src/core/input/legend.ts'),
+    }).toEqual({
+      controls: 8,
+      actors: 7,
+      simState: 1,
+      main: 6,
+      devices: 1,
+      dialogRules: 1,
+      dialogUi: 2,
+      copy: 1,
+      weapon: 2,
+      session: 8,
+      shotRecord: 2,
+      typesetter: 1,
+      immortalUi: 1,
+      shader: 1,
+      actorPass: 2,
+      statusRules: 1,
+      legend: 1,
+    });
+    expect(MUTANTS).toHaveLength(46);
     // frame()'s own first-tick flag, apart from the keyboard tick it shares with the agent's 'keys' (the rAF-loop test).
     expect(MUTANTS.find((m) => m.find === 'keyboardTick(i === 0)')).toMatchObject({ file: 'src/web/main.ts', replace: 'keyboardTick(false)', test: { file: 'frame-loop.e2e.test.ts' } });
   });
@@ -82,6 +110,43 @@ describe('the e2e mutants', () => {
     expect(red.find((m) => m.id === 'band-over-ink')?.replace).toContain('uBorder != 0');
     // recordHits dropped from tick() only, which every lockstep and rAF step runs: the batch loop keeps its own.
     expect(red.find((m) => m.id === 'no-hits')).toMatchObject({ file: 'src/core/session.ts', replace: 'untypeset += 1;' });
+  });
+
+  it("R24's mutants (the out-of-ammo signal, the refill, the switch, the fist, the drops and the kill counter): each of their five e2e files catches one at least, and only the labels' mount behind __DEV_TOOLS__ is built for production", () => {
+    const files = ['economy.e2e.test.ts', 'switch.e2e.test.ts', 'fist.e2e.test.ts', 'kills.e2e.test.ts', 'prod.e2e.test.ts'];
+    const ours = MUTANTS.filter((m) => files.includes(m.test.file));
+    expect(ours.map((m) => m.id).sort()).toEqual([
+      'digit3-rifle',
+      'drop-untaken',
+      'fist-harmless',
+      'fist-rest-top',
+      'kills-zero',
+      'labels-dev-only',
+      'no-fist-entry',
+      'no-refill',
+      'no-refusal',
+      'no-switch',
+      'out-blank',
+      'status-unshown',
+    ]);
+    for (const f of files) expect(ours.filter((m) => m.test.file === f).length, `${f} catches one at least`).toBeGreaterThan(0);
+    // A preview build keeps the mount (__DEV_TOOLS__ is true there): only the production build can catch it, and prod.e2e must.
+    expect(MUTANTS.filter((m) => buildOf(m) === 'production').map((m) => m.id), 'the mutants built for production').toEqual(['labels-dev-only']);
+    const dev = ours.find((m) => m.id === 'labels-dev-only');
+    expect(dev).toMatchObject({ file: 'src/web/main.ts', build: 'production', test: { file: 'prod.e2e.test.ts' } });
+    expect(dev?.replace).toMatch(/^const statusUi = __DEV_TOOLS__ \? mountStatus\(view \?\? document\.body, hint\) : /);
+    expect(MUTANTS.filter((m) => m.build === undefined).length + 1, 'every other mutant is built in the preview, the default').toBe(MUTANTS.length);
+  });
+
+  it("a mutant's build reaches its test: the run gives the e2e globalSetup that build's URL, '' for the other, which it takes as given (preview-server.ts givenPages), building nothing", () => {
+    expect(pageEnv({ production: 'http://127.0.0.1:1/' })).toEqual({ GLYPH_E2E_URL: '', GLYPH_E2E_PROD_URL: 'http://127.0.0.1:1/' });
+    expect(pageEnv({ preview: 'http://127.0.0.1:2/' })).toEqual({ GLYPH_E2E_URL: 'http://127.0.0.1:2/', GLYPH_E2E_PROD_URL: '' });
+    for (const urls of [{ production: 'http://127.0.0.1:1/' }, { preview: 'http://127.0.0.1:2/' }, { preview: 'http://127.0.0.1:2/', production: 'http://127.0.0.1:1/' }]) {
+      expect(givenPages({ PATH: '/bin', ...pageEnv(urls) }), JSON.stringify(urls)).toEqual({ preview: urls.preview ?? '', production: urls.production ?? '' });
+    }
+    // The control: with neither given (unset or empty), the globalSetup builds both pages itself.
+    expect(givenPages({ PATH: '/bin' })).toBeNull();
+    expect(givenPages(pageEnv({}))).toBeNull();
   });
 
   it('the plugin replaces the one occurrence in its module, and leaves every other module alone', () => {
