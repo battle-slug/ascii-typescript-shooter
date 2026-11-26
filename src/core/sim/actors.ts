@@ -1022,11 +1022,12 @@ export function fillPickupView(a: ActorState, world: World, v: PickupView): void
 // keeps its point, and decodeActors copies it.
 
 /**
- * The combat header: health, armor, ammo, fire cooldown (int32), weapon (u8 @16, 1-3), immortal mode (u8 @17, 0 or 1;
- * 0 when never toggled, so a state from before it reads as off), the refill count and the strike bit (u16 @18: the
- * count in bits 0-8, at most REFILL_TICKS and 0 while ammo is above 0, the strike bit at bit 9, bits 10-15 reserved and
- * 0; all 0 until the player runs dry or strikes, so a state from before them restores with neither), creature and
- * pickup counts (u32 @20, @24).
+ * The combat header: health, armor, ammo, fire cooldown (int32; health at most PLAYER_MAX_HEALTH and armor 0 to
+ * ARMOR_MAX, as pickups cap them), weapon (u8 @16, 1-3), immortal mode (u8 @17, 0 or 1, and 1 only with health above
+ * 0: it goes on only while the player lives, and then nothing lowers health; 0 when never toggled, so a state from
+ * before it reads as off), the refill count and the strike bit (u16 @18: the count in bits 0-8, at most REFILL_TICKS
+ * and 0 while ammo is above 0, the strike bit at bit 9, bits 10-15 reserved and 0; all 0 until the player runs dry or
+ * strikes, so a state from before them restores with neither), creature and pickup counts (u32 @20, @24).
  */
 export const ACTOR_HEADER_BYTES = 28;
 const REFILL_AT = 18;
@@ -1089,10 +1090,13 @@ export function checkActors(a: ActorState, v: DataView, o: number): string | nul
   const weapon = v.getUint8(o + 16);
   if (v.getUint32(o + 20, true) !== a.n || v.getUint32(o + 24, true) !== a.nPickups) return 'actor counts differ';
   if (weapon < 1 || weapon > 3) return 'bad weapon';
+  const health = v.getInt32(o, true);
+  const armor = v.getInt32(o + 4, true);
   const ammo = v.getInt32(o + 8, true);
+  const immortal = v.getUint8(o + 17);
   const refill = v.getUint16(o + REFILL_AT, true);
   const count = refill & REFILL_COUNT;
-  if (v.getInt32(o + 4, true) < 0 || ammo < 0 || v.getInt32(o + 12, true) < 0 || v.getUint8(o + 17) > 1) return 'bad combat state';
+  if (health > PLAYER_MAX_HEALTH || armor < 0 || armor > ARMOR_MAX || ammo < 0 || v.getInt32(o + 12, true) < 0 || immortal > 1 || (immortal === 1 && health <= 0)) return 'bad combat state';
   if (refill >> STRUCK_SHIFT > 1 || count > REFILL_TICKS || (count > 0 && ammo > 0)) return 'bad combat state';
   o += ACTOR_HEADER_BYTES;
   const c0 = o;
