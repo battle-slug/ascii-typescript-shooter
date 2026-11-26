@@ -11,13 +11,20 @@
 // in 'paused': the user's "in the legend and the dialog", on the built page
 // (tests/gl/main.browser.test.ts boots with ?bakeoff=1, whose strip leaves the
 // game keys out). The start dialog's intro says to hold Shift, in its one
-// paragraph; the paused dialog has no intro.
+// paragraph; the paused dialog has no intro. Holding Shift announces nothing:
+// either Shift key held, alone or with a turn key, writes nothing in a status
+// line (role=status), a label, the strip or the dialog (the control: the
+// immortal toggle, Shift+I, does write its status line).
 
 import { describe, expect, it } from 'vitest';
 import { startIntro } from '../../src/core/input/dialog.ts';
 import { FAST_HINT } from '../../src/core/input/legend.ts';
 import { Pause } from '../../src/core/sim/pause.ts';
+import { KEY_TURN_BAM_PER_TICK } from '../../src/core/tuning.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
+import { IMMORTAL_ID, IMMORTAL_STATUS_ID } from '../../src/web/ui/immortal.ts';
+import { AMMO_ID, KILLS_ID } from '../../src/web/ui/status.ts';
+import { idle, intent } from './keys.ts';
 import { useBrowser } from './page.ts';
 
 /** The immortal toggle's item, as the player reads it. */
@@ -115,5 +122,38 @@ describe('the built page boots', () => {
     expect(paused.dialog, "'paused'").toEqual(start.strip);
     expect(paused.intro, "'paused': no intro").toEqual([]);
     expect(paused.strip, 'the strip never changes').toEqual(start.strip);
+  });
+
+  it("holding Shift announces nothing: either Shift key held, alone or with a turn key, through keyboard ticks, writes nothing in a status line, a label, the strip or the dialog (the control: Shift+I's toggle writes its status line)", async () => {
+    const g = await browser.open();
+    await g.press('Enter');
+    await g.expectDialog(null);
+    // Every write in what a screen reader reads: the status lines (role=status) and any live region, the labels, the strip, the dialog.
+    const ids = [DIALOG_ID, IMMORTAL_ID, KILLS_ID, AMMO_ID];
+    await g.page.evaluate((watched) => {
+      const w = window as { __writes?: string[] };
+      w.__writes = [];
+      const where = (n: Node): string => (n instanceof Element ? n : n.parentElement)?.closest('[id]')?.id ?? '?';
+      const seen = new MutationObserver((records) => w.__writes?.push(...records.map((r) => `${r.type} in #${where(r.target)}`)));
+      const els = [...document.querySelectorAll('[role="status"], [aria-live], #legend'), ...watched.map((id) => document.getElementById(id))];
+      for (const el of els) if (el !== null) seen.observe(el, { subtree: true, childList: true, characterData: true, attributes: true });
+    }, ids);
+    const writes = (): Promise<string[]> => g.page.evaluate(() => (window as { __writes?: string[] }).__writes ?? []);
+    const turn = intent({ turnBam: -KEY_TURN_BAM_PER_TICK });
+    for (const shift of ['ShiftLeft', 'ShiftRight']) {
+      await g.down(shift);
+      await g.advanceKeys(...idle(3));
+      await g.down('ArrowLeft');
+      await g.advanceKeys(turn, turn, turn);
+      await g.up('ArrowLeft');
+      await g.up(shift);
+      await g.advanceKeys(...idle(1));
+    }
+    expect(await writes(), 'nothing written while Shift was held').toEqual([]);
+    // The control: the immortal toggle speaks in its status line, which the watch sees.
+    await g.press('Shift+KeyI');
+    await g.advanceKeys(intent({ toggleImmortal: 1 }));
+    expect(await writes(), "Shift+I's toggle writes its status line").toContainEqual(expect.stringContaining(`in #${IMMORTAL_STATUS_ID}`));
+    await g.expectTwin("Shift held turns today's rate; Shift+I toggles");
   });
 });
