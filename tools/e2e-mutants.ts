@@ -160,7 +160,7 @@ const T = Object.freeze({
   },
   ratesStrafe: {
     file: 'rates.e2e.test.ts',
-    title: 'timed strafe holds: D held 10 ticks without Shift strafes KEY_STRAFE_SLOW of a walk a tick, A with ShiftLeft a whole walk; W+D 5 ticks steps forward the same with Shift and without, and strafes half as far without',
+    title: 'timed strafe holds: D held 10 ticks without Shift strafes KEY_STRAFE_SLOW of a walk a tick, A with ShiftLeft a whole walk; W+D 5 ticks steps forward the same with Shift and without, and strafes KEY_STRAFE_SLOW as far without',
   },
   shiftPause: { file: 'pause.e2e.test.ts', title: 'Shift+Esc pauses and resumes, either Shift key held, as Esc does; Ctrl, Meta or Alt with Esc and an Escape key repeat do not pause' },
   prodRates: {

@@ -254,7 +254,7 @@ describe("the keyboard's two turn and strafe rates, real keys on the built page"
     await g.expectTwin('Shift mid-hold');
   });
 
-  it('timed strafe holds: D held 10 ticks without Shift strafes KEY_STRAFE_SLOW of a walk a tick, A with ShiftLeft a whole walk; W+D 5 ticks steps forward the same with Shift and without, and strafes half as far without', async () => {
+  it('timed strafe holds: D held 10 ticks without Shift strafes KEY_STRAFE_SLOW of a walk a tick, A with ShiftLeft a whole walk; W+D 5 ticks steps forward the same with Shift and without, and strafes KEY_STRAFE_SLOW as far without', async () => {
     const g = await browser.open();
     const s0 = await startAndSetup(g);
     expect(s0.player.yaw, 'facing east: forward is +x, screen-right +y').toBe(0);

@@ -16,7 +16,7 @@
 //   __DEV_TOOLS__ is built for production, where prod.e2e's stats test, not
 //   the labels' one, catches it;
 // - R22's keyboard rates mutants (the full rate with Shift, the fine start,
-//   the hold's end, the half strafe, Shift's level and its keyup, the
+//   the hold's end, the slow strafe, Shift's level and its keyup, the
 //   legend's Shift fast and its one Shift key, the start dialog's sentence,
 //   Esc with Shift): the rates e2e file catches each, but Esc's, which
 //   pause.e2e's Shift+Esc test catches; and Shift's level set behind
@@ -185,11 +185,11 @@ describe('the e2e mutants', () => {
     expect(dev?.test.title, "prod.e2e's stats test, not the labels' one (which waits for IMMORTAL alone, and passes it)").not.toBe(MUTANTS.find((m) => m.id === 'labels-dev-only')?.test.title);
   });
 
-  it("R22's keyboard rates mutants: the full rate with Shift, the fine start, the hold's end, the half strafe, Shift's level and its keyup, the legend's Shift fast and its one Shift key, and the start dialog's sentence, each caught by the rates e2e file; Esc with Shift by pause.e2e's Shift+Esc test; Shift's level behind __DEV_TOOLS__, built for production, by prod.e2e's rates test alone", () => {
+  it("R22's keyboard rates mutants: the full rate with Shift, the fine start, the hold's end, the slow strafe, Shift's level and its keyup, the legend's Shift fast and its one Shift key, and the start dialog's sentence, each caught by the rates e2e file; Esc with Shift by pause.e2e's Shift+Esc test; Shift's level behind __DEV_TOOLS__, built for production, by prod.e2e's rates test alone", () => {
     const ours = MUTANTS.filter((m) => RATES.includes(m.id));
     expect(ours.map((m) => m.id).sort()).toEqual(RATES);
     const byId = (id: string): Mutant | undefined => ours.find((m) => m.id === id);
-    // The keyboard's rates (sim/input.ts keyTurnBam and takeIntent): the full rate with Shift, the fine start, the hold's end at a tick with no turn, the half strafe.
+    // The keyboard's rates (sim/input.ts keyTurnBam and takeIntent): the full rate with Shift, the fine start, the hold's end at a tick with no turn, the slow strafe.
     expect(byId('fast-rate')).toMatchObject({ file: 'src/core/sim/input.ts', find: 'if (fast) return KEY_TURN_BAM_PER_TICK;', replace: '' });
     expect(byId('fine-phase')).toMatchObject({ file: 'src/core/sim/input.ts', find: 'if (j <= 0) return KEY_FINE_TURN_BAM_PER_TICK;', replace: 'if (j <= 0) return KEY_SLOW_TURN_BAM_PER_TICK;' });
     expect(byId('hold-reset')).toMatchObject({ file: 'src/core/sim/input.ts', find: 'p.turn = turn === 0 ? 0 :', replace: 'p.turn = turn === 0 ? p.turn :' });
