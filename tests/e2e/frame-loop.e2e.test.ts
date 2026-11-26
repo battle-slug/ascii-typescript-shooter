@@ -8,9 +8,12 @@
 //
 // After Start, with real keys, waiting on the page's state (read(), polled;
 // no sleeps): Shift+I turns immortal mode on, and the IMMORTAL label and its
-// status line show it; 2 selects the launcher; a tap of Space (down and up
-// back to back, so no tick may see it held) fires it. Shift+I goes first, so
-// the player, who dies on tick 683 at idle, never can.
+// status line show it, the label's first line IMMORTAL and the rest its stats,
+// HITS n over HP n (exact numbers only in lockstep: here the loop can run a
+// tick or a hit between two reads, tests/e2e/immortal.e2e.test.ts); 2 selects
+// the launcher; a tap of Space (down and up back to back, so no tick may see
+// it held) fires it. Shift+I goes first, so the player, who dies on tick 683
+// at idle, never can.
 //
 // The control is tools/e2e-mutants.ts's frame-first mutant: frame()'s
 // keyboardTick(i === 0) made keyboardTick(false), so no frame takes the
@@ -32,16 +35,20 @@ async function player(g: Game): Promise<{ weapon: number; immortal: boolean; amm
   return p === undefined ? null : { weapon: p.weapon, immortal: p.immortal, ammo: p.ammo };
 }
 
-/** The IMMORTAL label (shown or hidden, its first line) and the status line's text. */
-async function indicator(g: Game): Promise<{ hidden: boolean; label: string; status: string }> {
+/** The IMMORTAL label (shown or hidden, its first line, and the rest of its text: its stats) and the status line's text, in one read. */
+async function indicator(g: Game): Promise<{ hidden: boolean; label: string; stats: string; status: string }> {
   return g.page.evaluate(
     ({ label, status }) => {
       const l = document.getElementById(label);
-      return { hidden: l?.hidden !== false, label: (l?.textContent ?? '').split('\n')[0] ?? '', status: document.getElementById(status)?.textContent ?? '' };
+      const [first = '', ...rest] = (l?.textContent ?? '').split('\n');
+      return { hidden: l?.hidden !== false, label: first, stats: rest.join('\n'), status: document.getElementById(status)?.textContent ?? '' };
     },
     { label: IMMORTAL_ID, status: IMMORTAL_STATUS_ID },
   );
 }
+
+/** The stats as the label shows them while the mode is on: the hits since the switch-on, then the would-be health, below 0 too. */
+const STATS_FORM = /^HITS \d+\nHP -?\d+$/;
 
 describe("the real rAF loop, no lockstep: frame()'s keyboard ticks", () => {
   const browser = useBrowser();
@@ -59,7 +66,9 @@ describe("the real rAF loop, no lockstep: frame()'s keyboard ticks", () => {
 
     await g.press('Shift+KeyI');
     await expect.poll(async () => (await player(g))?.immortal, { ...WAIT, message: "Shift+I turns immortal mode on, through a frame's first keyboard tick" }).toBe(true);
-    await expect.poll(() => indicator(g), { ...WAIT, message: 'the IMMORTAL label and its status line show it' }).toEqual({ hidden: false, label: IMMORTAL_LABEL, status: immortalMessage(true) });
+    await expect
+      .poll(() => indicator(g), { ...WAIT, message: 'the IMMORTAL label, its stats under IMMORTAL, and its status line show it' })
+      .toEqual({ hidden: false, label: IMMORTAL_LABEL, stats: expect.stringMatching(STATS_FORM), status: immortalMessage(true) });
 
     await g.press('Digit2');
     await expect.poll(async () => (await player(g))?.weapon, { ...WAIT, message: "2 selects the launcher, through a frame's first keyboard tick" }).toBe(2);

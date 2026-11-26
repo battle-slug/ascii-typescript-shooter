@@ -65,7 +65,11 @@ const T = Object.freeze({
   door: { file: 'fire-use.e2e.test.ts', title: "E at the mech-room door (door-use's first 186 ticks): the door opens on that tick, by DOOR_SPEED" },
   launcher: { file: 'weapon.e2e.test.ts', title: 'the rifle at Start, then 2: the launcher at rest at the bottom centre, the twin frame, the same on screen; Space fires it' },
   lowered: { file: 'weapon.e2e.test.ts', title: 'after a launcher shot, 1 with Space held: the rifle lowered by the cooldown left, rising a row a tick to rest, its first shot 40 ticks after the launcher (the shared cooldown)' },
-  immortal: { file: 'immortal.e2e.test.ts', title: "Shift+I: on at the next tick, the label and the status line say so, gunner 1's hit on tick 16 lands and lowers nothing; Shift+I again turns it off; one write each per toggle" },
+  immortal: {
+    file: 'immortal.e2e.test.ts',
+    title:
+      "Shift+I: on at the next tick, the label shows IMMORTAL over HITS 0 and HP 100 and the status line says so; gunner 1's hit on tick 16 lands, lowers nothing and reads HITS 1 / HP 94; Shift+I again turns it off and clears the stats; on again, HITS 0 / HP 100; the box and the status line written once a toggle, the stats once a change",
+  },
   pause: { file: 'pause.e2e.test.ts', title: 'latched presses wait out the pause while nothing new latches, blurred or on the button; Esc resumes and the first tick is idle: the resume dropped them' },
   click: { file: 'start.e2e.test.ts', title: 'a real click on the Start button: the dialog closes and the first keyboard tick is idle' },
   spaceStart: { file: 'start.e2e.test.ts', title: 'Space, the Start button blurred: the dialog closes and the first keyboard tick is idle' },
