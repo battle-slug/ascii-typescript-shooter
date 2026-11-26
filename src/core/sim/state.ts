@@ -9,8 +9,10 @@
 // a dead player's ticks too):
 //   0. immortal mode, toggled on the rising edge of intent.toggleImmortal (a
 //      tick with 1 after one with 0, as use is): first in the tick, so every
-//      hit later in it (steps 5 and 7) already sees the new mode; a dead
-//      player's toggle does nothing;
+//      hit later in it (steps 5 and 7) and the pickups (step 9) already see
+//      the new mode: the switch-on tick takes no health or armor pickup, and
+//      the switch-off tick takes one as normal mode does; a dead player's
+//      toggle does nothing;
 //   1. stepPlayer: turn by intent.turnBam, then walk and strafe; then the
 //      weapon (sim/actors.ts selectWeapon): the rifle takes over a launcher
 //      left under LAUNCHER_AMMO rounds, which cannot fire, and intent.weapon
@@ -29,8 +31,10 @@
 //      cancels and shots free their slots, the FIFO head is granted; the
 //      shots land) and separation;
 //   8. projectile spawners (sim/actors.ts stepSpawners), for the tick about to begin;
-//   9. pickups, then the drops killed creatures leave (a kill in step 3 or 5
-//      can be taken here, on its own tick; a shut door holds one in its cell);
+//   9. pickups, no health or armor pickup while immortal mode is on (nothing
+//      changes health or armor then), then the drops killed creatures leave
+//      (a kill in step 3 or 5 can be taken here, on its own tick; a shut door
+//      holds one in its cell);
 //  9b. the slow refill (sim/actors.ts stepRefill): a live player out of ammo
 //      counts the ticks, and REFILL_TICKS after ammo first read 0 gets
 //      REFILL_AMMO rounds; any ammo, step 9's included, ends the count, and a

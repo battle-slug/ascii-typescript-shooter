@@ -50,9 +50,10 @@
 //      along its facing every SPAWNER_PERIOD_TICKS (staggered), while it sees
 //      the live player within SPAWNER_RANGE. Spawners hold no state.
 //   7. takePickups: health, ammo and armor when the player can use them (up to
-//      their caps), keys always; a key sets its Tag bit in sim.keys. Then the
-//      dead creatures' drops, each AMMO_DROP rounds taken as an ammo pickup
-//      is, and held while a shut door is over one.
+//      their caps; never health or armor in immortal mode), keys always; a key
+//      sets its Tag bit in sim.keys. Then the dead creatures' drops, each
+//      AMMO_DROP rounds taken as an ammo pickup is, and held while a shut door
+//      is over one.
 //   8. stepRefill: a live player out of ammo counts the ticks, and
 //      REFILL_TICKS after ammo first read 0 gets REFILL_AMMO rounds, again
 //      while it stays dry. Any ammo ends the count; a dead player's stops.
@@ -62,9 +63,14 @@
 // its drop lies where it fell, whatever killed it, until the player takes it
 // (it never expires; cDrop marks it taken). A player at 0 health is dead:
 // sim/state.ts stops moving, using and firing.
-// In immortal mode (ActorState.immortal, toggled by sim/state.ts) a hit on the
-// player lowers neither health nor armor, so the player cannot die, but it
-// still lands: a projectile is consumed and a gunner's hit recorded in hitBy.
+// In immortal mode (ActorState.immortal, toggled by sim/state.ts) nothing
+// changes the player's health or armor (requirement R22, at the user's
+// request), so the player cannot die and leaves the mode with the health and
+// armor it entered with. A hit lowers neither, but it still lands: a
+// projectile is consumed and a gunner's hit recorded in hitBy. No health or
+// armor pickup is taken: it stays on the floor, as a health pickup does at
+// full health, until the player is mortal again. Ammo, keys and drops are
+// taken as in normal mode.
 //
 // The shot report (derived, never encoded, like hitBy): this tick's player
 // shot, written by playerFire (the weapon, its aim target, the shell's slot,
@@ -178,7 +184,10 @@ export interface ActorState {
   weapon: 1 | 2 | 3;
   /** Ticks until the weapon may fire again. */
   fireCooldown: number;
-  /** Immortal mode: 1 while on (sim/state.ts toggles it), when no hit lowers health or armor. Off at every start. */
+  /**
+   * Immortal mode: 1 while on (sim/state.ts toggles it), when nothing changes health or armor: no hit lowers them, and
+   * no health or armor pickup is taken. Off at every start.
+   */
   immortal: 0 | 1;
   /** The refill count: ticks the live player has been out of ammo, 0 to REFILL_TICKS; 0 whenever ammo is above 0. */
   refillT: number;
@@ -842,7 +851,9 @@ export function stepCreatures(a: ActorState, world: World, p: Body): void {
 /**
  * Takes the pickups the player touches and can use, then the dead creatures' drops (index order), each as an ammo
  * pickup: AMMO_DROP rounds, left on the floor at AMMO_MAX, and left too while its cell is closed (a shut door over
- * it: a dead body does not hold a door, and the take radius reaches a point just inside one). Returns the key bits
+ * it: a dead body does not hold a door, and the take radius reaches a point just inside one). In immortal mode no
+ * health or armor pickup is taken, so nothing changes health or armor: it stays on the floor, as at full health or
+ * full armor, for the player to take once mortal again; ammo, keys and drops as in normal mode. Returns the key bits
  * after.
  */
 export function takePickups(a: ActorState, g: WorldGrid, p: Body, keys: number): number {
@@ -855,7 +866,7 @@ export function takePickups(a: ActorState, g: WorldGrid, p: Body, keys: number):
     if (dx * dx + dy * dy >= r * r) continue;
     switch (a.kKind[k]) {
       case PickupKind.health:
-        if (a.health >= PLAYER_MAX_HEALTH) continue;
+        if (a.health >= PLAYER_MAX_HEALTH || a.immortal === 1) continue;
         a.health = Math.min(PLAYER_MAX_HEALTH, a.health + HEALTH_PICKUP);
         break;
       case PickupKind.ammo:
@@ -863,7 +874,7 @@ export function takePickups(a: ActorState, g: WorldGrid, p: Body, keys: number):
         a.ammo = Math.min(AMMO_MAX, a.ammo + AMMO_PICKUP);
         break;
       case PickupKind.armor:
-        if (a.armor >= ARMOR_MAX) continue;
+        if (a.armor >= ARMOR_MAX || a.immortal === 1) continue;
         a.armor = Math.min(ARMOR_MAX, a.armor + ARMOR_PICKUP);
         break;
       default:

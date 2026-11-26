@@ -180,7 +180,10 @@ export interface PlayerSummary {
   /** The Tag.key1..3 bits held. */
   readonly keys: number;
   readonly alive: boolean;
-  /** Immortal mode (TickIntent.toggleImmortal): while on, no hit lowers health or armor. */
+  /**
+   * Immortal mode (TickIntent.toggleImmortal): while on, nothing changes health or armor: no hit lowers them, and no
+   * health or armor pickup is taken.
+   */
   readonly immortal: boolean;
   /** Ticks until the weapon may fire or strike again; shared by every weapon, so a switch keeps the last shot's or strike's recovery. */
   readonly fireCooldown: number;
