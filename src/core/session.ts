@@ -385,12 +385,14 @@ function resolveLayout(l: LayoutPresetId | LayoutInput): { layout: Layout; name:
 }
 
 const isAxis = (v: unknown): boolean => v === -1 || v === 0 || v === 1;
+/** TickIntent.strafe: a number, a multiple of 1/8 from −1 to 1 (so never a string, NaN or an infinity). */
+const isStrafe = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v * 8) && v >= -1 && v <= 1;
 const isBit = (v: unknown): boolean => v === 0 || v === 1;
 
 function checkIntent(x: TickIntent, i: number): void {
   if (typeof x !== 'object' || x === null) throw new SessionError(`intent ${i} is not an object`);
   if (!isAxis(x.move)) throw new SessionError(`intent ${i}: move must be -1, 0 or 1`);
-  if (!isAxis(x.strafe)) throw new SessionError(`intent ${i}: strafe must be -1, 0 or 1`);
+  if (!isStrafe(x.strafe)) throw new SessionError(`intent ${i}: strafe must be a multiple of 1/8 from -1 to 1`);
   if (!Number.isInteger(x.turnBam) || x.turnBam < INT32_MIN || x.turnBam > INT32_MAX) throw new SessionError(`intent ${i}: turnBam must be an Int32`);
   if (!isBit(x.fire)) throw new SessionError(`intent ${i}: fire must be 0 or 1`);
   if (!isBit(x.use)) throw new SessionError(`intent ${i}: use must be 0 or 1`);

@@ -3,8 +3,9 @@
 //
 // Per tick: the yaw turns by intent.turnBam first, then the body moves by
 // PLAYER_WALK_PER_TICK along the new yaw (move) and its screen-right
-// perpendicular (strafe), a diagonal normalised to the same speed, through
-// world.ts moveBody (walls, steps, headroom). Yaw 0 faces east (+x); a growing
+// perpendicular (strafe, an amount: a multiple of 1/8 of it), √½ on both axes
+// when both are held, so no diagonal is faster than a walk, through world.ts
+// moveBody (walls, steps, headroom). Yaw 0 faces east (+x); a growing
 // yaw turns clockwise on the map (y south), which is screen-right, matching
 // render/projection.ts. Direction comes from math/detrig.ts: no Math.sin.
 

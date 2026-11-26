@@ -19,17 +19,23 @@ import { KEY_TURN_BAM_PER_TICK } from '../tuning.ts';
 
 /**
  * The TickIntent schema versions (`intent=` in replay headers, replay/format.ts), each the one before it plus one thing:
- * v1 the six fields; v2 added toggleImmortal; v3 added weapon 3, the fist. A replay is written at the lowest version that
- * holds it: v3 only when some tick selects the fist, v2 only when some tick toggles, so every other stream stays v1.
+ * v1 the six fields; v2 added toggleImmortal; v3 added weapon 3, the fist; v4 a fractional strafe, an eighth of a walk.
+ * A replay is written at the lowest version that holds it: v4 only when some tick strafes a fraction of a walk, v3 only
+ * when some tick selects the fist, v2 only when some tick toggles, so every other stream stays v1.
  */
-export const INTENT_VERSIONS = Object.freeze(['v1', 'v2', 'v3'] as const);
+export const INTENT_VERSIONS = Object.freeze(['v1', 'v2', 'v3', 'v4'] as const);
 export type IntentVersion = (typeof INTENT_VERSIONS)[number];
 /** The current TickIntent schema version. */
-export const INTENT_VERSION = 'v3';
+export const INTENT_VERSION = 'v4';
 
 export interface TickIntent {
   readonly move: -1 | 0 | 1;
-  readonly strafe: -1 | 0 | 1;
+  /**
+   * The step along the screen-right perpendicular this tick, as an amount: a multiple of 1/8 from −1 to 1 of
+   * PLAYER_WALK_PER_TICK (negative is left), so ±1 is a walk, as it always was. The keyboard strafes ±1; a replay or an
+   * agent may give any eighth.
+   */
+  readonly strafe: number;
   /** Int32 BAM delta. The keyboard turns KEY_TURN_BAM_PER_TICK a tick; a replay or an agent may give any Int32. */
   readonly turnBam: number;
   /** Fire held this tick, or pressed since the previous first tick. */

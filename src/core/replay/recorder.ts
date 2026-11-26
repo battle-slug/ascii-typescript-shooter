@@ -10,16 +10,18 @@
 //   and a run that toggles them replays the same sim.
 // - mark() puts a `# mark <note>` at the current tick; notes are printable
 //   ASCII, at most MARK_NOTE_MAX characters.
-// - Every TickIntent field is kept, the immortal toggle and weapon 3 too: a run
-//   that selects the fist is offered as intent=v3 text, one that toggles but
-//   never selects it as v2, any other as v1 (replay/format.ts).
+// - Every TickIntent field is kept, the immortal toggle, weapon 3 and a
+//   fractional strafe too (in eighths of a walk, in its byte): a run that
+//   strafes a fraction of a walk is offered as intent=v4 text; else one that
+//   selects the fist as v3; else one that toggles as v2; any other as v1
+//   (replay/format.ts).
 
 import { optionPairs, type RenderOptions } from '../options.ts';
 import type { TickIntent } from '../sim/input.ts';
 import { compressIntents, REPLAY_MAX_TICKS, serializeReplay, type ReplayHeader, type ReplayMark } from './format.ts';
 
 export const MARK_NOTE_MAX = 64;
-/** Bytes a tick in the small fields' array: move, strafe, fire, use, weapon, toggleImmortal. */
+/** Bytes a tick in the small fields' array: move, strafe (in eighths of a walk, −8 to 8), fire, use, weapon, toggleImmortal. */
 const SMALL = 6;
 
 export interface IntentRecorder {
@@ -53,7 +55,7 @@ const cleanNote = (s: string): string => s.slice(0, MARK_NOTE_MAX).replace(/[^\x
 export function createIntentRecorder(capacity: number = REPLAY_MAX_TICKS): IntentRecorder {
   if (!Number.isInteger(capacity) || capacity < 0 || capacity > REPLAY_MAX_TICKS) throw new RangeError(`capacity must be 0..${REPLAY_MAX_TICKS}`);
   const turn = new Int32Array(capacity);
-  /** move, strafe, fire, use, weapon, toggleImmortal per tick (1.3 MB at capacity; dev and preview only). */
+  /** move, strafe in eighths, fire, use, weapon, toggleImmortal per tick (1.3 MB at capacity; dev and preview only). */
   const small = new Int8Array(capacity * SMALL);
   const marks: ReplayMark[] = [];
   let ticks = 0;
@@ -74,7 +76,7 @@ export function createIntentRecorder(capacity: number = REPLAY_MAX_TICKS): Inten
       turn[ticks] = x.turnBam;
       const o = ticks * SMALL;
       small[o] = x.move;
-      small[o + 1] = x.strafe;
+      small[o + 1] = x.strafe * 8;
       small[o + 2] = x.fire;
       small[o + 3] = x.use;
       small[o + 4] = x.weapon;
@@ -90,7 +92,7 @@ export function createIntentRecorder(capacity: number = REPLAY_MAX_TICKS): Inten
         const o = t * SMALL;
         intents.push({
           move: small[o] as -1 | 0 | 1,
-          strafe: small[o + 1] as -1 | 0 | 1,
+          strafe: (small[o + 1] ?? 0) / 8,
           turnBam: turn[t] ?? 0,
           fire: small[o + 2] as 0 | 1,
           use: small[o + 3] as 0 | 1,
