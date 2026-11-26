@@ -179,8 +179,9 @@ The sim runs at 60 ticks a second. Yaw 0 faces east (+x); y grows south.
 `toggleImmortal` is optional, so an intent written before it is still valid;
 `Session.step` rejects any value but 0, 1 or absent.
 
-**Drops, the refill and the switch** (revised before Stage 2, on 2026-11-26, at the user's request; `sim/actors.ts`, step 9 and 9b of
-`sim/state.ts`'s tick):
+**Drops, the refill and the kill count** (revised before Stage 2, on 2026-11-26, at the user's request;
+`sim/actors.ts`, steps 9 and 9b of `sim/state.ts`'s tick; the switch is the
+`weapon` row's, above):
 - **Every creature that dies leaves `AMMO_DROP` (10) rounds where it fell,**
   whoever killed it: the rifle, a shell (one that lands after the player
   died included) or the fist. Only the player's weapons lower a creature's
@@ -216,7 +217,9 @@ taken, 1 only on a dead creature). `checkActors` refuses any other value, and
 a state from before them restores with no count, no strike and every dead
 creature's drop on the floor. So `SIM_STATE_VERSION` stays 3, and every
 committed hash file's tick and sim columns are unchanged
-(`tests/sim/combat-bytes.test.ts`). Immortal mode is sim state
+(`tests/sim/combat-bytes.test.ts`).
+
+Immortal mode is sim state
 (the sim header's byte 54, the last tick's toggle, and the actor header's byte
 17, the mode), 0 in a stream that never toggles: every committed hash and the
 sim state version (`SIM_STATE_VERSION`, 3) stay as they were. A sim state with
@@ -441,7 +444,7 @@ controls). To change one of these replays, change its bot and re-record.
   (`#glyph-immortal`, a plain element a screen reader reads on demand,
   neither aria-hidden nor a live region; revised before Stage 2, on
   2026-11-26, at the user's request), with its stats under it
-  (`#glyph-immortal-stats`, revised before Stage 2, on 2026-11-26, at the user's request): `HITS n` over `HP n`, the hits taken since
+  (`#glyph-immortal-stats`): `HITS n` over `HP n`, the hits taken since
   the switch-on (`Session.immortalHits`) and the health at the switch-on less
   what they would have taken (`Session.wouldHealth`), below 0 with no death,
   as `HP -4`; each line at most 11 characters, since the ledger stops at
@@ -499,8 +502,8 @@ controls). To change one of these replays, change its bot and re-record.
     mark, the weapon or each other (`tests/gl/status.browser.test.ts`), but
     they can sit over a few cells of the view's bottom corners: a close
     creature's feet, a side pickup, a projectile or a trace, and in the
-    committed replays 15 frames of one spitter's letter, never a warning, the
-    weapon, the aim mark or an edge mark.
+    committed replays one spitter's letter (15 cells, on 13 frames), never a
+    warning, the weapon, the aim mark or an edge mark.
 - **Game keys count only while the game runs:** while the pause mask
   (`src/core/sim/pause.ts`) is 0, and for keys not aimed at a form field or a
   button. Otherwise a key latches nothing and keeps its default, so the copy

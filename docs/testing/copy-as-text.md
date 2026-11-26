@@ -16,7 +16,7 @@ The copy is the 3D view's cells, so it includes the overlay: the weapon art at t
 
 - The pasted frame has exactly ROWS lines, each COLS characters wide, and the columns line up (walls are straight, not staggered).
 - Only printable ASCII: no curly quotes, no replaced characters, no `¦` at the line ends.
-- Only the 3D view: no line of the key legend strip below it, which is page text, never part of the frame.
+- Only the 3D view: no line of the key legend strip below it, and none of the labels over it (`IMMORTAL` and its stats, `KILLS n`, the out-of-ammo signal; revised before Stage 2, on 2026-11-26, at the user's request), which are page text, never part of the frame. With the fist in hand (3) its knuckles are in it, at the bottom centre.
 - The weapon art is in it, at the bottom centre (the rifle: a `,,` sight over a `||` barrel and a `[||]` band; after 2, the launcher's wide tube), and so is the aim mark: two `_` (an even row count) or `-` (an odd one) either side of the frame's centre, on its upper middle row (the portrait frame's 65 rows give `-`, the landscape frame's 30 give `_`).
 - No line is wrapped. If the target wraps long lines, widen its window or turn wrapping off; a wrap caused by the target's width is not a failure, but note it.
 - Trailing spaces may be trimmed by the target: the frame must still read correctly, since every row starts at column 0.
