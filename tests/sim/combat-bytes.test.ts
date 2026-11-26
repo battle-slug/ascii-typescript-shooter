@@ -116,6 +116,24 @@ describe('the bytes', () => {
     }
   });
 
+  it.each([
+    ['1 round', 1],
+    ['50 rounds', 50],
+  ] as const)('a state with the strike bit and %s in the pool (a fist strike made with rounds) round-trips, and the run goes on identically', (_, ammo) => {
+    const a = planted(0, 1);
+    a.act.ammo = ammo;
+    const bytes = encodeSim(a);
+    const b = createSim(room(), 1);
+    expect(decodeSimInto(b, bytes)).toEqual({ ok: true });
+    expect([b.act.refillT, b.act.struck, b.act.ammo]).toEqual([0, 1, ammo]);
+    expect(encodeSim(b)).toEqual(bytes);
+    for (let t = 0; t < 60; t++) {
+      stepSim(a, IDLE_INTENT);
+      stepSim(b, IDLE_INTENT);
+      expect(simHash(b)).toBe(simHash(a));
+    }
+  });
+
   it('a state from before them (the bytes 0) restores with no count, no strike and no drop taken, even into a sim that had all three', () => {
     const a = planted();
     const old = encodeSim(a);
@@ -167,11 +185,15 @@ describe('the refusals: checkActors names each, and decodeSimInto leaves the sim
     expect(decode(combat(REFILL_TICKS, 0))).toEqual({ ok: true });
   });
 
-  it('a count above 0 with ammo above 0 (controls: a count of 1 at 0 ammo, a count of 0 at 1 round)', () => {
+  it('a count above 0 with ammo above 0 (controls: a count of 1 at 0 ammo, a count of 0 at 1 round, and the strike bit alone with 1 and 50 rounds, the state after a strike with rounds in the pool)', () => {
     expect(decode(combat(1, 1))).toEqual(BAD_COMBAT);
     expect(decode(combat(REFILL_TICKS, 50))).toEqual(BAD_COMBAT);
+    expect(decode(combat((1 << 9) | 1, 1))).toEqual(BAD_COMBAT);
     expect(decode(combat(1, 0))).toEqual({ ok: true });
     expect(decode(combat(0, 1))).toEqual({ ok: true });
+    // The strike bit is no count: a strike sets it whatever the pool holds, and only a gun's shot clears it.
+    expect(decode(combat(1 << 9, 1))).toEqual({ ok: true });
+    expect(decode(combat(1 << 9, 50))).toEqual({ ok: true });
   });
 
   it('a reserved bit, each of bits 10-15 (control: bit 9, the strike bit, restores, alone and with a count)', () => {
