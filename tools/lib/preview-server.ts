@@ -11,6 +11,9 @@
 //   outDir/index.html. The bundle's module list (tools/vite-modules.ts) lands
 //   beside outDir, as <outDir>.modules.json, never in the repo, so a build
 //   here never races dist/.
+// - PAGE_URL_ENV: by build mode, the variable the e2e globalSetup
+//   (tests/e2e/setup.ts) takes that page's URL from instead of building it,
+//   which tools/e2e-mutants.ts sets to a mutated build it serves.
 // - serveDir(dir): node:http on 127.0.0.1 at a port the OS picks. GET and HEAD
 //   of dir's files ('/' is index.html; the query is ignored), each with the
 //   headers of every rule in dir's _headers whose pattern matches its path, in
@@ -58,6 +61,9 @@ function matches(pattern: string, path: string): boolean {
 
 /** A page build: 'preview' keeps the dev tools (`npm run build:preview`); 'production' is the page players get (`npm run build`). */
 export type BuildMode = 'preview' | 'production';
+
+/** The variable a served page's URL is given in to the e2e globalSetup (tests/e2e/setup.ts), by its build mode. */
+export const PAGE_URL_ENV: Readonly<Record<BuildMode, string>> = Object.freeze({ preview: 'GLYPH_E2E_URL', production: 'GLYPH_E2E_PROD_URL' });
 
 /** Builds the page into `outDir` in `mode`, as `npm run build:preview` or `npm run build` builds dist/, with `plugins` after vite.config.ts's own. */
 export async function buildPage(outDir: string, mode: BuildMode, plugins: readonly Plugin[] = []): Promise<void> {

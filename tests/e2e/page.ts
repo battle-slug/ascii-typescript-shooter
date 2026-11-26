@@ -13,6 +13,13 @@
 //   pixel4a-landscape's 2340x1080 device px would leave the weapon's rows past
 //   this canvas, which shows only what fits.) open() waits for the Session and
 //   #stage[data-layout], and checks the grid fits the canvas.
+// - openProduction() opens the production build (tests/e2e/setup.ts serves
+//   both) the same way, at ?agent=1&lockstep=1, which it ignores: it has no
+//   dev tools, so no window.__glyph and no lockstep clock, and main.ts's own
+//   rAF loop runs the ticks from Start, as in play. It waits for the boot on
+//   the DOM (the first layout's canvas, the start dialog's focused button);
+//   a test reads only the DOM and the clipboard (copy as text), with real
+//   keys (tests/e2e/prod.e2e.test.ts).
 // - Init scripts run before the page's own and are exempt from its CSP: a
 //   securitypolicyviolation recorder; a navigator.clipboard.writeText recorder
 //   that resolves, or rejects on request (WebKit grants no clipboard
@@ -436,35 +443,143 @@ export interface Game {
   rgbAt(x: number, y: number, w: number, h: number): Promise<Uint8Array>;
 }
 
-class GamePage implements Game {
+/**
+ * The production build, as players get it (useBrowser().openProduction(), tests/e2e/prod.e2e.test.ts): no dev tools,
+ * so no window.__glyph and no lockstep clock, and main.ts's own rAF loop runs the ticks from Start. A test reads its DOM
+ * and its clipboard writes (copy as text), and plays it with real keys.
+ */
+export interface ProductionGame {
+  readonly page: Page;
+  readonly context: BrowserContext;
+  /** page.keyboard (Playwright key names: Enter, Shift+KeyI, Space, Digit3, Shift+KeyC). */
+  press(key: string): Promise<void>;
+  down(key: string): Promise<void>;
+  up(key: string): Promise<void>;
+  /** The CSP violations the page logged. */
+  csp(): Promise<CspEntry[]>;
+  /** The page's uncaught errors so far, from before its boot on. */
+  pageErrors(): readonly string[];
+  /** Every text written to the clipboard. */
+  writes(): Promise<string[]>;
+}
+
+/** A fresh context and page at 1280x720 CSS px and dpr 1, the init scripts in and its uncaught errors logged from before its boot on, at `url`. */
+async function newPage(browser: Browser, init: InitArgs, url: string): Promise<{ readonly context: BrowserContext; readonly page: Page; readonly errors: string[] }> {
+  const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
+  try {
+    await context.addInitScript(initPage, init);
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(url);
+    return { context, page, errors };
+  } catch (err) {
+    await context.close();
+    throw err;
+  }
+}
+
+/** The root URL of the page `key` names (tests/e2e/setup.ts), failing clearly in a run that serves only the other build (an e2e mutant's). */
+function servedUrl(key: 'e2eUrl' | 'e2eProdUrl'): string {
+  const url = inject(key);
+  if (url === '') throw new Error(`this run serves no ${key === 'e2eUrl' ? 'preview' : 'production'} page (tests/e2e/setup.ts: an e2e mutant's run serves its own build only)`);
+  return url;
+}
+
+/** What every page a test opens has (useBrowser): its context, real keys, its logs from before its boot on, and the check after the test. */
+class OpenedPage {
   readonly context: BrowserContext;
   readonly page: Page;
-  readonly layout: Layout;
-  readonly ran: TickIntent[] = [];
   private allowed = 0;
   private allowedErrors = 0;
   /** The page's uncaught errors, from before its boot on. */
   private readonly errors: string[];
+  protected constructor(context: BrowserContext, page: Page, errors: string[]) {
+    this.context = context;
+    this.page = page;
+    this.errors = errors;
+  }
+
+  async press(key: string): Promise<void> {
+    await this.page.keyboard.press(key);
+  }
+  async down(key: string): Promise<void> {
+    await this.page.keyboard.down(key);
+  }
+  async up(key: string): Promise<void> {
+    await this.page.keyboard.up(key);
+  }
+
+  async csp(): Promise<CspEntry[]> {
+    return this.page.evaluate(() => window.__e2e?.csp.slice() ?? [{ directive: 'no recorder', blocked: '', sample: '' }]);
+  }
+
+  allowCsp(n: number): void {
+    this.allowed += n;
+  }
+
+  pageErrors(): readonly string[] {
+    return this.errors.slice();
+  }
+
+  allowErrors(n: number): void {
+    this.allowedErrors += n;
+  }
+
+  async writes(): Promise<string[]> {
+    return this.page.evaluate(() => window.__e2e?.writes.slice() ?? []);
+  }
+
+  /** The check after each test: no CSP violation but those a test vouched for, and no uncaught page error. */
+  async expectClean(): Promise<void> {
+    const log = await this.csp();
+    expect(log.slice(this.allowed), 'no CSP violation').toEqual([]);
+    expect(this.errors.slice(this.allowedErrors), 'no uncaught error in the page').toEqual([]);
+  }
+}
+
+class ProductionPage extends OpenedPage implements ProductionGame {
+  /** Opens the production page at ?agent=1&lockstep=1, which it ignores, and waits for its boot: the first layout applied, the start dialog up. */
+  static async open(browser: Browser): Promise<ProductionPage> {
+    const { context, page, errors } = await newPage(browser, { eat: [], clipboard: 'resolve' }, `${servedUrl('e2eProdUrl')}?agent=1&lockstep=1`);
+    try {
+      // The first layout gives the canvas's backing store the stage's size (CSS px are device px at dpr 1); the dialog opens with its button focused.
+      await page.waitForFunction(
+        (id) => {
+          const stage = document.getElementById('stage');
+          const canvas = stage?.querySelector('canvas');
+          const dialog = document.getElementById(id);
+          if (stage === null || stage.hidden || canvas === null || canvas === undefined || dialog === null) return false;
+          return canvas.width === stage.clientWidth && canvas.height === stage.clientHeight && getComputedStyle(dialog).display !== 'none' && dialog.contains(document.activeElement);
+        },
+        DIALOG_ID,
+        { timeout: 30_000 },
+      );
+      return new ProductionPage(context, page, errors);
+    } catch (err) {
+      await context.close();
+      throw err;
+    }
+  }
+}
+
+class GamePage extends OpenedPage implements Game {
+  readonly layout: Layout;
+  readonly ran: TickIntent[] = [];
   private twinSession: Session | null = null;
   private twinAt = 0;
   /** The render options the page's URL turned on, which its twins take too (?mono=1). */
   private readonly options: Partial<RenderOptions>;
   private constructor(context: BrowserContext, page: Page, layout: Layout, errors: string[], options: Partial<RenderOptions>) {
-    this.context = context;
-    this.page = page;
+    super(context, page, errors);
     this.layout = layout;
-    this.errors = errors;
     this.options = options;
   }
 
   static async open(browser: Browser, o: OpenOptions): Promise<GamePage> {
-    const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
+    const url = `${servedUrl('e2eUrl')}?agent=1${o.lockstep === false ? '' : '&lockstep=1'}${o.mono === true ? '&mono=1' : ''}`;
+    const { context, page, errors } = await newPage(browser, { eat: [...(o.eat ?? [])], clipboard: o.clipboard ?? 'resolve' }, url);
     try {
-      await context.addInitScript(initPage, { eat: [...(o.eat ?? [])], clipboard: o.clipboard ?? 'resolve' });
-      const page = await context.newPage();
-      const errors: string[] = [];
-      page.on('pageerror', (e) => errors.push(e.message));
-      await page.goto(`${inject('e2eUrl')}?agent=1${o.lockstep === false ? '' : '&lockstep=1'}${o.mono === true ? '&mono=1' : ''}`);
       await page.waitForFunction(() => window.__glyph?.session != null && document.querySelector('#stage[data-layout]') !== null, undefined, { timeout: 30_000 });
       const layout = await page.evaluate(() => window.__glyph?.layout() ?? null);
       if (layout === null) throw new Error('no layout after boot');
@@ -549,16 +664,6 @@ class GamePage implements Game {
     return this.page.evaluate(() => window.__glyph?.frameText() ?? '');
   }
 
-  async press(key: string): Promise<void> {
-    await this.page.keyboard.press(key);
-  }
-  async down(key: string): Promise<void> {
-    await this.page.keyboard.down(key);
-  }
-  async up(key: string): Promise<void> {
-    await this.page.keyboard.up(key);
-  }
-
   async blurDialog(): Promise<void> {
     const at = await this.page.evaluate((id) => {
       const overlay = document.getElementById(id);
@@ -581,26 +686,6 @@ class GamePage implements Game {
     const v = await this.look(`dialog ${String(state)}`);
     expect(v.read.dialog, 'the dialog').toBe(state);
     return v;
-  }
-
-  async csp(): Promise<CspEntry[]> {
-    return this.page.evaluate(() => window.__e2e?.csp.slice() ?? [{ directive: 'no recorder', blocked: '', sample: '' }]);
-  }
-
-  allowCsp(n: number): void {
-    this.allowed += n;
-  }
-
-  pageErrors(): readonly string[] {
-    return this.errors.slice();
-  }
-
-  allowErrors(n: number): void {
-    this.allowedErrors += n;
-  }
-
-  async writes(): Promise<string[]> {
-    return this.page.evaluate(() => window.__e2e?.writes.slice() ?? []);
   }
 
   twin(): Session {
@@ -706,17 +791,10 @@ class GamePage implements Game {
     expect(out.length, 'the screenshot decoded: 3 bytes a pixel').toBe(w * h * 3);
     return out;
   }
-
-  /** The check after each test: no CSP violation but those a test vouched for, and no uncaught page error. */
-  async expectClean(): Promise<void> {
-    const log = await this.csp();
-    expect(log.slice(this.allowed), 'no CSP violation').toEqual([]);
-    expect(this.errors.slice(this.allowedErrors), 'no uncaught error in the page').toEqual([]);
-  }
 }
 
 /** Resolves after `frames` animation frames and at least `ms` of the page's time: the interval between two looks at a still page (the page's own clock, no timer). */
-export function framesPass(g: Game, frames: number, ms: number): Promise<void> {
+export function framesPass(g: { readonly page: Page }, frames: number, ms: number): Promise<void> {
   return g.page.evaluate(
     ({ frames, ms }) =>
       new Promise<void>((done) => {
@@ -740,10 +818,10 @@ async function launch(): Promise<Browser> {
   return webkit.launch();
 }
 
-/** The engine for this file, and a fresh page per open(); every page a test opened is checked and closed after it. */
-export function useBrowser(): { open(o?: OpenOptions): Promise<Game> } {
+/** The engine for this file, and a fresh page per open() or openProduction(); every page a test opened is checked and closed after it. */
+export function useBrowser(): { open(o?: OpenOptions): Promise<Game>; openProduction(): Promise<ProductionGame> } {
   let browser: Browser | null = null;
-  const opened: GamePage[] = [];
+  const opened: OpenedPage[] = [];
   beforeAll(async () => {
     browser = await launch();
   });
@@ -758,12 +836,20 @@ export function useBrowser(): { open(o?: OpenOptions): Promise<Game> } {
   afterAll(async () => {
     await browser?.close();
   });
+  const launched = (): Browser => {
+    if (browser === null) throw new Error('the browser is not launched (open() runs inside a test)');
+    return browser;
+  };
   return {
     async open(o: OpenOptions = {}): Promise<Game> {
-      if (browser === null) throw new Error('the browser is not launched (open() runs inside a test)');
-      const g = await GamePage.open(browser, o);
+      const g = await GamePage.open(launched(), o);
       opened.push(g);
       return g;
+    },
+    async openProduction(): Promise<ProductionGame> {
+      const p = await ProductionPage.open(launched());
+      opened.push(p);
+      return p;
     },
   };
 }
