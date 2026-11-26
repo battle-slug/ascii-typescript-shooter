@@ -37,10 +37,10 @@
 // The negative controls are the same runs without the toggle, the twins of
 // tests/sim/actors.test.ts and tests/sim/spawners.test.ts: there each hit
 // hurts, and the walks over pickups take them on the way. The committed
-// replays reach no health or armor pickup while the mode is on, but for
-// stress-arena's two armor pickups at the start: on them the rule is checked
-// to change nothing, and the scripted walks are what check that it holds the
-// pickups back.
+// replays, toggled, reach no health or armor pickup while the mode is on, but
+// for the two armor pickups under stress-arena's start: on every other replay
+// stream the rule is checked to change nothing, and the scripted walks are
+// what check that it holds pickups back.
 
 import { describe, expect, it } from 'vitest';
 import { parseLevel, type Level } from '../../src/core/level/format.ts';
@@ -531,8 +531,9 @@ describe('on every tick of every stream: a tick that ends with the mode on chang
     const r = checkRule(...make());
     expect(r.broken).toEqual([]);
     expect(r.on, 'the mode was on').toBeGreaterThan(0);
-    // The committed replays reach no health or armor pickup while the mode is on, the dry run included (it is on
-    // from its first tick), but for stress-arena's two at the start: there the rule changes nothing.
+    // The rule holds a pickup back only where one is in reach below its cap while the mode is on: the two armor
+    // pickups under stress-arena's start, and the walks'. No other stream reaches one, the dry run included (on from
+    // its first tick), so there the rule changes nothing.
     expect(r.held > 0, `held back on ${r.held} pickup-ticks`).toBe(HOLDS_BACK.has(name));
   });
 });
