@@ -1,10 +1,12 @@
 // Chords on the built page with real keys (the planned ones, through main.ts, devices.ts
-// and the agent's keyboard clock): W+D steps along the diagonal, 0.08 in all;
+// and the agent's keyboard clock): with Shift held (ShiftLeft, the keyboard's
+// full turn and strafe rates), W+D steps along the diagonal, 0.08 in all;
 // W and Up are one button (0.08, not 0.16, and Up keeps it after W is up);
-// W+Left+Space turns first, then steps along the new bearing, and fires;
-// W+Left+Space+E+2, five keys in one tick, turns, steps, selects the launcher
-// and fires it (its streak in the next frame). W+S, A+D and Left+Right cancel:
-// the idle twin, while each key alone does not (the control).
+// with Shift held, W+Left+Space turns first, then steps along the new bearing,
+// and fires, and W+Left+Space+E+2, five keys in one tick, turns, steps, selects
+// the launcher and fires it (its streak in the next frame). W+S, A+D and
+// Left+Right cancel: the idle twin, while each key alone does not (the
+// control).
 //
 // Each chord runs as written, with KeyQ (the idle twin; the effect fails) and
 // under its key-eater (the positive assertion fails).
@@ -12,7 +14,7 @@
 import { describe, expect, it } from 'vitest';
 import { BAM_TURN } from '../../src/core/math/angle.ts';
 import { KEY_TURN_BAM_PER_TICK as K, LAUNCHER_AMMO, PLAYER_START_AMMO, PLAYER_WALK_PER_TICK as WALK, RIFLE_AMMO } from '../../src/core/tuning.ts';
-import { down, frame, hold, idle, intent, moves, runCase, runCaseEaten, runCaseWithQ, runKeys, startAndSetup, up, type ControlCase } from './keys.ts';
+import { down, frame, hold, holdingShift, idle, intent, moves, runCase, runCaseEaten, runCaseWithQ, runKeys, startAndSetup, up, type ControlCase } from './keys.ts';
 import { stateOf, useBrowser, type Look } from './page.ts';
 
 const near = (v: number, digits = 9): number => expect.closeTo(v, digits) as number;
@@ -22,8 +24,8 @@ const LEFT_RAD = (-2 * Math.PI * K) / BAM_TURN;
 
 const CASES: readonly ControlCase[] = [
   {
-    name: 'W+D moves along the diagonal, 0.08 a tick in all',
-    steps: hold(['KeyW', 'KeyD'], 1),
+    name: 'Shift+W+D moves along the diagonal, 0.08 a tick in all',
+    steps: holdingShift(hold(['KeyW', 'KeyD'], 1)),
     want: [intent({ move: 1, strafe: 1 })],
     effect(looks, s0) {
       expect(moves(looks, s0)).toEqual([[near(WALK / Math.SQRT2), near(WALK / Math.SQRT2)]]);
@@ -36,8 +38,8 @@ const CASES: readonly ControlCase[] = [
     effect: (looks, s0) => expect(moves(looks, s0)).toEqual([[near(WALK), 0], [near(WALK), 0], [0, 0]]),
   },
   {
-    name: 'W+ArrowLeft+Space: the turn first, then the step along the new bearing, and a rifle shot',
-    steps: hold(['KeyW', 'ArrowLeft', 'Space'], 1),
+    name: 'Shift+W+ArrowLeft+Space: the turn first, then the step along the new bearing, and a rifle shot',
+    steps: holdingShift(hold(['KeyW', 'ArrowLeft', 'Space'], 1)),
     want: [intent({ move: 1, turnBam: -K, fire: 1 })],
     frames: [0],
     effect(looks, s0) {
@@ -48,8 +50,8 @@ const CASES: readonly ControlCase[] = [
     },
   },
   {
-    name: 'W+ArrowLeft+Space+E+2, five keys in one tick: the turn and the step, the launcher selected and fired',
-    steps: hold(['KeyW', 'ArrowLeft', 'Space', 'KeyE', 'Digit2'], 1),
+    name: 'Shift+W+ArrowLeft+Space+E+2, five keys in one tick with Shift held: the turn and the step, the launcher selected and fired',
+    steps: holdingShift(hold(['KeyW', 'ArrowLeft', 'Space', 'KeyE', 'Digit2'], 1)),
     want: [intent({ move: 1, turnBam: -K, fire: 1, use: 1, weapon: 2 })],
     frames: [0],
     effect(looks, s0) {

@@ -1,8 +1,11 @@
 // Key scripts for the e2e control tests: real key presses on the built page
 // (page.keyboard, Playwright's key names, which are the KeyboardEvent codes the
-// controls bind: KeyW, ArrowLeft, Space, Digit2, KeyE, Shift+KeyI) and frames
-// of the agent's keyboard clock (advance(n, 'keys'): a frame's first tick takes
-// the presses latched since the last first tick, later ticks the held keys).
+// controls bind: KeyW, ArrowLeft, Space, Digit2, KeyE, Shift+KeyI, ShiftLeft) and
+// frames of the agent's keyboard clock (advance(n, 'keys'): a frame's first tick
+// takes the presses latched since the last first tick, later ticks the held
+// keys). A step that pins the keyboard's full turn or strafe rate
+// (KEY_TURN_BAM_PER_TICK, a whole walk) holds ShiftLeft through its keys
+// (holdingShift), as a player does for them.
 //
 // A case runs three ways (the first two planned layers), each on a fresh page:
 // - as written: the page's sim is the twin's for the intents the keys must give,
@@ -30,6 +33,10 @@ export const frame = (ticks = 1): KeyStep => ({ kind: 'frame', ticks });
 export const frames = (n: number): KeyStep[] => Array.from({ length: n }, () => frame());
 /** Keys pressed in order, held for `n` one-tick frames, then released. */
 export const hold = (keys: readonly string[], n: number): KeyStep[] => [...keys.map(down), ...frames(n), ...keys.map(up)];
+/** The Shift key a step holds for the keyboard's full turn and strafe rates: ShiftLeft (KeyboardEvent.code), Playwright's Shift. */
+export const SHIFT = 'ShiftLeft';
+/** The steps with ShiftLeft held through them: pressed first and released last, so every key between reports Shift. */
+export const holdingShift = (steps: readonly KeyStep[]): KeyStep[] => [down(SHIFT), ...steps, up(SHIFT)];
 
 export const intent = (o: Partial<TickIntent>): TickIntent => ({ ...IDLE_INTENT, ...o });
 export const idle = (n: number): TickIntent[] => Array<TickIntent>(n).fill(IDLE_INTENT);

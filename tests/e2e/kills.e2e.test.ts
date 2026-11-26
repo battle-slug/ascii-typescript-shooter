@@ -2,12 +2,13 @@
 // "Add a counter of monsters killed"), real keys and the agent's clock at
 // 1280x720 CSS px and dpr 1, ?agent=1&lockstep=1: #glyph-kills at the view's
 // bottom left, KILLS n, n the creatures in state dead.
-// - The fire test's hit path, 7 ticks of ArrowLeft and then Space held, hits
-//   gunner 1 on ticks 8, 14, 20 and 26, and the fourth kills it: the counter
-//   reads KILLS 0 to tick 25 and KILLS 1 on tick 26's frame, on every frame
-//   the dead count of state().actors; the kill writes its text once, and no
-//   live region in the page (role status, alert or log, or aria-live) is
-//   written at all: a kill is never announced.
+// - The fire test's hit path, 7 ticks of ArrowLeft with Shift held (ShiftLeft:
+//   the keyboard's full turn, KEY_TURN_BAM_PER_TICK a tick) and then Space
+//   held, hits gunner 1 on ticks 8, 14, 20 and 26, and the fourth kills it:
+//   the counter reads KILLS 0 to tick 25 and KILLS 1 on tick 26's frame, on
+//   every frame the dead count of state().actors; the kill writes its text
+//   once, and no live region in the page (role status, alert or log, or
+//   aria-live) is written at all: a kill is never announced.
 // - Behind the start dialog it reads KILLS 0, a plain element (no role, not
 //   live, not aria-hidden) that the dialog covers. Idle, the player dies on
 //   tick 683: the counter still reads KILLS 0, unwritten, and the death writes
@@ -18,7 +19,7 @@ import { KEY_TURN_BAM_PER_TICK as K } from '../../src/core/tuning.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { KILLS_ID } from '../../src/web/ui/status.ts';
 import { gunnerOf } from './creature.ts';
-import { idle, intent, startAndSetup } from './keys.ts';
+import { idle, intent, SHIFT, startAndSetup } from './keys.ts';
 import { watchWrites, writes } from './labels.ts';
 import { stateOf, useBrowser, type Look } from './page.ts';
 
@@ -37,9 +38,11 @@ describe('the kill counter, on the built page', () => {
     const g = await browser.open();
     await startAndSetup(g);
     await watchWrites(g);
+    await g.down(SHIFT);
     await g.down('ArrowLeft');
     for (let t = 1; t <= 7; t++) await g.advanceKeys(LEFT);
     await g.up('ArrowLeft');
+    await g.up(SHIFT);
     await g.down('Space');
     const looks: Look[] = [];
     const counted: number[] = [];

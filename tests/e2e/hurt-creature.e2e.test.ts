@@ -1,10 +1,11 @@
 // A creature hit by the player's shot turns red for a moment, on the built
 // page (R9; in mono R11's dimming), with real keys at 1280x720 CSS px and dpr
-// 1, ?agent=1&lockstep=1. The hit is the fire test's: 7 ticks of ArrowLeft,
-// then a tap of Space, hit gunner 1 on tick 8 (20 to 15), 8 cells off, drawn
-// as its 3-row figure. It is then winding up its shot at the player (its
-// hitscan warning, which fires on tick 16), and a hit never cancels a
-// wind-up, so the moment shows both cues the hit has on a creature:
+// 1, ?agent=1&lockstep=1. The hit is the fire test's: 7 ticks of ArrowLeft
+// with Shift held (ShiftLeft: the keyboard's full turn, KEY_TURN_BAM_PER_TICK
+// a tick), then a tap of Space, hit gunner 1 on tick 8 (20 to 15), 8 cells
+// off, drawn as its 3-row figure. It is then winding up its shot at the
+// player (its hitscan warning, which fires on tick 16), and a hit never
+// cancels a wind-up, so the moment shows both cues the hit has on a creature:
 // - tick 8 to 19 (HURT_TICKS ticks from the hit): every cell of entity 1 in
 //   the tint (HURT_TINT), whatever its light, but its letter while its warning
 //   lasts (to tick 15), which keeps its reverse video in a hit warning's ink
@@ -41,13 +42,13 @@ import { GUNNER_HEALTH, KEY_TURN_BAM_PER_TICK as K, RIFLE_DAMAGE } from '../../s
 import { Pose, SIZE_EPOCH_TICKS, type PoseId } from '../../src/core/typeset/creature-art.ts';
 import { HURT_TINT, HURT_WARN } from '../../src/core/typeset/palette.gen.ts';
 import { drawnArt, entityCells, expectRed, GUNNER, gunnerOf } from './creature.ts';
-import { intent, startAndSetup } from './keys.ts';
+import { intent, SHIFT, startAndSetup } from './keys.ts';
 import { sceneAt, stateOf, useBrowser, type Game, type Look } from './page.ts';
 
 const LEFT = intent({ turnBam: -K });
 const FIRE = intent({ fire: 1 });
 const ATLAS = buildAtlas();
-/** The hit's tick: the fire test's tap of Space after 7 ticks of ArrowLeft. */
+/** The hit's tick: the fire test's tap of Space after 7 ticks of Shift+ArrowLeft. */
 const HIT = 8;
 
 interface Rect {
@@ -120,13 +121,15 @@ async function onScreen(g: Game, v: Look): Promise<OnScreen> {
   return { body: mean(inkPixels(t, L, body, r)), letter: mean(inkPixels(t, L, new Set([letterCell]), r)) };
 }
 
-/** Starts, then 7 keyboard ticks of ArrowLeft: the fire test's aim at gunner 1, 8 cells off; the look on tick 7. */
+/** Starts, then 7 keyboard ticks of ArrowLeft with Shift held: the fire test's aim at gunner 1, 8 cells off; the look on tick 7. */
 async function aimAtGunner(g: Game): Promise<Look> {
   await startAndSetup(g);
+  await g.down(SHIFT);
   await g.down('ArrowLeft');
   let v: Look | null = null;
   for (let i = 0; i < 7; i++) v = await g.advanceKeys(LEFT);
   await g.up('ArrowLeft');
+  await g.up(SHIFT);
   const at7 = v as Look;
   expect(gunnerOf(stateOf(at7)), 'tick 7: gunner 1 unhurt, winding up its shot at the player').toMatchObject({ health: GUNNER_HEALTH, state: 'attacking' });
   return at7;
@@ -135,7 +138,7 @@ async function aimAtGunner(g: Game): Promise<Look> {
 describe('a creature hit turns red, on the built page', () => {
   const browser = useBrowser();
 
-  it("ArrowLeft for 7 ticks, then a tap of Space: gunner 1, hit on tick 8 (20 to 15), is red for HURT_TICKS ticks in its attack pose, then its pain pose, its warning letter in a hit warning's ink, its body's pixels redder by 30 or more; back on tick 20; the frames the twin's", async () => {
+  it("Shift+ArrowLeft for 7 ticks, then a tap of Space: gunner 1, hit on tick 8 (20 to 15), is red for HURT_TICKS ticks in its attack pose, then its pain pose, its warning letter in a hit warning's ink, its body's pixels redder by 30 or more; back on tick 20; the frames the twin's", async () => {
     const g = await browser.open();
     const v7 = await aimAtGunner(g);
     expect(entityCells(v7, GUNNER).at.some(([c, r]) => [HURT_TINT, HURT_WARN].includes(sceneAt(v7, c, r).fg)), 'tick 7: no cell red').toBe(false);
@@ -163,7 +166,7 @@ describe('a creature hit turns red, on the built page', () => {
     expect(Math.abs(back.body.redness - base.body.redness), `tick ${HIT + HURT_TICKS}: its body's mean R − G back (${back.body.redness.toFixed(1)} against ${base.body.redness.toFixed(1)})`).toBeLessThanOrEqual(10);
   });
 
-  it('Space held after 7 ticks of ArrowLeft: hits on ticks 8, 14, 20 and 26 kill gunner 1, which stays drawn where it fell, red and in pain, on every typeset before M (40), and is gone from M', async () => {
+  it('Space held after 7 ticks of Shift+ArrowLeft: hits on ticks 8, 14, 20 and 26 kill gunner 1, which stays drawn where it fell, red and in pain, on every typeset before M (40), and is gone from M', async () => {
     const g = await browser.open();
     const v7 = await aimAtGunner(g);
     const base = await onScreen(g, v7);

@@ -18,7 +18,8 @@
 //   between two calls is one tick of each, and advance(1, 'keys') is one 60 Hz
 //   frame. advance(n) and advance(n, intent) never take the keyboard: what it
 //   queued waits for the next 'keys' call. Both forms return 0 while paused,
-//   and the resume drops whatever was queued.
+//   and the resume drops whatever was queued. A tick that pins the keyboard's
+//   full turn or strafe (KEY_TURN_BAM_PER_TICK, a whole walk) has Shift held.
 // - ?record=1 records those ticks as it records the agent's: the replay text,
 //   run at seed 0, ends on the page's simHash.
 
@@ -167,9 +168,12 @@ describe('window.__glyph.read()', () => {
 });
 
 describe("window.__glyph.clock.advance(n, 'keys')", () => {
-  it("takes it all on its first tick, one 60 Hz frame: the turn, then the step, the launcher selected and fired, immortal mode on", () => {
+  it("takes it all on its first tick, one 60 Hz frame, with Shift held: the turn (the keyboard's full rate), then the step, the launcher selected and fired, immortal mode on", async () => {
     const g = hook();
+    // The latched presses the test before queued: Shift held across the tick that takes them.
+    await userEvent.keyboard('{Shift>}');
     advance('keys', intent({ move: 1, turnBam: -K, fire: 1, weapon: 2, toggleImmortal: 1 }));
+    await userEvent.keyboard('{/Shift}');
     const r = g.read();
     expect(r.controls, 'the tick took the queue').toEqual(NOTHING);
     expect(r.state?.player).toMatchObject({ weapon: 2, ammo: 45, immortal: true, fireCooldown: 40 });
@@ -201,8 +205,10 @@ describe("window.__glyph.clock.advance(n, 'keys')", () => {
     advance(undefined, IDLE, IDLE);
     advance(TURN, TURN);
     expect(g.read().controls, 'still queued').toEqual({ keys: ['KeyD'], held: Button.StrafeRight, pressed: Button.StrafeRight, weapon: 0, immortal: 0 });
+    // With Shift held: the keyboard's full strafe, a whole walk.
+    await userEvent.keyboard('{Shift>}');
     advance('keys', D, D);
-    await userEvent.keyboard('{/d}');
+    await userEvent.keyboard('{/Shift}{/d}');
     advance(TURN, TURN);
     advance('keys', IDLE);
     expectTwin('the two forms');

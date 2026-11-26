@@ -10,6 +10,11 @@
 //   named effect: the step along the facing, the strafe, the turn, the
 //   rifle's shots and its hit on gunner 1, the door, the weapons and the
 //   cooldown they share, the fist's strike, immortal mode.
+// - The cases that pin the keyboard's full turn and strafe rates
+//   (KEY_TURN_BAM_PER_TICK a tick, a whole walk) hold ShiftLeft through their
+//   keys, as a player does for them: its keydown, which reports Shift, Shift
+//   on every keydown and keyup between, then its keyup, which does not, as the
+//   browser reports them.
 // - Negative controls in every case: the same script with each key replaced
 //   by KeyQ (no game key), and with no key at all, gives the idle twin, and the
 //   named effect fails there. Plain I, Shift+I as a key repeat, Shift+I
@@ -40,24 +45,26 @@ const LEVEL = read('../../levels/typesetter-test.txt');
 // ---------------------------------------------------------------------------
 // Key scripts
 
-/** A key script's step: a keydown (with Shift, or as a key repeat), a keyup, a resume's drop (dropControls), or one frame. */
+/** A key script's step: a keydown (with Shift, or as a key repeat), a keyup (with Shift or not), a resume's drop (dropControls), or one frame. */
 type Step =
   | { readonly kind: 'down'; readonly code: string; readonly shift: boolean; readonly repeat: boolean }
-  | { readonly kind: 'up'; readonly code: string }
+  | { readonly kind: 'up'; readonly code: string; readonly shift: boolean }
   | { readonly kind: 'drop' }
   | { readonly kind: 'frame'; readonly ticks: number };
 
 const down = (code: string, o: { readonly shift?: boolean; readonly repeat?: boolean } = {}): Step => ({ kind: 'down', code, shift: o.shift ?? false, repeat: o.repeat ?? false });
-const up = (code: string): Step => ({ kind: 'up', code });
+const up = (code: string, o: { readonly shift?: boolean } = {}): Step => ({ kind: 'up', code, shift: o.shift ?? false });
 const DROP: Step = { kind: 'drop' };
 /** One frame of `ticks` ticks (main.ts frame(): the first takes the latched presses). */
 const frame = (ticks = 1): Step => ({ kind: 'frame', ticks });
 /** `n` frames of one tick each, the 60 Hz tier. */
 const frames = (n: number): Step[] => Array.from({ length: n }, () => frame());
 /** Keys pressed in order, held for `n` 60 Hz frames, then released. */
-const hold = (codes: readonly string[], n: number): Step[] => [...codes.map((c) => down(c)), ...frames(n), ...codes.map(up)];
+const hold = (codes: readonly string[], n: number): Step[] => [...codes.map((c) => down(c)), ...frames(n), ...codes.map((c) => up(c))];
 /** A press and its release between two frames. */
-const tap = (code: string, o: { readonly shift?: boolean; readonly repeat?: boolean } = {}): Step[] => [down(code, o), up(code)];
+const tap = (code: string, o: { readonly shift?: boolean; readonly repeat?: boolean } = {}): Step[] => [down(code, o), up(code, o)];
+/** ShiftLeft held through the script: its keydown reports Shift, so does every keydown and keyup between, and its own keyup does not. */
+const shifted = (script: readonly Step[]): Step[] => [down('ShiftLeft', { shift: true }), ...script.map((st) => (st.kind === 'down' || st.kind === 'up' ? { ...st, shift: true } : st)), up('ShiftLeft')];
 const SHIFT_I = { shift: IMMORTAL_KEY.shift };
 
 /** The page's Session (its level and seed 0) at pixel4a-landscape, after the setup intents. */
@@ -162,12 +169,14 @@ interface Case {
 
 /**
  * One key held for 2 frames, then a frame with it released: each held tick steps the player by `step` (dx, dy) and
- * turns it by `turn` BAM, and the released tick does neither.
+ * turns it by `turn` BAM, and the released tick does neither. With `shift` ShiftLeft is held around the key, and the
+ * name says Shift+.
  */
-function moveCase(code: string, does: string, want: TickIntent, step: readonly [number, number], turn: number): Case {
+function moveCase(code: string, does: string, want: TickIntent, step: readonly [number, number], turn: number, shift = false): Case {
+  const keys = hold([code], 2);
   return {
-    name: `${code} ${does} a tick while held, and nothing once released`,
-    script: [...hold([code], 2), frame()],
+    name: `${shift ? 'Shift+' : ''}${code} ${does} a tick while held, and nothing once released`,
+    script: [...(shift ? shifted(keys) : keys), frame()],
     want: [want, want, IDLE_INTENT],
     effect(r, s0) {
       expect(moves(r, s0), 'its step a tick').toEqual([step, step, [0, 0]]);
@@ -182,10 +191,10 @@ const CASES: readonly Case[] = [
   moveCase('ArrowUp', 'moves 0.08 forward', FWD, [near(WALK), 0], 0),
   moveCase('KeyS', 'moves 0.08 back', BACK, [near(-WALK), 0], 0),
   moveCase('ArrowDown', 'moves 0.08 back', BACK, [near(-WALK), 0], 0),
-  moveCase('KeyA', 'strafes 0.08 left', intent({ strafe: -1 }), [0, near(-WALK)], 0),
-  moveCase('KeyD', 'strafes 0.08 right', intent({ strafe: 1 }), [0, near(WALK)], 0),
-  moveCase('ArrowLeft', 'turns KEY_TURN_BAM_PER_TICK left', LEFT, [0, 0], -K),
-  moveCase('ArrowRight', 'turns KEY_TURN_BAM_PER_TICK right', intent({ turnBam: K }), [0, 0], K),
+  moveCase('KeyA', 'strafes 0.08 left', intent({ strafe: -1 }), [0, near(-WALK)], 0, true),
+  moveCase('KeyD', 'strafes 0.08 right', intent({ strafe: 1 }), [0, near(WALK)], 0, true),
+  moveCase('ArrowLeft', 'turns KEY_TURN_BAM_PER_TICK left', LEFT, [0, 0], -K, true),
+  moveCase('ArrowRight', 'turns KEY_TURN_BAM_PER_TICK right', intent({ turnBam: K }), [0, 0], K, true),
   {
     name: 'a tap between two frames still counts once: the first tick of a 3-tick frame takes it, the next two are idle',
     script: [...tap('KeyW'), frame(3)],
@@ -205,8 +214,8 @@ const CASES: readonly Case[] = [
     effect: (r) => expect(r.states.map((s) => s.player.ammo)).toEqual(Array.from({ length: 13 }, (_, i) => PLAYER_START_AMMO - RIFLE_AMMO * (1 + Math.floor(i / RIFLE_PERIOD_TICKS)))),
   },
   {
-    name: 'ArrowLeft for 7 ticks, then a tap of Space: the rifle hits gunner 1 (20 to 15)',
-    script: [...hold(['ArrowLeft'], 7), ...tap('Space'), frame()],
+    name: 'Shift+ArrowLeft for 7 ticks, then a tap of Space: the rifle hits gunner 1 (20 to 15)',
+    script: [...shifted(hold(['ArrowLeft'], 7)), ...tap('Space'), frame()],
     want: [...Array<TickIntent>(7).fill(LEFT), FIRE],
     effect(r) {
       expect([gunner1(at(r, 7)), gunner1(at(r, 8))]).toEqual([GUNNER_HEALTH, GUNNER_HEALTH - RIFLE_DAMAGE]);
@@ -214,8 +223,8 @@ const CASES: readonly Case[] = [
     },
   },
   {
-    name: 'ArrowLeft for 6 ticks, then a tap of Space: the shot is spent and misses gunner 1, off the aim by one tick of turn',
-    script: [...hold(['ArrowLeft'], 6), ...tap('Space'), frame()],
+    name: 'Shift+ArrowLeft for 6 ticks, then a tap of Space: the shot is spent and misses gunner 1, off the aim by one tick of turn',
+    script: [...shifted(hold(['ArrowLeft'], 6)), ...tap('Space'), frame()],
     want: [...Array<TickIntent>(6).fill(LEFT), FIRE],
     effect(r) {
       expect(at(r, 7).player.ammo).toBe(PLAYER_START_AMMO - RIFLE_AMMO);
@@ -291,8 +300,8 @@ const CASES: readonly Case[] = [
     },
   },
   {
-    name: 'W+D moves along the diagonal, 0.08 a tick in all',
-    script: hold(['KeyW', 'KeyD'], 1),
+    name: 'Shift+W+D moves along the diagonal, 0.08 a tick in all',
+    script: shifted(hold(['KeyW', 'KeyD'], 1)),
     want: [intent({ move: 1, strafe: 1 })],
     effect(r, s0) {
       expect(moves(r, s0)).toEqual([[near(WALK / Math.SQRT2), near(WALK / Math.SQRT2)]]);
@@ -307,8 +316,8 @@ const CASES: readonly Case[] = [
     effect: (r, s0) => expect(moves(r, s0)).toEqual([[near(WALK), 0], [near(WALK), 0], [0, 0]]),
   },
   {
-    name: 'W+ArrowLeft+Space: the turn first, then the step along the new bearing, and a rifle shot',
-    script: hold(['KeyW', 'ArrowLeft', 'Space'], 1),
+    name: 'Shift+W+ArrowLeft+Space: the turn first, then the step along the new bearing, and a rifle shot',
+    script: shifted(hold(['KeyW', 'ArrowLeft', 'Space'], 1)),
     want: [intent({ move: 1, turnBam: -K, fire: 1 })],
     effect(r, s0) {
       expect(at(r, 1).player.yaw).toBe(BAM_TURN - K);
@@ -317,8 +326,8 @@ const CASES: readonly Case[] = [
     },
   },
   {
-    name: 'W+ArrowLeft+Space+E+2, five keys in one tick: the turn and the step, the launcher selected and fired',
-    script: hold(['KeyW', 'ArrowLeft', 'Space', 'KeyE', 'Digit2'], 1),
+    name: 'Shift+W+ArrowLeft+Space+E+2, five keys in one tick with Shift held: the turn and the step, the launcher selected and fired',
+    script: shifted(hold(['KeyW', 'ArrowLeft', 'Space', 'KeyE', 'Digit2'], 1)),
     want: [intent({ move: 1, turnBam: -K, fire: 1, use: 1, weapon: 2 })],
     effect(r, s0) {
       expect(at(r, 1).player).toMatchObject({ yaw: BAM_TURN - K, weapon: 2, ammo: PLAYER_START_AMMO - LAUNCHER_AMMO });

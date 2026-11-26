@@ -58,12 +58,12 @@ const IMMORTAL_UI = 'src/web/ui/immortal.ts';
 /** The tests the mutants run (their exact titles in tests/e2e/). */
 const T = Object.freeze({
   w: { file: 'move.e2e.test.ts', title: 'KeyW moves 0.08 forward a tick while held, and nothing once released' },
-  a: { file: 'move.e2e.test.ts', title: 'KeyA strafes 0.08 left a tick while held, and nothing once released' },
-  left: { file: 'move.e2e.test.ts', title: 'ArrowLeft turns KEY_TURN_BAM_PER_TICK left a tick while held, and nothing once released' },
+  a: { file: 'move.e2e.test.ts', title: 'Shift+KeyA strafes 0.08 left a tick while held, and nothing once released' },
+  left: { file: 'move.e2e.test.ts', title: 'Shift+ArrowLeft turns KEY_TURN_BAM_PER_TICK left a tick while held, and nothing once released' },
   space: { file: 'fire-use.e2e.test.ts', title: 'Space held fires the rifle: ammo 49 from tick 1, a shot on ticks 1, 7 and 13; the first, at the east wall, and its impact are the twin frames' },
   hit: {
     file: 'fire-use.e2e.test.ts',
-    title: "ArrowLeft for 7 ticks and W for 20, then a tap of Space: gunner 1, 6 cells off, is hit, and the hit's impact sits below the eye (at its mid-height); the frames of the hit and its impact are the twin frames",
+    title: "Shift+ArrowLeft for 7 ticks and W for 20, then a tap of Space: gunner 1, 6 cells off, is hit, and the hit's impact sits below the eye (at its mid-height); the frames of the hit and its impact are the twin frames",
   },
   door: { file: 'fire-use.e2e.test.ts', title: "E at the mech-room door (door-use's first 186 ticks): the door opens on that tick, by DOOR_SPEED" },
   launcher: { file: 'weapon.e2e.test.ts', title: 'the rifle at Start, then 2: the launcher at rest at the bottom centre, the twin frame, the same on screen; Space fires it' },
@@ -96,11 +96,11 @@ const T = Object.freeze({
   tint: {
     file: 'hurt-creature.e2e.test.ts',
     title:
-      "ArrowLeft for 7 ticks, then a tap of Space: gunner 1, hit on tick 8 (20 to 15), is red for HURT_TICKS ticks in its attack pose, then its pain pose, its warning letter in a hit warning's ink, its body's pixels redder by 30 or more; back on tick 20; the frames the twin's",
+      "Shift+ArrowLeft for 7 ticks, then a tap of Space: gunner 1, hit on tick 8 (20 to 15), is red for HURT_TICKS ticks in its attack pose, then its pain pose, its warning letter in a hit warning's ink, its body's pixels redder by 30 or more; back on tick 20; the frames the twin's",
   },
   kill: {
     file: 'hurt-creature.e2e.test.ts',
-    title: 'Space held after 7 ticks of ArrowLeft: hits on ticks 8, 14, 20 and 26 kill gunner 1, which stays drawn where it fell, red and in pain, on every typeset before M (40), and is gone from M',
+    title: 'Space held after 7 ticks of Shift+ArrowLeft: hits on ticks 8, 14, 20 and 26 kill gunner 1, which stays drawn where it fell, red and in pain, on every typeset before M (40), and is gone from M',
   },
   tintMono: {
     file: 'hurt-creature.e2e.test.ts',

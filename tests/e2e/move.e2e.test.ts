@@ -1,8 +1,9 @@
 // Moving and turning on the built page with real keys (the planned bindings, through
 // main.ts, devices.ts and the agent's keyboard clock): W and Up step 0.08 a
-// tick forward, S and Down back, A and D strafe, Left and Right turn
-// KEY_TURN_BAM_PER_TICK a tick, while held and not once released. The player
-// starts facing east (yaw 0): forward is +x, screen-right +y.
+// tick forward, S and Down back; with Shift held (ShiftLeft), the keyboard's
+// full rates, A and D strafe 0.08 a tick and Left and Right turn
+// KEY_TURN_BAM_PER_TICK a tick; each while held and not once released. The
+// player starts facing east (yaw 0): forward is +x, screen-right +y.
 //
 // Each binding runs as written (the twin for its intents, and its effect), with
 // KeyQ (the idle twin; the effect fails) and under its key-eater (the positive
@@ -12,16 +13,20 @@ import { describe, expect, it } from 'vitest';
 import { BAM_TURN } from '../../src/core/math/angle.ts';
 import type { TickIntent } from '../../src/core/sim/input.ts';
 import { KEY_TURN_BAM_PER_TICK as K, PLAYER_WALK_PER_TICK as WALK } from '../../src/core/tuning.ts';
-import { frame, hold, idle, intent, moves, runCase, runCaseEaten, runCaseWithQ, type ControlCase } from './keys.ts';
+import { frame, hold, holdingShift, idle, intent, moves, runCase, runCaseEaten, runCaseWithQ, type ControlCase } from './keys.ts';
 import { stateOf, useBrowser } from './page.ts';
 
 const near = (v: number): number => expect.closeTo(v, 9) as number;
 
-/** One key held for 2 frames, then a frame released: a step of `step` and a turn of `turn` BAM each held tick, nothing after. */
-function moveCase(key: string, does: string, want: TickIntent, step: readonly [number, number], turn: number): ControlCase {
+/**
+ * One key held for 2 frames, then a frame released: a step of `step` and a turn of `turn` BAM each held tick, nothing
+ * after. With `shift` ShiftLeft is held around the key, and the name says Shift+.
+ */
+function moveCase(key: string, does: string, want: TickIntent, step: readonly [number, number], turn: number, shift = false): ControlCase {
+  const keys = hold([key], 2);
   return {
-    name: `${key} ${does} a tick while held, and nothing once released`,
-    steps: [...hold([key], 2), frame()],
+    name: `${shift ? 'Shift+' : ''}${key} ${does} a tick while held, and nothing once released`,
+    steps: [...(shift ? holdingShift(keys) : keys), frame()],
     want: [want, want, ...idle(1)],
     effect(looks, s0) {
       expect(moves(looks, s0), 'its step a tick').toEqual([step, step, [0, 0]]);
@@ -35,10 +40,10 @@ const CASES: readonly ControlCase[] = [
   moveCase('ArrowUp', 'moves 0.08 forward', intent({ move: 1 }), [near(WALK), 0], 0),
   moveCase('KeyS', 'moves 0.08 back', intent({ move: -1 }), [near(-WALK), 0], 0),
   moveCase('ArrowDown', 'moves 0.08 back', intent({ move: -1 }), [near(-WALK), 0], 0),
-  moveCase('KeyA', 'strafes 0.08 left', intent({ strafe: -1 }), [0, near(-WALK)], 0),
-  moveCase('KeyD', 'strafes 0.08 right', intent({ strafe: 1 }), [0, near(WALK)], 0),
-  moveCase('ArrowLeft', 'turns KEY_TURN_BAM_PER_TICK left', intent({ turnBam: -K }), [0, 0], -K),
-  moveCase('ArrowRight', 'turns KEY_TURN_BAM_PER_TICK right', intent({ turnBam: K }), [0, 0], K),
+  moveCase('KeyA', 'strafes 0.08 left', intent({ strafe: -1 }), [0, near(-WALK)], 0, true),
+  moveCase('KeyD', 'strafes 0.08 right', intent({ strafe: 1 }), [0, near(WALK)], 0, true),
+  moveCase('ArrowLeft', 'turns KEY_TURN_BAM_PER_TICK left', intent({ turnBam: -K }), [0, 0], -K, true),
+  moveCase('ArrowRight', 'turns KEY_TURN_BAM_PER_TICK right', intent({ turnBam: K }), [0, 0], K, true),
 ];
 
 describe('moving and turning, real keys on the built page', () => {
