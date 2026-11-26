@@ -160,6 +160,22 @@ describe('the take', () => {
     expect(s.act.ammo).toBe(ammo + AMMO_DROP);
   });
 
+  it('the take radius is PLAYER_RADIUS + PICKUP_RADIUS, bounded from both sides: put 0.01 beyond it, an idle tick takes nothing; put 0.01 within it, an idle tick takes the drop', () => {
+    for (const [gap, taken] of [
+      [TAKE + 0.01, false],
+      [TAKE - 0.01, true],
+    ] as const) {
+      const { s, at } = killed();
+      // Put by hand on the drop's row, west of it: an idle tick moves nobody (the room's one creature is dead).
+      s.player.body.x = at[0] - gap;
+      s.player.body.y = at[1];
+      const ammo = s.act.ammo;
+      stepSim(s, IDLE_INTENT);
+      expect(distTo(s, at), `${gap} off: the player where it was put`).toBeCloseTo(gap, 12);
+      expect([s.act.ammo, s.act.cDrop[0]], `${gap} off the drop`).toEqual(taken ? [ammo + AMMO_DROP, 1] : [ammo, 0]);
+    }
+  });
+
   it(`at AMMO_MAX the drop stays on the floor; at AMMO_MAX - 1 it is taken, up to AMMO_MAX`, () => {
     const { s, at } = killed();
     s.act.ammo = AMMO_MAX;
