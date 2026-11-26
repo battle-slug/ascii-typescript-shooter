@@ -10,10 +10,11 @@
 // ships what BANNED lists: pointer lock, mouse look, a hidden cursor (the game
 // is keyboard-only) or "doom" (an original game). Production ships the page
 // shell, the start and pause dialog, the key legend strip, immortal mode's
-// label, and the kill counter and the out-of-ammo signal, which are
-// production UI; the legend's dev group is compiled out. dist-check requires
-// the counter's and the signal's ids and words (REQUIRED), so a production
-// page built without them fails it, as it fails one without the font notice.
+// label with its stats, and the kill counter and the out-of-ammo signal,
+// which are production UI; the legend's dev group is compiled out.
+// dist-check requires the counter's and the signal's ids and words and the
+// stats' id and word (REQUIRED), so a production page built without them
+// fails it, as it fails one without the font notice.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -25,12 +26,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSession } from '../../src/core/dev-formats.ts';
 import { FONT_CREDITS } from '../../src/core/font/credits.ts';
 import { DIALOG_TEXT } from '../../src/core/input/dialog.ts';
-import { IMMORTAL_LABEL, immortalMessage } from '../../src/core/input/immortal.ts';
+import { IMMORTAL_LABEL, immortalMessage, immortalStats } from '../../src/core/input/immortal.ts';
 import { PLAYER_LEGEND } from '../../src/core/input/legend.ts';
 import { AMMO_BACK_MESSAGE, AMMO_LOW, AMMO_OUT, ammoText, killsText } from '../../src/core/input/status.ts';
 import { CVD_RGB, ENTRIES } from '../../src/core/typeset/palette.gen.ts';
 import { stampCsp } from '../../tools/csp.ts';
-import { BANNED, checkCsp, checkDist, DEV_FORMAT_MARKS, FORBIDDEN, NOTICE, REQUIRED, STATUS_MARKS } from '../../tools/dist-check.ts';
+import { BANNED, checkCsp, checkDist, DEV_FORMAT_MARKS, FORBIDDEN, IMMORTAL_STATS_MARKS, NOTICE, REQUIRED, STATUS_MARKS } from '../../tools/dist-check.ts';
 
 /** The ?cvd= rows' creature entries under each simulation, as the minifier prints them (dev and preview only). */
 const CVD_MARKS = [0, 1, 2].map((k) => [...CVD_RGB.subarray((k * ENTRIES + 28) * 3, (k * ENTRIES + 40) * 3)].join(','));
@@ -47,6 +48,10 @@ const DIALOG_ID = 'glyph-dialog';
 const DEV_LEGEND_MARK = 'context loss';
 /** src/web/ui/immortal.ts IMMORTAL_ID and IMMORTAL_STATUS_ID: immortal mode's label and status line (production UI). */
 const IMMORTAL_IDS = ['glyph-immortal', 'glyph-immortal-status'];
+/** src/web/ui/immortal.ts IMMORTAL_STATS_ID: the label's stats, the hits and the would-be health (production UI). */
+const IMMORTAL_STATS_ID = 'glyph-immortal-stats';
+/** The stats' two words, with the space before each number (core/input/immortal.ts immortalStats). */
+const STATS_WORDS = immortalStats(0, 0).split('\n').map((line) => line.replace(/\d+$/, ''));
 /** src/web/ui/status.ts KILLS_ID, AMMO_ID and AMMO_STATUS_ID: the kill counter, the out-of-ammo signal and its status line (production UI). */
 const STATUS_IDS = ['glyph-kills', 'glyph-ammo', 'glyph-ammo-status'];
 /** src/core/session.ts: the SessionError a Session made without the dev formats throws for each (tests/session/dev-formats.test.ts). */
@@ -127,11 +132,20 @@ describe('checkDist', () => {
 
   it("requires the kill counter's and the out-of-ammo signal's ids and words too, which production UI ships in every build (none a dev-only string): a page without them fails", () => {
     expect(STATUS_MARKS).toEqual([...STATUS_IDS, killsText(0).split(' ')[0], ammoText(AMMO_OUT + 5).split('\n')[0], ammoText(AMMO_LOW).split('\n')[0]]);
-    expect(REQUIRED).toEqual([...NOTICE, ...STATUS_MARKS]);
+    expect(REQUIRED).toEqual([...NOTICE, ...STATUS_MARKS, ...IMMORTAL_STATS_MARKS]);
     expect(FORBIDDEN.filter((f) => STATUS_MARKS.some((m: string) => m.includes(f)))).toEqual([]);
-    const notice = NOTICE.join(' ');
-    expect(checkDist(`<script>${notice}</script>`)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...STATUS_MARKS] });
-    expect(checkDist(`<script>${notice} ${STATUS_MARKS.join(' ')}</script>`).ok).toBe(true);
+    const rest = [...NOTICE, ...IMMORTAL_STATS_MARKS].join(' ');
+    expect(checkDist(`<script>${rest}</script>`)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...STATUS_MARKS] });
+    expect(checkDist(`<script>${rest} ${STATUS_MARKS.join(' ')}</script>`).ok).toBe(true);
+  });
+
+  it("requires immortal mode's stats too, the span's id and HITS, which production UI ships in every build (none a dev-only string): a page without them fails", () => {
+    expect(IMMORTAL_STATS_MARKS).toEqual([IMMORTAL_STATS_ID, STATS_WORDS[0]]);
+    expect(STATS_WORDS).toEqual(['HITS ', 'HP ']);
+    expect(FORBIDDEN.filter((f) => IMMORTAL_STATS_MARKS.some((m: string) => m.includes(f)))).toEqual([]);
+    const rest = [...NOTICE, ...STATUS_MARKS].join(' ');
+    expect(checkDist(`<script>${rest}</script>`)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...IMMORTAL_STATS_MARKS] });
+    expect(checkDist(`<script>${rest} ${IMMORTAL_STATS_MARKS.join(' ')}</script>`).ok).toBe(true);
   });
 
   it("the dev formats' marks are their own output: the golden frame's first header key, the annotated frame's format and a field of the sim summary", () => {
@@ -230,9 +244,9 @@ describe('the built page', () => {
     expect(preview.includes(DEV_LEGEND_MARK)).toBe(true);
   });
 
-  it("production ships immortal mode's label and status line: their ids, the label and both messages; none of it is a dev-only string", () => {
-    for (const t of [...IMMORTAL_IDS, IMMORTAL_LABEL, immortalMessage(true), immortalMessage(false)]) expect(production, t).toContain(t);
-    expect(FORBIDDEN.filter((f) => IMMORTAL_IDS.some((id) => id.includes(f)) || [IMMORTAL_LABEL, immortalMessage(true), immortalMessage(false)].some((t) => t.includes(f)))).toEqual([]);
+  it("production ships immortal mode's label, its stats and its status line: their ids, the label, the stats' words and both messages; none of it is a dev-only string", () => {
+    for (const t of [...IMMORTAL_IDS, IMMORTAL_STATS_ID, IMMORTAL_LABEL, ...STATS_WORDS, immortalMessage(true), immortalMessage(false)]) expect(production, t).toContain(t);
+    expect(FORBIDDEN.filter((f) => [...IMMORTAL_IDS, IMMORTAL_STATS_ID].some((id) => id.includes(f)) || [IMMORTAL_LABEL, ...STATS_WORDS, immortalMessage(true), immortalMessage(false)].some((t) => t.includes(f)))).toEqual([]);
   });
 
   it("production ships the kill counter, the out-of-ammo signal and its status line: their ids, KILLS, OUT OF AMMO, LOW AMMO and the status messages' words, and the labels' font steps; the dev HUD's id is absent", () => {
@@ -251,6 +265,13 @@ describe('the built page', () => {
     let stripped = production;
     for (const m of [...STATUS_MARKS].sort((a: string, b: string) => b.length - a.length)) stripped = stripped.replaceAll(m, '');
     expect(checkDist(stripped)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...STATUS_MARKS] });
+  });
+
+  it("dist-check fails a production page without immortal mode's stats (as the span mounted behind __DEV_TOOLS__ would build): their id and HITS are reported missing, and nothing else", () => {
+    let stripped = production;
+    for (const m of IMMORTAL_STATS_MARKS) stripped = stripped.replaceAll(m, '');
+    expect(stripped.includes(IMMORTAL_IDS[0] ?? '-'), "IMMORTAL's own id stays").toBe(true);
+    expect(checkDist(stripped)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...IMMORTAL_STATS_MARKS] });
   });
 
   it('production and preview, stamped: the CSP hashes recomputed from the page are exactly its policy', () => {
