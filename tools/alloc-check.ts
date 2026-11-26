@@ -28,13 +28,17 @@
 // strikes and the swaps to it and back, the slow refill's rounds landing and
 // the rifle's shots of them, and the drops of the arena's 12 kills on the
 // floor on every tick (sim/actors.ts; the stress replay holds the drops and
-// the refill's shots, but no strike); plus a layout change (LAYOUT_CHANGE)
-// during the warm-up: portrait to landscape to the tallest preset, whose view
-// outgrows 64 rows. No case's measured window holds a live creature beside a
-// live player, or a walking player: the chase, the separation, a creature's
-// claim and the player's walk allocate today (the test level's dry run,
-// tests/replays/dry-run.replay.txt, looped, shows it), paths outside the
-// check's reach so far.
+// the refill's shots, but no strike); the walk-route-mixed stream
+// (tests/fixtures/alloc, on levels/typesetter-test.txt) at 30, walk-route with
+// every other strafe tick at half a walk, so the intents every step checks
+// hold whole and half strafes, small integers and doubles (TickIntent.strafe
+// is an amount; its player dies in the warm-up, as walk-route's does); plus a
+// layout change (LAYOUT_CHANGE) during the warm-up: portrait to landscape to
+// the tallest preset, whose view outgrows 64 rows. No case's measured window
+// holds a live creature beside a live player, or a walking player: the chase,
+// the separation, a creature's claim and the player's walk allocate today (the
+// test level's dry run, tests/replays/dry-run.replay.txt, looped, shows it),
+// paths outside the check's reach so far.
 // Looped, the two replays' players hold fire until they run out of ammo:
 // stress-arena's runs dry and lives, so its measured windows hold the rifle
 // shots of the slow refill (sim/actors.ts stepRefill: REFILL_AMMO rounds each
@@ -103,11 +107,18 @@ export const WEAPON_RANGE: AllocCase = { replay: 'weapon-range', tier: 60, layou
  */
 export const DRY_ARENA: AllocCase = { replay: 'dry-arena', tier: 60, layouts: [], file: 'tests/fixtures/alloc/dry-arena.replay.txt' };
 
+/**
+ * The walk-route-mixed stream: walk-route with every other strafe tick at half a walk (intent=v4), at the 30 Hz tier,
+ * so every step's intent check reads whole and half strafes, small integers and doubles, in one stream.
+ */
+export const WALK_ROUTE_MIXED: AllocCase = { replay: 'walk-route-mixed', tier: 30, layouts: [], file: 'tests/fixtures/alloc/walk-route-mixed.replay.txt' };
+
 /** The CI matrix. */
 export const CASES: readonly AllocCase[] = [
   ...['stress-arena', 'crowd-alert'].flatMap((replay) => TIERS.map((tier) => ({ replay, tier, layouts: [] }))),
   WEAPON_RANGE,
   DRY_ARENA,
+  WALK_ROUTE_MIXED,
   { replay: 'stress-arena', tier: 60, layouts: LAYOUT_CHANGE },
 ];
 

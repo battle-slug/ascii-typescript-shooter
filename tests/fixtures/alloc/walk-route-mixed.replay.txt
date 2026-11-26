@@ -1,0 +1,36 @@
+#replay format=v1 intent=v4 level=typesetter-test seed=42 layout=pixel4a-portrait options=mono:0,reducedFlash:0,reducedMotion:0
+# move strafe turnBam fire use weapon [toggleImmortal]  [xN repeats]
+# The allocation check's walk-route-mixed case (tools/alloc-check.ts), on levels/typesetter-test.txt:
+# tests/replays/walk-route.replay.txt with every other strafe tick at half a walk (TickIntent.strafe is an
+# amount: 1, 0.5, 1 ... then -1, -0.5, -1 ...), so one stream holds whole and half strafes, small integers
+# and doubles, and is written intent=v4. alloc-check runs it at the 30 Hz tier. Looped, its player dies in
+# the warm-up, as walk-route's does, so its measured window checks every intent's strafe (Session.step) on
+# a dead player: a walking player allocates today. Not a gate replay: it lives outside tests/replays, so
+# no hash, flash or lint check runs it.
+0 0 0 0 0 0 x5
+# mark east to the exit column
+1 0 0 0 0 0 x44
+# mark face south (a mouse quarter turn), walk to the corridor
+0 0 1073741824 0 0 0
+1 0 0 0 0 0 x106
+# mark face east, walk the corridor with a strafe wiggle
+0 0 -1073741824 0 0 0
+1 0 0 0 0 0 x120
+1 1 0 0 0 0
+1 0.5 0 0 0 0
+1 1 0 0 0 0
+1 0.5 0 0 0 0
+1 1 0 0 0 0
+1 0.5 0 0 0 0
+1 -1 0 0 0 0
+1 -0.5 0 0 0 0
+1 -1 0 0 0 0
+1 -0.5 0 0 0 0
+1 -1 0 0 0 0
+1 -0.5 0 0 0 0
+1 0 0 0 0 0 x120
+# mark keyboard turns while walking
+1 0 23860929 0 0 0 x8
+1 0 -23860929 0 0 0 x8
+1 0 0 0 0 0 x40
+0 0 0 0 0 0 x10

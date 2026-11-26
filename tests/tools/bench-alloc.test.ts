@@ -26,6 +26,21 @@ const ALLOC = fileURLToPath(new URL('../../tools/alloc-check.ts', import.meta.ur
 const ALLOC_TYPESET = fileURLToPath(new URL('../../tools/alloc-typeset.ts', import.meta.url));
 const REPLAYS = fileURLToPath(new URL('../replays/', import.meta.url));
 
+/** The first and last sim tick of the measured window at `tier`, as runCase's rAF clock runs them through pace(). */
+function windowOf(tier: 60 | 120 | 30): readonly [number, number] {
+  const loop = createLoopState();
+  const P = tier === 120 ? 1000 / 120 : 1000 / 60;
+  let ticks = 0;
+  let typesets = 0;
+  let first = -1;
+  for (let k = 1; typesets < WARMUP_FRAMES + MEASURED_FRAMES; k++) {
+    const r = pace(loop, 1000 + k * P, P, tier);
+    ticks += r.ticks;
+    if (r.typeset && ++typesets === WARMUP_FRAMES) first = ticks + 1;
+  }
+  return [first, ticks];
+}
+
 function exec(argv: string[]): { code: number; out: string } {
   try {
     return { code: 0, out: execFileSync(process.execPath, argv, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) };
@@ -115,8 +130,8 @@ describe('tools/alloc-check.ts', () => {
     expect([...upload, 'planeHashes'].filter((g) => !typeset.includes(g))).toEqual(['planeHashes']);
   });
 
-  it('runs the CI matrix by default: both replays at every tier, the weapon-range and dry-arena streams, plus a layout change to the tallest preset', () => {
-    expect(CASES.map((c) => `${c.replay}@${c.tier}`)).toEqual([...TIERS.map((t) => `stress-arena@${t}`), ...TIERS.map((t) => `crowd-alert@${t}`), 'weapon-range@60', 'dry-arena@60', 'stress-arena@60']);
+  it('runs the CI matrix by default: both replays at every tier, the weapon-range, dry-arena and walk-route-mixed streams, plus a layout change to the tallest preset', () => {
+    expect(CASES.map((c) => `${c.replay}@${c.tier}`)).toEqual([...TIERS.map((t) => `stress-arena@${t}`), ...TIERS.map((t) => `crowd-alert@${t}`), 'weapon-range@60', 'dry-arena@60', 'walk-route-mixed@30', 'stress-arena@60']);
     const last = CASES[CASES.length - 1]!;
     expect(last.layouts).toEqual(LAYOUT_CHANGE);
     const rows = LAYOUT_PRESET_IDS.map((id) => presetLayout(id)!.rows);
@@ -182,20 +197,6 @@ describe('tools/alloc-check.ts', () => {
   // measured windows at every tier; crowd-alert's player dies before its refill is due, so all its shots fall in the
   // warm-up.
   it('the stress-arena loop runs dry and lives: the refill puts its rifle shots in the measured window at every tier; crowd-alert’s player dies dry first, its windows shotless', () => {
-    /** The first and last sim tick of the measured window at `tier`, as runCase's rAF clock runs them through pace(). */
-    const windowOf = (tier: 60 | 120 | 30): readonly [number, number] => {
-      const loop = createLoopState();
-      const P = tier === 120 ? 1000 / 120 : 1000 / 60;
-      let ticks = 0;
-      let typesets = 0;
-      let first = -1;
-      for (let k = 1; typesets < WARMUP_FRAMES + MEASURED_FRAMES; k++) {
-        const r = pace(loop, 1000 + k * P, P, tier);
-        ticks += r.ticks;
-        if (r.typeset && ++typesets === WARMUP_FRAMES) first = ticks + 1;
-      }
-      return [first, ticks];
-    };
     const windows = TIERS.map(windowOf);
     expect(windows[TIERS.indexOf(60)]).toEqual([WARMUP_FRAMES + 1, WARMUP_FRAMES + MEASURED_FRAMES]);
     const end = Math.max(...windows.map(([, last]) => last));
@@ -303,6 +304,52 @@ describe('tools/alloc-check.ts', () => {
     expect(window.shots).toBeLessThanOrEqual((window.refills + 1) * REFILL_AMMO);
     expect(window.swaps).toBeGreaterThanOrEqual(2 * 5);
     expect(window.lowered, 'the fist lowered after a rifle shot').toBeGreaterThan(0);
+  });
+
+  // The walk-route-mixed case (TickIntent.strafe is an amount, a multiple of 1/8 of a walk, at the user's request: the
+  // keyboard's strafe without Shift is half a walk): walk-route with every other strafe tick at half a walk, so one
+  // stream's intents hold whole and half strafes, small integers and doubles, which Session.step's intent check reads
+  // on every tick, at the 30 Hz tier (two ticks a typeset). Looped, its player dies in the warm-up, as walk-route's
+  // does, so the window checks the strafes on a dead player: a walking player allocates today (the player's walk,
+  // moveBody), so no case's window walks.
+  it('the walk-route-mixed case: walk-route with every other strafe tick at half a walk, written intent=v4, at the 30 Hz tier; its window checks whole and half strafes on every loop', () => {
+    const c = CASES.find((x) => x.replay === 'walk-route-mixed');
+    expect(c).toMatchObject({ tier: 30, layouts: [], file: 'tests/fixtures/alloc/walk-route-mixed.replay.txt' });
+    const text = readFileSync(fileURLToPath(new URL(`../../${c?.file ?? ''}`, import.meta.url)), 'utf8');
+    expect(text.split('\n')[0]).toMatch(/^#replay format=v1 intent=v4 /);
+    const mixed = parseReplay(text);
+    const walk = parseReplay(readFileSync(join(REPLAYS, 'walk-route.replay.txt'), 'utf8'));
+    if (!mixed.ok || !walk.ok) throw new Error('unreadable stream');
+    expect(mixed.replay.header).toEqual(walk.replay.header);
+    expect(mixed.replay.marks).toEqual(walk.replay.marks);
+    // Derived from walk-route: its strafe ticks alternate whole and half, the first whole; every other field is walk-route's.
+    let k = 0;
+    const want = expandReplay(walk.replay).map((x) => (x.strafe === 0 ? x : { ...x, strafe: k++ % 2 === 1 ? x.strafe / 2 : x.strafe }));
+    const intents = expandReplay(mixed.replay);
+    expect(intents).toEqual(want);
+    expect(k).toBe(12);
+    expect([...new Set(intents.map((x) => x.strafe))].sort((a, b) => a - b)).toEqual([-1, -0.5, 0, 0.5, 1]);
+    // The window, looped as runCase loops it: the intents checked there include both kinds on every loop.
+    const [first, last] = windowOf(30);
+    const seen = { whole: 0, half: 0 };
+    for (let t = first; t <= last; t++) {
+      const s = intents[(t - 1) % intents.length]?.strafe ?? 0;
+      if (s !== 0) seen[Number.isInteger(s) ? 'whole' : 'half']++;
+    }
+    const loops = Math.floor((last - first + 1) / intents.length);
+    expect(seen.whole).toBeGreaterThanOrEqual(6 * loops);
+    expect(seen.half).toBeGreaterThanOrEqual(6 * loops);
+    // And the player: dead before the window, as in walk-route looped.
+    const lv = parseLevel(readFileSync(fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url)), 'utf8'));
+    if (!lv.ok) throw new Error(lv.reason);
+    const sim = createSim(lv.level, mixed.replay.header.seed);
+    let death = -1;
+    for (let t = 1; t <= last && death < 0; t++) {
+      stepSim(sim, intents[(t - 1) % intents.length]!);
+      if (sim.act.health <= 0) death = t;
+    }
+    expect(death).toBeGreaterThan(0);
+    expect(death).toBeLessThan(first);
   });
 
   it('rejects a bad tier (exit 2)', () => {
