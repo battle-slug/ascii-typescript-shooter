@@ -239,6 +239,8 @@ These values were printed from the code with `presetLayout`, `presetFlashArea` a
 
   The list was right on its date (`54020a6`). From `b528f69` on, just before the creature art, lift-ride reaches 7 on six of the eight landscape phone layouts (6 on `motog7play-landscape` and `a10-landscape`), so 18 colour runs exceed 6 a second, not 20. Since the creature art (2026-11-24, before Stage 2), turn-sweep reaches 12 on `desktop-1920` and walk-route 7 on the two larger desktops; every other run over 6 a second is as it was at `b528f69` (gap 4 below).
 
+  Since the dry run (`tests/replays/dry-run.replay.txt`, 2026-11-25, when the ammo change's paths arrived before Stage 2 at the user's request), the other replays number eight, `weapon-switch` (2026-11-23) among them: 136 runs in colour. The dry run reaches 7 on `desktop-1920` and `desktop-2560`, so at the headroom gain 20 colour runs exceed 6 a second, the 18 above and those two; `weapon-switch` reaches 4 at most. At gain 1 every one of the 136 is 0 (`npm run flash -- --json`, 2026-11-26).
+
 ## Why This Works
 
 WCAG's unit is area in the viewer's visual field. A flash counts when the area flashing together covers 25% of any 10° field (21,824 CSS px²), and more than three flashes, 6 transitions, in any second fail. A threshold in grid cells therefore depends on each layout's CSS cell, its device cell over its DPR: 72 px² and 304 cells on an iPhone, 1,152 px² and 19 cells on `desktop-2560`. With no DPR on the presets, task 1.8 could only bound the threshold. The bound, 19 cells, is exact only for `desktop-2560`, and it was paired with the 6 × 12 cell's 57 × 22-cell window, a pairing no device has.

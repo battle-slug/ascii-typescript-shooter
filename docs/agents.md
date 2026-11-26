@@ -950,8 +950,8 @@ runs them). They are Node tests that drive the built page through the
   Shift as a level, the legend's `Shift fast` and the dialog's sentence) and
   `prod` (the production page: the labels, the signal and the refill, the
   fist, the stats as relations, and both rates through the pump). `move`,
-  `chords`, `fire-use` and `hurt-creature` hold Shift where they rely on the
-  full turn or strafe, and `pause` checks that Shift+Esc pauses.
+  `chords`, `fire-use`, `hurt-creature` and `kills` hold Shift where they rely
+  on the full turn or strafe, and `pause` checks that Shift+Esc pauses.
 - **The hit cues on screen** (revised before Stage 2, on 2026-11-24):
   `hurt-border` holds the canvas's edge strips to the CPU mirror of the twin's
   frame drawn with the border off, so the band reads red only on its black
