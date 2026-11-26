@@ -2,12 +2,22 @@
 //
 // src/web/input/devices.ts reduces the keyboard (through core/input/controls.ts)
 // to a PendingInput: held levels, OR-latched press edges, a latched weapon
-// selection and a latched immortal toggle. Per rAF, pace() says how many ticks
-// run; intentsForFrame() then builds one TickIntent per tick:
+// selection, a latched immortal toggle and the turn key's hold. Per rAF,
+// pace() says how many ticks run; intentsForFrame() then builds one TickIntent
+// per tick:
 // - the first tick takes the press edges, the weapon selection and the toggle,
 //   so a key pressed and released between two ticks still counts;
 // - later ticks in the same frame see held levels only;
 // - a rAF that runs 0 ticks consumes nothing.
+// The keyboard turns and strafes at two rates (R22, at the user's request: "Turn
+// and strafe should be done slower to be able to aim to the monsters far away,
+// adding shift should allow to do it faster"). With Button.Fast held (either
+// Shift key: a level read at each tick, never a latched edge) a turn is
+// KEY_TURN_BAM_PER_TICK a tick and a strafe a whole walk, as they always were.
+// Without it the turn starts fine and speeds up by the ticks the turn key has
+// been held (keyTurnBam), and the strafe is KEY_STRAFE_SLOW of a walk. The hold
+// is counted a tick at a time, so a 2-tick frame of the 30 Hz tier, or a
+// catch-up frame, turns the same profile as 60 one-tick frames.
 // The toggle is an XOR latch: each press flips it, so two presses before a tick
 // cancel (a toggle's last press wins). The sim flips immortal mode on the
 // toggle's rising edge (sim/state.ts), so a batch that repeats one intent
@@ -15,7 +25,7 @@
 // toggles once.
 // The sim reads only TickIntents, never devices.
 
-import { KEY_TURN_BAM_PER_TICK } from '../tuning.ts';
+import { KEY_FINE_TURN_BAM_PER_TICK, KEY_FINE_TURN_TICKS, KEY_SLOW_TURN_BAM_PER_TICK, KEY_STRAFE_SLOW, KEY_TURN_BAM_PER_TICK, KEY_TURN_RAMP_TICKS } from '../tuning.ts';
 
 /**
  * The TickIntent schema versions (`intent=` in replay headers, replay/format.ts), each the one before it plus one thing:
@@ -32,11 +42,14 @@ export interface TickIntent {
   readonly move: -1 | 0 | 1;
   /**
    * The step along the screen-right perpendicular this tick, as an amount: a multiple of 1/8 from −1 to 1 of
-   * PLAYER_WALK_PER_TICK (negative is left), so ±1 is a walk, as it always was. The keyboard strafes ±1; a replay or an
-   * agent may give any eighth.
+   * PLAYER_WALK_PER_TICK (negative is left), so ±1 is a walk, as it always was. The keyboard strafes ±1 with Shift held
+   * and ±KEY_STRAFE_SLOW without it; a replay or an agent may give any eighth.
    */
   readonly strafe: number;
-  /** Int32 BAM delta. The keyboard turns KEY_TURN_BAM_PER_TICK a tick; a replay or an agent may give any Int32. */
+  /**
+   * Int32 BAM delta. The keyboard turns keyTurnBam a tick: KEY_TURN_BAM_PER_TICK with Shift held; without it a fine
+   * start that speeds up to a slow cruise. A replay or an agent may give any Int32.
+   */
   readonly turnBam: number;
   /** Fire held this tick, or pressed since the previous first tick. */
   readonly fire: 0 | 1;
@@ -62,22 +75,30 @@ export const Button = Object.freeze({
   TurnRight: 32,
   Fire: 64,
   Use: 128,
+  /** Either Shift key down: a level in PendingInput.held, never a press edge. The keyboard turns and strafes fast. */
+  Fast: 256,
 });
 export type ButtonBit = (typeof Button)[keyof typeof Button];
 
 export interface PendingInput {
-  /** Buttons down now (levels). */
+  /** Buttons down now (levels), Button.Fast among them while either Shift key is. */
   held: number;
-  /** Buttons pressed since the last first tick (OR-latched). */
+  /** Buttons pressed since the last first tick (OR-latched). Never Button.Fast: Shift is a level only. */
   pressed: number;
   /** Latched weapon selection (0 = none). */
   weapon: 0 | 1 | 2 | 3;
   /** Latched immortal toggle: each press flips it, so two presses before a tick cancel (1 = toggle on the next first tick). */
   immortal: 0 | 1;
+  /**
+   * The turn key's hold: the ticks in a row takeIntent has turned one way, signed (negative is left), 0 after a tick
+   * with no turn. A count of ticks, not a turn: no turn carries from one tick to the next. Page input state, as the
+   * held keys are: no Session, sim state or snapshot holds it.
+   */
+  turn: number;
 }
 
 export function createPendingInput(): PendingInput {
-  return { held: 0, pressed: 0, weapon: 0, immortal: 0 };
+  return { held: 0, pressed: 0, weapon: 0, immortal: 0, turn: 0 };
 }
 
 export function press(p: PendingInput, button: ButtonBit): void {
@@ -108,13 +129,31 @@ const axis = (bits: number, plus: number, minus: number): -1 | 0 | 1 => {
   return v === 1 ? 1 : v === -1 ? -1 : 0;
 };
 
+/**
+ * The keyboard's turn in BAM on the `hold`th tick the turn key has been held (1 its first): with Shift (`fast`)
+ * KEY_TURN_BAM_PER_TICK on every tick; without it KEY_FINE_TURN_BAM_PER_TICK for the first KEY_FINE_TURN_TICKS ticks,
+ * then a straight ramp over KEY_TURN_RAMP_TICKS ticks to KEY_SLOW_TURN_BAM_PER_TICK, which it keeps. Whole BAM.
+ */
+export function keyTurnBam(hold: number, fast: boolean): number {
+  if (fast) return KEY_TURN_BAM_PER_TICK;
+  const j = hold - KEY_FINE_TURN_TICKS;
+  if (j <= 0) return KEY_FINE_TURN_BAM_PER_TICK;
+  if (j >= KEY_TURN_RAMP_TICKS) return KEY_SLOW_TURN_BAM_PER_TICK;
+  return KEY_FINE_TURN_BAM_PER_TICK + Math.floor(((KEY_SLOW_TURN_BAM_PER_TICK - KEY_FINE_TURN_BAM_PER_TICK) * j) / KEY_TURN_RAMP_TICKS);
+}
+
 /** Builds one tick's intent. `first` marks the first tick of a frame, which consumes the latches. */
 export function takeIntent(p: PendingInput, first: boolean): TickIntent {
   const bits = first ? p.held | p.pressed : p.held;
+  // Shift's level at this tick, from the held levels only: a Shift tap between two ticks changes nothing.
+  const fast = (p.held & Button.Fast) !== 0;
+  const turn = axis(bits, Button.TurnRight, Button.TurnLeft);
+  // The hold goes on while the turn keeps its way; no turn, or a reversal, starts it again. Shift never resets it.
+  p.turn = turn === 0 ? 0 : p.turn * turn > 0 ? p.turn + turn : turn;
   const intent: TickIntent = {
     move: axis(bits, Button.Forward, Button.Back),
-    strafe: axis(bits, Button.StrafeRight, Button.StrafeLeft),
-    turnBam: axis(bits, Button.TurnRight, Button.TurnLeft) * KEY_TURN_BAM_PER_TICK,
+    strafe: axis(bits, Button.StrafeRight, Button.StrafeLeft) * (fast ? 1 : KEY_STRAFE_SLOW),
+    turnBam: turn * keyTurnBam(p.turn * turn, fast),
     fire: (bits & Button.Fire) !== 0 ? 1 : 0,
     use: (bits & Button.Use) !== 0 ? 1 : 0,
     weapon: first ? p.weapon : 0,

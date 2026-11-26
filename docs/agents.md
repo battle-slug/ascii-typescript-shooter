@@ -132,8 +132,8 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
 | field | values | meaning |
 |---|---|---|
 | `move` | −1, 0, 1 | back, stop, forward (`PLAYER_WALK_PER_TICK` cells a tick) |
-| `strafe` | a multiple of 1/8 from −1 to 1 | the step screen-right this tick (negative: left), as a fraction of `PLAYER_WALK_PER_TICK`: −1 and 1 a walk left or right, 0 none, 0.5 half a walk. The keyboard strafes a whole walk; `Session.step` rejects anything else (a string, NaN, 0.3, 1/16, 2). A replay with a fractional strafe is written `intent=v4` |
-| `turnBam` | Int32 | turn this tick in BAM, 2^32 per full turn; positive turns right (screen-right). The keyboard turns `KEY_TURN_BAM_PER_TICK` = 23,860,929 a tick (120°/s); a quarter turn is 1,073,741,824 |
+| `strafe` | a multiple of 1/8 from −1 to 1 | the step screen-right this tick (negative: left), as a fraction of `PLAYER_WALK_PER_TICK`: −1 and 1 a walk left or right, 0 none, 0.5 half a walk. The keyboard strafes half a walk (`KEY_STRAFE_SLOW`) without Shift and a whole walk with either Shift key held; `Session.step` rejects anything else (a string, NaN, 0.3, 1/16, 2). A replay with a fractional strafe is written `intent=v4` |
+| `turnBam` | Int32 | turn this tick in BAM, 2^32 per full turn; positive turns right (screen-right). The keyboard turns `KEY_TURN_BAM_PER_TICK` = 23,860,929 a tick (120°/s) with either Shift key held (revised before Stage 2, on 2026-11-26, at the user's request). Without Shift a held turn key starts fine and speeds up, by the ticks it has been held (`src/core/sim/input.ts keyTurnBam`): `KEY_FINE_TURN_BAM_PER_TICK` = 795,364 a tick (4°/s) for its first `KEY_FINE_TURN_TICKS` (8) ticks, then a straight ramp over `KEY_TURN_RAMP_TICKS` (24) ticks to `KEY_SLOW_TURN_BAM_PER_TICK` = 7,953,643 (40°/s), which it keeps: 90° in 2.55 s. A quarter turn is 1,073,741,824 |
 | `fire` | 0, 1 | fire the selected weapon while held (weapon 1 every `RIFLE_PERIOD_TICKS`, 6, for 1 ammo; weapon 2 every `LAUNCHER_PERIOD_TICKS`, 40, for 5), if there is ammo. One cooldown serves both weapons, so a switch never skips the recovery of the shot just fired: after a launcher shot the rifle first fires 40 ticks later (the weapon view draws it lowered meanwhile). A launcher shot that finds all `MAX_PROJECTILES` (64) projectile slots in use is not fired: no ammo is spent, no cooldown starts, and there is no muzzle light, kick or shot report; a held fire tries again on the next tick |
 | `use` | 0, 1 | use, edge-triggered: a tick with 1 after a tick with 0 uses the first door, lift or switch within `USE_REACH` ahead |
 | `weapon` | 0, 1, 2 | weapon select (0 = no change): 1 the rapid-fire hitscan, 2 the projectile launcher |
@@ -290,7 +290,27 @@ controls). To change one of these replays, change its bot and re-record.
     presses before a tick cancel. Plain I latches nothing but is a game key,
     so its default is prevented while playing. A repeat does nothing, and
     with Ctrl, Meta or Alt it is the browser's (Ctrl+Shift+I opens its
-    DevTools). Shift changes no other key: Shift+W moves like W.
+    DevTools). While Shift is held for speed, I alone toggles and C alone
+    copies, since they are then Shift+I and Shift+C.
+  - **Shift, either key, turns and strafes at the full rates** (revised before
+    Stage 2, on 2026-11-26, at the user's request): `KEY_TURN_BAM_PER_TICK`
+    a tick and a whole walk. Without it the turn starts fine and speeds up
+    (the `turnBam` row above) and the strafe is half a walk. Shift changes no
+    other key: Shift+W moves like W, and W, S, Up and Down step the same with
+    and without it, alone or in a chord.
+  - Shift is a level, not a game key (`controls.ts FAST_KEYS`, `syncShift`,
+    `shiftUp`): every keydown the game takes sets it from its `shiftKey`,
+    Shift's own and repeats included, and a keyup, in any state, clears it
+    when it reports no Shift or is a Shift key's own, whatever it reports. So
+    a Shift held through Start or a pause counts from the next key, a lost
+    Shift keyup heals on the next key event that reports no Shift, and with
+    both Shift keys held, releasing one turns slow until the next key event
+    that reports Shift (a press, or a held key's repeat). It is read at each
+    tick, never latched: a Shift tap between two ticks changes nothing.
+    Releasing Shift mid-turn falls back to the slow rate for the hold's length
+    (the cruise after about half a second), not to the fine start.
+    While Shift is held, `read().controls.held` carries `Button.Fast` (256),
+    never `pressed` or `keys`. Shift's own events keep their defaults.
   - The labels name US key positions: on Dvorak the KeyI key prints C. A
     screen reader's browse mode (NVDA, JAWS) takes Shift+I before the page,
     as it already takes W, A, S, D, E, 1 and 2.
@@ -314,11 +334,14 @@ controls). To change one of these replays, change its bot and re-record.
   button. Otherwise a key latches nothing and keeps its default, so the copy
   fallback's textarea keeps its arrows. A keyup always releases its key. The
   dev bars' buttons blur after a click, so they give the keys back.
-- **Every pause releases the held keys, and every resume (the mask back to 0)
-  drops all queued input** (`controls.ts dropControls`): the held keys, the
-  latched edges, the weapon and the immortal toggle. Nothing pressed before
-  or during a pause reaches the first tick after it, and a key still down
-  must be pressed again. Blur and hide release the held keys too.
+- **Every pause releases the held keys and Shift, and every resume (the mask
+  back to 0) drops all queued input** (`controls.ts dropControls`): the held
+  keys and Shift, the latched edges, the weapon, the immortal toggle and the
+  turn key's hold. Nothing pressed before or during a pause reaches the first
+  tick after it, and a key still down must be pressed again, but for Shift
+  (revised before Stage 2, on 2026-11-26, at the user's request): it counts
+  again from the next key that reports it. Blur and hide release the held
+  keys and Shift too.
 - **The start and pause dialog** (`src/web/ui/dialog.ts`, rules and text in
   `src/core/input/dialog.ts`) owns `Pause.user`. The page opens on it in
   `start` (title `glyph`, button Start), so no tick and no rAF runs before
@@ -470,7 +493,11 @@ production build compiles it out (`tests/build/dist.test.ts` checks).
   frame. `advance(n)` and `advance(n, intent)` never take the keyboard: what
   it queued waits for the next `'keys'` call, unless a resume drops it first
   (every resume drops queued input). Like the other form it returns 0 while
-  paused, and `?record=1` records its ticks.
+  paused, and `?record=1` records its ticks. Its turn depends on how long the
+  turn key has been held, which is the page's input state, not the Session's
+  (revised before Stage 2, on 2026-11-26, at the user's request). A restore
+  keeps the keyboard's state, including how long a turn key has been held:
+  release the keys, or use explicit intents, for a reproducible run.
 - `__glyph.read()` is the page's state, a fresh JSON-safe object on each call
   that never steps or renders, and changing it changes nothing on the page:
   `{ tick, mask, pause: { user, modal, hidden, ctxLost }, dialog, controls:

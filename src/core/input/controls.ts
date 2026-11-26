@@ -8,23 +8,35 @@
 //   are exported frozen data (KEY_BUTTONS, KEY_WEAPONS, IMMORTAL_KEY): the
 //   key legend (input/legend.ts) is generated from them, so it never
 //   disagrees.
-// - Shift+I latches the toggle (sim/input.ts toggleImmortal) and holds
+// - Shift+I latches the toggle (sim/input.ts toggleImmortal), and I holds
 //   nothing; plain I latches nothing but is a game key, so its default is
-//   prevented while playing, as W's is. Shift changes no other key: Shift+W
-//   moves like W. On a layout that prints another letter on KeyI (C on Dvorak)
-//   it is still that key: the labels name US positions.
+//   prevented while playing, as W's is. On a layout that prints another letter
+//   on KeyI (C on Dvorak) it is still that key: the labels name US positions.
+// - Shift, either key (FAST_KEYS), turns and strafes at the full rates,
+//   KEY_TURN_BAM_PER_TICK and a whole walk; without it the turn starts fine and
+//   the strafe is half (sim/input.ts takeIntent; R22, at the user's request).
+//   It changes no other key: Shift+W moves like W. Shift is a level, not a game
+//   key: every keydown the game takes sets it from its shiftKey (syncShift,
+//   Shift's own keydown and repeats included), and every keyup clears it when
+//   it reports no Shift, or when it is a Shift key's own, whatever it reports
+//   (shiftUp). So a Shift held through Start or a pause counts from the next
+//   key, a lost Shift keyup heals on the next key event that reports no Shift,
+//   and no keyup leaves the fast rates on. While it is set, PendingInput.held
+//   carries Button.Fast; a press edge never does, so Shift is read at each
+//   tick, never latched.
 // - PendingInput.held is the OR of the held keys' buttons, and a button whose
 //   OR rises latches a press edge, so two keys on one button (W and Up) never
 //   double an edge.
 // - Key repeat is ignored: a repeat never latches an edge, and one for a key
 //   the game does not hold (after a blur release) does not bring the level back.
 // - releaseControls (blur, hide, and the start of every pause) drops every
-//   held key. Edges already latched for the next tick are kept.
+//   held key, and Shift. Edges already latched for the next tick are kept.
 // - dropControls (every resume: the pause mask back to 0) drops all queued
-//   input, held keys, latched edges, the weapon and the immortal toggle, so
-//   nothing pressed before or during a pause reaches the first tick after it
-//   (the plan's open item "input queued while paused": it is dropped). A key
-//   still down must be pressed again.
+//   input, held keys and Shift, latched edges, the weapon, the immortal toggle
+//   and the turn key's hold, so nothing pressed before or during a pause
+//   reaches the first tick after it (the plan's open item "input queued while
+//   paused": it is dropped). A key still down must be pressed again; Shift
+//   counts again from the next key that reports it.
 
 import { Button, createPendingInput, selectWeapon, toggleImmortal, type ButtonBit, type PendingInput } from '../sim/input.ts';
 
@@ -70,6 +82,9 @@ export const KEY_WEAPONS: readonly WeaponKey[] = Object.freeze(
 /** The immortal mode toggle: KeyboardEvent.code KeyI, held with Shift (Shift+I). */
 export const IMMORTAL_KEY: { readonly code: string; readonly shift: boolean } = Object.freeze({ code: 'KeyI', shift: true });
 
+/** The keys that hold Button.Fast, by KeyboardEvent.code: either Shift key, a modifier level, never a game key. */
+export const FAST_KEYS: readonly string[] = Object.freeze(['ShiftLeft', 'ShiftRight']);
+
 /** The lookups: KeyboardEvent.code → button, and → weapon. */
 const BUTTON_OF: ReadonlyMap<string, ButtonBit> = new Map(KEY_BUTTONS.map((k) => [k.code, k.button]));
 const WEAPON_OF: ReadonlyMap<string, 1 | 2 | 3> = new Map(KEY_WEAPONS.map((k) => [k.code, k.weapon]));
@@ -78,9 +93,11 @@ export interface Controls {
   readonly pending: PendingInput;
   /** Game key codes the game holds, in press order. */
   readonly keys: string[];
+  /** Shift's level: either Shift key down, as the last key event reported it (syncShift, shiftUp). */
+  shift: boolean;
 }
 
-export const createControls = (): Controls => ({ pending: createPendingInput(), keys: [] });
+export const createControls = (): Controls => ({ pending: createPendingInput(), keys: [], shift: false });
 
 function keyBits(c: Controls): number {
   let bits = 0;
@@ -88,12 +105,27 @@ function keyBits(c: Controls): number {
   return bits;
 }
 
-/** Recombines the held keys into pending.held, latching rising buttons. */
+/** Recombines the held keys and Shift's level into pending.held, latching the keys' rising buttons (Fast never latches). */
 function sync(c: Controls): void {
   const p = c.pending;
   const held = keyBits(c);
   p.pressed |= held & ~p.held;
-  p.held = held;
+  p.held = c.shift ? held | Button.Fast : held;
+}
+
+/** Sets Shift's level from a key event's shiftKey: devices.ts calls it on every keydown the game takes, repeats too. */
+export function syncShift(c: Controls, shift: boolean): void {
+  c.shift = shift;
+  sync(c);
+}
+
+/**
+ * A keyup's Shift: it clears the level when the event reports no Shift, or when the key is a Shift key, whatever its
+ * shiftKey says (a platform may report the state from before the release). So with both Shift keys held, releasing
+ * one turns slow until the next key event that reports Shift.
+ */
+export function shiftUp(c: Controls, code: string, shift: boolean): void {
+  if (!shift || FAST_KEYS.includes(code)) syncShift(c, false);
 }
 
 /** True when `code` is a game key (the caller then prevents its default). */
@@ -127,14 +159,19 @@ export function keyUp(c: Controls, code: string): boolean {
   return true;
 }
 
-/** Blur, hide or a pause: releases every held key. Latched edges are kept. */
+/** Blur, hide or a pause: releases every held key, and Shift. Latched edges are kept. */
 export function releaseControls(c: Controls): void {
   c.keys.length = 0;
+  c.shift = false;
   sync(c);
 }
 
-/** A resume: drops all queued input, everything takeIntent would take (held keys, latched edges, the weapon, the immortal toggle). */
+/**
+ * A resume: drops all queued input, everything takeIntent would take (held keys and Shift, latched edges, the weapon,
+ * the immortal toggle, the turn key's hold).
+ */
 export function dropControls(c: Controls): void {
   c.keys.length = 0;
+  c.shift = false;
   Object.assign(c.pending, createPendingInput());
 }

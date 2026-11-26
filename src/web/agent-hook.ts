@@ -54,8 +54,9 @@ export interface AgentRead {
   readonly dialog: DialogState | null;
   /**
    * The keyboard's input queued for the next tick (core/input/controls.ts): the game keys held, in press order, the
-   * buttons they hold (sim/input.ts Button bits), the buttons pressed since the last first tick, the latched weapon
-   * and the latched immortal toggle.
+   * buttons they hold (sim/input.ts Button bits; Button.Fast, 256, while either Shift key is down, never in `pressed`
+   * or `keys`: Shift is a level, no game key), the buttons pressed since the last first tick, the latched weapon and
+   * the latched immortal toggle.
    */
   readonly controls: { readonly keys: readonly string[]; readonly held: number; readonly pressed: number; readonly weapon: 0 | 1 | 2 | 3; readonly immortal: 0 | 1 };
   /** session.state(), or null before the first layout. */
