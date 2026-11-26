@@ -23,12 +23,37 @@
 // The control is tools/e2e-mutants.ts's labels-dev-only mutant, built for
 // production: ui/status.ts mounted only behind __DEV_TOOLS__, so every
 // preview e2e file passes it, and here no counter shows.
+//
+// Immortal mode's stats (requirement R22's immortal mode, at the user's
+// request: "in immortal mode the alternative stats should be shown with number
+// of hits taken and health going negative accordingly", "where the indicator of
+// immortal mode is shown"), in production too. The loop's ticks follow wall
+// time, so the tick Shift+I lands on is unknown, and the box shows once a
+// frame, after all of that frame's ticks: its first reading may already count
+// a hit (the toggle on a hit's tick, or a frame of 2 or 3 ticks holding one).
+// So this test asserts relations, never values (the exact ones are lockstep's,
+// tests/e2e/immortal.e2e.test.ts):
+// - Shift+I: the box shows IMMORTAL over its stats, HITS n over HP n, a plain
+//   element (neither aria-hidden nor live), "Immortal mode on". Its first
+//   reading (n0, hp0) is the baseline, whatever it reads: the health at the
+//   switch-on, in (0, 100], is hp0 plus what the n0 hits took, 4 to 8 each
+//   (a shell, a gunner's shot, a spit; the start has no armor, and no pickup
+//   is in reach at idle), so hp0 + 4 n0 <= 100 and hp0 + 8 n0 > 0.
+// - Every later write, until the hits have passed n0 and grown once more (a
+//   frame can carry up to 3 ticks, a tick more than one hit, so no exact n is
+//   waited for), reads more hits and less health: each took 4 to 8 health a
+//   hit since the write before it, and so since the baseline.
+// - Shift+I again: the box hidden, its stats cleared, "Immortal mode off".
+// - No page error and no CSP violation.
+// Its control is tools/e2e-mutants.ts's stats-dev-only mutant, built for
+// production: the stats appended to the box only behind __DEV_TOOLS__, which
+// every preview e2e file passes, and here the box has no stats.
 
 import { describe, expect, it } from 'vitest';
-import { IMMORTAL_LABEL } from '../../src/core/input/immortal.ts';
-import { LAUNCHER_AMMO, REFILL_AMMO, REFILL_TICKS, TICK_HZ } from '../../src/core/tuning.ts';
+import { IMMORTAL_LABEL, immortalMessage } from '../../src/core/input/immortal.ts';
+import { GUNNER_DAMAGE, LAUNCHER_AMMO, PLAYER_MAX_HEALTH, REFILL_AMMO, REFILL_TICKS, SPAWNER_DAMAGE, SPIT_DAMAGE, TICK_HZ } from '../../src/core/tuning.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
-import { IMMORTAL_ID } from '../../src/web/ui/immortal.ts';
+import { IMMORTAL_ID, IMMORTAL_STATS_ID, IMMORTAL_STATUS_ID } from '../../src/web/ui/immortal.ts';
 import { AMMO_ID, AMMO_STATUS_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 import { framesPass, useBrowser, type ProductionGame } from './page.ts';
 import { pieceOn } from './weapon-art.ts';
@@ -55,6 +80,8 @@ interface SignalLog {
 declare global {
   interface Window {
     __prodSignal?: SignalLog;
+    /** The texts the IMMORTAL label's stats were given, in order, one a write ('' for the clear at the switch-off). */
+    __prodStats?: string[];
   }
 }
 
@@ -142,6 +169,76 @@ async function copyUntil(p: ProductionGame, want: (at: readonly number[]) => boo
   }
 }
 
+/** The IMMORTAL label's stats as the player reads them: the hits since the switch-on, then the would-be health, below 0 too. */
+const STATS = /^HITS (\d+)\nHP (-?\d+)$/;
+/** What a hit takes from the would-be health with no armor: a spawner's shell the least, a spit the most. */
+const HIT_MIN = Math.min(SPAWNER_DAMAGE, GUNNER_DAMAGE, SPIT_DAMAGE);
+const HIT_MAX = Math.max(SPAWNER_DAMAGE, GUNNER_DAMAGE, SPIT_DAMAGE);
+
+/** A stats text's hits and health. */
+function reading(text: string): readonly [number, number] {
+  const m = STATS.exec(text);
+  if (m === null) throw new Error(`not HITS n over HP n: ${JSON.stringify(text)}`);
+  return [Number(m[1]), Number(m[2])];
+}
+
+/** Starts logging the texts the IMMORTAL label's stats are given: a MutationObserver over #glyph-immortal-stats, which must sit inside the box. */
+function watchStats(p: ProductionGame): Promise<void> {
+  return p.page.evaluate(
+    ({ label, stats }) => {
+      const box = document.getElementById(label);
+      const s = document.getElementById(stats);
+      if (box === null || s === null || !box.contains(s)) throw new Error(`no #${stats} inside #${label}: the box has no stats`);
+      const said: string[] = [];
+      Object.defineProperty(window, '__prodStats', { value: said });
+      new MutationObserver((records) => {
+        for (const r of records) if (r.type === 'childList') said.push([...r.addedNodes].map((n) => n.textContent ?? '').join(''));
+      }).observe(s, { childList: true, characterData: true, subtree: true });
+    },
+    { label: IMMORTAL_ID, stats: IMMORTAL_STATS_ID },
+  );
+}
+
+/** The box now, in one read: hidden or not, its text, its attributes for a screen reader, the status line's text, and the stats' log. */
+function immortalBox(p: ProductionGame): Promise<{ hidden: boolean; text: string; plain: (string | null)[]; status: string; said: string[] }> {
+  return p.page.evaluate(
+    ({ label, status }) => {
+      const e = document.getElementById(label);
+      if (e === null) throw new Error(`no #${label}`);
+      return {
+        hidden: e.hidden === true,
+        text: e.textContent ?? '',
+        plain: ['aria-hidden', 'role', 'aria-live'].map((a) => e.getAttribute(a)),
+        status: document.getElementById(status)?.textContent ?? '',
+        said: window.__prodStats?.slice() ?? [],
+      };
+    },
+    { label: IMMORTAL_ID, status: IMMORTAL_STATUS_ID },
+  );
+}
+
+/** Waits until the stats read more than `n` hits (polled on the page's animation frames); the first such reading. */
+async function hitsPass(p: ProductionGame, n: number): Promise<readonly [number, number]> {
+  try {
+    await p.page.waitForFunction(
+      (n) =>
+        (window.__prodStats ?? []).some((t) => {
+          const m = /^HITS (\d+)\n/.exec(t);
+          return m !== null && Number(m[1]) > n;
+        }),
+      n,
+      WAIT,
+    );
+  } catch (err) {
+    const said = await p.page.evaluate(() => window.__prodStats ?? null);
+    throw new Error(`the stats' hits passing ${n}: not within ${WAIT.timeout} ms (${err instanceof Error ? (err.message.split('\n')[0] ?? '') : String(err)}); the stats said ${JSON.stringify(said)}`);
+  }
+  const said = (await immortalBox(p)).said.filter((t) => t !== '').map(reading);
+  const r = said.find(([hits]) => hits > n);
+  if (r === undefined) throw new Error(`no reading past ${n} hits in ${JSON.stringify(said)}`);
+  return r;
+}
+
 describe('the production build: no dev tools, its own rAF loop', () => {
   const browser = useBrowser();
 
@@ -214,5 +311,76 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     );
     expect(strip.find((i) => i.text.endsWith(' fist')), 'the strip: 3 fist').toEqual({ text: '3 fist', keys: ['3'] });
     expect(strip.find((i) => i.text.endsWith(' weapon')), 'the strip: 1/2 weapon').toEqual({ text: '1/2 weapon', keys: ['1', '2'] });
+  }, 120_000);
+
+  it("Shift+I: IMMORTAL over its stats, HITS n over HP n, the first reading the baseline whatever it reads; every later one more hits and 4 to 8 less health a hit since; Shift+I again hides the box, clears its stats and says so; no page error, no CSP violation", async () => {
+    const p = await browser.openProduction();
+    expect(await p.page.evaluate(() => window.__glyph === undefined), 'no agent hook, though the URL asks for one').toBe(true);
+    await p.press('Enter');
+    await until(p, 'Enter: the start dialog closes', (o) =>
+      p.page.waitForFunction(
+        (id) => {
+          const d = document.getElementById(id);
+          return d !== null && getComputedStyle(d).display === 'none';
+        },
+        DIALOG_ID,
+        o,
+      ),
+    );
+    // Before the toggle, so its first write is seen.
+    await watchStats(p);
+    expect(await immortalBox(p), 'mortal: the box hidden, its stats empty').toMatchObject({ hidden: true, text: `${IMMORTAL_LABEL}\n`, said: [] });
+
+    await p.press('Shift+KeyI');
+    await until(p, 'Shift+I: the IMMORTAL label', (o) =>
+      p.page.waitForFunction(
+        ({ id, label }) => {
+          const e = document.getElementById(id);
+          return e !== null && !e.hidden && (e.textContent ?? '').split('\n')[0] === label;
+        },
+        { id: IMMORTAL_ID, label: IMMORTAL_LABEL },
+        o,
+      ),
+    );
+    // show() writes the stats before it shows the box, in one call: they are there once the box is.
+    const on = await immortalBox(p);
+    expect(on.said.length, 'the stats written as the box shows').toBeGreaterThan(0);
+    expect({ text: on.text, plain: on.plain, status: on.status }, 'IMMORTAL over the stats last written, a plain element, the status line saying so').toEqual({
+      text: `${IMMORTAL_LABEL}\n${on.said.at(-1) ?? ''}`,
+      plain: [null, null, null],
+      status: immortalMessage(true),
+    });
+    const [n0, hp0] = reading(on.said[0] ?? '');
+    // The switch-on health, in (0, 100], is hp0 plus what the n0 hits took, HIT_MIN to HIT_MAX each.
+    expect(hp0 + HIT_MIN * n0, `the baseline HITS ${n0} / HP ${hp0}: a switch-on health at most 100`).toBeLessThanOrEqual(PLAYER_MAX_HEALTH);
+    expect(hp0 + HIT_MAX * n0, `the baseline HITS ${n0} / HP ${hp0}: a switch-on health above 0`).toBeGreaterThan(0);
+
+    const [n1] = await hitsPass(p, n0);
+    await hitsPass(p, n1);
+    const shown = await immortalBox(p);
+    expect(shown.text, 'the box shows the stats last written').toBe(`${IMMORTAL_LABEL}\n${shown.said.at(-1) ?? ''}`);
+    const log = shown.said.map(reading);
+    expect(log.length, 'the baseline and two growths at least').toBeGreaterThanOrEqual(3);
+    for (let i = 1; i < log.length; i++) {
+      const [pn, php] = log[i - 1] ?? [0, 0];
+      const [n, hp] = log[i] ?? [0, 0];
+      const step = { hits: n - pn, taken: php - hp };
+      expect(step.hits > 0 && HIT_MIN * step.hits <= step.taken && step.taken <= HIT_MAX * step.hits, `write ${i}, HITS ${n} / HP ${hp} after HITS ${pn} / HP ${php}: more hits, ${HIT_MIN} to ${HIT_MAX} health each`).toBe(true);
+      expect(HIT_MIN * (n - n0) <= hp0 - hp && hp0 - hp <= HIT_MAX * (n - n0), `write ${i}, HITS ${n} / HP ${hp} against the baseline HITS ${n0} / HP ${hp0}`).toBe(true);
+    }
+
+    await p.press('Shift+KeyI');
+    await until(p, 'Shift+I again: the box hidden, and the status line says so', (o) =>
+      p.page.waitForFunction(
+        ({ id, status, off }) => document.getElementById(id)?.hidden === true && document.getElementById(status)?.textContent === off,
+        { id: IMMORTAL_ID, status: IMMORTAL_STATUS_ID, off: immortalMessage(false) },
+        o,
+      ),
+    );
+    const off = await immortalBox(p);
+    expect({ text: off.text, cleared: off.said.at(-1) }, 'off: the stats cleared, IMMORTAL alone in the hidden box').toEqual({ text: `${IMMORTAL_LABEL}\n`, cleared: '' });
+    expect(off.said.slice(0, -1).every((t) => STATS.test(t)), 'every write while on was HITS n over HP n').toBe(true);
+    expect(p.pageErrors(), 'no page error').toEqual([]);
+    expect(await p.csp(), 'no CSP violation').toEqual([]);
   }, 120_000);
 });
