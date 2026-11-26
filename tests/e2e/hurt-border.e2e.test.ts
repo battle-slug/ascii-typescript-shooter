@@ -50,7 +50,7 @@ import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { IMMORTAL_ID } from '../../src/web/ui/immortal.ts';
 import { AMMO_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 import { idle, intent, startAndSetup } from './keys.ts';
-import { LEVEL, stateOf, useBrowser, type Game, type Look } from './page.ts';
+import { framesPass, LEVEL, stateOf, useBrowser, type Game, type Look } from './page.ts';
 
 const TOGGLE = intent({ toggleImmortal: 1 });
 const ATLAS = buildAtlas();
@@ -278,24 +278,6 @@ async function expectCounterSeen(g: Game, on: boolean, what: string): Promise<vo
   const c = await checkBand(g, on, ui.filter((b) => !sameBox(b, k)));
   expect(c.bad, `${what}: the counter ${JSON.stringify(k)} unmasked breaks the band's rules`).toBeGreaterThan(0);
   expect(c.badAt.filter(([x, y]) => !(x >= k.x0 && x < k.x1 && y >= k.y0 && y < k.y1)), `${what}: on the counter's pixels only`).toEqual([]);
-}
-
-/** Resolves after `frames` animation frames and at least `ms` of the page's time: the interval between two looks at a still page (the page's own clock, no timer). */
-function framesPass(g: Game, frames: number, ms: number): Promise<void> {
-  return g.page.evaluate(
-    ({ frames, ms }) =>
-      new Promise<void>((done) => {
-        const t0 = performance.now();
-        let n = 0;
-        const step = (t: number): void => {
-          n++;
-          if (n >= frames && t - t0 >= ms) done();
-          else requestAnimationFrame(step);
-        };
-        requestAnimationFrame(step);
-      }),
-    { frames, ms },
-  );
 }
 
 /** Advances one keyboard tick (no key down: idle) to tick t, and checks hurtBorder there against the stream's hits; the look. */

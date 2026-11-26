@@ -26,7 +26,8 @@
 //   screenshot's violation: see rgbAt).
 // - It reads only through read(), frameText(), layout() and the Session's
 //   getters (overlay, frame('cells'), hurtBorder, simHash(), planeHashes()),
-//   never the Session's mutators; it steps only through the agent's clock.
+//   and the DOM (a Look carries the labels' text over the view), never the
+//   Session's mutators; it steps only through the agent's clock.
 // - Screenshots (rgbAt, and inkAt over it): a region of the composited page,
 //   the canvas with whatever the page's UI paints over it, decoded in the page
 //   to R, G and B per pixel.
@@ -35,14 +36,19 @@
 //   frame text shows that glyph wherever the composite gives the mark the cell
 //   (cells/buffer.ts overlayWins: every scene actor but a creature body shows
 //   through it).
-// - The shot after every keyboard tick that fires (its ammo spent): the next
-//   frame holds it. A rifle shot's trace starts at the muzzle cell (cols >> 1, the drawn
-//   art's top row, typeset/weapon.ts muzzleRow) with `'`, shown in the text
-//   there, and rises out of it; a launcher shot's streak ends at its shell's `*`
-//   (the scene's projectile head wins that cell). A shot that is not on the
-//   advance's last tick, or two shots in one advance, fail the step: every
-//   shot's first frame is checked, so a test advances one tick at a time
-//   around a shot.
+// - The shot after every keyboard tick that fires (the sim's shot report,
+//   state().player.shot, which a drop or a pickup taken on that tick cannot
+//   hide): the next frame holds it. A rifle shot's trace starts at the muzzle
+//   cell (cols >> 1, the drawn art's top row, typeset/weapon.ts muzzleRow) with
+//   `'`, shown in the text there, and rises out of it; a launcher shot's streak
+//   ends at its shell's `*` (the scene's projectile head wins that cell). Its
+//   cost and cooldown are checked, the rounds the tick's takes gave counted. A
+//   shot that is not on the advance's last tick (ammo spent with no shot on
+//   it), or two shots in one advance, fail the step: every shot's first frame
+//   is checked, so a test advances one tick at a time around a shot. A fist's
+//   strike on the step's last tick (its strike bit and its fresh
+//   FIST_PERIOD_TICKS cooldown) spends no round and draws no trace (none in
+//   the frame, unless a shell of the player's is still in flight).
 // - twin(): a Node Session on the page's level and seed 0 at the page's layout
 //   and with its URL's options, stepped through every tick the page ran (the intents a test gave advance(),
 //   and those it wants the keys to give advanceKeys()), one typeset a tick as
@@ -60,12 +66,13 @@ import type { RenderOptions } from '../../src/core/options.ts';
 import { createShotView } from '../../src/core/render/contracts.ts';
 import type { Session, SimSummary } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
-import { LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS, RIFLE_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
+import { AMMO_DROP, AMMO_MAX, AMMO_PICKUP, FIST_PERIOD_TICKS, LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS, RIFLE_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { AIM_FG, AIM_FLAGS, AIM_GLYPH_EVEN, AIM_GLYPH_ODD, aimMarkCells } from '../../src/core/typeset/aim.ts';
 import { SHOT_TRACE_GLYPH } from '../../src/core/typeset/shots.ts';
 import { muzzleRow } from '../../src/core/typeset/weapon.ts';
 import type { AgentRead } from '../../src/web/agent-hook.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
+import { AMMO_ID, AMMO_STATUS_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 
 export type Engine = 'chromium' | 'webkit';
 
@@ -160,7 +167,20 @@ export interface Texel {
   readonly flags: number;
 }
 
-/** One look at the page's current frame, in one round trip: read(), the overlay and scene texels, and the copy text. */
+/**
+ * The page's labels over the 3D view (src/web/ui/status.ts): the kill counter's text (#glyph-kills), the out-of-ammo
+ * signal's while it shows (#glyph-ammo; null while hidden), and its status line's (#glyph-ammo-status).
+ */
+export interface Labels {
+  readonly kills: string;
+  readonly ammo: string | null;
+  readonly status: string;
+}
+
+/** The labels' ids, handed to the page. */
+const LABEL_IDS = Object.freeze({ kills: KILLS_ID, ammo: AMMO_ID, status: AMMO_STATUS_ID });
+
+/** One look at the page's current frame, in one round trip: read(), the overlay and scene texels, the copy text and the labels. */
 export interface Look {
   readonly read: AgentRead;
   readonly cols: number;
@@ -168,28 +188,45 @@ export interface Look {
   /** The scene's row stride, cols + 2 (a spare column each side: cells/buffer.ts cellIndex). */
   readonly stride: number;
   readonly viewRow0: number;
-  readonly overlay: readonly number[];
-  readonly scene: readonly number[];
+  readonly overlay: Uint8Array;
+  readonly scene: Uint8Array;
   /** The scene's entity plane, one id per cell (stride as the scene's; 0: none): which actor claimed the cell. */
-  readonly entity: readonly number[];
+  readonly entity: Uint16Array;
   readonly text: string;
   /** Session.hurtBorder: the frame border shows a player hit (main.ts sets the renderer's border from it on every upload). */
   readonly hurtBorder: boolean;
+  /** The labels over the view, as this frame's upload left them. */
+  readonly labels: Labels;
 }
+
+/** A Look as the page hands it over: its planes' bytes in base64 (an array of numbers crosses the protocol about ten times slower). */
+type LookWire = Omit<Look, 'overlay' | 'scene' | 'entity'> & { readonly overlay: string; readonly scene: string; readonly entity: string };
 
 interface LookData {
   readonly ran: number;
-  readonly look: Look;
+  readonly look: LookWire;
 }
 
 /** In the page: optionally advances the clock, then takes a Look. Self-contained (it is serialized into the page). */
-function lookInPage(step: { readonly ticks: number; readonly intent: TickIntent | 'keys' | null }): LookData {
+function lookInPage(step: { readonly ticks: number; readonly intent: TickIntent | 'keys' | null; readonly ids: typeof LABEL_IDS }): LookData {
   const g = window.__glyph;
   if (g === undefined) throw new Error('no window.__glyph');
   const ran = step.intent === null ? 0 : g.clock.advance(step.ticks, step.intent);
   const s = g.session;
   if (s === null) throw new Error('no Session');
   const f = s.frame('cells');
+  const label = (id: string): HTMLElement => {
+    const e = document.getElementById(id);
+    if (e === null) throw new Error(`no #${id}`);
+    return e;
+  };
+  const b64 = (a: ArrayBufferView): string => {
+    const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+    let t = '';
+    for (let i = 0; i < u.length; i += 0x2000) t += String.fromCharCode(...u.subarray(i, i + 0x2000));
+    return btoa(t);
+  };
+  const signal = label(step.ids.ammo);
   return {
     ran,
     look: {
@@ -198,16 +235,22 @@ function lookInPage(step: { readonly ticks: number; readonly intent: TickIntent 
       rows: s.overlay.rows,
       stride: f.meta.stride,
       viewRow0: f.meta.viewRow0,
-      overlay: Array.from(s.overlay.gpu),
-      scene: Array.from(f.gpu),
-      entity: Array.from(f.entity),
+      overlay: b64(s.overlay.gpu),
+      scene: b64(f.gpu),
+      entity: b64(f.entity),
       text: g.frameText(),
       hurtBorder: s.hurtBorder,
+      labels: { kills: label(step.ids.kills).textContent ?? '', ammo: signal.hidden ? null : (signal.textContent ?? ''), status: label(step.ids.status).textContent ?? '' },
     },
   };
 }
 
-const texel = (gpu: readonly number[], i: number): Texel => ({ glyph: gpu[i * 4] ?? -1, fg: gpu[i * 4 + 1] ?? -1, role: gpu[i * 4 + 2] ?? -1, flags: gpu[i * 4 + 3] ?? -1 });
+/** A plane's bytes from the page's base64, in an ArrayBuffer of their own. */
+const bytesOf = (b64: string): Uint8Array => new Uint8Array(Buffer.from(b64, 'base64'));
+/** The Look the page handed over, its planes decoded. */
+const unwire = (w: LookWire): Look => ({ ...w, overlay: bytesOf(w.overlay), scene: bytesOf(w.scene), entity: new Uint16Array(bytesOf(w.entity).buffer) });
+
+const texel = (gpu: ArrayLike<number>, i: number): Texel => ({ glyph: gpu[i * 4] ?? -1, fg: gpu[i * 4 + 1] ?? -1, role: gpu[i * 4 + 2] ?? -1, flags: gpu[i * 4 + 3] ?? -1 });
 /** The overlay texel at column c, row r. */
 export const overlayAt = (v: Look, c: number, r: number): Texel => texel(v.overlay, r * v.cols + c);
 /** The scene texel at logical column c, row r. */
@@ -245,16 +288,36 @@ export function expectAim(v: Look, where: string): void {
   }
 }
 
-/** The weapon's period and ammo a shot (tuning.ts). */
-const PERIOD = [0, RIFLE_PERIOD_TICKS, LAUNCHER_PERIOD_TICKS] as const;
-const AMMO = [0, RIFLE_AMMO, LAUNCHER_AMMO] as const;
+/** By weapon id (tuning.ts): its period, and the rounds a shot costs; the fist's strike costs none. */
+const PERIOD = [0, RIFLE_PERIOD_TICKS, LAUNCHER_PERIOD_TICKS, FIST_PERIOD_TICKS] as const;
+const AMMO = [0, RIFLE_AMMO, LAUNCHER_AMMO, 0] as const;
+
+/**
+ * The ammo after `from` rounds took the pickups and drops taken between two states, in the sim's order
+ * (sim/actors.ts takePickups): each ammo pickup of the level's newly taken, AMMO_PICKUP rounds, then each drop gone from
+ * the list, AMMO_DROP, each up to AMMO_MAX.
+ */
+function afterTakes(before: SimSummary, after: SimSummary, from: number): number {
+  let ammo = from;
+  const was = new Map(before.pickups.map((p) => [p.id, p.taken]));
+  const now = new Set(after.pickups.map((p) => p.id));
+  for (const p of after.pickups) if (p.kind === 'ammo' && p.from === undefined && p.taken && was.get(p.id) === false) ammo = Math.min(AMMO_MAX, ammo + AMMO_PICKUP);
+  for (const p of before.pickups) if (p.from !== undefined && !now.has(p.id)) ammo = Math.min(AMMO_MAX, ammo + AMMO_DROP);
+  return ammo;
+}
+
+/** The fist struck on the tick `p` is after: its strike bit, and its cooldown fresh (a strike sets PERIOD[3], every live tick lowers it). */
+export const struckNow = (p: SimSummary['player']): boolean => p.weapon === 3 && p.struck && p.alive && p.fireCooldown === PERIOD[3];
 
 /** The muzzle row of `weapon` drawn at rest on the look's grid (typeset/weapon.ts muzzleRow): a shot's first frame has no wait. */
 export const muzzleOf = (v: Look, weapon: 1 | 2): number => muzzleRow(v.cols, v.rows, { weapon, sinceShot: 0, wait: 0, aim: 1, shots: createShotView(0) });
 
 /**
  * The frame after the tick that fired `weapon`: a rifle trace from the muzzle cell up, `'` in the text there, or a
- * launcher streak ending at its shell's `*`.
+ * launcher streak ending at its new shell's `*`: the player's nearest shell in flight (any older one flew
+ * LAUNCHER_PERIOD_TICKS at least), whose head the scene draws in a cell of its own (the entity plane), where a streak
+ * cell of the overlay ends (a streak's end, or an older shell's impact drawn over it: shells fired along one line end
+ * in one cell) and the streak runs into it from a cell beside it.
  */
 export function expectShot(v: Look, weapon: 1 | 2, where: string): void {
   const m = muzzleOf(v, weapon);
@@ -267,10 +330,20 @@ export function expectShot(v: Look, weapon: 1 | 2, where: string): void {
     expect(rises, `${where}: the trace rises out of the muzzle cell`).toBe(true);
     return;
   }
-  const streak = cellsOf(v, Role.shotTrace);
-  expect(streak.length, `${where}: the launcher's streak`).toBeGreaterThan(0);
-  const far = streak.reduce((a, b) => ((b[0] - v.cols / 2) ** 2 + (b[1] - m) ** 2 > (a[0] - v.cols / 2) ** 2 + (a[1] - m) ** 2 ? b : a));
-  expect({ text: charAt(v, far[0], far[1]), role: sceneAt(v, far[0], far[1]).role }, `${where}: the streak's far cell (${far[0]}, ${far[1]}) is the shell's head`).toEqual({ text: '*', role: Role.projectileHead });
+  const s = stateOf(v);
+  const p = s.player;
+  const shells = s.projectiles.filter((q) => q.fromPlayer);
+  expect(shells.length, `${where}: the launcher's shell in flight`).toBeGreaterThan(0);
+  const d = (q: (typeof shells)[number]): number => (q.x - p.x) ** 2 + (q.y - p.y) ** 2;
+  const shell = shells.reduce((a, b) => (d(b) < d(a) ? b : a));
+  const head: [number, number][] = [];
+  for (let r = 0; r < v.rows; r++) for (let c = 0; c < v.cols; c++) if (v.entity[r * v.stride + c + 1] === shell.id && sceneAt(v, c, r).role === Role.projectileHead) head.push([c, r]);
+  expect(head.length, `${where}: the new shell's head, one cell`).toBe(1);
+  const [hc, hr] = head[0] as [number, number];
+  const end = overlayAt(v, hc, hr).role;
+  const inGrid = (c: number, r: number): boolean => c >= 0 && c < v.cols && r >= 0 && r < v.rows;
+  const fed = [-1, 0, 1].some((dr) => [-1, 0, 1].some((dc) => (dc !== 0 || dr !== 0) && inGrid(hc + dc, hr + dr) && overlayAt(v, hc + dc, hr + dr).role === Role.shotTrace));
+  expect({ text: charAt(v, hc, hr), end: end === Role.shotTrace || end === Role.shotImpact, fed }, `${where}: the streak ends at the new shell's head (${hc}, ${hr}), its \`*\` shown`).toEqual({ text: '*', end: true, fed: true });
 }
 
 /** No shot trace or streak anywhere in the frame (no shot this tick, and none in the last few). */
@@ -292,12 +365,15 @@ export interface Capture {
   readonly overlay: readonly number[];
 }
 
-/** In the page: the Capture of the current frame. Self-contained. */
-function captureInPage(): Capture {
+/** In the page: the Capture of the current frame, its overlay's bytes in base64 (as a Look's planes). Self-contained. */
+function captureInPage(): Omit<Capture, 'overlay'> & { readonly overlay: string } {
   const g = window.__glyph;
   const s = g?.session;
   if (g === undefined || s === null || s === undefined) throw new Error('no Session');
-  return { tick: s.tick, layout: g.layout(), state: g.read().state, sim: s.simHash(), text: g.frameText(), planes: s.planeHashes(), overlay: Array.from(s.overlay.gpu) };
+  const u = s.overlay.gpu;
+  let t = '';
+  for (let i = 0; i < u.length; i += 0x2000) t += String.fromCharCode(...u.subarray(i, i + 0x2000));
+  return { tick: s.tick, layout: g.layout(), state: g.read().state, sim: s.simHash(), text: g.frameText(), planes: s.planeHashes(), overlay: btoa(t) };
 }
 
 export interface Game {
@@ -315,6 +391,8 @@ export interface Game {
    * the ticks it ran (0 while paused). The aim mark checked after it.
    */
   advance(n: number, intent?: TickIntent): Promise<number>;
+  /** advance(n, intent), all of whose ticks must run, and a look at the frame it ends on, in one round trip; the aim mark checked. */
+  advanceLook(n: number, intent?: TickIntent): Promise<Look>;
   /**
    * __glyph.clock.advance(want.length, 'keys'): the keyboard's ticks, all of which must run; the twin takes `want` for
    * them. The aim mark checked after it, and the shot if the keys fired (on the step's last tick, and only one).
@@ -404,19 +482,29 @@ class GamePage implements Game {
     }
   }
 
-  private async step(ticks: number, intent: TickIntent | 'keys' | null): Promise<LookData> {
-    return this.page.evaluate(lookInPage, { ticks, intent });
+  private async step(ticks: number, intent: TickIntent | 'keys' | null): Promise<{ readonly ran: number; readonly look: Look }> {
+    const { ran, look } = await this.page.evaluate(lookInPage, { ticks, intent, ids: LABEL_IDS });
+    return { ran, look: unwire(look) };
   }
 
-  /** After a keyboard step: the aim mark, and the shot if one was fired (`before` the state before it). */
+  /** After a keyboard step: the aim mark, and the shot or the strike on its last tick, if any (`before` the state before it). */
   private checkKeysStep(before: SimSummary | null, v: Look, where: string): void {
     expectAim(v, where);
     const after = v.read.state;
-    if (before === null || after === null || after.player.ammo >= before.player.ammo) return;
-    const w = after.player.weapon as 1 | 2;
-    const spent = before.player.ammo - after.player.ammo;
-    expect({ spent, cooldown: after.player.fireCooldown }, `${where}: one shot, on the step's last tick (its first frame is this one)`).toEqual({ spent: AMMO[w], cooldown: PERIOD[w] });
-    expectShot(v, w, where);
+    if (before === null || after === null) return;
+    const p = after.player;
+    if (p.shot !== 0) {
+      // The shot report is the step's last tick's: the shot's weapon in hand, its cost (the step's takes counted) and its cooldown.
+      const want = { weapon: p.shot, ammo: afterTakes(before, after, before.player.ammo - AMMO[p.shot]), cooldown: PERIOD[p.shot] };
+      expect({ weapon: p.weapon, ammo: p.ammo, cooldown: p.fireCooldown }, `${where}: one shot, on the step's last tick (its first frame is this one)`).toEqual(want);
+      expectShot(v, p.shot, where);
+      return;
+    }
+    // Only a shot spends a round (the fist's strike costs AMMO[3], none): with no shot on the last tick, a round gone
+    // went to one before it, whose first frame went unchecked.
+    expect(before.player.ammo - p.ammo, `${where}: no round spent before the step's last tick`).toBeLessThanOrEqual(AMMO[3]);
+    // A strike is no shot: no trace (a shell of the player's still in flight keeps its streak).
+    if (struckNow(p) && !after.projectiles.some((s) => s.fromPlayer)) expectNoShot(v, `${where}: the strike`);
   }
 
   async look(where: string): Promise<Look> {
@@ -438,6 +526,14 @@ class GamePage implements Game {
     if (ran > 0) this.ran.push(...Array<TickIntent>(ran).fill(intent ?? IDLE_INTENT));
     expectAim(look, `tick ${look.read.tick}, after advance(${n})`);
     return ran;
+  }
+
+  async advanceLook(n: number, intent?: TickIntent): Promise<Look> {
+    const { ran, look } = await this.step(n, intent ?? IDLE_INTENT);
+    expect(ran, `advance(${n}) runs every tick`).toBe(n);
+    this.ran.push(...Array<TickIntent>(ran).fill(intent ?? IDLE_INTENT));
+    expectAim(look, `tick ${look.read.tick}, after advance(${n})`);
+    return look;
   }
 
   async advanceKeys(...want: TickIntent[]): Promise<Look> {
@@ -530,7 +626,8 @@ class GamePage implements Game {
   }
 
   async capture(): Promise<Capture> {
-    return this.page.evaluate(captureInPage);
+    const c = await this.page.evaluate(captureInPage);
+    return { ...c, overlay: Array.from(bytesOf(c.overlay)) };
   }
 
   expectCaptures(captures: readonly Capture[], what: string): void {
@@ -616,6 +713,24 @@ class GamePage implements Game {
     expect(log.slice(this.allowed), 'no CSP violation').toEqual([]);
     expect(this.errors.slice(this.allowedErrors), 'no uncaught error in the page').toEqual([]);
   }
+}
+
+/** Resolves after `frames` animation frames and at least `ms` of the page's time: the interval between two looks at a still page (the page's own clock, no timer). */
+export function framesPass(g: Game, frames: number, ms: number): Promise<void> {
+  return g.page.evaluate(
+    ({ frames, ms }) =>
+      new Promise<void>((done) => {
+        const t0 = performance.now();
+        let n = 0;
+        const step = (t: number): void => {
+          n++;
+          if (n >= frames && t - t0 >= ms) done();
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }),
+    { frames, ms },
+  );
 }
 
 /** Launches this project's engine. */
