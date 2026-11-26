@@ -19,8 +19,16 @@
 //   colours; expectNeutralOnScreen() holds every pixel of its box on screen
 //   (page.ts rgbAt) to R, G and B within 8 of each other, as every colour it
 //   draws is: a grey, never red (the frame border's red cue is the canvas's).
+// - IMMORTAL's stats drawn (ui/immortal.ts, #glyph-immortal-stats):
+//   expectStatsLaidOut() holds the stats to a box of their own inside the
+//   IMMORTAL label's, below IMMORTAL's line, from the page's layout alone (the
+//   production page's tests have no screenshot helper); expectStatsDrawn()
+//   adds their ink on screen, light pixels in their box. Their text alone can
+//   be in the page and never drawn.
 
+import type { Page } from 'playwright';
 import { expect } from 'vitest';
+import { IMMORTAL_ID, IMMORTAL_STATS_ID } from '../../src/web/ui/immortal.ts';
 import { AMMO_ID, AMMO_STATUS_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 import type { Game, Labels } from './page.ts';
 import { pieceOn, type Weapon } from './weapon-art.ts';
@@ -199,4 +207,55 @@ export async function expectNeutralOnScreen(g: Game, id: string, what: string): 
   }
   expect(bad, `${what}: #${id}'s ${w}x${h} pixels on screen are greys`).toEqual([]);
   expect(light, `${what}: #${id}'s text and border show`).toBeGreaterThan(20);
+}
+
+/** The IMMORTAL label's layout: its border box, IMMORTAL's line (its first text node's box) and the stats' box, null while they have none. */
+export interface StatsLayout {
+  readonly box: Box;
+  readonly word: Box;
+  readonly stats: Box | null;
+}
+
+/** The IMMORTAL label's layout now (ui/immortal.ts: IMMORTAL, a line feed, then the stats' span). */
+export function statsLayout(page: Page): Promise<StatsLayout> {
+  return page.evaluate(
+    ({ label, stats }) => {
+      const l = document.getElementById(label);
+      const t = document.getElementById(stats);
+      const first = l?.firstChild;
+      if (l === null || t === null || !l.contains(t) || first === null || first === undefined || first.nodeType !== Node.TEXT_NODE) {
+        throw new Error(`no #${label} with IMMORTAL first and #${stats} inside it`);
+      }
+      const of = (r: DOMRect): Box => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+      const range = document.createRange();
+      range.selectNodeContents(first);
+      const s = t.getClientRects()[0];
+      return { box: of(l.getBoundingClientRect()), word: of(range.getBoundingClientRect()), stats: s === undefined ? null : of(s) };
+    },
+    { label: IMMORTAL_ID, stats: IMMORTAL_STATS_ID },
+  );
+}
+
+/** The stats laid out while the mode is on: a box of their own, of some width and height, inside the IMMORTAL label's and below IMMORTAL's line. Returns it. */
+export async function expectStatsLaidOut(page: Page, what: string): Promise<Box> {
+  const { box, word, stats } = await statsLayout(page);
+  expect(stats, `${what}: the stats have a box`).not.toBeNull();
+  const s = stats as Box;
+  expect(s.right - s.left > 0 && s.bottom - s.top > 0, `${what}: the stats' box ${JSON.stringify(s)} has a width and a height`).toBe(true);
+  expect(s.left >= box.left && s.right <= box.right && s.top >= box.top && s.bottom <= box.bottom, `${what}: the stats' box ${JSON.stringify(s)} inside the label's ${JSON.stringify(box)}`).toBe(true);
+  expect(s.top, `${what}: the stats below IMMORTAL's line ${JSON.stringify(word)}`).toBeGreaterThanOrEqual(word.bottom);
+  return s;
+}
+
+/** expectStatsLaidOut, and their ink on screen (page.ts rgbAt): light pixels in the stats' box, as their #ccc text draws. */
+export async function expectStatsDrawn(g: Game, what: string): Promise<void> {
+  const s = await expectStatsLaidOut(g.page, what);
+  const x = Math.ceil(s.left);
+  const y = Math.ceil(s.top);
+  const w = Math.floor(s.right) - x;
+  const h = Math.floor(s.bottom) - y;
+  const px = await g.rgbAt(x, y, w, h);
+  let light = 0;
+  for (let i = 0; i < w * h; i++) if ((px[i * 3] ?? 0) + (px[i * 3 + 1] ?? 0) + (px[i * 3 + 2] ?? 0) > 3 * 160) light++;
+  expect(light, `${what}: the stats' ${w}x${h} pixels on screen show their text`).toBeGreaterThan(20);
 }

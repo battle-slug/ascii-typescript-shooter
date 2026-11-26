@@ -31,7 +31,10 @@
 //   page (tests/e2e/labels.ts watchWrites) hears the toggles only, never a
 //   hit: the box is read on demand.
 // - The box's pixels on screen, and its computed colours, are greys: never
-//   red.
+//   red. The stats are drawn, not only in the page: on the switch-on's frame
+//   and below 0, a box of their own inside the label's, below IMMORTAL's
+//   line, with their text's light pixels on screen (tests/e2e/labels.ts
+//   expectStatsDrawn).
 // - No step in immortal mode brings the player within reach of a health or
 //   armor pickup (sim/actors.ts takePickups), so no number here leans on the
 //   rule that leaves them on the floor while the mode is on (tested in Node,
@@ -52,7 +55,7 @@ import { IDLE_INTENT } from '../../src/core/sim/input.ts';
 import { GUNNER_DAMAGE, PICKUP_RADIUS, PLAYER_MAX_HEALTH, PLAYER_RADIUS, SPIT_DAMAGE } from '../../src/core/tuning.ts';
 import { IMMORTAL_ID, IMMORTAL_STATS_ID, IMMORTAL_STATUS_ID } from '../../src/web/ui/immortal.ts';
 import { idle, intent, startAndSetup } from './keys.ts';
-import { expectNeutralColours, expectNeutralOnScreen, watchWrites, writes } from './labels.ts';
+import { expectNeutralColours, expectNeutralOnScreen, expectStatsDrawn, watchWrites, writes } from './labels.ts';
 import { LEVEL, stateOf, useBrowser, type Game, type Look } from './page.ts';
 
 const TOGGLE = intent({ toggleImmortal: 1 });
@@ -194,6 +197,7 @@ describe('immortal mode, real keys on the built page', () => {
       statsSaid: ['HITS 0\nHP 100'],
     });
     expectNoPackInReach(on, 'on');
+    await expectStatsDrawn(g, 'on');
     await g.expectTwin('on');
 
     const hit = await g.advanceKeys(...idle(15));
@@ -306,6 +310,7 @@ describe('immortal mode, real keys on the built page', () => {
     await expectNeutralColours(g, IMMORTAL_ID, 'below 0');
     await expectNeutralColours(g, IMMORTAL_STATS_ID, 'below 0');
     await expectNeutralOnScreen(g, IMMORTAL_ID, 'below 0');
+    await expectStatsDrawn(g, 'below 0');
     expectNoPackInReach(end, 'below 0');
     await g.expectTwin('below 0');
   });

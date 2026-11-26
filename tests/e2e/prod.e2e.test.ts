@@ -34,7 +34,8 @@
 // So this test asserts relations, never values (the exact ones are lockstep's,
 // tests/e2e/immortal.e2e.test.ts):
 // - Shift+I: the box shows IMMORTAL over its stats, HITS n over HP n, a plain
-//   element (neither aria-hidden nor live), "Immortal mode on". Its first
+//   element (neither aria-hidden nor live), "Immortal mode on", the stats laid
+//   out in a box of their own below IMMORTAL's line. Its first
 //   reading (n0, hp0) is the baseline, whatever it reads: the health at the
 //   switch-on, in (0, 100], is hp0 plus what the n0 hits took, 4 to 8 each
 //   (a shell, a gunner's shot, a spit; the start has no armor, and no pickup
@@ -80,6 +81,7 @@ import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { IMMORTAL_ID, IMMORTAL_STATS_ID, IMMORTAL_STATUS_ID } from '../../src/web/ui/immortal.ts';
 import { AMMO_ID, AMMO_STATUS_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 import { idle, intent } from './keys.ts';
+import { expectStatsLaidOut } from './labels.ts';
 import { framesPass, LEVEL, PUMP_POLL_MS, useBrowser, type ProductionGame } from './page.ts';
 import { pieceOn } from './weapon-art.ts';
 
@@ -410,6 +412,8 @@ describe('the production build: no dev tools, its own rAF loop', () => {
       plain: [null, null, null],
       status: immortalMessage(true),
     });
+    // Laid out, not only in the page: a box of their own inside the label's, below IMMORTAL's line.
+    await expectStatsLaidOut(p.page, 'on');
     const [n0, hp0] = reading(on.said[0] ?? '');
     // The switch-on health, in (0, 100], is hp0 plus what the n0 hits took, HIT_MIN to HIT_MAX each.
     expect(hp0 + HIT_MIN * n0, `the baseline HITS ${n0} / HP ${hp0}: a switch-on health at most 100`).toBeLessThanOrEqual(PLAYER_MAX_HEALTH);
