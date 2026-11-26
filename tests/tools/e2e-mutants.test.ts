@@ -14,8 +14,15 @@
 //   health and its reset at the switch-off, the stats' write): the immortal
 //   e2e test catches each, on its exact numbers; and the stats' mount behind
 //   __DEV_TOOLS__ is built for production, where prod.e2e's stats test, not
-//   the labels' one, catches it. Those two mounts are the only mutants built
-//   for production;
+//   the labels' one, catches it;
+// - R22's keyboard rates mutants (the full rate with Shift, the fine start,
+//   the hold's end, the half strafe, Shift's level and its keyup, the
+//   legend's Shift fast and its one Shift key, the start dialog's sentence,
+//   Esc with Shift): the rates e2e file catches each, but Esc's, which
+//   pause.e2e's Shift+Esc test catches; and Shift's level set behind
+//   __DEV_TOOLS__ is built for production, where prod.e2e's rates test
+//   catches it. Those three, the labels' mount, the stats' and Shift's level,
+//   are the only mutants built for production;
 // - a mutant's build reaches its test: the run gives the e2e globalSetup that
 //   build's URL, '' for the other, which it takes as given, building nothing;
 // - the transform plugin replaces the one occurrence in its module only, and
@@ -36,6 +43,8 @@ const occurrences = (text: string, find: string): number => text.split(find).len
 
 /** R22's immortal-mode stats mutants, by id. */
 const STATS = ['hurt-damage', 'ledger-health', 'ledger-reset', 'stats-dev-only', 'stats-write'];
+/** R22's keyboard rates mutants, by id: the turn and strafe rates, Shift's level, and Shift in the legend, the dialog and the pause. */
+const RATES = ['dialog-hint', 'fast-prod', 'fast-rate', 'fine-phase', 'hold-reset', 'legend-fast', 'shift-keyup', 'shift-level', 'shift-pause', 'shown-keys', 'slow-strafe'];
 
 /** The plugin hooks with a context whose error() throws, as the bundler's does. */
 function hooks(m: Mutant): { transform: (code: string, id: string) => { code: string } | null; buildStart: () => void; buildEnd: (err?: Error) => void } {
@@ -85,15 +94,16 @@ describe('the e2e mutants', () => {
       actorPass: count('src/core/typeset/actor-pass.ts'),
       statusRules: count('src/core/input/status.ts'),
       legend: count('src/core/input/legend.ts'),
+      simInput: count('src/core/sim/input.ts'),
     }).toEqual({
       controls: 8,
       actors: 8,
       hitRecord: 2,
       simState: 1,
       main: 6,
-      devices: 1,
-      dialogRules: 1,
-      dialogUi: 2,
+      devices: 4,
+      dialogRules: 2,
+      dialogUi: 3,
       copy: 1,
       weapon: 2,
       session: 8,
@@ -103,9 +113,10 @@ describe('the e2e mutants', () => {
       shader: 1,
       actorPass: 2,
       statusRules: 1,
-      legend: 1,
+      legend: 3,
+      simInput: 4,
     });
-    expect(MUTANTS).toHaveLength(51);
+    expect(MUTANTS).toHaveLength(62);
     // frame()'s own first-tick flag, apart from the keyboard tick it shares with the agent's 'keys' (the rAF-loop test).
     expect(MUTANTS.find((m) => m.find === 'keyboardTick(i === 0)')).toMatchObject({ file: 'src/web/main.ts', replace: 'keyboardTick(false)', test: { file: 'frame-loop.e2e.test.ts' } });
   });
@@ -125,7 +136,7 @@ describe('the e2e mutants', () => {
 
   it("R24's mutants (the out-of-ammo signal, the refill, the switch, the fist, the drops and the kill counter): each of their five e2e files catches one at least, and the labels' mount behind __DEV_TOOLS__ is built for production", () => {
     const files = ['economy.e2e.test.ts', 'switch.e2e.test.ts', 'fist.e2e.test.ts', 'kills.e2e.test.ts', 'prod.e2e.test.ts'];
-    const ours = MUTANTS.filter((m) => files.includes(m.test.file) && !STATS.includes(m.id));
+    const ours = MUTANTS.filter((m) => files.includes(m.test.file) && !STATS.includes(m.id) && !RATES.includes(m.id));
     expect(ours.map((m) => m.id).sort()).toEqual([
       'digit3-rifle',
       'drop-untaken',
@@ -142,11 +153,15 @@ describe('the e2e mutants', () => {
     ]);
     for (const f of files) expect(ours.filter((m) => m.test.file === f).length, `${f} catches one at least`).toBeGreaterThan(0);
     // A preview build keeps the mount (__DEV_TOOLS__ is true there): only the production build can catch it, and prod.e2e must.
-    expect(MUTANTS.filter((m) => buildOf(m) === 'production').map((m) => m.id), "the mutants built for production: the labels' mount and the stats'").toEqual(['labels-dev-only', 'stats-dev-only']);
+    expect(MUTANTS.filter((m) => buildOf(m) === 'production').map((m) => m.id), "the mutants built for production: the labels' mount, the stats' and Shift's level").toEqual([
+      'labels-dev-only',
+      'stats-dev-only',
+      'fast-prod',
+    ]);
     const dev = ours.find((m) => m.id === 'labels-dev-only');
     expect(dev).toMatchObject({ file: 'src/web/main.ts', build: 'production', test: { file: 'prod.e2e.test.ts' } });
     expect(dev?.replace).toMatch(/^const statusUi = __DEV_TOOLS__ \? mountStatus\(view \?\? document\.body, hint\) : /);
-    expect(MUTANTS.filter((m) => m.build === undefined).length + 2, 'every other mutant is built in the preview, the default').toBe(MUTANTS.length);
+    expect(MUTANTS.filter((m) => m.build === undefined).length + 3, 'every other mutant is built in the preview, the default').toBe(MUTANTS.length);
   });
 
   it("R22's immortal-mode stats mutants: the sim's damage sum, the ledger's health and its reset at the switch-off, and the stats' write, each caught by the immortal e2e test's exact numbers; the stats' mount behind __DEV_TOOLS__, built for production, by prod.e2e's stats test, not the labels' one", () => {
@@ -168,6 +183,32 @@ describe('the e2e mutants', () => {
     expect(dev).toMatchObject({ file: 'src/web/ui/immortal.ts', find: "label.append('\\n', stats);", build: 'production', test: { file: 'prod.e2e.test.ts' } });
     expect(dev?.replace).toBe(`if (__DEV_TOOLS__) ${dev?.find ?? ''}`);
     expect(dev?.test.title, "prod.e2e's stats test, not the labels' one (which waits for IMMORTAL alone, and passes it)").not.toBe(MUTANTS.find((m) => m.id === 'labels-dev-only')?.test.title);
+  });
+
+  it("R22's keyboard rates mutants: the full rate with Shift, the fine start, the hold's end, the half strafe, Shift's level and its keyup, the legend's Shift fast and its one Shift key, and the start dialog's sentence, each caught by the rates e2e file; Esc with Shift by pause.e2e's Shift+Esc test; Shift's level behind __DEV_TOOLS__, built for production, by prod.e2e's rates test alone", () => {
+    const ours = MUTANTS.filter((m) => RATES.includes(m.id));
+    expect(ours.map((m) => m.id).sort()).toEqual(RATES);
+    const byId = (id: string): Mutant | undefined => ours.find((m) => m.id === id);
+    // The keyboard's rates (sim/input.ts keyTurnBam and takeIntent): the full rate with Shift, the fine start, the hold's end at a tick with no turn, the half strafe.
+    expect(byId('fast-rate')).toMatchObject({ file: 'src/core/sim/input.ts', find: 'if (fast) return KEY_TURN_BAM_PER_TICK;', replace: '' });
+    expect(byId('fine-phase')).toMatchObject({ file: 'src/core/sim/input.ts', find: 'if (j <= 0) return KEY_FINE_TURN_BAM_PER_TICK;', replace: 'if (j <= 0) return KEY_SLOW_TURN_BAM_PER_TICK;' });
+    expect(byId('hold-reset')).toMatchObject({ file: 'src/core/sim/input.ts', find: 'p.turn = turn === 0 ? 0 :', replace: 'p.turn = turn === 0 ? p.turn :' });
+    expect(byId('slow-strafe')).toMatchObject({ file: 'src/core/sim/input.ts', find: '* (fast ? 1 : KEY_STRAFE_SLOW)', replace: '' });
+    // Shift's level (devices.ts): set by every keydown the game takes, cleared by a keyup; and that keydown's line kept only behind __DEV_TOOLS__.
+    expect(byId('shift-level')).toMatchObject({ file: 'src/web/input/devices.ts', find: 'syncShift(c, e.shiftKey);', replace: '' });
+    expect(byId('shift-keyup')).toMatchObject({ file: 'src/web/input/devices.ts', find: 'shiftUp(c, e.code, e.shiftKey);', replace: '' });
+    const prod = byId('fast-prod');
+    expect(prod).toMatchObject({ file: 'src/web/input/devices.ts', find: 'syncShift(c, e.shiftKey);', build: 'production', test: { file: 'prod.e2e.test.ts' } });
+    expect(prod?.replace).toBe(`if (__DEV_TOOLS__) ${prod?.find ?? ''}`);
+    // Shift in the words: the legend's entry and its one Shift key (core/input/legend.ts), the start dialog's sentence (ui/dialog.ts), Esc with Shift (core/input/dialog.ts).
+    expect(byId('legend-fast')).toMatchObject({ file: 'src/core/input/legend.ts', find: "['fast', [Button.Fast]],", replace: '' });
+    expect(byId('shown-keys')).toMatchObject({ file: 'src/core/input/legend.ts', find: 'e.keys.filter((k, i) => k.label !== e.keys[i - 1]?.label)', replace: 'e.keys' });
+    expect(byId('dialog-hint')).toMatchObject({ file: 'src/web/ui/dialog.ts', find: "const intro = s === 'start' ? startIntro(hint) : t.intro;", replace: 'const intro = t.intro;' });
+    expect(byId('shift-pause')).toMatchObject({ file: 'src/core/input/dialog.ts', find: '!chord(k) && !k.repeat', replace: '!chord(k) && !k.shiftKey && !k.repeat', test: { file: 'pause.e2e.test.ts' } });
+    // Every other one is caught in the preview by the rates e2e file; the production one by prod.e2e's rates test, which no other mutant names.
+    const preview = ours.filter((m) => m.id !== 'shift-pause' && m.id !== 'fast-prod');
+    expect(preview.map((m) => [m.test.file, buildOf(m)]), 'the rates e2e file, in the preview').toEqual(preview.map(() => ['rates.e2e.test.ts', 'preview']));
+    expect(MUTANTS.filter((m) => m.test.title === prod?.test.title).map((m) => m.id), "prod.e2e's rates test: Shift's level in production only").toEqual(['fast-prod']);
   });
 
   it("a mutant's build reaches its test: the run gives the e2e globalSetup that build's URL, '' for the other, which it takes as given (preview-server.ts givenPages), building nothing", () => {

@@ -3,9 +3,9 @@
 // the page; the tool builds the page with that change (a transform plugin
 // through tools/lib/preview-server.ts buildPage) in the mutant's build mode,
 // the preview by default, or production for a change only the production
-// build shows (the labels' mount, or the IMMORTAL label's stats, put behind
-// __DEV_TOOLS__, which a preview build keeps), serves it, and runs the one
-// e2e test that must catch it
+// build shows (the labels' mount, the IMMORTAL label's stats, or Shift's
+// level, put behind __DEV_TOOLS__, which a preview build keeps), serves it,
+// and runs the one e2e test that must catch it
 // against that URL (GLYPH_E2E_URL, or GLYPH_E2E_PROD_URL for production: the
 // e2e globalSetup builds nothing then), in Chromium by default. A mutant is
 // killed when its test fails.
@@ -54,6 +54,9 @@ const SESSION = 'src/core/session.ts';
 const ACTORS = 'src/core/sim/actors.ts';
 const HIT_RECORD = 'src/core/render/hit-record.ts';
 const IMMORTAL_UI = 'src/web/ui/immortal.ts';
+const SIM_INPUT = 'src/core/sim/input.ts';
+const DEVICES = 'src/web/input/devices.ts';
+const LEGEND = 'src/core/input/legend.ts';
 
 /** The tests the mutants run (their exact titles in tests/e2e/). */
 const T = Object.freeze({
@@ -137,6 +140,29 @@ const T = Object.freeze({
     file: 'prod.e2e.test.ts',
     title:
       'Shift+I: IMMORTAL over its stats, HITS n over HP n, the first reading the baseline whatever it reads; every later one more hits and 4 to 8 less health a hit since; Shift+I again hides the box, clears its stats and says so; no page error, no CSP violation',
+  },
+  ratesLegend: {
+    file: 'rates.e2e.test.ts',
+    title: "the key legend strip lists Shift fast right after Left/Right turn, one Shift key box for either Shift key, and the dialog's list is the strip's; the start dialog's intro says to hold Shift",
+  },
+  ratesTurn: {
+    file: 'rates.e2e.test.ts',
+    title:
+      'timed turn holds: ArrowLeft 60 ticks without Shift turns the slow profile (keyTurnBam: the fine start, the ramp, the cruise), with ShiftLeft KEY_TURN_BAM_PER_TICK a tick, and ArrowRight with ShiftRight the same to the right; 153 ticks the profile; a tap between two ticks after that long hold one fine tick, a new hold starting fine; the fine start its KEY_FINE_TURN_TICKS ticks',
+  },
+  ratesMidHold: {
+    file: 'rates.e2e.test.ts',
+    title: "Shift mid-hold: ArrowLeft held 80 ticks with ShiftLeft over ticks 41 to 60 turns the slow profile, then KEY_TURN_BAM_PER_TICK a tick, then the profile's value for the hold's age: Shift never resets the hold",
+  },
+  ratesStrafe: {
+    file: 'rates.e2e.test.ts',
+    title: 'timed strafe holds: D held 10 ticks without Shift strafes KEY_STRAFE_SLOW of a walk a tick, A with ShiftLeft a whole walk; W+D 5 ticks steps forward the same with Shift and without, and strafes half as far without',
+  },
+  shiftPause: { file: 'pause.e2e.test.ts', title: 'Shift+Esc pauses and resumes, either Shift key held, as Esc does; Ctrl, Meta or Alt with Esc and an Escape key repeat do not pause' },
+  prodRates: {
+    file: 'prod.e2e.test.ts',
+    title:
+      "the production build's own frame loop, pumped one 60 Hz tick a frame: ArrowLeft, ShiftLeft+ArrowLeft, D and ShiftRight+D held 30 frames, each copied frame the Node twin's at its rate, never the other rate's; no agent hook, no page error, no CSP violation",
   },
 });
 
@@ -302,6 +328,54 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
     replace: "if (__DEV_TOOLS__) label.append('\\n', stats);",
     breaks: "the IMMORTAL label's stats in dev and preview builds only, never in production",
     test: T.prodStats,
+    build: 'production' as const,
+  },
+  // R22's keyboard stand-ins: the slow and the full turn and strafe rates, Shift's level and its keyup, and Shift in the legend, the dialog and the pause.
+  { id: 'fast-rate', file: SIM_INPUT, find: 'if (fast) return KEY_TURN_BAM_PER_TICK;', replace: '', breaks: 'Shift held turns at the slow profile, not KEY_TURN_BAM_PER_TICK', test: T.ratesTurn },
+  {
+    id: 'fine-phase',
+    file: SIM_INPUT,
+    find: 'if (j <= 0) return KEY_FINE_TURN_BAM_PER_TICK;',
+    replace: 'if (j <= 0) return KEY_SLOW_TURN_BAM_PER_TICK;',
+    breaks: 'no fine start: a hold without Shift turns at the cruise from its first tick',
+    test: T.ratesTurn,
+  },
+  {
+    id: 'hold-reset',
+    file: SIM_INPUT,
+    find: 'p.turn = turn === 0 ? 0 :',
+    replace: 'p.turn = turn === 0 ? p.turn :',
+    breaks: "a turn key's hold never ends: after a long hold the next starts at the cruise, not fine",
+    test: T.ratesTurn,
+  },
+  { id: 'slow-strafe', file: SIM_INPUT, find: '* (fast ? 1 : KEY_STRAFE_SLOW)', replace: '', breaks: 'the strafe a whole walk without Shift', test: T.ratesStrafe },
+  { id: 'shift-level', file: DEVICES, find: 'syncShift(c, e.shiftKey);', replace: '', breaks: "no keydown sets Shift's level: Shift held turns and strafes at the slow rates", test: T.ratesTurn },
+  { id: 'shift-keyup', file: DEVICES, find: 'shiftUp(c, e.code, e.shiftKey);', replace: '', breaks: "no keyup clears Shift's level: Shift released mid-hold, the turn stays at the full rate", test: T.ratesMidHold },
+  { id: 'legend-fast', file: LEGEND, find: "['fast', [Button.Fast]],", replace: '', breaks: 'the legend never names Shift: no Shift fast in the strip or the dialog', test: T.ratesLegend },
+  {
+    id: 'shown-keys',
+    file: LEGEND,
+    find: 'e.keys.filter((k, i) => k.label !== e.keys[i - 1]?.label)',
+    replace: 'e.keys',
+    breaks: 'either Shift key shown: Shift/Shift fast',
+    test: T.ratesLegend,
+  },
+  {
+    id: 'dialog-hint',
+    file: 'src/web/ui/dialog.ts',
+    find: "const intro = s === 'start' ? startIntro(hint) : t.intro;",
+    replace: 'const intro = t.intro;',
+    breaks: "the start dialog's intro never says to hold Shift",
+    test: T.ratesLegend,
+  },
+  { id: 'shift-pause', file: 'src/core/input/dialog.ts', find: '!chord(k) && !k.repeat', replace: '!chord(k) && !k.shiftKey && !k.repeat', breaks: 'Esc with Shift held never pauses', test: T.shiftPause },
+  {
+    id: 'fast-prod',
+    file: DEVICES,
+    find: 'syncShift(c, e.shiftKey);',
+    replace: 'if (__DEV_TOOLS__) syncShift(c, e.shiftKey);',
+    breaks: "Shift's level set by a keydown in dev and preview builds only, never in production: Shift held turns and strafes slow there",
+    test: T.prodRates,
     build: 'production' as const,
   },
 ].map((m) => Object.freeze(m)));
