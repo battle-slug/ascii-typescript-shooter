@@ -28,17 +28,38 @@
 //   edge, open cells at a row's two ends), read through arrays that throw on
 //   any index outside the grid.
 //
+// roomDepths, from a start cell, puts the start's room (in a doorway, the
+// doorway and every room it joins) at depth 0, every room one or two doorways
+// or mouths away at depth 1 or 2, the whole of every doorway out of a depth-2
+// room at depth 3, and every other cell at 255. Pinned here:
+// - from cells of the synthetic levels, the rooms at each depth and the
+//   doorway cells at 3;
+// - on typesetter-test, the rooms at each depth and the cells shown from the
+//   start, the corridor, the keys room, the mech room, the crowd room, the
+//   arena, the stairs, closet K, the window and the E-F door; from closet K
+//   both cells of the E-F door at 3; and the other levels' rooms;
+// - an oracle of the search's meaning on regions (rooms by flood, links
+//   through doorway sets and across mouths, a breadth-first search to 2, the
+//   doorway union, the doorways out at 3), equal to the search from every open
+//   cell of every committed level and of the 3,000 random plans, where each
+//   move of the plan also moves the depths;
+// - a pure function of the start cell (whatever the buffers held), reading
+//   nothing outside the grid, at the same limits as roomKinds;
+// - 10,000 calls allocate nothing, in a process of their own
+//   (tests/render/map-rooms-calls.ts), against a control that does.
+//
 // The pictures: '#' solid, '+' a gap, '=' '!' '?' '&' a door (plain, key 1-3),
 // and one letter per room or corridor, in scan order: capitals for rooms,
 // lower case for corridors.
 
+import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { LEVEL_MAX_CHARS, LEVEL_MAX_DIM, LEVEL_MIN_DIM, parseLevel, type Level } from '../../src/core/level/format.ts';
-import { nextBelow, stream, type Sfc32 } from '../../src/core/math/rng.ts';
+import { nextBelow, nextU32, stream, type Sfc32 } from '../../src/core/math/rng.ts';
 import { Tag, type WorldGrid } from '../../src/core/render/contracts.ts';
-import { CORE, roomKinds, RoomKind, SHORT } from '../../src/core/render/map-rooms.ts';
+import { CORE, roomDepths, roomKinds, RoomKind, SHORT, UNREACHED } from '../../src/core/render/map-rooms.ts';
 import { createWorld } from '../../src/core/sim/world.ts';
 import { readLevel } from '../../tools/lib/files.ts';
 
@@ -310,6 +331,137 @@ function census(kinds: Uint8Array, w: number): Census {
   return { cells, rooms: count(RoomKind.room), corridors: count(RoomKind.corridor), doorways: count(RoomKind.doorway) };
 }
 
+// ---------------------------------------------------------------------------
+// Depths, and the oracle
+
+/** roomDepths into fresh buffers. */
+function depthsFrom(kinds: Uint8Array, w: number, start: number): Uint8Array {
+  const d = new Uint8Array(kinds.length);
+  roomDepths(kinds, w, start, d, new Int32Array(kinds.length));
+  return d;
+}
+
+interface Seen {
+  /** The rooms and corridors at depth 0, 1 and 2, by letter (sorted, space-separated). */
+  rooms: [string, string, string];
+  /** The cells at depth 2 or less. */
+  shown: number;
+  /** The doorway cells at depth 3. */
+  out: number;
+  /** Rooms or corridors whose cells are not all at one depth. */
+  split: string[];
+}
+
+/** What the search shows from cell (x, y). */
+function seenFrom(kinds: Uint8Array, g: WorldGrid, x: number, y: number): Seen {
+  const d = depthsFrom(kinds, g.w, y * g.w + x);
+  const { regions, letter } = labels(kinds, g);
+  const depthOf = new Map<number, number>();
+  const split = new Set<string>();
+  let shown = 0;
+  let out = 0;
+  for (let i = 0; i < kinds.length; i++) {
+    const v = d[i] ?? UNREACHED;
+    if (v <= 2) shown++;
+    if (v === 3) out++;
+    const r = regions.of[i] ?? -1;
+    const l = letter.get(r);
+    if (l === undefined) continue;
+    const seen = depthOf.get(r);
+    if (seen === undefined) depthOf.set(r, v);
+    else if (seen !== v) split.add(l);
+  }
+  const at: [string[], string[], string[]] = [[], [], []];
+  for (const [r, v] of depthOf) if (v <= 2) at[v as 0 | 1 | 2].push(letter.get(r) ?? '?');
+  return { rooms: [at[0].sort().join(' '), at[1].sort().join(' '), at[2].sort().join(' ')], shown, out, split: [...split] };
+}
+
+interface RoomGraph {
+  regions: Regions;
+  /** Each region's neighbouring regions. */
+  adj: number[][];
+}
+
+function roomGraph(kinds: Uint8Array, w: number): RoomGraph {
+  const regions = regionsOf(kinds, w);
+  const n = kinds.length;
+  const adj = regions.kind.map(() => new Set<number>());
+  for (let i = 0; i < n; i++) {
+    const a = regions.of[i] ?? -1;
+    if (a < 0) continue;
+    for (const j of neighbours(i, w, n)) {
+      const b = regions.of[j] ?? -1;
+      if (b >= 0 && b !== a) adj[a]?.add(b);
+    }
+  }
+  return { regions, adj: adj.map((s) => [...s]) };
+}
+
+/**
+ * The search's meaning, on regions: rooms and corridors are linked through a
+ * doorway set both touch, or across a mouth (a room's region beside a
+ * corridor's). Depth 0 is the start's room, or, from a doorway, the doorway
+ * and every room it touches; then a breadth-first search over the links to
+ * depth 2. A doorway takes one more than the shallowest room it touches, so a
+ * doorway out of a depth-2 room is at 3; everything else 255.
+ */
+function oracleDepths(gr: RoomGraph, start: number): Uint8Array {
+  const { of, kind } = gr.regions;
+  const n = of.length;
+  const out = new Uint8Array(n).fill(255);
+  const s = start >= 0 && start < n ? (of[start] ?? -1) : -1;
+  if (s < 0) return out;
+  const door = (r: number): boolean => kind[r] === RoomKind.doorway;
+  const rooms = (r: number): number[] => (gr.adj[r] ?? []).filter((x) => !door(x));
+  const d = kind.map(() => 255);
+  let front = door(s) ? rooms(s) : [s];
+  for (const r of front) d[r] = 0;
+  for (let depth = 1; depth <= 2; depth++) {
+    const next: number[] = [];
+    for (const r of front) {
+      for (const x of gr.adj[r] ?? []) {
+        for (const y of door(x) ? rooms(x) : [x]) {
+          if (d[y] === 255) {
+            d[y] = depth;
+            next.push(y);
+          }
+        }
+      }
+    }
+    front = next;
+  }
+  for (let r = 0; r < kind.length; r++) {
+    if (!door(r)) continue;
+    const shallowest = Math.min(255, ...rooms(r).map((y) => d[y] ?? 255));
+    if (shallowest <= 2) d[r] = shallowest + 1;
+  }
+  if (door(s)) d[s] = 0;
+  for (let i = 0; i < n; i++) {
+    const r = of[i] ?? -1;
+    if (r >= 0) out[i] = d[r] ?? 255;
+  }
+  return out;
+}
+
+/** The start cells (of `starts`) from which the search differs from the oracle, at most 10. */
+function oracleBreaks(kinds: Uint8Array, w: number, starts: Iterable<number>): string[] {
+  const gr = roomGraph(kinds, w);
+  const d = new Uint8Array(kinds.length);
+  const q = new Int32Array(kinds.length);
+  const bad: string[] = [];
+  for (const s of starts) {
+    roomDepths(kinds, w, s, d, q);
+    const o = oracleDepths(gr, s);
+    let diff = 0;
+    for (let i = 0; i < o.length; i++) if (d[i] !== o[i]) diff++;
+    if (diff > 0 && bad.length < 10) bad.push(`from (${s % w}, ${Math.floor(s / w)}): ${diff} cells`);
+  }
+  return bad;
+}
+
+/** The open cells of a kinds array. */
+const openCells = (kinds: Uint8Array): number[] => Array.from(kinds.keys()).filter((i) => kinds[i] !== RoomKind.solid);
+
 /** The golden text: a header, the census and the picture. */
 function goldenText(id: string, kinds: Uint8Array, g: WorldGrid): string {
   const c = census(kinds, g.w);
@@ -407,11 +559,22 @@ const PLANS = 3000;
 // ---------------------------------------------------------------------------
 // The synthetic levels
 
+interface Start {
+  /** The start cell. */
+  at: readonly [number, number];
+  /** The rooms and corridors at depth 0, 1 and 2, by letter (sorted, space-separated). */
+  rooms: readonly [string, string, string];
+  /** The doorway cells at depth 3, the doorways out of the depth-2 rooms (0 when left out). */
+  out?: number;
+}
+
 interface Shape {
   name: string;
   plan: readonly string[];
   /** The expected picture. */
   kinds: readonly string[];
+  /** The expected depths from a few cells. */
+  from: readonly Start[];
 }
 
 const SHAPES: readonly Shape[] = [
@@ -447,6 +610,7 @@ const SHAPES: readonly Shape[] = [
       '######CCCCCC####',
       '################',
     ],
+    from: [{ at: [2, 2], rooms: ['A', 'b', 'C'] }, { at: [8, 10], rooms: ['C', 'b', 'A'] }, { at: [8, 5], rooms: ['b', 'A C', ''] }],
   },
   {
     name: 'a T-junction of 2-wide corridors between three rooms is one corridor',
@@ -484,6 +648,7 @@ const SHAPES: readonly Shape[] = [
       '#########DDDDDD##########',
       '#########################',
     ],
+    from: [{ at: [2, 2], rooms: ['A', 'c', 'B D'] }, { at: [21, 2], rooms: ['B', 'c', 'A D'] }, { at: [11, 12], rooms: ['D', 'c', 'A B'] }, { at: [11, 7], rooms: ['c', 'A B D', ''] }],
   },
   {
     name: "a 1-cell niche in a corridor's wall is the corridor's",
@@ -507,6 +672,7 @@ const SHAPES: readonly Shape[] = [
       '##############BBBB#',
       '###################',
     ],
+    from: [{ at: [2, 2], rooms: ['A', 'c', 'B'] }, { at: [8, 5], rooms: ['c', 'A B', ''] }],
   },
   {
     name: "two side rooms' 2-wide openings 2 cells apart on a corridor are the corridor's",
@@ -532,6 +698,7 @@ const SHAPES: readonly Shape[] = [
       '#cccccccccccccccccccccc##',
       '#########################',
     ],
+    from: [{ at: [2, 2], rooms: ['A', 'c', 'B'] }, { at: [7, 2], rooms: ['B', 'c', 'A'] }, { at: [20, 6], rooms: ['c', 'A B', ''] }],
   },
   {
     name: "two side rooms' 2-wide openings 3 cells apart on a corridor are the corridor's",
@@ -557,71 +724,85 @@ const SHAPES: readonly Shape[] = [
       '#cccccccccccccccccccccc##',
       '#########################',
     ],
+    from: [{ at: [2, 2], rooms: ['A', 'c', 'B'] }, { at: [8, 2], rooms: ['B', 'c', 'A'] }],
   },
   {
     name: "a 1-cell niche and a 2-wide, 2-deep alcove in a room's wall are the room's (nooks)",
     plan: ['#############', '#.........###', '#..........##', '#.........###', '#.........###', '####..#######', '####..#######', '#############'],
     kinds: ['#############', '#AAAAAAAAA###', '#AAAAAAAAAA##', '#AAAAAAAAA###', '#AAAAAAAAA###', '####AA#######', '####AA#######', '#############'],
+    from: [{ at: [4, 2], rooms: ['A', '', ''] }, { at: [4, 6], rooms: ['A', '', ''] }],
   },
   {
     name: 'a 2×2 closet behind a door and a 3×3 closet behind a key door are each their own: a corridor and a room',
     plan: ['############', '#..........#', '#..........#', '#..........#', '##=######!##', '#..####...##', '#..####...##', '#######...##', '############'],
     kinds: ['############', '#AAAAAAAAAA#', '#AAAAAAAAAA#', '#AAAAAAAAAA#', '##=######!##', '#bb####CCC##', '#bb####CCC##', '#######CCC##', '############'],
+    from: [{ at: [4, 2], rooms: ['A', 'C b', ''] }, { at: [8, 6], rooms: ['C', 'A', 'b'] }],
   },
   {
     name: 'a 2-wide passage 3 long between two rooms is a gap (SHORT 3)',
     plan: ['###########', '#...###...#', '#.........#', '#.........#', '#...###...#', '###########'],
     kinds: ['###########', '#AAA###BBB#', '#AAA+++BBB#', '#AAA+++BBB#', '#AAA###BBB#', '###########'],
+    from: [{ at: [2, 2], rooms: ['A', 'B', ''] }],
   },
   {
     name: 'a 2-wide passage 4 long between two rooms is a corridor (SHORT 3)',
     plan: ['############', '#...####...#', '#..........#', '#..........#', '#...####...#', '############'],
     kinds: ['############', '#AAA####BBB#', '#AAAccccBBB#', '#AAAccccBBB#', '#AAA####BBB#', '############'],
+    from: [{ at: [2, 2], rooms: ['A', 'c', 'B'] }],
   },
   {
     name: 'a 3-wide opening makes the two rooms one',
     plan: ['#############', '#....#......#', '#...........#', '#...........#', '#...........#', '#....#......#', '#############'],
     kinds: ['#############', '#AAAA#AAAAAA#', '#AAAAAAAAAAA#', '#AAAAAAAAAAA#', '#AAAAAAAAAAA#', '#AAAA#AAAAAA#', '#############'],
+    from: [{ at: [2, 2], rooms: ['A', '', ''] }],
   },
   {
     name: 'a 1-cell window in a 1-thick wall between two rooms is a gap',
     plan: ['###########', '#....#....#', '#....#....#', '#.........#', '#....#....#', '#....#....#', '###########'],
     kinds: ['###########', '#AAAA#BBBB#', '#AAAA#BBBB#', '#AAAA+BBBB#', '#AAAA#BBBB#', '#AAAA#BBBB#', '###########'],
+    from: [{ at: [2, 2], rooms: ['A', 'B', ''] }, { at: [5, 3], rooms: ['A B', '', ''] }, { at: [8, 4], rooms: ['B', 'A', ''] }],
   },
   {
     name: 'a 1-wide channel 4 long between two 1-thick walls, open into each room, is a corridor',
     plan: ['#############', '#....#.#....#', '#....#......#', '#...........#', '#....#.#....#', '#############'],
     kinds: ['#############', '#AAAA#b#CCCC#', '#AAAA#bbCCCC#', '#AAAAbbbCCCC#', '#AAAA#b#CCCC#', '#############'],
+    from: [{ at: [2, 2], rooms: ['A', 'b', 'C'] }],
   },
   {
     name: 'a short passage between two doors (an airlock) is a corridor',
     plan: ['############', '#...=..=...#', '#...#..#...#', '#...####...#', '############'],
     kinds: ['############', '#AAA=bb=CCC#', '#AAA#bb#CCC#', '#AAA####CCC#', '############'],
+    from: [{ at: [2, 2], rooms: ['A', 'b', 'C'] }],
   },
   {
     name: "a pillar one cell from a 7×4 room's wall: the strip behind it is a corridor",
     plan: ['#########', '#.......#', '#.#.....#', '#.......#', '#.......#', '#########'],
     kinds: ['#########', '#aaBBBBB#', '#a#BBBBB#', '#aaBBBBB#', '#aaBBBBB#', '#########'],
+    from: [{ at: [4, 3], rooms: ['B', 'a', ''] }, { at: [1, 2], rooms: ['a', 'B', ''] }],
   },
   {
     name: "a pillar one cell from a 7×8 room's wall: the room stays one (the cell beside it is a nook)",
     plan: ['#########', '#.......#', '#.......#', '#.......#', '#.#.....#', '#.......#', '#.......#', '#.......#', '#.......#', '#########'],
     kinds: ['#########', '#AAAAAAA#', '#AAAAAAA#', '#AAAAAAA#', '#A#AAAAA#', '#AAAAAAA#', '#AAAAAAA#', '#AAAAAAA#', '#AAAAAAA#', '#########'],
+    from: [{ at: [4, 4], rooms: ['A', '', ''] }],
   },
   {
     name: "a colonnade one cell from a hall's wall: its aisle is a corridor",
     plan: ['##############', '#............#', '#.#..#..#..#.#', '#............#', '#............#', '#............#', '#............#', '##############'],
     kinds: ['##############', '#aaaaaaaaaaaa#', '#a#aa#aa#aa#a#', '#BBBBBBBBBBBB#', '#BBBBBBBBBBBB#', '#BBBBBBBBBBBB#', '#BBBBBBBBBBBB#', '##############'],
+    from: [{ at: [6, 5], rooms: ['B', 'a', ''] }, { at: [3, 1], rooms: ['a', 'B', ''] }],
   },
   {
     name: 'a chain of rooms through 1-cell gaps, and a gap through a 2-thick wall',
     plan: ['##################', '#...#...#...##...#', '#.......#........#', '#...#.......##...#', '#...#...#...##...#', '##################'],
     kinds: ['##################', '#AAA#BBB#CCC##DDD#', '#AAA+BBB#CCC++DDD#', '#AAA#BBB+CCC##DDD#', '#AAA#BBB#CCC##DDD#', '##################'],
+    from: [{ at: [2, 2], rooms: ['A', 'B', 'C'], out: 2 }, { at: [15, 2], rooms: ['D', 'C', 'B'], out: 1 }],
   },
   {
     name: 'two rooms with no opening between them',
     plan: ['###########', '#...#.....#', '#...#.....#', '#...#.....#', '###########'],
     kinds: ['###########', '#AAA#BBBBB#', '#AAA#BBBBB#', '#AAA#BBBBB#', '###########'],
+    from: [{ at: [2, 2], rooms: ['A', '', ''] }, { at: [7, 2], rooms: ['B', '', ''] }],
   },
   {
     name: 'a level of 2-wide passages only: every region a corridor',
@@ -645,6 +826,7 @@ const SHAPES: readonly Shape[] = [
       '#aaaaaaaaaaaaaa###bbbb##',
       '########################',
     ],
+    from: [{ at: [1, 1], rooms: ['a', '', ''] }, { at: [18, 2], rooms: ['b', '', ''] }],
   },
 ];
 
@@ -848,6 +1030,303 @@ describe('roomKinds at the limits', () => {
     const right = gridOf(['...##', '...#.', '...##']);
     expect(picture(roomKinds(strictGrid(right)), right)).toEqual(['AAA##', 'AAA#b', 'AAA##']);
   });
+});
+
+// ---------------------------------------------------------------------------
+// roomDepths
+
+/** Spots on typesetter-test (a point in cells: its cell is the start) and what the search shows from each. */
+const TT_SPOTS: readonly { name: string; at: readonly [number, number]; rooms: readonly [string, string, string]; shown: number; out: number }[] = [
+  { name: 'the start', at: [3.5, 6.5], rooms: ['A', 'B e', 'C F G H I'], shown: 1088, out: 6 },
+  { name: 'mid-corridor', at: [40.5, 14.5], rooms: ['e', 'A F G H I', 'B K L M j'], shown: 1023, out: 4 },
+  { name: "the corridor's opening into H, the corridor's", at: [40.5, 16.5], rooms: ['e', 'A F G H I', 'B K L M j'], shown: 1023, out: 4 },
+  { name: 'the keys room', at: [41.5, 22.5], rooms: ['H', 'G K L M e', 'A F I'], shown: 911, out: 4 },
+  { name: 'the mech room', at: [8.5, 22.5], rooms: ['F', 'e', 'A G H I'], shown: 880, out: 8 },
+  { name: 'the crowd room', at: [54.5, 26.5], rooms: ['I', 'e j', 'A F G H N'], shown: 1616, out: 8 },
+  { name: 'the arena', at: [63.5, 45.5], rooms: ['N', 'j', 'I'], shown: 876, out: 0 },
+  { name: 'the middle of the stairs room', at: [20.5, 22.5], rooms: ['G', 'H e', 'A F I K L M'], shown: 911, out: 4 },
+  { name: 'closet K', at: [37.5, 30.5], rooms: ['K', 'H', 'G L M e'], shown: 529, out: 2 },
+  { name: 'the window, a doorway: both rooms it joins at 0', at: [32.5, 20.5], rooms: ['G H', 'K L M e', 'A F I'], shown: 911, out: 4 },
+  { name: 'the E-F door, a doorway: the corridor and the mech room at 0', at: [7.5, 16.5], rooms: ['F e', 'A G H I', 'B K L M j'], shown: 1023, out: 4 },
+];
+
+/** The other committed levels: one room and, but in bakeoff, one corridor. */
+const OTHER_SPOTS: readonly { level: string; name: string; at: readonly [number, number]; rooms: readonly [string, string, string]; shown: number }[] = [
+  { level: 'stress-arena', name: 'the start, in the arena', at: [13, 6.5], rooms: ['B', 'a', ''], shown: 736 },
+  { level: 'stress-arena', name: 'the entrance', at: [12.5, 2.5], rooms: ['a', 'B', ''], shown: 736 },
+  { level: 'alloc-range', name: 'the start, in the arena', at: [13, 46.5], rooms: ['B', 'a', ''], shown: 816 },
+  { level: 'alloc-range', name: 'the corridor', at: [12.5, 10.5], rooms: ['a', 'B', ''], shown: 816 },
+  { level: 'bakeoff', name: 'the start', at: [6.5, 20.5], rooms: ['A', '', ''], shown: 410 },
+];
+
+const cellAt = (g: WorldGrid, at: readonly [number, number]): number => Math.floor(at[1]) * g.w + Math.floor(at[0]);
+
+/** The depth of each listed cell (x, y), as "x,y:depth". */
+const depthsAt = (d: Uint8Array, w: number, cells: readonly (readonly [number, number])[]): string[] => cells.map(([x, y]) => `${x},${y}:${d[y * w + x]}`);
+
+/** Every cell (x, y) of a rectangle, inclusive. */
+function rect(x0: number, y0: number, x1: number, y1: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) out.push([x, y]);
+  return out;
+}
+
+describe('roomDepths on synthetic levels', () => {
+  for (const s of SHAPES) {
+    it(`${s.name}: the rooms at each depth`, () => {
+      const lv = planLevel(s.plan);
+      const k = roomKinds(lv.grid);
+      for (const f of s.from) {
+        const seen = seenFrom(k, lv.grid, f.at[0], f.at[1]);
+        expect({ from: f.at, rooms: seen.rooms, out: seen.out, split: seen.split }).toEqual({ from: f.at, rooms: [...f.rooms], out: f.out ?? 0, split: [] });
+      }
+    });
+  }
+
+  it('on every synthetic level, from every open cell, the search equals the oracle', () => {
+    for (const s of SHAPES) {
+      const k = roomKinds(planLevel(s.plan).grid);
+      expect(oracleBreaks(k, (s.plan[0] ?? '').length, openCells(k)), s.name).toEqual([]);
+    }
+  });
+
+  it('the chain: from its first room, both cells of the doorway out of the third are at 3 and the fourth room at 255', () => {
+    const lv = planLevel(SHAPES.find((s) => s.name.startsWith('a chain'))?.plan ?? []);
+    const d = depthsFrom(roomKinds(lv.grid), lv.grid.w, 2 * lv.grid.w + 2);
+    expect(depthsAt(d, lv.grid.w, [[4, 2], [8, 3], [12, 2], [13, 2], [14, 2], [16, 4]])).toEqual(['4,2:1', '8,3:2', '12,2:3', '13,2:3', '14,2:255', '16,4:255']);
+  });
+
+  it('a corridor entered by its mouth: one deeper than the room, and from its mouth cell both rooms at 1', () => {
+    const lv = planLevel(SHAPES[0]?.plan ?? []);
+    const k = roomKinds(lv.grid);
+    expect(seenFrom(k, lv.grid, 2, 2).rooms).toEqual(['A', 'b', 'C']);
+    expect(seenFrom(k, lv.grid, 5, 4).rooms).toEqual(['b', 'A C', '']);
+  });
+});
+
+describe('roomDepths on the committed levels', () => {
+  const tt = committed('typesetter-test').grid;
+  const ttKinds = roomKinds(tt);
+
+  for (const spot of TT_SPOTS) {
+    it(`typesetter-test, from ${spot.name} (${spot.at[0]}, ${spot.at[1]}): the rooms at each depth, the cells shown and the doorways out`, () => {
+      const seen = seenFrom(ttKinds, tt, Math.floor(spot.at[0]), Math.floor(spot.at[1]));
+      expect(seen).toEqual({ rooms: [...spot.rooms], shown: spot.shown, out: spot.out, split: [] });
+    });
+  }
+
+  it('typesetter-test, from closet K (37.5, 30.5): both cells of the E-F door are at depth 3', () => {
+    const d = depthsFrom(ttKinds, tt.w, cellAt(tt, [37.5, 30.5]));
+    expect(depthsAt(d, tt.w, [[7, 16], [7, 17]])).toEqual(['7,16:3', '7,17:3']);
+  });
+
+  it('typesetter-test, from the keys room: the A-B gap whole at 3, the window and the key doors at 1, the E-F door at 2, and B, C, D, j, N and O not drawn', () => {
+    const d = depthsFrom(ttKinds, tt.w, cellAt(tt, [41.5, 22.5]));
+    expect(depthsAt(d, tt.w, rect(14, 6, 15, 7))).toEqual(['14,6:3', '15,6:3', '14,7:3', '15,7:3']);
+    expect(depthsAt(d, tt.w, [[32, 20], [37, 28], [41, 28], [45, 28], [7, 16], [7, 17]])).toEqual(['32,20:1', '37,28:1', '41,28:1', '45,28:1', '7,16:2', '7,17:2']);
+    for (const [x, y] of [[16, 2], [25, 11], [28, 2], [42, 2], [60, 28], [61, 31], [50, 32], [77, 57], [3, 33]] as const) expect(d[y * tt.w + x], `(${x}, ${y})`).toBe(UNREACHED);
+  });
+
+  it('typesetter-test, from the start: the 2×4 passage three links away draws nothing (its mouth an opening in the crowd room), nor the arena beyond it', () => {
+    const d = depthsFrom(ttKinds, tt.w, cellAt(tt, [3.5, 6.5]));
+    const far = [...rect(60, 28, 61, 31), ...rect(50, 32, 77, 57)];
+    expect(far.filter(([x, y]) => d[y * tt.w + x] !== UNREACHED)).toEqual([]);
+    expect(depthsAt(d, tt.w, [[60, 27], [61, 27]])).toEqual(['60,27:2', '61,27:2']);
+  });
+
+  for (const spot of OTHER_SPOTS) {
+    it(`${spot.level}, from ${spot.name}: the rooms at each depth and the cells shown`, () => {
+      const g = committed(spot.level).grid;
+      const seen = seenFrom(roomKinds(g), g, Math.floor(spot.at[0]), Math.floor(spot.at[1]));
+      expect(seen).toEqual({ rooms: [...spot.rooms], shown: spot.shown, out: 0, split: [] });
+    });
+  }
+
+  for (const id of LEVEL_IDS) {
+    it(`${id}: from every open cell, the search equals the oracle; from every solid cell, every cell is 255`, () => {
+      const g = committed(id).grid;
+      const k = roomKinds(g);
+      expect(oracleBreaks(k, g.w, openCells(k))).toEqual([]);
+      const d = new Uint8Array(k.length);
+      const q = new Int32Array(k.length);
+      const reached: number[] = [];
+      for (let s = 0; s < k.length; s++) {
+        if (k[s] !== RoomKind.solid) continue;
+        d.fill(7);
+        roomDepths(k, g.w, s, d, q);
+        if (d.some((v) => v !== UNREACHED)) reached.push(s);
+      }
+      expect(reached).toEqual([]);
+    }, 60_000);
+  }
+});
+
+describe('roomDepths: the search', () => {
+  it('UNREACHED is 255', () => {
+    expect(UNREACHED).toBe(255);
+  });
+
+  it('is a pure function of the start cell: whatever the buffers held, and whatever start came before, the same depths', () => {
+    const g = committed('typesetter-test').grid;
+    const k = roomKinds(g);
+    const n = k.length;
+    const r = stream(3, 'map-rooms/dirty');
+    const d = new Uint8Array(n);
+    const q = new Int32Array(n);
+    const starts = [[3.5, 6.5], [41.5, 22.5], [32.5, 20.5], [7.5, 16.5], [63.5, 45.5], [0.5, 0.5], [37.5, 30.5], [3.5, 6.5]].map((at) => cellAt(g, at as [number, number]));
+    for (let round = 0; round < 3; round++) {
+      for (const s of starts) {
+        for (let i = 0; i < n; i++) {
+          d[i] = nextBelow(r, 256);
+          q[i] = nextU32(r) | 0;
+        }
+        roomDepths(k, g.w, s, d, q);
+        expect(equalBytes(d, depthsFrom(k, g.w, s)), `from ${s}, round ${round}`).toBe(true);
+      }
+    }
+  });
+
+  it('a start outside the grid gives 255 everywhere and reads nothing outside it', () => {
+    const g = committed('typesetter-test').grid;
+    const k = roomKinds(g);
+    const n = k.length;
+    for (const s of [-1, -g.w, n, n + 5]) {
+      const d = new Uint8Array(n).fill(9);
+      roomDepths(strict(k), g.w, s, strict(d), strict(new Int32Array(n)));
+      expect(d.every((v) => v === UNREACHED), `start ${s}`).toBe(true);
+    }
+  });
+
+  it(`on ${PLANS} random carved plans, doors included: from every open cell the search equals the oracle, and each move of the plan moves the depths`, () => {
+    const r = stream(7, 'map-rooms/plans');
+    const bad: string[] = [];
+    let starts = 0;
+    /** Starts from which some cell is at depth 2, and at depth 3. */
+    let deep = 0;
+    let out = 0;
+    for (let p = 0; p < PLANS; p++) {
+      const plan = randomPlan(r);
+      const g = gridOf(plan);
+      const k = roomKinds(g);
+      const open = openCells(k);
+      starts += open.length;
+      for (const b of oracleBreaks(k, g.w, open)) bad.push(`plan ${p} ${b}: ${plan.join('/')}`);
+      const base = open.map((s) => depthsFrom(k, g.w, s));
+      for (const d of base) {
+        if (d.includes(2)) deep++;
+        if (d.includes(3)) out++;
+      }
+      for (const m of MOVES) {
+        const [w2, h2] = m.size(g.w, g.h);
+        const at = m.at(g.w, g.h);
+        const k2 = roomKinds(remapGrid(g, w2, h2, at));
+        const moved = new Int32Array(k.length);
+        for (let y = 0; y < h2; y++) for (let x = 0; x < w2; x++) moved[at(x, y)] = y * w2 + x;
+        open.forEach((s, t) => {
+          const expected = remapCells(base[t] ?? new Uint8Array(0), w2, h2, at);
+          if (!equalBytes(depthsFrom(k2, w2, moved[s] ?? -1), expected) && bad.length < 20) bad.push(`plan ${p} ${m.name}, from ${s}: ${plan.join('/')}`);
+        });
+      }
+    }
+    expect(bad).toEqual([]);
+    expect(starts).toBeGreaterThan(PLANS * 10);
+    expect(deep).toBeGreaterThan(PLANS);
+    expect(out).toBeGreaterThan(PLANS / 10);
+  }, 120_000);
+});
+
+describe('roomDepths at the limits', () => {
+  it(`the smallest level (${LEVEL_MIN_DIM}×${LEVEL_MIN_DIM}): from its one open cell, that cell at 0; from rock, nothing`, () => {
+    const k = roomKinds(planLevel(['###', '#.#', '###']).grid);
+    expect(Array.from(depthsFrom(k, 3, 4))).toEqual([255, 255, 255, 255, 0, 255, 255, 255, 255]);
+    expect(Array.from(depthsFrom(k, 3, 0))).toEqual(Array.from({ length: 9 }, () => 255));
+  });
+
+  it(`the largest level (${LEVEL_MAX_DIM}×${LEVEL_MAX_DIM}), and the same grid with doors: from every 97th open cell the search equals the oracle`, () => {
+    const g = parsed(bigLevelText(stream(11, 'map-rooms/big'))).grid;
+    const doors = remapGrid(g, g.w, g.h, (x, y) => y * g.w + x);
+    let placed = 0;
+    for (let i = 0; i < g.w * g.h; i += 31) {
+      if ((doors.ceilH[i] ?? 0) > (doors.floorH[i] ?? 0)) {
+        doors.tags[i] = Tag.door;
+        placed++;
+      }
+    }
+    expect(placed).toBeGreaterThan(100);
+    for (const grid of [g, doors]) {
+      const k = roomKinds(grid);
+      const open = openCells(k);
+      expect(oracleBreaks(k, grid.w, open.filter((_, t) => t % 97 === 0))).toEqual([]);
+      const far = open.map((s) => depthsFrom(k, grid.w, s)).filter((_, t) => t % 997 === 0);
+      expect(far.some((d) => d.includes(3))).toBe(true);
+    }
+  }, 120_000);
+
+  it('a 1×1 grid: from an open cell or a door, that cell at 0; from rock, 255; read through strict arrays', () => {
+    for (const [plan, want] of [['.', 0], ['=', 0], ['#', 255]] as const) {
+      const k = roomKinds(gridOf([plan]));
+      const d = new Uint8Array(1);
+      roomDepths(strict(k), 1, 0, strict(d), strict(new Int32Array(1)));
+      expect(Array.from(d), plan).toEqual([want]);
+    }
+  });
+
+  it("a gap on the grid's edge row: from a room, the gap and the other room at 1; from the gap, all at 0; read through strict arrays", () => {
+    const g = gridOf(['.......', '...#...', '...#...']);
+    const k = roomKinds(g);
+    const run = (s: number): number[] => {
+      const d = new Uint8Array(k.length);
+      roomDepths(strict(k), g.w, s, strict(d), strict(new Int32Array(k.length)));
+      return Array.from(d);
+    };
+    expect(run(8)).toEqual([0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 255, 1, 1, 1, 0, 0, 0, 255, 1, 1, 1]);
+    expect(run(3)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0]);
+  });
+
+  it("a ring of door cells on the grid's edge: from the room, the ring at 1; from the ring, all at 0; read through strict arrays", () => {
+    const g = gridOf(['=======', '=.....=', '=.....=', '=.....=', '=.....=', '=.....=', '=======']);
+    const k = roomKinds(g);
+    const ring = (i: number): boolean => i % 7 === 0 || i % 7 === 6 || i < 7 || i >= 42;
+    for (const [s, want] of [[24, (i: number) => (ring(i) ? 1 : 0)], [0, () => 0], [48, () => 0]] as const) {
+      const d = new Uint8Array(k.length);
+      roomDepths(strict(k), g.w, s, strict(d), strict(new Int32Array(k.length)));
+      expect(Array.from(d), `from ${s}`).toEqual(Array.from({ length: 49 }, (_, i) => want(i)));
+    }
+  });
+
+  it("a row's last cell and the next row's first are not neighbours: the search never steps from one to the other; read through strict arrays", () => {
+    for (const [plan, lone] of [[['##...', '.#...', '##...'], 5], [['...##', '...#.', '...##'], 9]] as const) {
+      const g = gridOf(plan);
+      const k = roomKinds(g);
+      for (const s of [lone, 2, 12]) {
+        const d = new Uint8Array(k.length);
+        roomDepths(strict(k), g.w, s, strict(d), strict(new Int32Array(k.length)));
+        const want = Array.from(k, (v, i) => (v === RoomKind.solid ? 255 : (i === lone) === (s === lone) ? 0 : 255));
+        expect(Array.from(d), `${plan.join('/')} from ${s}`).toEqual(want);
+      }
+    }
+  });
+});
+
+describe('roomDepths allocates nothing', () => {
+  const CALLS = fileURLToPath(new URL('./map-rooms-calls.ts', import.meta.url));
+  const measure = (control: boolean): { calls: number; reached: number; minorGc: number; heapGrowth: number; baseline: number } =>
+    JSON.parse(execFileSync(process.execPath, ['--expose-gc', CALLS, ...(control ? ['--control'] : [])], { encoding: 'utf8' }));
+
+  it('10,000 calls in their own process: no minor GC, and the heap flat (under 1 KB over the measurement’s own cost)', () => {
+    const r = measure(false);
+    expect(r.calls).toBe(10_000);
+    expect(r.reached, 'the calls reached the E-F door from some starts and not from others').toBeGreaterThan(0);
+    expect(r.reached).toBeLessThan(r.calls);
+    expect(r.minorGc).toBe(0);
+    expect(r.heapGrowth - r.baseline).toBeLessThan(1024);
+  }, 60_000);
+
+  it('the control: a fresh view of the depths kept per call is caught (a minor GC, or 1 KB or more over the measurement’s own cost)', () => {
+    const r = measure(true);
+    expect(r.calls).toBe(10_000);
+    expect(r.minorGc > 0 || r.heapGrowth - r.baseline >= 1024).toBe(true);
+  }, 60_000);
 });
 
 /**
