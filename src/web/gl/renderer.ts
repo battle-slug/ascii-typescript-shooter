@@ -7,11 +7,19 @@
 //   any other filter samples as black.
 // - Cell textures: texStorage2D once per layout, then one texSubImage2D per
 //   layer when a new tick frame exists. A present without a new frame only draws.
+// - The map in the view's lower-right corner (core/render/map-plate.ts, at the
+//   user's request, before Stage 2): an R8UI MAP_MAX × MAP_MAX texture on unit
+//   4, made once with the program. upload's third argument, the Session's
+//   plate, fills its top-left size × size with one texSubImage2D from the
+//   plate's own array (rows of 12h bytes, tightly packed at UNPACK_ALIGNMENT
+//   1) and sets uMapH, the map's rows; without a plate there is no map, and a
+//   layout change shows none until the next upload, as it shows no cells.
 // - Never in the loop: getError, getParameter, readPixels or finish. The one
 //   readPixels is renderAndRead, a dev-only test seam (tests/gl/sink.browser.test.ts).
 // - Context loss: `webglcontextlost` calls preventDefault() and reports; on
 //   `webglcontextrestored` every GL object is rebuilt from CPU state (the last
-//   layout and uploaded buffers). RenderState is not ours and is never touched.
+//   layout and uploaded buffers, the map's plate among them). RenderState is
+//   not ours and is never touched.
 //   The palette row and the frame border (setBorder: R15's margins turn red
 //   for a moment on a player hit) are CPU state too, set on every draw, so a
 //   restore keeps them.
@@ -26,7 +34,8 @@
 
 import { createOverlayBuffer, type ReadonlyU8 } from '../../core/cells/buffer.ts';
 import type { Layout } from '../../core/layout/solve.ts';
-import { ATLAS_H, ATLAS_W, buildAtlas, PAL_ROWS, PAL_W, PaletteRow } from '../../core/render/gpu-layout.ts';
+import { ATLAS_H, ATLAS_W, buildAtlas, CELL_H, PAL_ROWS, PAL_W, PaletteRow } from '../../core/render/gpu-layout.ts';
+import { MAP_MAX } from '../../core/render/map-plate.ts';
 import { panPxFor } from '../../core/render/pixel-map.ts';
 import { fragmentSource, VERTEX_SOURCE } from './shader.ts';
 
@@ -56,8 +65,11 @@ export interface Renderer {
   readonly canvas: HTMLCanvasElement;
   /** Sizes the backing store to the layout and reallocates the cell textures. */
   setLayout(L: Layout): void;
-  /** Uploads a new tick frame: scene (stride cols + 2) and overlay (stride cols). */
-  upload(scene: ReadonlyU8, overlay: ReadonlyU8): void;
+  /**
+   * Uploads a new tick frame: scene (stride cols + 2), overlay (stride cols) and the map's plate (Session.map.plate),
+   * drawn over its square at the grid's lower right. Without a plate, or with one of size 0, the frame has no map.
+   */
+  upload(scene: ReadonlyU8, overlay: ReadonlyU8, map?: MapImage): void;
   /** Presents the last uploaded frame with its sub-cell pan. */
   draw(frac: number): void;
   /** The palette row draw() samples (PaletteRow; core/typeset/palette.ts paletteRowFor). Survives a context restore. */
@@ -101,6 +113,19 @@ export interface RenderShot {
   readonly border: boolean;
 }
 
+/**
+ * A map's plate as the sink takes it (core/render/map-plate.ts MapPlate is one): size × size font px, row-major with
+ * stride size, each 0 for black (the pixel keeps its ground) or a palette entry + 1; size is CELL_H × the map's
+ * rows, at most MAP_MAX, and 0 for none.
+ */
+export interface MapImage {
+  readonly px: ReadonlyU8;
+  readonly size: number;
+}
+
+/** No map: upload's default. */
+const NO_MAP: MapImage = Object.freeze({ px: new Uint8Array(0), size: 0 });
+
 export type RendererResult = { readonly ok: true; readonly renderer: Renderer } | { readonly ok: false; readonly reason: string };
 
 interface Gpu {
@@ -110,6 +135,8 @@ interface Gpu {
   palette: WebGLTexture;
   scene: WebGLTexture | null;
   overlay: WebGLTexture | null;
+  /** The map's plate, R8UI MAP_MAX × MAP_MAX. */
+  map: WebGLTexture;
   u: Uniforms;
 }
 
@@ -122,6 +149,7 @@ interface Uniforms {
   shakePx: WebGLUniformLocation | null;
   palRow: WebGLUniformLocation | null;
   border: WebGLUniformLocation | null;
+  mapH: WebGLUniformLocation | null;
 }
 
 /** Texture units. */
@@ -129,6 +157,7 @@ const UNIT_SCENE = 0;
 const UNIT_OVERLAY = 1;
 const UNIT_ATLAS = 2;
 const UNIT_PALETTE = 3;
+const UNIT_MAP = 4;
 
 function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader | string {
   const sh = gl.createShader(type);
@@ -172,6 +201,7 @@ function build(gl: WebGL2RenderingContext, atlasBytes: Uint8Array<ArrayBuffer>, 
   gl.uniform1i(gl.getUniformLocation(program, 'uOverlay'), UNIT_OVERLAY);
   gl.uniform1i(gl.getUniformLocation(program, 'uAtlas'), UNIT_ATLAS);
   gl.uniform1i(gl.getUniformLocation(program, 'uPalette'), UNIT_PALETTE);
+  gl.uniform1i(gl.getUniformLocation(program, 'uMap'), UNIT_MAP);
   const u: Uniforms = {
     canvas: gl.getUniformLocation(program, 'uCanvas'),
     grid: gl.getUniformLocation(program, 'uGrid'),
@@ -181,6 +211,7 @@ function build(gl: WebGL2RenderingContext, atlasBytes: Uint8Array<ArrayBuffer>, 
     shakePx: gl.getUniformLocation(program, 'uShakePx'),
     palRow: gl.getUniformLocation(program, 'uPalRow'),
     border: gl.getUniformLocation(program, 'uBorder'),
+    mapH: gl.getUniformLocation(program, 'uMapH'),
   };
   gl.uniform2i(u.shakePx, 0, 0);
   gl.uniform1i(u.palRow, PaletteRow.color);
@@ -195,8 +226,10 @@ function build(gl: WebGL2RenderingContext, atlasBytes: Uint8Array<ArrayBuffer>, 
   const palette = texture(gl, UNIT_PALETTE);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, PAL_W, PAL_ROWS);
   gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PAL_W, PAL_ROWS, gl.RGBA, gl.UNSIGNED_BYTE, paletteBytes as Uint8Array<ArrayBuffer>);
+  const map = texture(gl, UNIT_MAP);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8UI, MAP_MAX, MAP_MAX);
   gl.disable(gl.DITHER);
-  return { program, vao, atlas, palette, scene: null, overlay: null, u };
+  return { program, vao, atlas, palette, scene: null, overlay: null, map, u };
 }
 
 /**
@@ -220,6 +253,7 @@ export function createRenderer(canvas: HTMLCanvasElement, initialPalette: Readon
   // CPU copies of the last upload, for a rebuild after a restore.
   let lastScene: ReadonlyU8 | null = null;
   let lastOverlay: ReadonlyU8 | null = null;
+  let lastMap: MapImage = NO_MAP;
   // getExtension returns null once the context is lost: fetch it before the first GL call can lose it.
   let loseExt: WEBGL_lose_context | null = __DEV_TOOLS__ ? gl.getExtension('WEBGL_lose_context') : null;
   let palRow: number = PaletteRow.color;
@@ -240,15 +274,25 @@ export function createRenderer(canvas: HTMLCanvasElement, initialPalette: Readon
     gl.uniform2i(g.u.grid, L.cols, L.rows);
     gl.uniform2i(g.u.cell, L.cellW, L.cellH);
     gl.uniform2i(g.u.margin, L.marginX, L.marginY);
+    // No map until the first upload, as no cells.
+    gl.uniform1i(g.u.mapH, 0);
   };
 
-  const uploadTo = (g: Gpu, L: Layout, scene: ReadonlyU8, overlay: ReadonlyU8): void => {
+  const uploadTo = (g: Gpu, L: Layout, scene: ReadonlyU8, overlay: ReadonlyU8, map: MapImage): void => {
     gl.activeTexture(gl.TEXTURE0 + UNIT_SCENE);
     gl.bindTexture(gl.TEXTURE_2D, g.scene);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, L.cols + 2, L.rows, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, scene as Uint8Array<ArrayBuffer>);
     gl.activeTexture(gl.TEXTURE0 + UNIT_OVERLAY);
     gl.bindTexture(gl.TEXTURE_2D, g.overlay);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, L.cols, L.rows, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, overlay as Uint8Array<ArrayBuffer>);
+    // The plate's first size² bytes, from its own array: no copy, no subarray.
+    if (map.size > 0) {
+      gl.activeTexture(gl.TEXTURE0 + UNIT_MAP);
+      gl.bindTexture(gl.TEXTURE_2D, g.map);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, map.size, map.size, gl.RED_INTEGER, gl.UNSIGNED_BYTE, map.px as Uint8Array<ArrayBuffer>);
+    }
+    gl.useProgram(g.program);
+    gl.uniform1i(g.u.mapH, map.size / CELL_H);
   };
 
   const onLost = (e: Event): void => {
@@ -268,7 +312,7 @@ export function createRenderer(canvas: HTMLCanvasElement, initialPalette: Readon
     }
     if (layout !== null) {
       allocateCells(g, layout);
-      if (lastScene !== null && lastOverlay !== null) uploadTo(g, layout, lastScene, lastOverlay);
+      if (lastScene !== null && lastOverlay !== null) uploadTo(g, layout, lastScene, lastOverlay, lastMap);
       if (gl.isContextLost()) return false;
     }
     gpu = g;
@@ -301,15 +345,17 @@ export function createRenderer(canvas: HTMLCanvasElement, initialPalette: Readon
       layout = L;
       lastScene = null;
       lastOverlay = null;
+      lastMap = NO_MAP;
       // The backing store is set from the layout, never derived from CSS.
       if (canvas.width !== L.devW) canvas.width = L.devW;
       if (canvas.height !== L.devH) canvas.height = L.devH;
       if (gpu !== null && !lost) allocateCells(gpu, L);
     },
-    upload(scene, overlay) {
+    upload(scene, overlay, map = NO_MAP) {
       lastScene = scene;
       lastOverlay = overlay;
-      if (gpu !== null && !lost && layout !== null) uploadTo(gpu, layout, scene, overlay);
+      lastMap = map;
+      if (gpu !== null && !lost && layout !== null) uploadTo(gpu, layout, scene, overlay, map);
     },
     draw(frac) {
       if (gpu === null || lost || layout === null) return;

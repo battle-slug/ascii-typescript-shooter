@@ -1,7 +1,8 @@
 // The lockstep harness for browser tests (plan module map; never in the
 // shipped loop: main.ts does not import it). It owns a canvas, a GPU sink and a
 // Session, and runs ticks only when a test calls stepTicks(): one typeset,
-// upload and draw per tick, as core/session.ts createLockstepClock does.
+// upload and draw per tick, as core/session.ts createLockstepClock does. Each
+// upload is main.ts's: the two layers and the map's plate (Session.map.plate).
 // The product's pause mask (core/sim/pause.ts) gates it: PAUSE_CTX_LOST while
 // the context is lost (from the start, if it was lost during createRenderer)
 // and PAUSE_HIDDEN while the page is hidden (visibility.ts, as in main.ts).
@@ -54,7 +55,7 @@ export function createHarness(canvas: HTMLCanvasElement, cfg: HarnessConfig): Ha
   const syncPalette = createPaletteSync(session.options);
   const present = (): void => {
     syncPalette(renderer, session.options);
-    renderer.upload(session.frame('cells').gpu, session.overlay.gpu);
+    renderer.upload(session.frame('cells').gpu, session.overlay.gpu, session.map.plate);
     renderer.draw(session.frame('cells').meta.frac);
   };
   const clock = createLockstepClock(session, () => next, () => present());

@@ -4,8 +4,18 @@
 // and mirrors src/core/render/frag-mirror.ts shadePixel(); each block below is
 // labelled with the TS function it transcribes. Constants come from
 // render/gpu-layout.ts as #defines, injected once at program creation.
+//
+// The map in the view's lower-right corner (core/render/map-plate.ts, at the
+// user's request, before Stage 2): its plate, uMap, covers its square at the
+// grid's lower right, CELL_H font px a map row (uMapH rows), over both layers,
+// but where the scene cell is a hitscan warning or a projectile head:
+// MAP_PIERCES, the macro render/map-pierce.ts builds from its one table, which
+// the mirror calls too. It comes after the shared #defines, from the map's own
+// module: gpu-layout.ts is in the size-gated typesetter library, which bundles
+// no map module (tools/size.ts).
 
 import { glslDefines } from '../../core/render/gpu-layout.ts';
+import { mapPierceMacro } from '../../core/render/map-pierce.ts';
 
 /** A fullscreen triangle from gl_VertexID: no attributes, no buffers. */
 export const VERTEX_SOURCE = `#version 300 es
@@ -23,6 +33,7 @@ precision highp int;
 precision highp usampler2D;
 precision highp sampler2D;
 ${glslDefines()}
+${mapPierceMacro()}
 
 uniform usampler2D uScene;    // RGBA8UI, (cols + 2) x rows
 uniform usampler2D uOverlay;  // RGBA8UI, cols x rows
@@ -36,6 +47,8 @@ uniform int uPanPx;           // panPxFor(frac, cellW), computed on the CPU
 uniform ivec2 uShakePx;       // shake and head-bob (Stage 3), 0 for now
 uniform int uPalRow;
 uniform int uBorder;          // 1 while the frame border shows (renderer setBorder)
+uniform usampler2D uMap;      // R8UI: the map's plate, 0 black, else palette entry + 1
+uniform int uMapH;            // the map's rows; 0: no map
 
 out vec4 outColor;
 
@@ -78,6 +91,16 @@ void main() {
 
   uvec4 st = exposed ? uvec4(0u) : texelFetch(uScene, ivec2(sCol, sRow), 0);
   uvec4 ot = texelFetch(uOverlay, ivec2(oCol, oRow), 0);
+
+  // mapPlate: the plate over its square at the grid's lower right, black keeping the ground, unless the scene cell shows through.
+  int side = CELL_H * uMapH * s;
+  int mx = px - uGrid.x * uCell.x + side;
+  int my = py - uGrid.y * uCell.y + side;
+  if (side > 0 && mx >= 0 && my >= 0 && !MAP_PIERCES(st[T_ROLE], st[T_FLAGS])) {
+    uint v = texelFetch(uMap, ivec2(mx / s, my / s), 0).r;
+    if (v != 0u) outColor = vec4(texelFetch(uPalette, ivec2(int(v) - 1, uPalRow), 0).rgb, 1.0);
+    return;
+  }
 
   // overlayWins (R5a, and OVER_ACTOR: the aim mark beats a creature body)
   bool useOverlay = ot[T_ROLE] != uint(ROLE_EMPTY) && ((st[T_FLAGS] & uint(FLAG_ACTOR)) == 0u || OVER_ACTOR(ot[T_ROLE], st[T_ROLE]));

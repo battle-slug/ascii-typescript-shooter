@@ -53,7 +53,7 @@ interface Case {
 
 /** A map's plate as the mirror takes it: size x size font px, row-major, 0 black or a palette entry + 1. */
 interface Plate {
-  readonly px: Uint8Array;
+  readonly px: Uint8Array<ArrayBuffer>;
   readonly size: number;
 }
 

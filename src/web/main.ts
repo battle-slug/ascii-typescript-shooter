@@ -57,6 +57,11 @@
 //   step, a replaced canvas and lockstep's frames all show it, a context
 //   restore keeps it, and a pause keeps the last frame's. The shader draws it
 //   (gl/shader.ts): no DOM, no CSS.
+// - The map in the view's lower-right corner (core/render/map-plate.ts, at
+//   the user's request, before Stage 2): uploadCurrent uploads the Session's
+//   plate (Session.map.plate) with the frame's two layers, so every path that
+//   uploads a frame draws it, a context restore re-uploads it, and a pause
+//   keeps the last frame's. The shader draws it over its square: no DOM.
 // - Copy as text (task 1.10, ui/copy.ts): Shift+C and the native copy event
 //   copy the last presented frame; the fallback textarea sets PAUSE_MODAL.
 //   Every buffer uploaded here is presented in the same task, so the
@@ -219,13 +224,13 @@ function boot(): void {
   let disturbed = true;
 
   /**
-   * Uploads the Session's current frame, and shows its frame border (no DOM), its immortal mode with the mode's hits and
-   * would-be health, its kills and its ammo state (each a DOM write only when it changed).
+   * Uploads the Session's current frame with its map, and shows its frame border (no DOM), its immortal mode with the
+   * mode's hits and would-be health, its kills and its ammo state (each a DOM write only when it changed).
    */
   function uploadCurrent(): void {
     if (session === null) return;
     syncPalette(renderer, session.options);
-    renderer.upload(session.frame('cells').gpu, session.overlay.gpu);
+    renderer.upload(session.frame('cells').gpu, session.overlay.gpu, session.map.plate);
     renderer.setBorder(session.hurtBorder);
     immortalUi.show(session.immortal, session.immortalHits, session.wouldHealth);
     statusUi.show(session.kills, session.ammoState);
