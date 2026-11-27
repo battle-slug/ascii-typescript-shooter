@@ -296,7 +296,7 @@ describe('ROLE_RULES families and visibility floor', () => {
     expect(ROLE_RULES.splatter.families).toEqual(ROLE_RULES.debris.families);
   });
 
-  it('the visibility floor: creatures keep FLOOR_LEVEL, projectiles and the marker are self-lit, pickups get a dim floor, the rest follow the light', () => {
+  it('the visibility floor: creatures keep FLOOR_LEVEL, projectiles and the marker are self-lit, pickups get a dim floor, the rest follow the light (a key door’s sign is drawn at its key’s entry, render/door-look.ts)', () => {
     expect(Object.isFrozen(Floor)).toBe(true);
     const byFloor = (f: number): RoleName[] => ROWS.filter(([, r]) => r.floor === f).map(([n]) => n).sort();
     expect(byFloor(Floor.creature)).toEqual(['creatureBody', 'creatureLetter']);
