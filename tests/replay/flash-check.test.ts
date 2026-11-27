@@ -533,6 +533,154 @@ describe('the map on DPR-1 monitors', () => {
   }, 120_000);
 });
 
+// The doors on the same monitors (origin R7 and R1's door frames, at the user's request, before Stage 2;
+// render/door-look.ts): door-use's plain door, its switch and the lift, lift-ride's lift, and the key-doors run
+// (tools/bots/key-doors.ts) with the three locked doors, a key taken, a refused use and the `?` door opening and
+// shutting fully, at gain 1, the gain the gate judges them at. Every door cell is under FLASH_DELTA as drawn
+// (tests/palette/palette.test.ts), so each run PASSes at N_thr 9, 3 and 1, the map adding none, and no door cell
+// changes by FLASH_DELTA in place. The counts are the same frames' with the doors off (`doors: false`, the typeset
+// frame) but door-use's at N_thr 1, 26 against 25: on tick 238 at cell (0, 12) the lift's top `~` (metal), darker
+// than the wall's `%` it replaces there, completes a fall from the extreme a warning's edge mark `<` left on that cell
+// (typeset/edge-mark.ts, from tick 58), which the wall alone never completes; the verdict and the maximum are the
+// doors-off run's. The control, as the shot trace's: with each door cell a reverse-video `#`, the key-doors run FAILs
+// at all three monitors (door-use's only WARNs at N_thr 3 and 1, so the control runs on key-doors).
+
+const DOOR_ROLES: ReadonlySet<number> = new Set([Role.door, Role.switch, Role.lift, Role.keyDoor]);
+
+/**
+ * `name` at a devW × devH stage at DPR 1, observed every frame at gain 1 in the frame's palette row, the map included,
+ * as monitorRun observes it (`real`); without the map (`blind`); its twin Session with the doors off (`off`); and the
+ * frames with each door cell a reverse-video `#` (`bright`). `differ` lists the cells whose run emitted a transition
+ * on a tick in one of `real` and `off` and not the other; `moved` the door cells whose luminance moved by FLASH_DELTA
+ * in place (a door role at that cell on this frame and the last), of `inPlace` such cell-frames. `probe` sees each
+ * frame of both Sessions with both checkers.
+ */
+function doorMonitorRun(name: string, devW: number, devH: number, probe?: (tick: number, s: ReturnType<typeof createSession>, off: ReturnType<typeof createSession>, real: FlashCheck, offCheck: FlashCheck) => void, to = Infinity) {
+  const rp = replay(name);
+  const opts = optionsFromPairs(rp.header.options);
+  if (!opts.ok) throw new Error(opts.reason);
+  const cfg = { level: level(rp.header.level), seed: rp.header.seed, name, options: opts.options, layout: { devW, devH } };
+  const s = createSession(cfg);
+  const off = createSession({ ...cfg, doors: false });
+  expect(s.layoutName).toBe('custom');
+  const area = flashArea(s.layout, presetDpr(s.layoutName));
+  const check = (): FlashCheck => createFlashCheck({ palette: 'frame', area });
+  const real = check();
+  const blind = check();
+  const offCheck = check();
+  const bright = check();
+  const differ: string[] = [];
+  let doorCells = 0;
+  let inPlace = 0;
+  let moved = 0;
+  let lastL = new Float64Array(0);
+  let lastRole = new Uint8Array(0);
+  const observe = (): void => {
+    const v = s.frame('cells');
+    const { cols, rows, stride, tick } = v.meta;
+    observeFlashFrame(real, v, s.overlay, s.map);
+    observeFlashFrame(blind, v, s.overlay);
+    observeFlashFrame(offCheck, off.frame('cells'), off.overlay, off.map);
+    const gpu = v.gpu.slice();
+    const L = new Float64Array(cols * rows);
+    const role = new Uint8Array(cols * rows);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const o = cellIndex(stride, c, r) * TEXEL_BYTES;
+        const i = r * cols + c;
+        role[i] = gpu[o + ROLE]!;
+        L[i] = cellLuminance(gpu[o + GLYPH]!, gpu[o + FG]!, gpu[o + FLAGS]!);
+        if (!DOOR_ROLES.has(role[i]!)) continue;
+        doorCells++;
+        if (lastRole.length === role.length && DOOR_ROLES.has(lastRole[i]!)) {
+          inPlace++;
+          if (Math.abs(L[i]! - lastL[i]!) >= FLASH_DELTA) moved++;
+        }
+        gpu[o + GLYPH] = HASH;
+        gpu[o + FLAGS] = gpu[o + FLAGS]! | Flag.reverse;
+      }
+    }
+    [lastL, lastRole] = [L, role];
+    observeFlashFrame(bright, { gpu, entity: v.entity, depth: v.depth, meta: v.meta }, s.overlay, s.map);
+    for (let i = 0; i < cols * rows; i++) {
+      const a = real.lastTick[i] === tick;
+      if (a !== (offCheck.lastTick[i] === tick)) differ.push(`t${tick} (${i % cols}, ${Math.floor(i / cols)}) ${a ? 'the pass' : 'the doors off'}`);
+    }
+    probe?.(tick, s, off, real, offCheck);
+  };
+  observe();
+  for (const x of expandReplay(rp)) {
+    if (s.tick >= to) break;
+    s.step(x, { render: 'every' });
+    off.step(x, { render: 'every' });
+    observe();
+  }
+  return { ticks: Math.min(rp.ticks, to), nThr: area.nThr, real: flashReport(real), blind: flashReport(blind), off: flashReport(offCheck), bright: flashReport(bright), differ, doorCells, inPlace, moved };
+}
+
+describe('the doors on DPR-1 monitors', () => {
+  it.each([
+    ['door-use', 3840, 2160, 9, 0, 0, 0, 'FAIL', 7],
+    ['door-use', 7680, 4320, 3, 0, 0, 0, 'WARN', 6],
+    ['door-use', 15360, 8640, 1, 2, 26, 25, 'WARN', 6],
+    ['lift-ride', 3840, 2160, 9, 0, 0, 0, 'FAIL', 9],
+    ['lift-ride', 7680, 4320, 3, 0, 0, 0, 'FAIL', 9],
+    ['lift-ride', 15360, 8640, 1, 2, 11, 11, 'FAIL', 8],
+    ['key-doors', 3840, 2160, 9, 0, 0, 0, 'FAIL', 12],
+    ['key-doors', 7680, 4320, 3, 0, 0, 0, 'FAIL', 12],
+    ['key-doors', 15360, 8640, 1, 2, 64, 64, 'FAIL', 12],
+  ] as const)('%s at %i×%i at DPR 1 (N_thr %i): PASS at gain 1 (%i/s, %i transitions; %i with the doors off), the map adding none and no door cell moving by FLASH_DELTA in place; with each door cell a reverse-video `#` it is a %s (%i/s)', (name, devW, devH, nThr, perSecond, transitions, offTransitions, brightVerdict, brightPerSecond) => {
+    const m = doorMonitorRun(name, devW, devH);
+    expect(m.nThr).toBe(nThr);
+    expect(m.real.frames).toBe(m.ticks + 1);
+    expect(m.doorCells, 'door cells drawn').toBeGreaterThan(100_000);
+    expect([m.real.verdict, m.real.maxPerSecond, m.real.transitions], JSON.stringify(m.real)).toEqual(['PASS', perSecond, transitions]);
+    expect(m.blind, 'the map adds no transition').toEqual(m.real);
+    expect([m.off.verdict, m.off.maxPerSecond, m.off.transitions], JSON.stringify(m.off)).toEqual(['PASS', perSecond, offTransitions]);
+    expect(m.inPlace, 'door cells in place').toBeGreaterThan(10_000);
+    expect(m.moved, 'door cells moving by FLASH_DELTA in place').toBe(0);
+    expect([m.bright.verdict, m.bright.maxPerSecond], JSON.stringify(m.bright)).toEqual([brightVerdict, brightPerSecond]);
+    expect(m.bright.maxPerSecond).toBeGreaterThan(m.real.maxPerSecond);
+  }, 120_000);
+
+  it('door-use at 15360×8640 (N_thr 1): its one transition more than with the doors off is tick 238’s at cell (0, 12), where the lift’s top `~`, darker than the wall’s `%` it replaces, completes a fall from the extreme a warning’s edge mark left on that cell from tick 58; the wall alone does not complete it', () => {
+    const at: Record<number, { pass: number[]; off: number[]; overlay: number[]; run: number[]; offRun: number[] }> = {};
+    const m = doorMonitorRun('door-use', 15360, 8640, (tick, s, off, real, offCheck) => {
+      if (tick !== 58 && tick !== 237 && tick !== 238) return;
+      const v = s.frame('cells');
+      const o = cellIndex(v.meta.stride, 0, 12) * TEXEL_BYTES;
+      const w = off.frame('cells');
+      const ov = s.overlay;
+      const oo = 12 * ov.cols * TEXEL_BYTES;
+      const i = 12 * v.meta.cols;
+      at[tick] = {
+        pass: [v.gpu[o + GLYPH]!, v.gpu[o + FG]! >> 2, v.gpu[o + ROLE]!],
+        off: [w.gpu[o + GLYPH]!, w.gpu[o + FG]! >> 2, w.gpu[o + ROLE]!],
+        overlay: [ov.gpu[oo + GLYPH]!, ov.gpu[oo + ROLE]!],
+        run: [real.L[i]!, real.base[i]!, real.ext[i]!, real.dir[i]!],
+        offRun: [offCheck.L[i]!, offCheck.base[i]!, offCheck.ext[i]!, offCheck.dir[i]!],
+      };
+    }, 238);
+    expect(m.differ).toEqual(['t238 (0, 12) the pass']);
+    // Tick 58: the warning's edge mark `<` (the marker role) in the overlay at (0, 12), over the wall's tone.
+    expect(at[58]!.overlay).toEqual(['<'.charCodeAt(0) - 0x20, Role.marker]);
+    const mark = at[58]!.run[0]!;
+    expect(mark).toBeGreaterThan(0.1);
+    // Tick 238: the pass draws the lift's top `~` in metal there, the twin the wall's `%` in stone, and neither run has
+    // started (dir 0) on 237, its extreme the mark's.
+    expect(at[238]!.pass).toEqual(['~'.charCodeAt(0) - 0x20, Family.metal, Role.lift]);
+    expect(at[238]!.off).toEqual(['%'.charCodeAt(0) - 0x20, Family.stone, Role.architecture]);
+    expect([at[237]!.run[2], at[237]!.run[3], at[237]!.offRun[2], at[237]!.offRun[3]]).toEqual([mark, 0, mark, 0]);
+    // The `~` completes a fall of FLASH_DELTA from the mark's extreme: a run starts, down, from that extreme.
+    const [L, base, , dir] = at[238]!.run;
+    expect([base, dir]).toEqual([mark, -1]);
+    expect(mark - L!).toBeGreaterThanOrEqual(FLASH_DELTA);
+    // The wall's `%` does not: no run.
+    expect(at[238]!.offRun[3]).toBe(0);
+    expect(mark - at[238]!.offRun[0]!).toBeLessThan(FLASH_DELTA);
+  }, 120_000);
+});
+
 // The identity option (test-only). The motion rule restarts a cell's run where
 // another actor shows than on the last frame (its entity and role): that is what
 // lets actors move without counting as flashes, and also what would let an
