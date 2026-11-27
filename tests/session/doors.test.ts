@@ -25,6 +25,8 @@
 //   weapon-switch 60, the others none);
 // - copy as text shows the doors.
 
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { createCellBuffer, FG, FLAGS, GLYPH, ROLE, setFrameMeta, TEXEL_BYTES, type CellView } from '../../src/core/cells/buffer.ts';
 import { mapHash } from '../../src/core/cells/planes.ts';
@@ -457,6 +459,14 @@ describe('doors: false, test-only', () => {
       }
     }
     for (const d of OPTION_DEFS) expect(Object.keys(toggleForDebugKey(DEFAULT_RENDER_OPTIONS, d.debugKey) ?? {})).not.toContain('doors');
+    // The page: no module under src/web passes the switch (a `doors` key, as in a Session's config) or reads one;
+    // comments left out. The scan's control: it finds the key in a config that passes it.
+    const switches = (src: string): string[] => src.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '').match(/\bdoors\s*\??:|\.doors\b/g) ?? [];
+    expect(switches('createSession({ level, seed: 0, layout, doors: false })')).toEqual(['doors:']);
+    const web = fileURLToPath(new URL('../../src/web/', import.meta.url));
+    const modules = readdirSync(web, { recursive: true }).map(String).filter((f) => f.endsWith('.ts'));
+    expect(modules).toContain('main.ts');
+    expect(modules.filter((f) => switches(readFileSync(web + f, 'utf8')).length > 0)).toEqual([]);
   });
 
   it(
