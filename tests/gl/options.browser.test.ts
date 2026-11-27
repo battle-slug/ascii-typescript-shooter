@@ -2,7 +2,9 @@
 // (main.ts's path: Session.setOptions, then the palette row and texture follow,
 // src/web/render-options.ts) shows on the very next draw, with no reload: the
 // presented pixels equal the fragment-shader mirror drawn with that option
-// set's palette texture and row. Its negative control: the same pixels against
+// set's palette texture and row, and the Session's map in the view's
+// lower-right corner (render/map-plate.ts), whose plate takes the frame's
+// palette row as the glyphs do. Its negative control: the same pixels against
 // the colour palette differ for every option that changes colours.
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -25,7 +27,7 @@ afterEach(() => {
 
 const ATLAS = buildAtlas();
 
-/** The presented frame (redrawn with the sink's own palette row) and the mirror's frame for options `o`. */
+/** The presented frame (redrawn with the sink's own palette row) and the mirror's frame, its map included, for options `o`. */
 function shot(h: Harness, o: RenderOptions): { shader: Uint8Array; mirror: Uint8Array } {
   const L = h.layout;
   const cells = h.session.frame('cells');
@@ -34,7 +36,7 @@ function shot(h: Harness, o: RenderOptions): { shader: Uint8Array; mirror: Uint8
   const mirror = new Uint8Array(L.devW * L.devH * 4);
   expect(h.renderer.renderAndRead({ panPx, shakeX: 0, shakeY: 0, palRow: h.renderer.paletteRow, border: false }, shader)).toBe(true);
   const paletteRow = paletteRowFor({ mono: o.mono, threatPreset: o.threatPreset, cvd: o.cvd });
-  renderMirror({ grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: h.session.overlay.gpu, atlas: ATLAS, palette: paletteFor(o), paletteRow, panPx, shakeX: 0, shakeY: 0, border: false }, mirror, createMirrorScratch());
+  renderMirror({ grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: h.session.overlay.gpu, atlas: ATLAS, palette: paletteFor(o), paletteRow, panPx, shakeX: 0, shakeY: 0, border: false, map: h.session.map.plate }, mirror, createMirrorScratch());
   return { shader, mirror };
 }
 

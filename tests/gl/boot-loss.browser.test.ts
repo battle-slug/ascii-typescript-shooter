@@ -6,7 +6,9 @@
 // compile, its program link or its first texture upload. createRenderer still
 // returns a sink, lost, and reports no failure; nothing is drawn while it is
 // lost; on webglcontextrestored it finishes building, re-uploads the frame it
-// was given meanwhile and reports `restored`, and that frame is the mirror's.
+// was given meanwhile, the Session's map in the view's lower-right corner
+// included (render/map-plate.ts), and reports `restored`, and that frame is the
+// mirror's.
 // The negative control: a compile error on a live context is still a failure.
 
 import { describe, expect, it } from 'vitest';
@@ -54,7 +56,7 @@ describe('context loss during createRenderer', () => {
         expect(events).toEqual([]); // not a failure, and never reported from inside createRenderer
         // The caller lays out, uploads and presents as usual: nothing reaches the canvas.
         renderer.setLayout(L);
-        renderer.upload(cells.gpu, session.overlay.gpu);
+        renderer.upload(cells.gpu, session.overlay.gpu, session.map.plate);
         renderer.draw(cells.meta.frac);
         await lost;
         expect(events).toEqual(['lost']);
@@ -76,7 +78,7 @@ describe('context loss during createRenderer', () => {
         expect(first, 'presented after the restore').not.toBeNull();
         const mirror = new Uint8Array(L.devW * L.devH * 4);
         renderMirror(
-          { grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: session.overlay.gpu, atlas: buildAtlas(), palette: PALETTE, paletteRow: PaletteRow.color, panPx, shakeX: 0, shakeY: 0, border: false },
+          { grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: session.overlay.gpu, atlas: buildAtlas(), palette: PALETTE, paletteRow: PaletteRow.color, panPx, shakeX: 0, shakeY: 0, border: false, map: session.map.plate },
           mirror,
           createMirrorScratch(),
         );

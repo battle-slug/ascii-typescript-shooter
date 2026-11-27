@@ -4,8 +4,9 @@
 // WebKit, booted with ?agent=1&lockstep=1 on index.html's own style and
 // #shell (tests/gl/page.ts). Every frame the page presents is read back in its
 // draw's task (a drawArrays probe installed before the boot) and held at zero
-// tolerance to the mirror of the Session's frame (render/frag-mirror.ts) at
-// the page's layout, pan, palette and row, the border on exactly while
+// tolerance to the mirror of the Session's frame (render/frag-mirror.ts), its
+// map in the view's lower-right corner included (render/map-plate.ts), at the
+// page's layout, pan, palette and row, the border on exactly while
 // session.hurtBorder holds. The tests run in order, on the one boot.
 //
 // - Idle from Start: no border through tick 15; the band from tick 16 (gunner
@@ -113,7 +114,7 @@ async function until(cond: () => boolean, what: string, ms = 5000): Promise<void
 const after = (target: EventTarget, type: string): Promise<void> => new Promise((resolve) => target.addEventListener(type, () => setTimeout(resolve, 0), { once: true }));
 const key = (code: string): boolean => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true }));
 
-/** The mirror of the page's current frame: its Session's cells and overlay at its layout, pan, palette and row. */
+/** The mirror of the page's current frame: its Session's cells, overlay and map at its layout, pan, palette and row. */
 function mirror(border: boolean): { readonly L: Layout; readonly px: Uint8Array } {
   const s = live();
   const L = layoutNow();
@@ -121,7 +122,7 @@ function mirror(border: boolean): { readonly L: Layout; readonly px: Uint8Array 
   const cells = s.frame('cells');
   const px = new Uint8Array(L.devW * L.devH * 4);
   const paletteRow = paletteRowFor({ mono: o.mono, threatPreset: o.threatPreset, cvd: o.cvd });
-  renderMirror({ grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: s.overlay.gpu, atlas: ATLAS, palette: paletteFor(o), paletteRow, panPx: panPxFor(cells.meta.frac, L.cellW), shakeX: 0, shakeY: 0, border }, px, scratch);
+  renderMirror({ grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: s.overlay.gpu, atlas: ATLAS, palette: paletteFor(o), paletteRow, panPx: panPxFor(cells.meta.frac, L.cellW), shakeX: 0, shakeY: 0, border, map: s.map.plate }, px, scratch);
   return { L, px };
 }
 

@@ -2,8 +2,10 @@
 // lockstep (task 1.11): every stepTicks() tick is one sim tick, one typeset,
 // one upload and one draw, and nothing runs between calls. A committed replay
 // fed through it tick by tick reproduces the committed hash set, the frame on
-// the GPU is the Session's frame, and while the context is lost the clock does
-// not move.
+// the GPU is the Session's frame, the map in the view's lower-right corner
+// included (Session.map's plate, which the harness uploads with the layers:
+// render/map-plate.ts, at the user's request, before Stage 2), and while the
+// context is lost the clock does not move.
 //
 // Integration Scenario 2 (task 1.5b): the context is lost in the middle of a
 // hitscan warning. The sim pauses (stepTicks returns 0) and the warning's tick
@@ -69,13 +71,13 @@ function start(seed: number): { h: Harness; canvas: HTMLCanvasElement } {
 /** A hash file's row for the harness's frame: the sim, the cell planes, and the map's plate (as replay/run.ts records them). */
 const record = (h: Harness): TickHashes => ({ tick: h.session.tick, sim: h.session.simHash(), ...h.session.planeHashes(), map: mapHash(h.session.map.plate) });
 
-/** The mirror's pixels for the Session's current frame at its own pan. */
+/** The mirror's pixels for the Session's current frame at its own pan, its map included. */
 function mirrorOf(h: Harness): Uint8Array {
   const L = h.layout;
   const cells = h.session.frame('cells');
   const panPx = panPxFor(cells.meta.frac, L.cellW);
   const mirror = new Uint8Array(L.devW * L.devH * 4);
-  const f = { grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: h.session.overlay.gpu, atlas: buildAtlas(), palette: paletteTexture(), paletteRow: PaletteRow.color, panPx, shakeX: 0, shakeY: 0, border: false };
+  const f = { grid: L, devW: L.devW, devH: L.devH, scene: cells.gpu, overlay: h.session.overlay.gpu, atlas: buildAtlas(), palette: paletteTexture(), paletteRow: PaletteRow.color, panPx, shakeX: 0, shakeY: 0, border: false, map: h.session.map.plate };
   renderMirror(f, mirror, createMirrorScratch());
   return mirror;
 }
@@ -298,7 +300,7 @@ describe('Integration Scenario 2: context loss during a hitscan warning', () => 
     const { h } = start(replay(WARN_REPLAY).header.seed);
     driveIntoWarning(h, intents);
     const pixels = readPresented(h);
-    // A bare sink holding the same frame, whose CPU copies are dropped while it is lost.
+    // A bare sink holding the same frame, its map included, whose CPU copies are dropped while it is lost.
     const canvas = document.createElement('canvas');
     const r = createRenderer(canvas, paletteTexture(), { lost: () => {}, restored: () => {}, failed: () => {} });
     if (!r.ok) throw new Error(r.reason);
@@ -307,7 +309,7 @@ describe('Integration Scenario 2: context loss during a hitscan warning', () => 
       const L = h.layout;
       const cells = h.session.frame('cells');
       bare.setLayout(L);
-      bare.upload(cells.gpu, h.session.overlay.gpu);
+      bare.upload(cells.gpu, h.session.overlay.gpu, h.session.map.plate);
       const read = (): Uint8Array => {
         const out = new Uint8Array(L.devW * L.devH * 4);
         if (!bare.renderAndRead({ panPx: panPxFor(cells.meta.frac, L.cellW), shakeX: 0, shakeY: 0, palRow: PaletteRow.color, border: false }, out)) throw new Error('renderAndRead failed');

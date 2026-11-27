@@ -10,7 +10,9 @@
 // pixel that the page's own UI does not cover (the dev HUD, the IMMORTAL
 // label, the kill counter, the out-of-ammo signal while it shows, the
 // dialog's box) to the CPU mirror of the twin's frame
-// (render/frag-mirror.ts) drawn with the border off:
+// (render/frag-mirror.ts), with its map in the view's lower-right corner
+// (render/map-plate.ts, whose square the bottom and right strips cross),
+// drawn with the border off:
 // - with the border off, the screen is that mirror: black where it is black
 //   (max channel ≤ 20), and its ink's colour where it draws ink;
 // - with it on, each band pixel the mirror draws black reads red (R ≥ 90,
@@ -165,7 +167,7 @@ function labelBoxes(g: Game): Promise<Record<string, Box>> {
   }, LABEL_IDS);
 }
 
-/** The mirror of the twin's current frame over `r` with the border off, in the colour row: RGBA per pixel, row-major. */
+/** The mirror of the twin's current frame, its map included, over `r` with the border off, in the colour row: RGBA per pixel, row-major. */
 function mirrorOff(g: Game, r: Rect): Uint8Array {
   const L = g.layout;
   const t = g.twin();
@@ -183,6 +185,7 @@ function mirrorOff(g: Game, r: Rect): Uint8Array {
     shakeX: 0,
     shakeY: 0,
     border: false,
+    map: t.map.plate,
   };
   const k = createMirrorScratch();
   const out = new Uint8Array(r.w * r.h * 4);

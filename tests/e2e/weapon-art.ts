@@ -84,10 +84,11 @@ export function weaponTop(v: Look): number {
 
 /**
  * The page's pixels over `weapon`'s rectangle (page.screenshot) against the CPU mirror of the twin's current frame,
- * its frame border as the twin's hurtBorder says (the page draws it from the Session's): each pixel ink or black
- * where the mirror says (only ink against black is compared: a compositor may adjust colour; the border's red, in
- * the weapon's bottom rows, counts as ink). Returns the pixels that differ, the rectangle's size and its ink pixels
- * on screen.
+ * its frame border as the twin's hurtBorder says (the page draws it from the Session's) and its map in the view's
+ * lower-right corner (render/map-plate.ts; its square lies right of the widest weapon, so never over the rectangle):
+ * each pixel ink or black where the mirror says (only ink against black is compared: a compositor may adjust colour;
+ * the border's red, in the weapon's bottom rows, counts as ink). Returns the pixels that differ, the rectangle's size
+ * and its ink pixels on screen.
  */
 export async function weaponOnScreen(g: Game, weapon: Weapon): Promise<{ readonly differ: number; readonly pixels: number; readonly ink: number }> {
   const L = g.layout;
@@ -112,6 +113,7 @@ export async function weaponOnScreen(g: Game, weapon: Weapon): Promise<{ readonl
     shakeX: 0,
     shakeY: 0,
     border: t.hurtBorder,
+    map: t.map.plate,
   };
   const k = createMirrorScratch();
   const px = new Uint8Array(4);

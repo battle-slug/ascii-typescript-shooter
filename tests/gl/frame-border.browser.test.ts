@@ -13,7 +13,9 @@
 //   reverse video, clamped glyphs); an edge fixture (edge marks in column 0
 //   and cols − 1, warnings in column 0 and two corners, weapon art on the
 //   bottom row) at scales 1 to 4 and 12; and a preset in a larger stage
-//   (?layout='s letterbox).
+//   (?layout='s letterbox). The Session frames carry their map in the view's
+//   lower-right corner (render/map-plate.ts), uploaded and mirrored, so the
+//   band is held to its rule over the map's square too; the fixtures have none.
 // - setBorder: draw() shows it on every draw until it is set off (the
 //   drawing buffer read in the draw's task); renderAndRead's own border leaves
 //   it as it was; it is kept across a context loss and restore, set before the
@@ -43,11 +45,13 @@ const ROWS = [PaletteRow.color, PaletteRow.mono, PaletteRow.threat, PaletteRow.c
 const g = (ch: string): number => ch.charCodeAt(0) - 0x20;
 const scratch = createMirrorScratch();
 
-/** Layers and a layout to draw. */
+/** Layers, a map and a layout to draw. */
 interface Frame {
   readonly L: Layout;
   readonly scene: ReadonlyU8;
   readonly overlay: ReadonlyU8;
+  /** The map's plate (Session.map.plate's bytes and side; size 0: none). */
+  readonly map: { readonly px: ReadonlyU8; readonly size: number };
   /** The frame's sub-cell pan (FrameMeta.frac), and its pan in device px. */
   readonly frac: number;
   readonly panPx: number;
@@ -59,17 +63,20 @@ beforeAll(() => {
 });
 afterAll(() => rig.renderer.dispose());
 
+/** No map: the fixtures'. */
+const NO_MAP = { px: new Uint8Array(0), size: 0 };
+
 /** The mirror's pixels for `f` drawn with `shot`. */
 function mirrorOf(f: Frame, shot: RenderShot): Uint8Array {
   const out = new Uint8Array(f.L.devW * f.L.devH * 4);
-  renderMirror({ grid: f.L, devW: f.L.devW, devH: f.L.devH, scene: f.scene, overlay: f.overlay, atlas: ATLAS, palette: PALETTE, paletteRow: shot.palRow, panPx: shot.panPx, shakeX: shot.shakeX, shakeY: shot.shakeY, border: shot.border }, out, scratch);
+  renderMirror({ grid: f.L, devW: f.L.devW, devH: f.L.devH, scene: f.scene, overlay: f.overlay, atlas: ATLAS, palette: PALETTE, paletteRow: shot.palRow, panPx: shot.panPx, shakeX: shot.shakeX, shakeY: shot.shakeY, border: shot.border, map: f.map }, out, scratch);
   return out;
 }
 
 /** Uploads `f` to the rig (a layout each time, as a layout change does). */
 function present(f: Frame): void {
   rig.renderer.setLayout(f.L);
-  rig.renderer.upload(f.scene, f.overlay);
+  rig.renderer.upload(f.scene, f.overlay, f.map);
 }
 
 /** Shader against mirror for one shot through renderAndRead; null when equal byte for byte. */
@@ -95,11 +102,11 @@ const gridAt = (s: number, cols: number, rows: number, mx: number, my: number, e
 
 const atTick = (name: string, tick: number): Session => runReplay(replay(name), level(replay(name).header.level), { to: tick }).session;
 
-/** The Session's frame re-rendered at layout L, its layers copied. */
+/** The Session's frame re-rendered at layout L, its layers and its map copied. */
 function sessionFrame(s: Session, L: Layout): Frame {
   s.setLayout(L);
   const cells = s.frame('cells');
-  return { L, scene: cells.gpu.slice(), overlay: s.overlay.gpu.slice(), frac: cells.meta.frac, panPx: panPxFor(cells.meta.frac, L.cellW) };
+  return { L, scene: cells.gpu.slice(), overlay: s.overlay.gpu.slice(), map: { px: s.map.plate.px.slice(), size: s.map.plate.size }, frac: cells.meta.frac, panPx: panPxFor(cells.meta.frac, L.cellW) };
 }
 
 /** Edge marks, warnings in column 0 and two corners, glyphs in every edge cell and weapon art on the bottom row. */
@@ -121,7 +128,7 @@ function edgeFrame(L: Layout): Frame {
   writeOverlayCell(overlay, 0, 1, EDGE_MARK_LEFT, EDGE_MARK_FG, Role.marker, EDGE_MARK_FLAGS);
   writeOverlayCell(overlay, cols - 1, 2, EDGE_MARK_RIGHT, EDGE_MARK_FG, Role.marker, EDGE_MARK_FLAGS);
   for (let c = 2; c < cols - 2; c++) writeOverlayCell(overlay, c, rows - 1, c % 2 === 0 ? g('_') : g(' '), 4, Role.weapon, WEAPON_FLAGS);
-  return { L, scene: scene.gpu, overlay: overlay.gpu, frac: 0, panPx: 0 };
+  return { L, scene: scene.gpu, overlay: overlay.gpu, map: NO_MAP, frac: 0, panPx: 0 };
 }
 
 const shot = (panPx: number, palRow: number, border: boolean, shakeX = 0, shakeY = 0): RenderShot => ({ panPx, shakeX, shakeY, palRow, border });
@@ -188,7 +195,7 @@ describe('renderAndRead: the shader equals the mirror with the border on and off
     writeCell(scene, 0, 2, FONT_GLYPHS + 40, 63, Role.architecture, 0);
     writeOverlayCell(overlay, 5, 2, FONT_GLYPHS + 3, 1, Role.weapon, Flag.overlay);
     const L = { ...placeLayout(solveLayout({ devW: 1, devH: 1 }), 6 * 12 + 9, 3 * 24 + 7), s: 2, cellW: 12, cellH: 24, cols, rows, marginX: 4, marginY: 3 } satisfies Layout;
-    const f: Frame = { L, scene: scene.gpu, overlay: overlay.gpu, frac: 0, panPx: 0 };
+    const f: Frame = { L, scene: scene.gpu, overlay: overlay.gpu, map: NO_MAP, frac: 0, panPx: 0 };
     const SHOTS: readonly (readonly [string, RenderShot])[] = [
       ['plain', shot(0, PaletteRow.color, true)],
       ['pan from frac 255', shot(panPxFor(255, 12), PaletteRow.threat, true)],
@@ -282,7 +289,7 @@ describe('setBorder: what draw() shows', () => {
     const r = createRig(PALETTE);
     try {
       r.renderer.setLayout(f.L);
-      r.renderer.upload(f.scene, f.overlay);
+      r.renderer.upload(f.scene, f.overlay, f.map);
       const on = mirrorOf(f, shot(f.panPx, PaletteRow.color, true));
       const off = mirrorOf(f, shot(f.panPx, PaletteRow.color, false));
       const cycle = async (set: (() => void) | null): Promise<void> => {
@@ -316,7 +323,7 @@ describe('setBorder: what draw() shows', () => {
     const r = createRig(PALETTE);
     try {
       r.renderer.setLayout(f.L);
-      r.renderer.upload(f.scene, f.overlay);
+      r.renderer.upload(f.scene, f.overlay, f.map);
       expect(await pixelMismatch('setborder-fresh', f.L.devW, f.L.devH, mirrorOf(f, shot(f.panPx, PaletteRow.color, false)), drawn(r, f))).toBeNull();
       r.renderer.setBorder(true);
       expect(await pixelMismatch('setborder-fresh-set', f.L.devW, f.L.devH, mirrorOf(f, shot(f.panPx, PaletteRow.color, true)), drawn(r, f))).toBeNull();
