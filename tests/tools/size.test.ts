@@ -1,13 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { LIBRARY_LIMIT_GZIP, measureSize, PAGE_LIMIT_GZIP } from '../../tools/size.ts';
 
 const TOOL = fileURLToPath(new URL('../../tools/size.ts', import.meta.url));
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 /** Text that gzips to roughly `n` bytes (incompressible digits). */
 function noise(n: number): string {
@@ -61,6 +62,40 @@ describe('measureSize', () => {
     expect(r.nodeModules).toEqual(['node_modules/lodash/lodash.js']);
     expect(r.pass).toBe(false);
   });
+
+  // The map in the view's lower-right corner lives in render/map-*.ts, which the page bundles and the size-gated
+  // typesetter library must not: a typeset module importing one would pull the map's code into the library.
+  it('fails a library whose module list holds a render/map- module; the page may hold them', () => {
+    const lib = ['src/core/typeset/index.ts', 'src/core/render/gpu-layout.ts'];
+    const planted = measureSize({ library: '', libraryModules: [...lib, 'src/core/render/map-plate.ts'], page: '', pageModules: [] });
+    expect(planted.mapModules).toEqual(['src/core/render/map-plate.ts']);
+    expect(planted.pass).toBe(false);
+    const clean = measureSize({ library: '', libraryModules: lib, page: '', pageModules: ['src/core/render/map-plate.ts', 'src/core/render/map-rooms.ts', 'src/core/render/map-pierce.ts'] });
+    expect(clean.mapModules).toEqual([]);
+    expect(clean.pass).toBe(true);
+    for (const m of ['src/core/render/map-rooms.ts', 'src/core/render/map-pierce.ts']) expect(measureSize({ library: '', libraryModules: [...lib, m], page: '', pageModules: [] }).mapModules, m).toEqual([m]);
+  });
+
+  const builds: string[] = [];
+  afterAll(() => {
+    for (const dir of builds.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(`${dir}.modules.json`, { force: true });
+    }
+  });
+
+  it('the real library, built as the gate builds it, bundles no render/map- module and passes', () => {
+    const out = mkdtempSync(join(tmpdir(), 'glyph-library-'));
+    builds.push(out);
+    execFileSync(process.execPath, [join(ROOT, 'node_modules/vite/bin/vite.js'), 'build', '--config', 'vite.typeset.config.ts', '--outDir', out, '--logLevel', 'error'], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'] });
+    const libraryModules = JSON.parse(readFileSync(`${out}.modules.json`, 'utf8')) as string[];
+    expect(libraryModules).toContain('src/core/typeset/index.ts');
+    expect(libraryModules).toContain('src/core/render/gpu-layout.ts');
+    const r = measureSize({ library: readFileSync(join(out, 'typeset.js'), 'utf8'), libraryModules, page: '', pageModules: [] });
+    expect(r.mapModules).toEqual([]);
+    expect(r.library.pass).toBe(true);
+    expect(r.pass).toBe(true);
+  }, 60_000);
 });
 
 describe('tools/size.ts', () => {
@@ -93,6 +128,17 @@ describe('tools/size.ts', () => {
 
   it('--json prints both measurements', () => {
     const r = JSON.parse(exec(...files(lib), '--json').out);
-    expect(r).toMatchObject({ ok: true, pass: true, library: { limit: LIBRARY_LIMIT_GZIP, pass: true }, page: { pass: true }, nodeModules: [] });
+    expect(r).toMatchObject({ ok: true, pass: true, library: { limit: LIBRARY_LIMIT_GZIP, pass: true }, page: { pass: true }, nodeModules: [], mapModules: [] });
+  });
+
+  it('a library module list holding a render/map- module: a FAIL line naming it, beside the node_modules line, and exit 1', () => {
+    const mapMods = f('typeset-map.modules.json', JSON.stringify(['src/core/typeset/index.ts', 'src/core/render/map-plate.ts']));
+    const planted = exec('--library', lib, '--library-modules', mapMods, '--page', page, '--page-modules', pageMods);
+    expect(planted.code).toBe(1);
+    expect(planted.out).toMatch(/^FAIL map modules in the library: src\/core\/render\/map-plate\.ts$/m);
+    const ok = exec(...files(lib));
+    expect(ok.code).toBe(0);
+    expect(ok.out).toMatch(/^ok   map modules in the library: none$/m);
+    expect(ok.out.split('\n').findIndex((l) => l.includes('map modules'))).toBe(ok.out.split('\n').findIndex((l) => l.includes('node_modules in bundles')) + 1);
   });
 });
