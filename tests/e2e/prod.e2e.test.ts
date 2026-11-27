@@ -90,19 +90,42 @@
 // rgbAt). Its control is tools/e2e-mutants.ts's map-prod mutant, built for
 // production: main.ts uploads the plate only behind __DEV_TOOLS__, which
 // every preview e2e file passes, and here the square shows no map.
+//
+// The doors on the wall (origin R7 and R1's door frames, at the user's request
+// before Stage 2: "I cannot find the door that the key opens. The doors should
+// be clearly distinguishable on the wall. It should be also distinguishable on
+// the map."), in production, on the pumped frame loop too: after Start and its
+// primed frame, the route to the mech-room door by real keys, one 60 Hz tick a
+// frame (W held east along the lit room; ShiftLeft+ArrowRight a quarter turn
+// south at KEY_TURN_BAM_PER_TICK a tick; W held south out of the lit room and
+// across the corridor, to 0.86 cells from the door: within USE_REACH, both
+// posts in view). There the door is framed in a Node twin's frame at the
+// canvas's backing-store size (its `=` sign, a post either side), and the
+// door's region (its door cells' rectangle, a cell wider: page.ts cellsRect)
+// and the map's square on screen are the CPU mirror of the twin's frame with
+// its map, every pixel. E, then the 16 frames its leaf takes to rise: on every
+// frame both are the twin's, the leaf leaving the view from the floor up
+// while both posts keep their cells; a twin that never pressed E differs.
+// The frames stay under the pacing's measuring period plus the degrade
+// window, so the degrade latch never judges a window and every frame is a
+// tick at the full range. No agent hook, no page error, and no CSP violation
+// but WebKit's screenshot allowance. Its control: a production build without
+// the Session's drawDoors call fails the compare.
 
 import { describe, expect, it } from 'vitest';
 import { createSession } from '../../src/core/dev-formats.ts';
 import { IMMORTAL_LABEL, immortalMessage } from '../../src/core/input/immortal.ts';
+import { PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { MAP_ROWS_MIN } from '../../src/core/render/map-plate.ts';
+import type { SimSummary } from '../../src/core/session.ts';
 import { keyTurnBam, type TickIntent } from '../../src/core/sim/input.ts';
-import { DT_MS, GUNNER_DAMAGE, KEY_STRAFE_SLOW, LAUNCHER_AMMO, PACE_MEASURE_MS, PLAYER_MAX_HEALTH, REFILL_AMMO, REFILL_TICKS, SPAWNER_DAMAGE, SPIT_DAMAGE, TICK_HZ } from '../../src/core/tuning.ts';
+import { DEGRADE_WINDOW_MS, DOOR_SPEED, DT_MS, GUNNER_DAMAGE, KEY_STRAFE_SLOW, LAUNCHER_AMMO, PACE_MEASURE_MS, PLAYER_MAX_HEALTH, REFILL_AMMO, REFILL_TICKS, SPAWNER_DAMAGE, SPIT_DAMAGE, TICK_HZ } from '../../src/core/tuning.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { IMMORTAL_ID, IMMORTAL_STATS_ID, IMMORTAL_STATUS_ID } from '../../src/web/ui/immortal.ts';
 import { AMMO_ID, AMMO_STATUS_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 import { idle, intent } from './keys.ts';
 import { expectStatsLaidOut } from './labels.ts';
-import { ENGINE, expectArrowhead, framesPass, LEVEL, mapSquare, mirrorRgb, PUMP_POLL_MS, rgbDiff, uiOver, useBrowser, type ProductionGame } from './page.ts';
+import { cellsRect, ENGINE, expectArrowhead, expectMirrored, framesPass, LEVEL, lowestRow, mapSquare, mirrorRgb, postsOf, PUMP_POLL_MS, rgbDiff, sessionDoorCells, uiOver, useBrowser, type ProductionGame } from './page.ts';
 import { pieceOn } from './weapon-art.ts';
 
 /** The signal's lines, as the player reads them: low, and out with a gun in hand, `s` whole seconds to the refill. */
@@ -320,6 +343,22 @@ async function pumpedCopy(p: ProductionGame): Promise<string> {
   await p.page.waitForFunction((n) => (window.__e2e?.writes.length ?? 0) > n, n, PUMP_WAIT);
   return (await p.writes()).at(-1) ?? '';
 }
+
+/**
+ * The pumped route to the mech-room door by real keys, in frames of one tick: W held east along the lit room to the
+ * door's column; ShiftLeft+ArrowRight a quarter turn south (45 ticks of KEY_TURN_BAM_PER_TICK, 19 BAM short of
+ * BAM_TURN / 4); W held south out of the lit room by its exit and across the corridor, to 0.86 cells from the door
+ * (within USE_REACH, both posts in view). Then E and the frames the leaf takes to rise (its travel, 32/16 cell, at
+ * DOOR_SPEED a tick).
+ */
+const DOOR_ROUTE = Object.freeze({ east: 50, turn: 45, south: 108, opening: 16 });
+const WALK = intent({ move: 1 });
+
+/** The mech-room door's mover, at its first cell (7, 16). */
+const mechDoor = (s: SimSummary): { phase: string; travel: number } => {
+  const m = s.movers.find((x) => x.kind === 'door' && x.at[0] === 7 && x.at[1] === 16);
+  return { phase: m?.phase ?? '-', travel: m?.travel ?? NaN };
+};
 
 describe('the production build: no dev tools, its own rAF loop', () => {
   const browser = useBrowser();
@@ -572,6 +611,86 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     expect(rgbDiff(last, mirrorRgb(still, sq), sq).differ, 'the control: a twin that never turned differs').toBeGreaterThan(0);
     expect(p.pageErrors(), 'no page error').toEqual([]);
     const shots = 1 + PUMP.held;
+    expect(await p.csp(), "no CSP violation but WebKit's screenshot allowance, one a screenshot (page.ts rgbAt)").toEqual(ENGINE === 'webkit' ? Array.from({ length: shots }, () => ({ directive: 'style-src-elem', blocked: 'inline', sample: '' })) : []);
+  }, 120_000);
+
+  it("the production build draws the doors: the route to the mech-room door by real keys on the pumped frame loop, the door framed; its region and the map's square on screen the CPU mirror of a Node twin's frame with its map at the canvas's backing-store size; E opens it, every frame the twin's as the leaf rises out of the view and both posts stay; a twin that never pressed E differs; no agent hook, no page error, no CSP violation but WebKit's screenshot allowance", async () => {
+    const p = await browser.openProduction({ pump: true });
+    expect(await p.page.evaluate(() => window.__glyph === undefined), 'no agent hook, though the URL asks for one').toBe(true);
+    // The stage the page solved its layout for: the canvas's backing store (CSS px are device px at dpr 1).
+    const size = await p.page.evaluate(() => {
+      const canvas = document.querySelector('#stage canvas');
+      if (!(canvas instanceof HTMLCanvasElement)) throw new Error('no canvas');
+      return { devW: canvas.width, devH: canvas.height };
+    });
+    const t = createSession({ level: LEVEL, seed: 0, layout: size });
+    await p.press('Enter');
+    await p.page.waitForFunction(
+      (id) => {
+        const d = document.getElementById(id);
+        return d !== null && getComputedStyle(d).display === 'none';
+      },
+      DIALOG_ID,
+      PUMP_WAIT,
+    );
+    expect(await p.pump(1), "Start's primed frame").toEqual({ ran: 1, frames: 1 });
+    // Every tick the keys give, in order, for the twin and the control's twin.
+    const route: TickIntent[] = [];
+    /** Holds `keys` (pressed in order, released in reverse) through `n` pumped frames, one tick each; the twin steps `at(i)` for the ith. */
+    const hold = async (keys: readonly string[], n: number, at: (i: number) => TickIntent): Promise<void> => {
+      for (const k of keys) await p.down(k);
+      expect((await p.pump(n)).ran, `${keys.join('+')} held ${n} frames`).toBe(n);
+      for (const k of [...keys].reverse()) await p.up(k);
+      const ticks = Array.from({ length: n }, (_, i) => at(i + 1));
+      t.step(ticks, { render: 'every' });
+      route.push(...ticks);
+    };
+    await hold(['KeyW'], DOOR_ROUTE.east, () => WALK);
+    await hold(['ShiftLeft', 'ArrowRight'], DOOR_ROUTE.turn, (n) => intent({ turnBam: keyTurnBam(n, true) }));
+    await hold(['KeyW'], DOOR_ROUTE.south, () => WALK);
+
+    // At the door, shut and framed in the twin's frame: its sign and a post either side.
+    expect(mechDoor(t.state()), 'at the door: shut').toEqual({ phase: 'rest', travel: 0 });
+    const cells = sessionDoorCells(t);
+    const posts = postsOf(cells);
+    expect({ sign: cells.filter((x) => x.ch === '=').length >= 40, left: posts.left.length > 0, right: posts.right.length > 0 }, "at the door: 40 = cells or more, and both posts, in the twin's frame").toEqual({ sign: true, left: true, right: true });
+    const region = cellsRect(t.layout, cells);
+    const square = mapSquare(t.layout, t.map.rect);
+    let shots = 0;
+    /** The door's region and the map's square on screen against the twin's mirror with its map, every pixel; the region's screenshot. */
+    const look = async (what: string): Promise<Uint8Array> => {
+      const screen = await expectMirrored(p, t, region, `${what}: the door's region`);
+      const map = await expectMirrored(p, t, square, `${what}: the map's square`);
+      shots += 2;
+      expect(rgbDiff(map, mirrorRgb(t, square, PaletteRow.color, { map: false }), square).differ, `${what}, the control: the mirror without the map differs in the map's square`).toBeGreaterThan(0);
+      return screen;
+    };
+    await look('at the door, shut');
+
+    // E, then the frames the leaf takes to rise: on every frame the screen is the twin's.
+    await p.press('KeyE');
+    let last: Uint8Array = new Uint8Array(0);
+    const bottoms: number[] = [];
+    for (let n = 1; n <= DOOR_ROUTE.opening; n++) {
+      expect((await p.pump(1)).ran, `opening frame ${n}`).toBe(1);
+      t.step(n === 1 ? intent({ use: 1 }) : idle(1), { render: 'every' });
+      if (n === 1) expect(mechDoor(t.state()), "E's tick: the door opens, by DOOR_SPEED").toEqual({ phase: 'active', travel: DOOR_SPEED });
+      last = await look(`opening frame ${n}`);
+      const now = sessionDoorCells(t);
+      expect(postsOf(now), `opening frame ${n}: both posts keep their cells`).toEqual(posts);
+      bottoms.push(lowestRow(now, '='));
+    }
+    expect(
+      bottoms.every((r, i) => i === 0 || r <= (bottoms[i - 1] ?? -1)) && bottoms.at(-1) === -1,
+      `the leaf's lowest row never falls, and the leaf has left the view (by frame: ${bottoms.join(', ')})`,
+    ).toBe(true);
+    // The control: a twin that never pressed E.
+    const shut = createSession({ level: LEVEL, seed: 0, layout: size });
+    shut.step([...route, ...idle(DOOR_ROUTE.opening)], { render: 'every' });
+    expect(rgbDiff(last, mirrorRgb(shut, region), region).differ, 'the control: a twin that never pressed E differs').toBeGreaterThan(0);
+    const frames = 1 + DOOR_ROUTE.east + DOOR_ROUTE.turn + DOOR_ROUTE.south + DOOR_ROUTE.opening;
+    expect(frames, "fewer frames than the pacing's measuring period and the degrade window take, so the latch never judges one").toBeLessThan((PACE_MEASURE_MS + DEGRADE_WINDOW_MS) / DT_MS);
+    expect(p.pageErrors(), 'no page error').toEqual([]);
     expect(await p.csp(), "no CSP violation but WebKit's screenshot allowance, one a screenshot (page.ts rgbAt)").toEqual(ENGINE === 'webkit' ? Array.from({ length: shots }, () => ({ directive: 'style-src-elem', blocked: 'inline', sample: '' })) : []);
   }, 120_000);
 });
