@@ -388,53 +388,94 @@ describe('per-layout thresholds (revised in Stage 1 execution)', () => {
 // the composite draws over the overlay's shot cells (cells/buffer.ts
 // overlayWins), so the control's `#` is hidden in the shot cells a drop covers.
 // runFlashCheck takes only a preset, so each drives its own session.
-describe('the shot trace on DPR-1 monitors', () => {
-  const STRESS = replay('stress-arena');
-  const STRESS_TEXT = level('stress-arena');
-  const SHOT_ROLES = new Set<number>([Role.shotTrace, Role.shotImpact]);
+//
+// Every frame is observed with the map in the lower-right corner as the page
+// draws it (render/map-plate.ts, at the user's request, before Stage 2;
+// Session.map), and it moves no count here: each run equals the one observed
+// without the map, and no shot cell lies under its square at these sizes (an
+// 18 × 9 square of the 106 × 30 grids, 16 × 8 of 102 × 28), so the control
+// keeps every `#`. The map's own control is its white twin: the drawn plate
+// with every changing pixel (all but black, the rim and the arrowhead) turned
+// white after the raster, so its cap does not apply. It FAILs at N_thr 1 on
+// every replay, so the checker does see the map, and only the cap keeps it
+// under the step.
 
-  it.each([
-    [3840, 2160, 9, 0, 0, 7],
-    [7680, 4320, 3, 0, 0, 11],
-    [15360, 8640, 1, 2, 39, 16],
-  ] as const)('%i×%i at DPR 1 (N_thr %i): the stress replay with its traces PASSes at gain 1 (%i/s, %i transitions); with each shot cell a reverse-video `#` it FAILs (%i/s)', (devW, devH, nThr, perSecond, transitions, brightPerSecond) => {
-    const opts = optionsFromPairs(STRESS.header.options);
-    if (!opts.ok) throw new Error(opts.reason);
-    const s = createSession({ level: STRESS_TEXT, seed: STRESS.header.seed, name: 'stress-arena', options: opts.options, layout: { devW, devH } });
-    expect(s.layoutName).toBe('custom');
-    const area = flashArea(s.layout, presetDpr(s.layoutName));
-    expect(area.nThr).toBe(nThr);
-    const real = createFlashCheck({ palette: 'frame', area });
-    const bright = createFlashCheck({ palette: 'frame', area });
-    const twin = createOverlayBuffer(s.layout.cols, s.layout.rows);
-    let shotCells = 0;
-    const observe = (ov: OverlayView): void => {
-      const v = s.frame('cells');
-      observeFlashFrame(real, v, ov);
-      twin.gpu.set(ov.gpu);
-      for (let o = 0; o < twin.gpu.length; o += TEXEL_BYTES) {
-        if (!SHOT_ROLES.has(twin.gpu[o + ROLE]!)) continue;
-        shotCells++;
-        twin.gpu[o + GLYPH] = HASH;
-        twin.gpu[o + FLAGS] = twin.gpu[o + FLAGS]! | Flag.reverse;
-      }
-      observeFlashFrame(bright, v, twin);
-    };
-    observe(s.overlay);
-    for (const x of expandReplay(STRESS)) {
-      s.step(x, { render: 'every' });
-      observe(s.overlay);
+/**
+ * `name` at a devW × devH stage at DPR 1, observed every frame at gain 1 in the frame's palette row: as presented,
+ * the map included (`real`); without the map (`blind`); with each shot cell a reverse-video `#`, the map included
+ * (`bright`); and with the map's white twin (`white`). `covered` counts the shot cells under the map's square.
+ */
+function monitorRun(name: string, devW: number, devH: number) {
+  const rp = replay(name);
+  const opts = optionsFromPairs(rp.header.options);
+  if (!opts.ok) throw new Error(opts.reason);
+  const s = createSession({ level: level(rp.header.level), seed: rp.header.seed, name, options: opts.options, layout: { devW, devH } });
+  expect(s.layoutName).toBe('custom');
+  const area = flashArea(s.layout, presetDpr(s.layoutName));
+  const check = (): FlashCheck => createFlashCheck({ palette: 'frame', area });
+  const real = check();
+  const blind = check();
+  const bright = check();
+  const white = check();
+  const shotRoles = new Set<number>([Role.shotTrace, Role.shotImpact]);
+  const twin = createOverlayBuffer(s.layout.cols, s.layout.rows);
+  const whitePx = new Uint8Array(s.map.plate.px.length);
+  const whiteMap: FlashMap = { plate: { get size() { return s.map.plate.size; }, px: whitePx }, rect: s.map.rect };
+  let shotCells = 0;
+  let covered = 0;
+  const observe = (): void => {
+    const v = s.frame('cells');
+    const ov = s.overlay;
+    observeFlashFrame(real, v, ov, s.map);
+    observeFlashFrame(blind, v, ov);
+    twin.gpu.set(ov.gpu);
+    const { c0, r0, h } = s.map.rect;
+    for (let o = 0; o < twin.gpu.length; o += TEXEL_BYTES) {
+      if (!shotRoles.has(twin.gpu[o + ROLE]!)) continue;
+      shotCells++;
+      const i = o / TEXEL_BYTES;
+      if (h > 0 && i % s.layout.cols >= c0 && Math.floor(i / s.layout.cols) >= r0) covered++;
+      twin.gpu[o + GLYPH] = HASH;
+      twin.gpu[o + FLAGS] = twin.gpu[o + FLAGS]! | Flag.reverse;
     }
-    const r = flashReport(real);
-    const b = flashReport(bright);
-    expect(r.frames).toBe(STRESS.ticks + 1);
-    expect(shotCells).toBeGreaterThan(1000);
+    observeFlashFrame(bright, v, twin, s.map);
+    const p = s.map.plate;
+    for (let j = 0; j < p.size * p.size; j++) {
+      const x = p.px[j]!;
+      whitePx[j] = x === 0 || x === MAP_RIM || x === MAP_PLAYER ? x : MAP_PLAYER;
+    }
+    observeFlashFrame(white, v, ov, whiteMap);
+  };
+  observe();
+  for (const x of expandReplay(rp)) {
+    s.step(x, { render: 'every' });
+    observe();
+  }
+  return { ticks: rp.ticks, nThr: area.nThr, square: { ...s.map.rect }, real: flashReport(real), blind: flashReport(blind), bright: flashReport(bright), white: flashReport(white), shotCells, covered };
+}
+
+describe('the shot trace on DPR-1 monitors', () => {
+  it.each([
+    [3840, 2160, 9, 0, 0, 7, 'PASS', 1],
+    [7680, 4320, 3, 0, 0, 11, 'FAIL', 8],
+    [15360, 8640, 1, 2, 39, 16, 'FAIL', 16],
+  ] as const)('%i×%i at DPR 1 (N_thr %i): the stress replay with its traces PASSes at gain 1 (%i/s, %i transitions), the map adding none; with each shot cell a reverse-video `#` it FAILs (%i/s); the map’s white twin is a %s (%i/s)', (devW, devH, nThr, perSecond, transitions, brightPerSecond, whiteVerdict, whitePerSecond) => {
+    const m = monitorRun('stress-arena', devW, devH);
+    const r = m.real;
+    const b = m.bright;
+    expect(m.nThr).toBe(nThr);
+    expect(m.square.h).toBeGreaterThan(0);
+    expect(r.frames).toBe(m.ticks + 1);
+    expect(m.shotCells).toBeGreaterThan(1000);
     expect(r.verdict, JSON.stringify(r)).toBe('PASS');
     expect(r.maxPerSecond, JSON.stringify(r)).toBe(perSecond);
     expect(r.transitions, JSON.stringify(r)).toBe(transitions);
+    expect(m.blind, 'the map adds no transition').toEqual(r);
     expect(b.verdict, JSON.stringify(b)).toBe('FAIL');
     expect(b.maxPerSecond).toBeGreaterThan(FLASH_FAIL_TRANSITIONS);
     expect(b.maxPerSecond).toBe(brightPerSecond);
+    expect(m.covered, 'no shot cell under the map: the control keeps every `#`').toBe(0);
+    expect([m.white.verdict, m.white.maxPerSecond], JSON.stringify(m.white)).toEqual([whiteVerdict, whitePerSecond]);
   }, 120_000);
 });
 
@@ -443,54 +484,52 @@ describe('the shot trace on DPR-1 monitors', () => {
 // the weapon art's footprint, which only the headroom gain counts, and the gate takes that gain on the stress replay
 // alone). Its swaps, the fist's strikes, its kills' drops and their take, its shells and the refill's shots PASS at
 // N_thr 9, 3 and 1 within the stress replay's per-second bound there. Observed with each shot cell a reverse-video
-// `#`, as above, the same frames count more (a FAIL at N_thr 1): its traces and impacts are in the judged frames.
+// `#`, as above, the same frames count more (a FAIL at N_thr 1): its traces and impacts are in the judged frames. The
+// map, as above, moves no count, and its white twin FAILs at N_thr 1.
 describe('the dry run on DPR-1 monitors', () => {
-  const DRY = replay('dry-run');
-  const DRY_TEXT = level(DRY.header.level);
-  const SHOT_ROLES = new Set<number>([Role.shotTrace, Role.shotImpact]);
-
   it.each([
-    [3840, 2160, 9, 0, 0, 'PASS', 2],
-    [7680, 4320, 3, 0, 0, 'WARN', 4],
-    [15360, 8640, 1, 2, 44, 'FAIL', 16],
-  ] as const)('%i×%i at DPR 1 (N_thr %i): the dry run PASSes at gain 1 (%i/s, %i transitions); with each shot cell a reverse-video `#` it is a %s (%i/s)', (devW, devH, nThr, perSecond, transitions, brightVerdict, brightPerSecond) => {
-    const opts = optionsFromPairs(DRY.header.options);
-    if (!opts.ok) throw new Error(opts.reason);
-    const s = createSession({ level: DRY_TEXT, seed: DRY.header.seed, name: 'dry-run', options: opts.options, layout: { devW, devH } });
-    expect(s.layoutName).toBe('custom');
-    const area = flashArea(s.layout, presetDpr(s.layoutName));
-    expect(area.nThr).toBe(nThr);
-    const real = createFlashCheck({ palette: 'frame', area });
-    const bright = createFlashCheck({ palette: 'frame', area });
-    const twin = createOverlayBuffer(s.layout.cols, s.layout.rows);
-    let shotCells = 0;
-    const observe = (ov: OverlayView): void => {
-      const v = s.frame('cells');
-      observeFlashFrame(real, v, ov);
-      twin.gpu.set(ov.gpu);
-      for (let o = 0; o < twin.gpu.length; o += TEXEL_BYTES) {
-        if (!SHOT_ROLES.has(twin.gpu[o + ROLE]!)) continue;
-        shotCells++;
-        twin.gpu[o + GLYPH] = HASH;
-        twin.gpu[o + FLAGS] = twin.gpu[o + FLAGS]! | Flag.reverse;
-      }
-      observeFlashFrame(bright, v, twin);
-    };
-    observe(s.overlay);
-    for (const x of expandReplay(DRY)) {
-      s.step(x, { render: 'every' });
-      observe(s.overlay);
-    }
-    const r = flashReport(real);
-    const b = flashReport(bright);
-    expect(r.frames).toBe(DRY.ticks + 1);
-    expect(shotCells).toBeGreaterThan(1000);
+    [3840, 2160, 9, 0, 0, 'PASS', 2, 'PASS', 3],
+    [7680, 4320, 3, 0, 0, 'WARN', 4, 'WARN', 6],
+    [15360, 8640, 1, 2, 44, 'FAIL', 16, 'FAIL', 11],
+  ] as const)('%i×%i at DPR 1 (N_thr %i): the dry run PASSes at gain 1 (%i/s, %i transitions), the map adding none; with each shot cell a reverse-video `#` it is a %s (%i/s); the map’s white twin is a %s (%i/s)', (devW, devH, nThr, perSecond, transitions, brightVerdict, brightPerSecond, whiteVerdict, whitePerSecond) => {
+    const m = monitorRun('dry-run', devW, devH);
+    const r = m.real;
+    const b = m.bright;
+    expect(m.nThr).toBe(nThr);
+    expect(m.square.h).toBeGreaterThan(0);
+    expect(r.frames).toBe(m.ticks + 1);
+    expect(m.shotCells).toBeGreaterThan(1000);
     expect(r.verdict, JSON.stringify(r)).toBe('PASS');
     expect(r.maxPerSecond, JSON.stringify(r)).toBe(perSecond);
     expect(r.transitions, JSON.stringify(r)).toBe(transitions);
+    expect(m.blind, 'the map adds no transition').toEqual(r);
     expect(b.verdict, JSON.stringify(b)).toBe(brightVerdict);
     expect(b.maxPerSecond).toBe(brightPerSecond);
     expect(b.maxPerSecond).toBeGreaterThan(r.maxPerSecond);
+    expect(m.covered, 'no shot cell under the map: the control keeps every `#`').toBe(0);
+    expect([m.white.verdict, m.white.maxPerSecond], JSON.stringify(m.white)).toEqual([whiteVerdict, whitePerSecond]);
+  }, 120_000);
+});
+
+// The map on the same monitors where it moves most: crowd-alert, the pen's crowd in its square while the player
+// stands over it, and turn-sweep, a whole turn each way and four quarter turns in a tick each. At N_thr 9, 3 and 1 the
+// map adds no transition (each run equals the one without it), and its white twin FAILs at N_thr 1.
+describe('the map on DPR-1 monitors', () => {
+  it.each([
+    ['crowd-alert', 3840, 2160, 9, 0, 0, 'WARN', 5],
+    ['crowd-alert', 7680, 4320, 3, 0, 0, 'WARN', 4],
+    ['crowd-alert', 15360, 8640, 1, 2, 41, 'FAIL', 8],
+    ['turn-sweep', 3840, 2160, 9, 0, 0, 'WARN', 4],
+    ['turn-sweep', 7680, 4320, 3, 0, 0, 'WARN', 5],
+    ['turn-sweep', 15360, 8640, 1, 1, 9, 'FAIL', 13],
+  ] as const)('%s at %i×%i at DPR 1 (N_thr %i): %i/s and %i transitions at gain 1 with the map, as without it; the map’s white twin is a %s (%i/s)', (name, devW, devH, nThr, perSecond, transitions, whiteVerdict, whitePerSecond) => {
+    const m = monitorRun(name, devW, devH);
+    expect(m.nThr).toBe(nThr);
+    expect(m.square.h).toBeGreaterThan(0);
+    expect(m.real.frames).toBe(m.ticks + 1);
+    expect([m.real.verdict, m.real.maxPerSecond, m.real.transitions], JSON.stringify(m.real)).toEqual(['PASS', perSecond, transitions]);
+    expect(m.blind, 'the map adds no transition').toEqual(m.real);
+    expect([m.white.verdict, m.white.maxPerSecond], JSON.stringify(m.white)).toEqual([whiteVerdict, whitePerSecond]);
   }, 120_000);
 });
 
