@@ -2,7 +2,9 @@
 // chain"): the production dist/index.html has the agent hook, the perf recorder
 // and the debug context loss compiled out, ships none of the Session's dev-only
 // formats (the golden and annotated frames and the sim summary, which it never
-// reads: the plan's page-size follow-up), and carries the Spleen BSD-2 notice.
+// reads, and the snapshot codec behind snapshot(), restore() and the sim hash,
+// which it never calls: the plan's page-size follow-up), and carries the Spleen
+// BSD-2 notice.
 // Builds production and preview into temporary directories, removed with the
 // module lists beside them when the file finishes (as tests/e2e/setup.ts
 // removes its own); the preview build is the control (it must contain what
@@ -33,9 +35,10 @@ import { DIALOG_TEXT, startIntro } from '../../src/core/input/dialog.ts';
 import { IMMORTAL_LABEL, immortalMessage, immortalStats } from '../../src/core/input/immortal.ts';
 import { FAST_HINT, PLAYER_LEGEND } from '../../src/core/input/legend.ts';
 import { AMMO_BACK_MESSAGE, AMMO_LOW, AMMO_OUT, ammoText, killsText } from '../../src/core/input/status.ts';
+import { SessionError, SNAPSHOT_VERSION } from '../../src/core/session.ts';
 import { CVD_RGB, ENTRIES } from '../../src/core/typeset/palette.gen.ts';
 import { stampCsp } from '../../tools/csp.ts';
-import { BANNED, checkCsp, checkDist, DEV_FORMAT_MARKS, FAST_HINT_MARKS, FORBIDDEN, IMMORTAL_STATS_MARKS, NOTICE, REQUIRED, STATUS_MARKS } from '../../tools/dist-check.ts';
+import { BANNED, checkCsp, checkDist, DEV_FORMAT_MARKS, FAST_HINT_MARKS, FORBIDDEN, IMMORTAL_STATS_MARKS, NOTICE, REQUIRED, SNAPSHOT_CODEC_MARKS, STATUS_MARKS } from '../../tools/dist-check.ts';
 
 /** The ?cvd= rows' creature entries under each simulation, as the minifier prints them (dev and preview only). */
 const CVD_MARKS = [0, 1, 2].map((k) => [...CVD_RGB.subarray((k * ENTRIES + 28) * 3, (k * ENTRIES + 40) * 3)].join(','));
@@ -129,7 +132,7 @@ describe('checkCsp', () => {
 
 describe('checkDist', () => {
   it('forbids the dev-only strings and requires the font notice', () => {
-    expect(FORBIDDEN).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK, ...DEV_FORMAT_MARKS]));
+    expect(FORBIDDEN).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK, ...DEV_FORMAT_MARKS, ...SNAPSHOT_CODEC_MARKS]));
     expect(NOTICE).toEqual(expect.arrayContaining(['Frederic Cambus', 'THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS']));
     for (const r of NOTICE) expect(FONT_CREDITS.replace(/\s+/g, ' ')).toContain(r);
   });
@@ -166,6 +169,46 @@ describe('checkDist', () => {
     expect(s.frame('golden').split('\n')[0]?.split(' ')[0]?.split('=')[0]).toBe(golden);
     expect(s.frame('annotated').format).toBe(annotated);
     expect(Object.keys(s.state())).toContain(summary);
+  });
+
+  it("the snapshot codec's marks are its own refusals, in the order a restore checks them: a Session made with the dev formats refuses a snapshot broken at each check with a SessionError carrying that check's mark, and nothing changes", () => {
+    const s = createSession({ level: LEVEL, seed: 0, layout: 'pixel4a-portrait' });
+    const snap = s.snapshot();
+    const v = new DataView(snap.buffer);
+    // SNAPSHOT_VERSION's layout (core/session.ts): the sim from byte 12; then the option bits, the degrade step, the
+    // untypeset ticks and the governor's length; the governor; the render section's length, its grid, then its bytes;
+    // the shot record's length, then its bytes; the hit record's length, then its bytes (u32 player, u32 n, ...).
+    const t = 12 + v.getUint32(8, true);
+    const r = t + 13 + v.getUint32(t + 9, true);
+    const q = r + 4 + v.getUint32(r, true);
+    const h = q + 4 + v.getUint32(q, true);
+    const broken = (edit: (b: Uint8Array, w: DataView) => void): Uint8Array => {
+      const b = snap.slice();
+      edit(b, new DataView(b.buffer));
+      return b;
+    };
+    const cases: readonly (readonly [string, Uint8Array])[] = [
+      ['bad magic', broken((b) => (b[0] = 0))],
+      ['another version', broken((_, w) => w.setUint32(4, SNAPSHOT_VERSION + 1, true))],
+      ['a byte short', snap.subarray(0, snap.length - 1)],
+      ['a governor of another source count', broken((_, w) => w.setUint32(t + 13, w.getUint32(t + 13, true) + 1, true))],
+      ['a render section whose sticky offsets run past it', broken((_, w) => w.setUint16(r + 10, 0xffff, true))],
+      ["a shot record's head past the ring", broken((b) => (b[q + 4] = 0xff))],
+      ['a hit record of another creature count', broken((_, w) => w.setUint32(h + 8, w.getUint32(h + 8, true) + 1, true))],
+      ['degrade step 255', broken((_, w) => w.setUint8(t + 4, 255))],
+      ['every option bit set', broken((_, w) => w.setUint32(t, 0xffffffff, true))],
+      ["the sim state's magic", broken((b) => (b[12] = (b[12] ?? 0) ^ 0xff))],
+      ["the sim state's level", broken((b) => (b[20] = (b[20] ?? 0) ^ 0xff))],
+    ];
+    expect(cases.map(([what]) => what)).toHaveLength(SNAPSHOT_CODEC_MARKS.length);
+    const before = [...s.snapshot()];
+    cases.forEach(([what, bytes], k) => {
+      expect(() => s.restore(bytes), what).toThrow(SessionError);
+      expect(() => s.restore(bytes), what).toThrow(SNAPSHOT_CODEC_MARKS[k] ?? '-');
+    });
+    expect([...s.snapshot()], 'the Session after the refusals').toEqual(before);
+    // The control: the snapshot itself restores.
+    expect(() => s.restore(snap)).not.toThrow();
   });
 
   it('reports each forbidden string present and each required one missing', () => {
@@ -311,6 +354,21 @@ describe('the built page', () => {
     expect(production).toContain(DEV_FORMATS_REFUSAL);
   });
 
+  it("production ships no snapshot codec: none of its marks, its Session refusing snapshot(), restore() and simHash() by name instead; preview (the control) carries each mark", () => {
+    for (const mark of SNAPSHOT_CODEC_MARKS) {
+      expect(production.includes(mark), mark).toBe(false);
+      expect(preview.includes(mark), mark).toBe(true);
+    }
+    for (const what of ['snapshot()', 'restore()', 'simHash()']) expect(production, what).toContain(what);
+    expect(production).toContain(DEV_FORMATS_REFUSAL);
+  });
+
+  it("dist-check fails a production page that ships the snapshot codec (as its Session serving snapshot(), restore() and simHash() itself would build, or the dev formats passed in production): each of its marks is reported forbidden, and nothing else", () => {
+    const planted = production.replace('</script>', `;${SNAPSHOT_CODEC_MARKS.map((m) => JSON.stringify(m)).join(';')}</script>`);
+    expect(planted).not.toBe(production);
+    expect(checkDist(planted)).toEqual({ ok: false, forbidden: [...SNAPSHOT_CODEC_MARKS], banned: [], missing: [] });
+  });
+
   it('production: the ?cvd= debug rows are compiled out; preview (the control) carries them', () => {
     for (const mark of CVD_MARKS) {
       expect(production.includes(mark), mark).toBe(false);
@@ -320,7 +378,7 @@ describe('the built page', () => {
 
   it('preview (the control): the dev tools are in the bundle, and still nothing banned', () => {
     const r = checkDist(preview);
-    expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK, ...DEV_FORMAT_MARKS]));
+    expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK, ...DEV_FORMAT_MARKS, ...SNAPSHOT_CODEC_MARKS]));
     expect(r.banned).toEqual([]);
     expect(r.missing).toEqual([]);
   });

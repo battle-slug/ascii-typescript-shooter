@@ -5,10 +5,12 @@
 // harness's bar id, log format and bakeoff level, the key legend's dev group
 // (its Shift+L action, 'context loss'), an unreplaced __DEV_TOOLS__), nor the
 // Session's dev-only formats (DEV_FORMAT_MARKS: the golden frame, the
-// annotated frame and the sim summary, which production never reads),
-// nor what no page may ever ship (BANNED: pointer lock, mouse look or a hidden
-// cursor, since the game is keyboard-only, and "doom" in any case, since it is
-// an original game), and must carry the full Spleen BSD-2 notice (font/credits.ts),
+// annotated frame and the sim summary, which production never reads; and
+// SNAPSHOT_CODEC_MARKS: the snapshot codec behind snapshot(), restore() and
+// simHash(), which production never calls), nor what no page may ever ship
+// (BANNED: pointer lock, mouse look or a hidden cursor, since the game is
+// keyboard-only, and "doom" in any case, since it is an original game), and
+// must carry the full Spleen BSD-2 notice (font/credits.ts),
 // so a single-file distribution keeps it, and the kill counter and the
 // out-of-ammo signal (STATUS_MARKS), immortal mode's stats in the IMMORTAL
 // label (IMMORTAL_STATS_MARKS) and the start dialog's sentence on Shift
@@ -34,8 +36,29 @@ import { ROOT } from './lib/files.ts';
  */
 export const DEV_FORMAT_MARKS = Object.freeze(['frame-format', 'annotated-v1', 'warnQueue']);
 
-/** The dev and preview tools, and the Session's dev formats: never in production (the preview build, the control, carries them). */
-export const FORBIDDEN = Object.freeze(['__glyph', 'WEBGL_lose_context', '__DEV_TOOLS__', 'perf-v1', 'glyph-debug-hud', 'glyph-replay-ui', 'glyph-trial-ui', 'font-trial-v1', 'id=bakeoff', 'context loss', ...DEV_FORMAT_MARKS]);
+/**
+ * The snapshot codec's refusals (core/dev-formats.ts, the dev format behind Session.snapshot(), restore() and
+ * simHash(), which production never calls: nothing in the page snapshots, restores or hashes the sim): one each for
+ * a restore's header, its version, its lengths, the flash governor, the render section, the shot and hit records, the
+ * degrade step and the option bits, then two of the sim state's decoder behind it (sim/state.ts decodeSimInto, which
+ * only a restore reaches), in the order a restore checks them.
+ */
+export const SNAPSHOT_CODEC_MARKS = Object.freeze([
+  'not a session snapshot',
+  'unsupported snapshot version',
+  'snapshot length does not match its header',
+  'snapshot has a bad flash governor state',
+  'snapshot has a bad render state',
+  'snapshot has a bad shot record',
+  'snapshot has a bad hit record',
+  'snapshot has a bad degrade step',
+  'snapshot has unknown option bits',
+  'not a sim state',
+  'sim state is for another level',
+]);
+
+/** The dev and preview tools, and the Session's dev formats and snapshot codec: never in production (the preview build, the control, carries them). */
+export const FORBIDDEN = Object.freeze(['__glyph', 'WEBGL_lose_context', '__DEV_TOOLS__', 'perf-v1', 'glyph-debug-hud', 'glyph-replay-ui', 'glyph-trial-ui', 'font-trial-v1', 'id=bakeoff', 'context loss', ...DEV_FORMAT_MARKS, ...SNAPSHOT_CODEC_MARKS]);
 
 /** A string no page may ship, in any build, by the name a report gives it. */
 export interface Banned {

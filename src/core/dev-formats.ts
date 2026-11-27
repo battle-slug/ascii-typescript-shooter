@@ -12,10 +12,11 @@
 //   through the hook do). So main.ts passes DEV_FORMATS only behind
 //   __DEV_TOOLS__, and a production build bundles none of this module and
 //   none of the formats it reads (tests/build/dist.test.ts; tools/dist-check.ts
-//   DEV_FORMAT_MARKS). Its constants are pure calls, as are the role names of
-//   cells/annotate.ts, the plane list of cells/planes.ts and the default
-//   golden header of cells/text.ts, so a page where nothing reads them drops
-//   them. Core never reads the flag.
+//   DEV_FORMAT_MARKS, and SNAPSHOT_CODEC_MARKS for the codec's refusals). Its
+//   constants are pure calls, as are the role names of cells/annotate.ts, the
+//   plane list of cells/planes.ts and the default golden header of
+//   cells/text.ts, so a page where nothing reads them drops them. Core never
+//   reads the flag.
 // - The codec reaches the Session's state through its SessionIO
 //   (core/session.ts), which only a Session given the formats builds: the
 //   sim, the flash governor, the actor pass's render state, the shot and hit
