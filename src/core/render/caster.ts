@@ -16,12 +16,15 @@
 //   stay clipped (R5) and alerted ones in line of sight stay visible (R8).
 // - Spans: floors and ceilings merge across cells with the same plane height,
 //   material and staticLight (a merged span keeps its first cell in `surf`, and
-//   the light pass reads per-cell attributes through it); on MAX_SPANS overflow a fog span closes the window and
-//   stats.spanOverflow counts it.
+//   the light pass reads per-cell attributes through it), floors only with the
+//   same lift-ness too: a lift's top never merges with a floor that is not a
+//   lift's, so a floor span names a lift cell exactly where it is a lift's top
+//   (render/door-look.ts draws it, origin R7). On MAX_SPANS overflow a fog span
+//   closes the window and stats.spanOverflow counts it.
 // - Samples: each covers the span containing its centre, half-open.
 // No allocation per ray or per frame: the walk state lives on the caster.
 
-import { BEYOND, createSampleBuffer, createSpanTable, Face, isClosed, MAX_SPANS, SpanKind, type Pose, type SampleBuffer, type SpanTable, type WorldGrid } from './contracts.ts';
+import { BEYOND, createSampleBuffer, createSpanTable, Face, isClosed, MAX_SPANS, SpanKind, Tag, type Pose, type SampleBuffer, type SpanTable, type WorldGrid } from './contracts.ts';
 import { bearingOf, type Projection } from './projection.ts';
 import type { RenderYaw } from '../math/angle.ts';
 import { NEAR } from '../tuning.ts';
@@ -141,8 +144,10 @@ function emit(c: Caster, w: Walk, kind: number, surf: number, face: number, u: n
  * Cell A's floor seen out to the boundary (step 1): [max(top, y), bot), then
  * bot = that top. Empty when the floor is above the eye, by the clamping alone.
  * It merges into the previous floor span when that span continues it (same
- * plane height, floor material and staticLight, touching edges: the merged
- * span keeps the first cell in `surf`, and the light pass reads through it).
+ * plane height, floor material, staticLight and lift-ness, touching edges: the
+ * merged span keeps the first cell in `surf`, and the light pass reads through
+ * it), so a lift's top is a span of its own even where it is flush with the
+ * floor beside it.
  */
 function floorStep(c: Caster, w: Walk, g: WorldGrid, a: number): boolean {
   const f = w.f;
@@ -155,7 +160,7 @@ function floorStep(c: Caster, w: Walk, g: WorldGrid, a: number): boolean {
   const t = c.spans;
   const k = w.ray * t.maxSpans + w.lastFloor;
   const prev = (t.surf[k] ?? 0) >>> 3;
-  if (w.lastFloor >= 0 && t.planeZ[k] === z && t.top[k] === hi && g.floorMat[prev] === g.floorMat[a] && g.staticLight[prev] === g.staticLight[a]) t.top[k] = lo;
+  if (w.lastFloor >= 0 && t.planeZ[k] === z && t.top[k] === hi && g.floorMat[prev] === g.floorMat[a] && g.staticLight[prev] === g.staticLight[a] && (((g.tags[prev] ?? 0) ^ (g.tags[a] ?? 0)) & Tag.lift) === 0) t.top[k] = lo;
   else {
     f[F_A] = lo;
     f[F_B] = hi;
