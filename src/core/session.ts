@@ -63,6 +63,16 @@
 //   ShotView comes from the shot record (fillShotView, at the frame's tick),
 //   so the shot traces and impact marks (typeset/shots.ts) are drawn on every
 //   typeset too, from the snapshot's record after a restore.
+// - The map in the view's lower-right corner (render/map-plate.ts, at the
+//   user's request): the pristine level's room kinds are worked out once
+//   (render/map-rooms.ts roomKinds), and every typeset, after the typesetter,
+//   draws the plate from the sim's encoded state (the live grid's doors, the
+//   player's position and yaw, the live creatures, the untaken pickups) on the
+//   layout's square, so a re-render, a layout change or a restore draws the
+//   same map with nothing new in the snapshot. No map with a probe view (the
+//   dev bakeoff hides the weapon, so mapRect is given none). Session.map holds
+//   it; it is not in the cells, so copy text, the planes and the goldens leave
+//   it out.
 // - Every input from outside (level text, layout, options, intents, snapshot
 //   bytes) is validated; a bad one throws SessionError and changes nothing.
 
@@ -70,6 +80,7 @@ import type { FrameJSON } from './cells/annotate.ts';
 import { createCellBuffer, createOverlayBuffer, type CellBuffer, type CellView, type OverlayBuffer, type OverlayView } from './cells/buffer.ts';
 import type { PlaneHashes } from './cells/planes.ts';
 import { toClipboardText, type GoldenHeader } from './cells/text.ts';
+import { FONT_CELL_H } from './font/glyphs.gen.ts';
 import { ammoStateOf } from './input/status.ts';
 import { governorNThr } from './layout/flash-area.ts';
 import { presetDpr, presetLayout } from './layout/presets.ts';
@@ -81,6 +92,8 @@ import { castFrame, createCaster, type Caster } from './render/caster.ts';
 import { createHurtView, createShotView, type ProbeView } from './render/contracts.ts';
 import { createFlashGovernor, governLights, type FlashGovernor } from './render/flash-governor.ts';
 import { borderOn, createHitRecord, fillHurtView, hitBeforeTick, recordHits, type HitRecord } from './render/hit-record.ts';
+import { createMapPlate, createMapRect, drawMap, mapRect, type MapView } from './render/map-plate.ts';
+import { roomKinds } from './render/map-rooms.ts';
 import { createProjection, renderYawOf, type Projection } from './render/projection.ts';
 import { createShotRecord, fillShotView, recordShots, SHOT_VIEW_ROWS, type ShotRecord } from './render/shot-record.ts';
 import { killCount, type PICKUP_NAMES } from './sim/actors.ts';
@@ -91,6 +104,7 @@ import { createSim, stepSim, type Sim } from './sim/state.ts';
 import { FIST_PERIOD_TICKS, LAUNCHER_PERIOD_TICKS, MAX_RANGE, MAX_RANGE_CUT, RIFLE_PERIOD_TICKS } from './tuning.ts';
 import { carryActorRender, type ActorPass } from './typeset/actor-pass.ts';
 import { createTypesetter, typesetFrame, type OverlayFrame, type Typesetter } from './typeset/typesetter.ts';
+import { WEAPON_SIZES, weaponSize } from './typeset/weapon.ts';
 
 /** A LAYOUT_PRESETS id (layout/presets.ts). */
 export type LayoutPresetId = string;
@@ -361,6 +375,13 @@ export interface Session {
    */
   readonly hurtBorder: boolean;
   /**
+   * The map in the view's lower-right corner (render/map-plate.ts): the plate of font px the GPU sink draws over the
+   * square of cells `rect`, redrawn on every typeset (size 0, and rect.h 0, with no map: under 9 rows or 40 columns,
+   * or with a probe view), and the pristine level's room kinds. Not in the cells. The same object on every read, so
+   * the page can read it on every upload.
+   */
+  readonly map: MapView;
+  /**
    * Immortal mode's hits: those landed on the player since the switch-on (render/hit-record.ts, its ledger), at most
    * LEDGER_MAX; 0 while the mode is off. A restore restores it. No allocation, so the page can read it on every upload.
    */
@@ -486,6 +507,8 @@ export function createSession(cfg: SessionConfig): Session {
   let { layout, name: layoutName } = resolveLayout(cfg.layout);
 
   const sim: Sim = createSim(parsed.level, cfg.seed);
+  /** The map: the pristine level's room kinds (createSim keeps parsed.level pristine), its square and its plate, redrawn every typeset. */
+  const map: MapView = { plate: createMapPlate(parsed.level.grid.w * parsed.level.grid.h), rect: createMapRect(), kinds: roomKinds(parsed.level.grid) };
   // The flash governor is render state that survives layout changes; it scales the sim's lights before the light pass.
   const governor: FlashGovernor | null = cfg.governor === false ? null : createFlashGovernor(sim.lights.sources.length);
   /** The player's last shots (render state like the governor: recorded after every sim tick, in the snapshot). */
@@ -570,6 +593,12 @@ export function createSession(cfg: SessionConfig): Session {
     fillShotView(shots, sim.tick, view.shots);
     fillHurtView(hits, sim, sim.tick, hurt);
     typesetFrame(typesetter, caster, sim.world.grid, pose, ry, events, count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors, sim.projectiles, sim.pickups, probe, overlay, view, hurt);
+    // The map: its square right of the widest weapon at its size (none with a probe view, which hides the weapon), a
+    // map row a cell high.
+    const size = probe === undefined ? weaponSize(layout.cols, layout.rows) : -1;
+    mapRect(layout.cols, layout.rows, size < 0 ? 0 : (WEAPON_SIZES[size]?.w ?? 0), map.rect);
+    map.plate.size = FONT_CELL_H * map.rect.h;
+    drawMap(map.plate, map.kinds, sim.world.grid, pose, sim.player, sim.actors, sim.pickups);
     const c2 = now === undefined ? 0 : now();
     phaseMs[PhaseIndex.cast] = (phaseMs[PhaseIndex.cast] ?? 0) + (c1 - c0);
     phaseMs[PhaseIndex.typeset] = (phaseMs[PhaseIndex.typeset] ?? 0) + (c2 - c1);
@@ -681,6 +710,9 @@ export function createSession(cfg: SessionConfig): Session {
     },
     get hurtBorder() {
       return borderOn(hits, sim.tick);
+    },
+    get map() {
+      return map;
     },
     get immortalHits() {
       return hits.immHits;

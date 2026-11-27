@@ -8,10 +8,11 @@
 // fake rAF timestamps through core/sim/loop.ts pace() at the tier's display
 // period: per tick a Session step with render 'none' (and the sim phase time
 // and the fired-warning ids read); per typeset render(), the options (the
-// palette sync), the cell and overlay texels (the upload), the getters the
-// page reads on every upload (the frame border, immortal mode and its
-// ledger's hits taken and would-be health, the kill count and the ammo
-// signal's state) and the degrade latch fed; per present the pan read (the
+// palette sync), the cell and overlay texels (the upload), the map's plate
+// (Session.map, which the Session draws on every typeset and the page uploads
+// with the cells), the getters the page reads on every upload (the frame
+// border, immortal mode and its ledger's hits taken and would-be health, the
+// kill count and the ammo signal's state) and the degrade latch fed; per present the pan read (the
 // draw); and every frame the warning ids (the ?perf=1 warning log). Intents
 // come from a replay, looped. No clock is injected (main.ts passes one only
 // with ?perf=1).
@@ -214,6 +215,8 @@ async function runCase(file: string, tier: 60 | 120 | 30, layouts: readonly stri
       session.render();
       const o = session.options;
       sink[0] = (sink[0] ?? 0) + (session.phaseMs[PhaseIndex.typeset] ?? 0) + (o.mono ? 1 : 0) + session.frame('cells').gpu.length + session.overlay.gpu.length;
+      // The map's plate, as the page uploads it.
+      sink[0] = (sink[0] ?? 0) + session.map.plate.size + (session.map.plate.px[0] ?? 0);
       // The page's per-upload getters: the frame border, immortal mode's label and its ledger (the hits taken and the
       // would-be health), the kill counter and the ammo signal.
       sink[0] = (sink[0] ?? 0) + (session.hurtBorder ? 1 : 0) + (session.immortal ? 1 : 0) + session.immortalHits + session.wouldHealth + session.kills + session.ammoState;
