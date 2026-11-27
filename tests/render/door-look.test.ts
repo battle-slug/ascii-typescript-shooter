@@ -27,9 +27,15 @@
 //   key colour; light (R8): the tone glyph to the shade, a blank cell blank, a key's sign at its entry in the dark;
 // - actors and the overlay win: a creature, its outline and a pickup keep their texels, and the overlay composites
 //   over door cells as over walls;
+// - switches and lifts (origin R7's other two): a switch's face a field of `^` in tech, from both sides; a lift's
+//   riser and its top `~` in metal; roles switch and lift, following the light, with no frame; the riser shrinks as
+//   the lift lowers through lift-ride's phases and is gone at the bottom, where the top shows; the top drawn on the
+//   lift's own floor alone, beside the ledge of its height too; a switch linked to a key door keeps a switch's look;
+//   span overflow near a lift; R12 (the controls: the floor merged as before the caster's lift rule draws no flush
+//   top, the tags without the switch and lift bits draw nothing, `~` in a key family fails the family rule);
 // - 10,000 calls allocate nothing (in a process of their own, tests/render/door-look-calls.ts, against a control
-//   that does), drawDoors calls nothing but Math.floor, so no double crosses a call, and it takes no held keys and
-//   no phase;
+//   that does; a switch and a lift among its frames), drawDoors calls nothing but Math.floor, so no double crosses a
+//   call, and it takes no held keys and no phase;
 // - the look's glyph codes and POST_STEP.
 
 import { execFileSync } from 'node:child_process';
@@ -45,11 +51,11 @@ import { LAYOUT_PRESET_IDS, presetLayout } from '../../src/core/layout/presets.t
 import { fovFor, solveLayout, type Layout } from '../../src/core/layout/solve.ts';
 import { BAM_TURN, simYaw, type SimYaw } from '../../src/core/math/angle.ts';
 import { castFrame, createCaster, type Caster } from '../../src/core/render/caster.ts';
-import { AlertState, createActorView, createPickupView, createShotView, Face, PickupKind, Species, SpanKind, type ActorView, type PickupView, type Pose, type WorldGrid } from '../../src/core/render/contracts.ts';
+import { AlertState, BEYOND, createActorView, createPickupView, createShotView, Face, PickupKind, Species, SpanKind, Tag, type ActorView, type PickupView, type Pose, type WorldGrid } from '../../src/core/render/contracts.ts';
 import { createDoorLook, drawDoors, LINTEL, POST_LEFT, POST_RIGHT, POST_STEP, SIGN_FG, SIGN_GLYPH, type DoorLook } from '../../src/core/render/door-look.ts';
 import { bamForCol256, bearingOf, createProjection, renderYawFor, type Projection } from '../../src/core/render/projection.ts';
 import { createSim, type Sim } from '../../src/core/sim/state.ts';
-import { createWorld, tickWorld, useCell, type World } from '../../src/core/sim/world.ts';
+import { createWorld, MoverPhase, tickWorld, useCell, type World } from '../../src/core/sim/world.ts';
 import { CREATURE_HEIGHT, CREATURE_RADIUS, DOOR_SPEED, EYE_HEIGHT, MAX_RANGE } from '../../src/core/tuning.ts';
 import { aimMarkCells } from '../../src/core/typeset/aim.ts';
 import { Family } from '../../src/core/typeset/palette.gen.ts';
@@ -170,6 +176,8 @@ interface ShotSpec {
   readonly sim?: Sim;
   /** Run the pass (default true). */
   readonly pass?: boolean;
+  /** Rewrites the cast's spans before the typeset (a control's way to stand in for another caster). */
+  readonly spans?: (c: Caster) => void;
 }
 
 const NO_ACTORS = createActorView(0);
@@ -179,6 +187,7 @@ function shoot(r: Rig, s: ShotSpec): Shot {
   const pose: Pose = { x: s.x, y: s.y, eyeZ: s.eyeZ ?? EYE };
   const ry = renderYawFor(r.proj, s.yaw ?? yawOf(s.deg ?? 0));
   castFrame(r.c, s.live, pose, ry, MAX_RANGE);
+  s.spans?.(r.c);
   const view: OverlayFrame = { weapon: 1, sinceShot: -1, wait: 0, aim: 1, shots: createShotView(0) };
   const ev = s.sim?.lights;
   typesetFrame(r.ts, r.c, s.live, pose, ry, ev?.events ?? [], ev?.count ?? 0, 0, 0, r.buf, 0, 0, s.actors ?? NO_ACTORS, undefined, s.pickups, undefined, s.overlay === true ? r.ov : null, s.overlay === true ? view : null);
@@ -923,10 +932,489 @@ describe('actors and the overlay win', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Switches and lifts (origin R7's other two): a switch's face (a solid cell with Tag.switch) is a field of `^` in
+// tech, role switch; a lift's riser (a wall span of a lift cell) and its top (a floor span of one) `~` in metal, role
+// lift; both all leaf, following the light as a plain door does, with no frame.
+
+/** The switch or lift part a span shows: a switch's face, a lift's riser (a wall of a lift cell) or its top (a floor of one). */
+type Part = 'switch' | 'riser' | 'top';
+
+function partOf(c: Caster, g: WorldGrid, ray: number, si: number): Part | null {
+  const t = c.spans;
+  const k = ray * t.maxSpans + si;
+  const surf = t.surf[k] ?? 0;
+  const tag = surf === 0 ? 0 : (g.tags[surf >>> 3] ?? 0);
+  if (t.kind[k] === SpanKind.wall) return (tag & Tag.switch) !== 0 ? 'switch' : (tag & Tag.lift) !== 0 ? 'riser' : null;
+  return t.kind[k] === SpanKind.floor && (tag & Tag.lift) !== 0 ? 'top' : null;
+}
+
+interface PartAt {
+  readonly c: number;
+  readonly r: number;
+  readonly part: Part;
+}
+
+/**
+ * The cells of `s` (the spares included) that 4 or more of their 8 samples put on a switch's face, or on a lift (its
+ * riser and its top together; the cell's part is the one more of them show), recounted from the cast; and how many
+ * cells have samples on both a switch and a lift. It reads the shot's rig's caster: call it before that rig casts
+ * again.
+ */
+function partCells(s: Shot, g: WorldGrid): { readonly cells: readonly PartAt[]; readonly mixed: number } {
+  const { c } = s.rig;
+  const SR = c.proj.SR;
+  const cells: PartAt[] = [];
+  let mixed = 0;
+  for (let col = -1; col <= s.cols; col++) {
+    for (let row = 0; row < s.rows; row++) {
+      let sw = 0;
+      let riser = 0;
+      let top = 0;
+      for (let q = 0; q < 8; q++) {
+        const ray = 2 * (col + 1) + (q >> 2);
+        const si = c.samples.spanIdx[ray * SR + 4 * row + (q & 3)] ?? BEYOND;
+        if (si === BEYOND) continue;
+        const p = partOf(c, g, ray, si);
+        if (p === 'switch') sw++;
+        else if (p === 'riser') riser++;
+        else if (p === 'top') top++;
+      }
+      if (sw > 0 && riser + top > 0) mixed++;
+      else if (sw >= 4) cells.push({ c: col, r: row, part: 'switch' });
+      else if (riser + top >= 4) cells.push({ c: col, r: row, part: riser >= top ? 'riser' : 'top' });
+    }
+  }
+  return { cells, mixed };
+}
+
+/** The shade a door, a switch or a lift takes from the wall's or the floor's tone glyph: ` . :` 0, `;` 1, `+ %` 2, `#` 3. */
+const TONE_SHADE: Readonly<Record<string, number>> = { '.': 0, ':': 0, ';': 1, '+': 2, '%': 2, '#': 3 };
+/** Each part's sign, family and role. */
+const PART_LOOK: Readonly<Record<Part, readonly [sign: string, family: number, role: number]>> = {
+  switch: ['^', Family.tech, Role.switch],
+  riser: ['~', Family.metal, Role.lift],
+  top: ['~', Family.metal, Role.lift],
+};
+
+/**
+ * The faults of the switches and lifts drawn in `s` against the recount (partCells): each part cell over a tone cell
+ * is its sign at its tone glyph's shade, `^` tech role switch or `~` metal role lift, with its twin's flags; every
+ * other cell is its twin's texel, or a door's (a door role, which the door cases pin).
+ */
+function partFaults(s: Shot, g: WorldGrid): string[] {
+  const { cells: parts, mixed } = partCells(s, g);
+  const out: string[] = mixed > 0 ? [`${mixed} cells with samples on both a switch and a lift`] : [];
+  const want = new Map(parts.map((k) => [`${k.c},${k.r}`, k.part]));
+  for (const k of cells(s, true)) {
+    const tw = was(s, k.c, k.r);
+    const p = want.get(`${k.c},${k.r}`);
+    if (p !== undefined && tw.role === Role.architecture && tw.ch !== ' ') {
+      const [ch, family, role] = PART_LOOK[p];
+      const fg = family * 4 + (TONE_SHADE[tw.ch] ?? NaN);
+      if (k.ch !== ch || k.fg !== fg || k.role !== role || k.flags !== tw.flags) out.push(`(${k.c},${k.r}) ${p}: ${k.ch} fg ${k.fg} role ${k.role}, not ${ch} fg ${fg} role ${role} (over ${tw.ch})`);
+    } else if (!same(k, tw) && !isDoorRole(k)) out.push(`(${k.c},${k.r}) changed: ${tw.ch} role ${tw.role} → ${k.ch} role ${k.role}`);
+  }
+  return out.length > 8 ? [...out.slice(0, 8), `and ${out.length - 8} more`] : out;
+}
+
+const isPartRole = (t: Texel): boolean => t.role === Role.switch || t.role === Role.lift;
+const countPart = (s: Shot, g: WorldGrid, p: Part): number => partCells(s, g).cells.filter((k) => k.part === p).length;
+
+/**
+ * The family rule: every cell drawn `^` is role switch in tech and every `~` role lift in metal, each switch and lift
+ * cell is its own sign, and none is in a key family.
+ */
+const familyFaults = (s: Shot): string[] =>
+  cells(s, true)
+    .filter((k) => isPartRole(k) || k.ch === '^' || k.ch === '~')
+    .filter((k) => {
+      const [ch, family, role] = k.role === Role.switch || (k.role !== Role.lift && k.ch === '^') ? PART_LOOK.switch : PART_LOOK.riser;
+      return k.ch !== ch || k.role !== role || k.fg >> 2 !== family || KEY_FAMILIES.includes(k.fg >> 2);
+    })
+    .map((k) => `${k.ch} fg ${k.fg} role ${k.role} at (${k.c},${k.r})`);
+
+interface PartsBuilt {
+  readonly lvl: Level;
+  readonly world: World;
+  readonly live: WorldGrid;
+  readonly open: Int16Array;
+}
+
+/**
+ * A level from a map: '#' rock; '.' a room (ceiling `room`, 3.5 cells by default); 'S' a switch (rock tagged `^`);
+ * 'L' a lift (its top `lift` digits up, half a cell by default); 'D' a door (tagged `tag`, open 2 cells up), with
+ * `links` as the level format writes them. The live grid is createWorld's, lit `light` throughout.
+ */
+function buildParts(map: readonly string[], o: { readonly room?: string; readonly lift?: string; readonly tag?: string; readonly light?: number; readonly links?: readonly string[] } = {}): PartsBuilt {
+  const rock = (ch: string): boolean => ch === '#' || ch === 'S';
+  const at = map.findIndex((r) => r.includes('.'));
+  const lvl = level({
+    plan: map.map((r) => [...r].map((ch) => (rock(ch) ? '#' : '.')).join('')),
+    floor: map.map((r) => [...r].map((ch) => (ch === 'L' ? (o.lift ?? '2') : '0')).join('')),
+    ceil: map.map((r) => [...r].map((ch) => (rock(ch) ? '0' : ch === 'D' ? '8' : (o.room ?? 'e'))).join('')),
+    tags: map.map((r) => [...r].map((ch) => (ch === 'S' ? '^' : ch === 'L' ? '~' : ch === 'D' ? (o.tag ?? '=') : '.')).join('')),
+    things: [`player ${(map[at] ?? '').indexOf('.') + 0.5} ${at + 0.5}`],
+    ...(o.links === undefined ? {} : { links: [...o.links] }),
+  });
+  const world = createWorld(lvl);
+  world.grid.staticLight.fill(o.light ?? 182);
+  return { lvl, world, live: world.grid, open: lvl.grid.ceilH };
+}
+
+/**
+ * Re-names the cast's floor spans as the caster named them before its lift rule (render/caster.ts floorStep): a floor
+ * span that continues the ray's previous floor span (the same plane height, touching edges, the same floor material
+ * and staticLight) takes that span's surf, as the merged span did, lift or not.
+ */
+function mergeAcrossLifts(c: Caster, g: WorldGrid): void {
+  const t = c.spans;
+  for (let r = 0; r < t.rays; r++) {
+    let prev = -1;
+    for (let i = 0; i < (t.count[r] ?? 0); i++) {
+      const k = r * t.maxSpans + i;
+      if (t.kind[k] !== SpanKind.floor) continue;
+      if (prev >= 0) {
+        const a = (t.surf[k] ?? 0) >>> 3;
+        const p = (t.surf[prev] ?? 0) >>> 3;
+        if (t.planeZ[prev] === t.planeZ[k] && t.top[prev] === t.bot[k] && g.floorMat[p] === g.floorMat[a] && g.staticLight[p] === g.staticLight[a]) t.surf[k] = t.surf[prev] ?? 0;
+      }
+      prev = k;
+    }
+  }
+}
+
+/** The level's switch (3,28), in the mech room's south wall, and its lift (10,21)-(11,21), 1 cell up at rest beside the ledge (10-13, 18-20) of its height. */
+const SWITCH_CELL = 28 * LIVE.w + 3;
+const LIFT_CELLS = [21 * LIVE.w + 10, 21 * LIVE.w + 11] as const;
+
+/** A fresh sim of the level with its lift lowered to the mech room's floor. */
+function lowered(): Sim {
+  const sim = createSim(LEVEL, 0);
+  expect(useCell(sim.world, LIFT_CELLS[0], 0)).toBe('lift');
+  while ((sim.world.grid.floorH[LIFT_CELLS[0]] ?? 0) > 0) tickWorld(sim.world, []);
+  return sim;
+}
+
+describe('switches and lifts', () => {
+  it('a switch in a wall between two rooms, seen from both sides at 2 and 3.5 cells: a field of `^` in tech at its tone’s shade, role switch, floor to ceiling, with no frame', () => {
+    const map = ['###########', ...Array.from({ length: 5 }, () => '#.........#'), '#####S#####', ...Array.from({ length: 5 }, () => '#.........#'), '###########'];
+    const b = buildParts(map);
+    expect(b.live.tags[6 * b.live.w + 5]).toBe(Tag.switch);
+    for (const [deg, side] of [
+      [90, 'north'],
+      [270, 'south'],
+    ] as const) {
+      for (const d of [2, 3.5]) {
+        const s = shoot(rig(PORTRAIT), { live: b.live, open: b.open, ...before([5, 6], deg, d), deg });
+        const why = `from the ${side} at ${d} cells`;
+        expect(partFaults(s, b.live), why).toEqual([]);
+        const field = cells(s, true).filter((k) => k.role === Role.switch);
+        expect(field.length, why).toBeGreaterThan(100);
+        expect(new Set(field.map((k) => k.ch)), why).toEqual(new Set(['^']));
+        // As tall as the face, which runs from the floor to the room's ceiling: more than a third of the rows.
+        const box = boxOf(field);
+        expect(box.c1 - box.c0 + 1, why).toBeGreaterThanOrEqual(4);
+        expect(box.r1 - box.r0 + 1, why).toBeGreaterThan(s.rows / 3);
+        expect(cells(s, true).filter(isDoorRole), `${why}: no frame`).toEqual([]);
+      }
+    }
+  });
+
+  it('the level’s switch (3,28) from the mech room at 2.5 and 6 cells: its north face a field of `^` in tech at its tone’s shade, role switch', () => {
+    for (const y of [25.5, 22]) {
+      const s = shoot(rig(PORTRAIT), { live: LIVE, open: OPEN, x: 3.5, y, deg: 90, sim: SIM });
+      expect(partFaults(s, LIVE), `y ${y}`).toEqual([]);
+      expect(countPart(s, LIVE, 'switch'), `y ${y}`).toBeGreaterThan(20);
+      expect(cells(s, true).filter((k) => k.role === Role.switch).length, `y ${y}`).toBeGreaterThan(20);
+    }
+    expect(LIVE.tags[SWITCH_CELL]).toBe(Tag.switch);
+  });
+
+  it('a switch linked to a key door: the switch’s look is a switch’s, the door’s its key’s, and the link changes no cell', () => {
+    // A room with the `?` door (5,8) in its south wall and a switch (10,4) in its east wall, linked to the door.
+    const map = ['###########', ...Array.from({ length: 7 }, (_, y) => (y === 3 ? '#.........S' : '#.........#')), '#####D#####', '####...####', '###########'];
+    const linked = buildParts(map, { tag: '?', links: ['10 4 5 8'] });
+    const alone = buildParts(map, { tag: '?' });
+    expect(linked.lvl.links).toEqual([{ from: 4 * linked.live.w + 10, to: 8 * linked.live.w + 5 }]);
+    expect(alone.lvl.links).toEqual([]);
+    for (const view of [
+      { x: 2.5, y: 2.5, deg: 38 },
+      { x: 5.5, y: 4, deg: 90 },
+      { x: 6, y: 4.5, deg: 0 },
+    ]) {
+      const a = shoot(rig(PORTRAIT), { live: linked.live, open: linked.open, ...view });
+      expect(partFaults(a, linked.live), JSON.stringify(view)).toEqual([]);
+      const b = shoot(rig(PORTRAIT), { live: alone.live, open: alone.open, ...view });
+      expect(b.gpu, JSON.stringify(view)).toEqual(a.gpu);
+    }
+    const both = shoot(rig(PORTRAIT), { live: linked.live, open: linked.open, x: 2.5, y: 2.5, deg: 38 });
+    expect(cells(both, true).filter((k) => k.role === Role.switch).length).toBeGreaterThan(20);
+    const sign = cells(both, true).filter((k) => k.role === Role.keyDoor);
+    expect(sign.length).toBeGreaterThan(8);
+    expect(new Set(sign.map((k) => `${k.ch} ${k.fg}`))).toEqual(new Set([`? ${Family.keyB * 4}`]));
+  });
+
+  it('the level’s lift at rest, from the mech room’s floor on its three open sides: its riser a field of `~` in metal at its tone’s shade, role lift, beside the ledge’s plain riser; its top above the eye, unseen', () => {
+    const views = [
+      { x: 10.5, y: 24.5, deg: 270 },
+      { x: 11, y: 24.5, deg: 285 },
+      { x: 7.5, y: 21.5, deg: 0 },
+      { x: 13.5, y: 21.5, deg: 180 },
+    ];
+    for (const v of views) {
+      const s = shoot(rig(PORTRAIT), { live: LIVE, open: OPEN, ...v, sim: SIM });
+      const why = JSON.stringify(v);
+      expect(partFaults(s, LIVE), why).toEqual([]);
+      expect(countPart(s, LIVE, 'riser'), why).toBeGreaterThan(20);
+      expect(countPart(s, LIVE, 'top'), why).toBe(0);
+    }
+    // From (11, 24.5) the ledge's riser, the south faces of (12,20) and (13,20), stands beside the lift's at its height,
+    // and keeps the wall's tone: each cell with most of its samples on it (the premise, many such cells in view).
+    const s = shoot(rig(PORTRAIT), { live: LIVE, open: OPEN, x: 11, y: 24.5, deg: 285, sim: SIM });
+    const t = s.rig.c.spans;
+    const SR = s.rig.proj.SR;
+    let ledge = 0;
+    for (let col = -1; col <= s.cols; col++) {
+      for (let row = 0; row < s.rows; row++) {
+        let n = 0;
+        for (let q = 0; q < 8; q++) {
+          const ray = 2 * (col + 1) + (q >> 2);
+          const si = s.rig.c.samples.spanIdx[ray * SR + 4 * row + (q & 3)] ?? BEYOND;
+          if (si === BEYOND) continue;
+          const k = ray * t.maxSpans + si;
+          const cell = (t.surf[k] ?? 0) >>> 3;
+          if (t.kind[k] === SpanKind.wall && (cell === 20 * LIVE.w + 12 || cell === 20 * LIVE.w + 13)) n++;
+        }
+        if (n >= 5) {
+          ledge++;
+          expect(same(at(s, col, row), was(s, col, row)), `(${col},${row}) on the ledge's riser`).toBe(true);
+        }
+      }
+    }
+    expect(ledge).toBeGreaterThan(20);
+  });
+
+  it('the riser shrinks as the lift lowers and grows back as it returns, through lift-ride’s phases (rest, active, wait, returning, rest): at the bottom the riser is gone and the top shows; each travel looks the same going down and coming back', () => {
+    const sim = createSim(LEVEL, 0);
+    const world = sim.world;
+    const m = world.movers[world.moverOf[LIFT_CELLS[0]] ?? -1]!;
+    expect(m.kind).toBe('lift');
+    const view = { x: 10.5, y: 24.5, deg: 270 };
+    const look = (): { riser: number; top: number; text: string[] } => {
+      const s = shoot(rig(PORTRAIT), { live: world.grid, open: OPEN, ...view, sim });
+      expect(partFaults(s, world.grid), `travel ${m.travel}`).toEqual([]);
+      return { riser: countPart(s, world.grid, 'riser'), top: countPart(s, world.grid, 'top'), text: text(s) };
+    };
+    expect(m.phase).toBe(MoverPhase.rest);
+    const down = new Map([[0, look()]]);
+    expect(useCell(world, LIFT_CELLS[0], 0)).toBe('lift');
+    for (const travel of [4, 8, 12, 16]) {
+      while (m.travel < travel) tickWorld(world, []);
+      expect(m.phase, `travel ${travel}`).toBe(travel < m.span ? MoverPhase.active : MoverPhase.wait);
+      down.set(travel, look());
+    }
+    expect(m.span).toBe(16);
+    const riser = [0, 4, 8, 12, 16].map((t) => down.get(t)!.riser);
+    expect(riser[0]).toBeGreaterThan(riser[1]!);
+    expect(riser[1]).toBeGreaterThan(riser[2]!);
+    expect(riser[2]).toBeGreaterThan(riser[3]!);
+    expect(riser[3]).toBeGreaterThan(0);
+    expect(riser[4], 'at the bottom: the riser is gone').toBe(0);
+    // Its top is above the eye (0.625 cells) at 1 and 0.75 cells up, and in view from 0.25 cells down to the floor.
+    expect([down.get(0)!.top, down.get(4)!.top]).toEqual([0, 0]);
+    expect(down.get(12)!.top).toBeGreaterThan(0);
+    expect(down.get(16)!.top, 'at the bottom: the top shows').toBeGreaterThan(20);
+    while (m.phase === MoverPhase.wait) tickWorld(world, []);
+    expect(m.phase).toBe(MoverPhase.returning);
+    for (const travel of [12, 8, 4, 0]) {
+      while (m.travel > travel) tickWorld(world, []);
+      expect(look().text, `returning, travel ${travel}`).toEqual(down.get(travel)!.text);
+    }
+    expect(m.phase).toBe(MoverPhase.rest);
+  });
+
+  describe('a lift’s top: `~` in metal on its own floor, never on the floor beside it', () => {
+    const LEDGE_VIEWS = [
+      { x: 11.5, y: 19.5, deg: 90 },
+      { x: 10.5, y: 18.5, deg: 100 },
+      { x: 13.5, y: 19.5, deg: 135 },
+    ] as const;
+    /** Views from the ledge whose every ray onto the lift's top reaches it across the ledge, flush. */
+    const FLUSH_VIEWS = [
+      { x: 11.5, y: 19.5, deg: 90 },
+      { x: 11.5, y: 18.5, deg: 95 },
+      { x: 10.5, y: 18.5, deg: 100 },
+    ] as const;
+    const ON_LIFT = { x: 10.5, y: 21.5, deg: 270 } as const;
+
+    it('the lift lowered to the room’s floor, from the room on every side', () => {
+      const sim = lowered();
+      for (const v of [
+        { x: 8.5, y: 21.5, deg: 0 },
+        { x: 13.5, y: 21.5, deg: 180 },
+        { x: 10.5, y: 23.5, deg: 270 },
+        { x: 12.5, y: 24.5, deg: 240 },
+      ]) {
+        const s = shoot(rig(PORTRAIT), { live: sim.world.grid, open: OPEN, ...v, sim });
+        expect(partFaults(s, sim.world.grid), JSON.stringify(v)).toEqual([]);
+        expect(countPart(s, sim.world.grid, 'top'), JSON.stringify(v)).toBeGreaterThan(20);
+      }
+    });
+
+    it('the lift at rest beside the ledge of its height: from the ledge `~` on the lift’s top alone; from on the lift the ledge’s floor keeps its tone', () => {
+      for (const v of LEDGE_VIEWS) {
+        const s = shoot(rig(PORTRAIT), { live: LIVE, open: OPEN, ...v, eyeZ: 1 + EYE, sim: SIM });
+        expect(partFaults(s, LIVE), JSON.stringify(v)).toEqual([]);
+        expect(countPart(s, LIVE, 'top'), JSON.stringify(v)).toBeGreaterThan(20);
+      }
+      const s = shoot(rig(PORTRAIT), { live: LIVE, open: OPEN, ...ON_LIFT, eyeZ: 1 + EYE, sim: SIM });
+      expect(partFaults(s, LIVE)).toEqual([]);
+      // The premise: past the lift's own top at the view's foot, the ledge's floor fills the view ahead.
+      const floors = cells(s).filter((k) => was(s, k.c, k.r).fg >> 2 === Family.floor).length;
+      expect(floors - countPart(s, LIVE, 'top')).toBeGreaterThan(200);
+    });
+
+    it('the control: the floor merged as before the caster’s lift rule (a merged span names its first cell): from the ledge the flush top draws no `~`, and from on the lift the ledge’s floor draws `~`', () => {
+      const merged = { spans: (c: Caster): void => mergeAcrossLifts(c, LIVE) };
+      for (const v of FLUSH_VIEWS) {
+        const real = shoot(rig(PORTRAIT), { live: LIVE, open: OPEN, ...v, eyeZ: 1 + EYE, sim: SIM });
+        expect(cells(real, true).filter((k) => k.role === Role.lift).length, `${JSON.stringify(v)}: the premise, the top drawn`).toBeGreaterThan(20);
+        const s = shoot(rig(PORTRAIT), { live: LIVE, open: OPEN, ...v, eyeZ: 1 + EYE, sim: SIM, ...merged });
+        expect(cells(s, true).filter((k) => k.role === Role.lift), JSON.stringify(v)).toEqual([]);
+      }
+      const real = shoot(rig(PORTRAIT), { live: LIVE, open: OPEN, ...ON_LIFT, eyeZ: 1 + EYE, sim: SIM });
+      const lifts = cells(real, true).filter((k) => k.role === Role.lift).length;
+      const s = shoot(rig(PORTRAIT), { live: LIVE, open: OPEN, ...ON_LIFT, eyeZ: 1 + EYE, sim: SIM, ...merged });
+      expect(cells(s, true).filter((k) => k.role === Role.lift).length).toBeGreaterThan(lifts + 100);
+    });
+  });
+
+  it('the control: the level’s tags without the switch and lift bits draw no switch and no lift', () => {
+    const sim = lowered();
+    const g = sim.world.grid;
+    const untagged: WorldGrid = { ...g, tags: g.tags.map((t) => t & ~(Tag.switch | Tag.lift)) };
+    for (const v of [
+      { x: 3.5, y: 25.5, deg: 90 },
+      { x: 10.5, y: 24.5, deg: 270 },
+      { x: 8.5, y: 21.5, deg: 0 },
+    ]) {
+      const tagged = shoot(rig(PORTRAIT), { live: g, open: OPEN, ...v, sim });
+      expect(cells(tagged, true).filter(isPartRole).length, `${JSON.stringify(v)}: with the bits, a switch or a lift drawn`).toBeGreaterThan(20);
+      const s = shoot(rig(PORTRAIT), { live: untagged, open: OPEN, ...v, sim });
+      expect(cells(s, true).filter(isPartRole), JSON.stringify(v)).toEqual([]);
+      for (const k of changed(s)) expect(isDoorRole(k), `(${k.c},${k.r})`).toBe(true);
+    }
+  });
+
+  it('light (R8): every switch and lift cell takes the shade of its tone glyph, over every tone glyph, near and far, lit and dark; a blank cell stays blank', () => {
+    // A room with a switch (5,13) in its south wall and a lift (8,2) half a cell up in it.
+    const map = ['###########', ...Array.from({ length: 12 }, (_, y) => (y === 1 ? '#.......L.#' : '#.........#')), '#####S#####', '###########'];
+    const seen = new Set<string>();
+    for (const light of [255, 182, 109, 44, 22, 10]) {
+      const b = buildParts(map, { light });
+      for (const d of [1.5, 4, 9]) {
+        for (const [target, deg] of [
+          [[5, 13], 90],
+          [[8, 2], 270],
+        ] as const) {
+          const s = shoot(rig(PORTRAIT), { live: b.live, open: b.open, ...before(target, deg, d), deg });
+          expect(partFaults(s, b.live), `light ${light}, ${d} cells from (${target.join(',')})`).toEqual([]);
+          for (const k of partCells(s, b.live).cells) seen.add(was(s, k.c, k.r).ch);
+        }
+      }
+    }
+    expect([...seen].filter((ch) => ch !== ' ').sort()).toEqual(['#', '%', '+', '.', ':', ';']);
+    const dark = buildParts(map, { light: 0 });
+    for (const [target, deg] of [
+      [[5, 13], 90],
+      [[8, 2], 270],
+    ] as const) {
+      const s = shoot(rig(PORTRAIT), { live: dark.live, open: dark.open, ...before(target, deg, 3), deg });
+      expect(partCells(s, dark.live).cells.length).toBeGreaterThan(20);
+      expect(cells(s).every((k) => k.ch === ' ')).toBe(true);
+      expect(changed(s)).toEqual([]);
+    }
+  });
+
+  it('the family rule: `^` only in tech as role switch, `~` only in metal as role lift, never a key family, over the switch’s, the lift’s and the keys room’s views', () => {
+    const sim = lowered();
+    let parts = 0;
+    for (const [g, s0, v] of [
+      [LIVE, SIM, { x: 3.5, y: 25.5, deg: 90 }],
+      [LIVE, SIM, { x: 10.5, y: 24.5, deg: 270 }],
+      [sim.world.grid, sim, { x: 10.5, y: 25.5, deg: 270 }],
+      [LIVE, SIM, { x: 41.5, y: 19, deg: 90 }],
+    ] as const) {
+      const s = shoot(rig(PORTRAIT), { live: g, open: OPEN, ...v, sim: s0 });
+      expect(familyFaults(s), JSON.stringify(v)).toEqual([]);
+      parts += cells(s, true).filter(isPartRole).length;
+    }
+    expect(parts).toBeGreaterThan(100);
+  });
+
+  it('the control: `~` in a key family fails the family rule', () => {
+    const s = shoot(rig(PORTRAIT), { live: LIVE, open: OPEN, x: 10.5, y: 24.5, deg: 270, sim: SIM });
+    const lift = cells(s, true).find((k) => k.role === Role.lift);
+    expect(lift).toBeDefined();
+    const planted = Uint8Array.from(s.gpu);
+    planted[off(s, lift!.c, lift!.r) + 1] = Family.keyA * 4 + 3;
+    expect(familyFaults({ ...s, gpu: planted })).toEqual([`~ fg ${Family.keyA * 4 + 3} role ${Role.lift} at (${lift!.c},${lift!.r})`]);
+  });
+
+  it('span overflow near a lift: where the lift tops’ own spans run a ray out of slots, the fog closing it draws nothing, and every top before it is drawn', () => {
+    // 40 flush cells, every other one a lift, under ceilings alternating 3 and 3.25 cells (as tests/render/caster.test.ts).
+    const n = 40;
+    const lvl = level({
+      plan: ['#'.repeat(n + 2), `#${'.'.repeat(n)}#`, '#'.repeat(n + 2)],
+      floor: ['0'.repeat(n + 2), '0'.repeat(n + 2), '0'.repeat(n + 2)],
+      ceil: ['0'.repeat(n + 2), `0${'cd'.repeat(n / 2)}0`, '0'.repeat(n + 2)],
+      tags: ['.'.repeat(n + 2), `.${Array.from({ length: n }, (_, i) => (i % 2 === 1 ? '~' : '.')).join('')}.`, '.'.repeat(n + 2)],
+    });
+    const world = createWorld(lvl);
+    world.grid.staticLight.fill(182);
+    const r = rig(PORTRAIT);
+    const before0 = r.c.stats.spanOverflow;
+    const s = shoot(r, { live: world.grid, open: lvl.grid.ceilH, x: 1.5, y: 1.5, deg: 0 });
+    expect(r.c.stats.spanOverflow - before0, 'the premise: rays overflow').toBeGreaterThan(0);
+    expect(partFaults(s, world.grid)).toEqual([]);
+    expect(countPart(s, world.grid, 'top')).toBeGreaterThan(20);
+    expect(cells(s, true).filter((k) => k.role === Role.lift).length).toBeGreaterThan(20);
+  });
+
+  it('R12: a turn of 1, 3 or 7 whole columns scrolls every switch and lift cell with its column, unchanged, spares included', () => {
+    const r = rig(PORTRAIT);
+    const p = r.proj;
+    const sim = lowered();
+    let compared = 0;
+    for (const [g, s0, x, y, quarter] of [
+      [LIVE, SIM, 3.5, 25.5, 0.25],
+      [LIVE, SIM, 10.5, 24.5, 0.75],
+      [sim.world.grid, sim, 10.5, 25.5, 0.75],
+    ] as const) {
+      const base = Math.round((quarter * p.M + 3) * 256);
+      const a = shoot(r, { live: g, open: OPEN, x, y, yaw: bamForCol256(p, base), sim: s0 });
+      for (const k of [1, 3, 7]) {
+        const b = shoot(r, { live: g, open: OPEN, x, y, yaw: bamForCol256(p, base + 256 * k), sim: s0 });
+        expect(b.col0).toBe((a.col0 + k) % p.M);
+        for (let c = -1; c <= a.cols; c++) {
+          if (c - k < -1) continue;
+          for (let row = 0; row < a.rows; row++) {
+            const ta = at(a, c, row);
+            if (isPartRole(ta)) compared++;
+            expect(same(at(b, c - k, row), ta), `(${x}, ${y}) turned ${k}: column ${c}, row ${row}`).toBe(true);
+          }
+        }
+      }
+    }
+    expect(compared).toBeGreaterThan(500);
+  });
+});
+
 describe('the frame path', () => {
   const CALLS = fileURLToPath(new URL('./door-look-calls.ts', import.meta.url));
   type Run = { minorGc: number; otherGc: number; heapGrowth: number };
-  const measure = (control: boolean): { calls: number; drawn: number; runs: Run[]; baseline: number } =>
+  const measure = (control: boolean): { calls: number; drawn: number; switches: number; lifts: number; runs: Run[]; baseline: number } =>
     JSON.parse(execFileSync(process.execPath, ['--expose-gc', CALLS, ...(control ? ['--control'] : [])], { encoding: 'utf8' }));
   const least = (r: { runs: Run[]; baseline: number }): number => Math.min(...r.runs.map((x) => x.heapGrowth)) - r.baseline;
 
@@ -934,7 +1422,9 @@ describe('the frame path', () => {
     const r = measure(false);
     expect(r.runs).toHaveLength(3);
     expect(r.calls).toBe(30_000);
-    expect(r.drawn, 'every call drew a door').toBe(30_000);
+    expect(r.drawn, 'every call drew a door, a switch or a lift').toBe(30_000);
+    // Nine frames in turn: the switch's in one, the lift's (its riser, and its lowered top) in two.
+    expect([r.switches, r.lifts], 'the calls that drew a switch, and a lift').toEqual([3_333, 6_666]);
     expect(r.runs.map((x) => x.minorGc)).toEqual([0, 0, 0]);
     expect(least(r)).toBeLessThan(1024);
   }, 120_000);
@@ -988,10 +1478,10 @@ describe('the look’s constants', () => {
   /** Faults of a glyph table against the characters it must hold. */
   const codeFaults = (got: readonly number[], want: string): string[] => [...want].flatMap((ch, i) => (got[i] === code(ch) ? [] : [`${ch}: ${got[i]}, not ${code(ch)}`]));
 
-  it('the glyph codes are ASCII − 32: the signs = ! ? & (a plain door, then keys 1-3), the posts [ ], the lintel _', () => {
-    expect(codeFaults(SIGN_GLYPH, '=!?&')).toEqual([]);
+  it('the glyph codes are ASCII − 32: the signs = ! ? & ^ ~ (a plain door, keys 1-3, a switch, a lift), the posts [ ], the lintel _', () => {
+    expect(codeFaults(SIGN_GLYPH, '=!?&^~')).toEqual([]);
     expect(codeFaults([POST_LEFT, POST_RIGHT, LINTEL], '[]_')).toEqual([]);
-    expect(SIGN_GLYPH).toHaveLength(4);
+    expect(SIGN_GLYPH).toHaveLength(6);
   });
 
   it('the control: a swapped code fails', () => {
@@ -999,8 +1489,8 @@ describe('the look’s constants', () => {
     expect(codeFaults([POST_RIGHT, POST_LEFT, LINTEL], '[]_')).toHaveLength(2);
   });
 
-  it('a plain door’s sign in wood, the keys’ signs at keyA 3, keyB 0 and keyC 0; a post shows while the ray step is at most 1/8 cell', () => {
-    expect(SIGN_FG).toEqual([Family.wood * 4, Family.keyA * 4 + 3, Family.keyB * 4, Family.keyC * 4]);
+  it('a plain door’s sign in wood, the keys’ signs at keyA 3, keyB 0 and keyC 0, a switch’s in tech and a lift’s in metal; a post shows while the ray step is at most 1/8 cell', () => {
+    expect(SIGN_FG).toEqual([Family.wood * 4, Family.keyA * 4 + 3, Family.keyB * 4, Family.keyC * 4, Family.tech * 4, Family.metal * 4]);
     expect(POST_STEP).toBe(0.125);
   });
 });

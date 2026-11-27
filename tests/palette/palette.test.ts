@@ -619,8 +619,9 @@ describe('hurt rules: negative controls', () => {
 
 describe('door cells (render/door-look.ts): under FLASH_STEP in every drawn row', () => {
   /**
-   * Every cell the door look draws, as [glyph, family, shades]: a plain door's sign `=`, the posts `[ ]` and the lintel
-   * `_` in wood at every shade (they follow the light), and each key's sign at its one entry in every light.
+   * Every cell the door look draws, as [glyph, family, shades]: a plain door's sign `=`, a switch's `^` in tech and a
+   * lift's `~` in metal, the posts `[ ]` and the lintel `_` in wood, each at every shade (they follow the light), and
+   * each key's sign at its one entry in every light.
    */
   type DoorCell = readonly [glyph: string, family: PaletteFamily, shades: readonly number[]];
   const ch = (g: number): string => String.fromCharCode(0x20 + g);
@@ -628,9 +629,10 @@ describe('door cells (render/door-look.ts): under FLASH_STEP in every drawn row'
   const doorCells = (signFg: readonly number[]): DoorCell[] => [
     [ch(SIGN_GLYPH[0]!), PALETTE_FAMILIES[signFg[0]! >> 2]!, ALL_SHADES],
     ...[1, 2, 3].map((k): DoorCell => [ch(SIGN_GLYPH[k]!), PALETTE_FAMILIES[signFg[k]! >> 2]!, [signFg[k]! & 3]]),
+    ...[4, 5].map((k): DoorCell => [ch(SIGN_GLYPH[k]!), PALETTE_FAMILIES[signFg[k]! >> 2]!, ALL_SHADES]),
     ...[POST_LEFT, POST_RIGHT, LINTEL].map((g): DoorCell => [ch(g), 'wood', ALL_SHADES]),
   ];
-  /** The brightest door cell of a drawn row (coverage × Y, the flash checker's cell model) and every cell at or over FLASH_STEP. */
+  /** The brightest door cell of a drawn row (coverage × Y, the flash checker's cell model) and every cell at or over FLASH_STEP, or with no luminance. */
   function brightest(r: DrawnRow, cs: readonly DoorCell[]): { name: string; L: number; over: string[] } {
     let best = { name: '', L: -1 };
     const over: string[] = [];
@@ -638,15 +640,17 @@ describe('door cells (render/door-look.ts): under FLASH_STEP in every drawn row'
       for (const s of shades) {
         const L = coverage(g) * drawnY(r, f, s);
         if (L > best.L) best = { name: `${g} ${f}.${s}`, L };
-        if (L >= FLASH_STEP) over.push(`${r.name}: ${g} ${f}.${s} ${L.toFixed(4)}`);
+        if (!(L < FLASH_STEP)) over.push(`${r.name}: ${g} ${f}.${s} ${L.toFixed(4)}`);
       }
     }
     return { ...best, over };
   }
 
-  it('the posts and the lintel are wood, the plain sign wood, the keys’ signs their keys’ families: the cells the model covers', () => {
-    expect(SIGN_FG.map((fg: number) => PALETTE_FAMILIES[fg >> 2])).toEqual(['wood', 'keyA', 'keyB', 'keyC']);
-    expect(SIGN_FG[0]! & 3).toBe(0);
+  it('the posts and the lintel are wood, the plain sign wood, the keys’ signs their keys’ families, a switch’s tech and a lift’s metal: the cells the model covers', () => {
+    expect(SIGN_FG.map((fg: number) => PALETTE_FAMILIES[fg >> 2])).toEqual(['wood', 'keyA', 'keyB', 'keyC', 'tech', 'metal']);
+    expect(SIGN_GLYPH.map(ch).join('')).toBe('=!?&^~');
+    for (const k of [0, 4, 5]) expect(SIGN_FG[k]! & 3, `${ch(SIGN_GLYPH[k]!)}: shade 0, the light adding its shade`).toBe(0);
+    expect(doorCells(SIGN_FG).map(([g, f]) => `${g}${f}`)).toEqual(['=wood', '!keyA', '?keyB', '&keyC', '^tech', '~metal', '[wood', ']wood', '_wood']);
   });
 
   // The bound is FLASH_STEP itself, not IN_PLACE_MAX (the creature cells' margin): a door cell changes in place once
@@ -662,7 +666,8 @@ describe('door cells (render/door-look.ts): under FLASH_STEP in every drawn row'
       report.push(`${r.name}: brightest door cell ${b.name} ${b.L.toFixed(4)}, ${(FLASH_STEP - b.L).toFixed(4)} under FLASH_STEP`);
       if (b.L > worst.L) worst = { ...b, row: r.name };
     }
-    // And each cell at its brightest over the 8 rows: the signs `! ? &` at their entries, `=`, the posts and the lintel at wood 3.
+    // And each cell at its brightest over the 8 rows: the signs `! ? &` at their entries, `=`, the posts and the lintel at
+    // wood 3, `^` at tech 3 and `~` at metal 3.
     for (const [g, f, shades] of doorCells(SIGN_FG)) {
       const s = shades[shades.length - 1]!;
       const rows = DRAWN.map((r) => [r.name, coverage(g) * drawnY(r, f, s)] as const).sort((a, b) => b[1] - a[1]);
@@ -672,6 +677,10 @@ describe('door cells (render/door-look.ts): under FLASH_STEP in every drawn row'
     expect(worst.name).toBe('& keyC.0');
     expect(worst.row).toBe('mono');
     expect(worst.L).toBeCloseTo(0.098, 4);
+    // A switch's `^` and a lift's `~` at their brightest (tech 3 and metal 3, under ?cvd=p): far under the step.
+    const most = (g: string, f: PaletteFamily): number => Math.max(...DRAWN.map((r) => coverage(g) * drawnY(r, f, 3)));
+    expect(most('^', 'tech')).toBeCloseTo(0.0137, 4);
+    expect(most('~', 'metal')).toBeCloseTo(0.0133, 4);
     const out = new URL('../.out/', import.meta.url);
     mkdirSync(out, { recursive: true });
     writeFileSync(new URL('door-cells-report.txt', out), `${report.join('\n')}\n`);
