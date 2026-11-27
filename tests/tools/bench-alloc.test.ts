@@ -143,8 +143,8 @@ describe('tools/alloc-check.ts', () => {
     expect(alloc.slice(alloc.indexOf('if (r.present)'), alloc.indexOf('return r.typeset;'))).not.toMatch(/\bsession\.map\b/);
   });
 
-  it('runs the CI matrix by default: both replays at every tier, the weapon-range, dry-arena and walk-route-mixed streams, plus a layout change to the tallest preset', () => {
-    expect(CASES.map((c) => `${c.replay}@${c.tier}`)).toEqual([...TIERS.map((t) => `stress-arena@${t}`), ...TIERS.map((t) => `crowd-alert@${t}`), 'weapon-range@60', 'dry-arena@60', 'walk-route-mixed@30', 'stress-arena@60']);
+  it('runs the CI matrix by default: both replays at every tier, the weapon-range, dry-arena and walk-route-mixed streams, the key-doors replay, plus a layout change to the tallest preset', () => {
+    expect(CASES.map((c) => `${c.replay}@${c.tier}`)).toEqual([...TIERS.map((t) => `stress-arena@${t}`), ...TIERS.map((t) => `crowd-alert@${t}`), 'weapon-range@60', 'dry-arena@60', 'walk-route-mixed@30', 'key-doors@60', 'stress-arena@60']);
     const last = CASES[CASES.length - 1]!;
     expect(last.layouts).toEqual(LAYOUT_CHANGE);
     const rows = LAYOUT_PRESET_IDS.map((id) => presetLayout(id)!.rows);
@@ -364,6 +364,54 @@ describe('tools/alloc-check.ts', () => {
     expect(death).toBeGreaterThan(0);
     expect(death).toBeLessThan(first);
   });
+
+  // The key-doors case (origin R7, at the user's request: the doors drawn; tools/bots/key-doors.ts): the committed
+  // replay at 60, looped as runCase loops it (one sim, intents[i % length]). Its first pass, immortal, draws the doors
+  // (the three locked doors framed, key 2 taken, the `?` door opening and shutting fully), all in the warm-up. The
+  // stream toggles immortal mode once, on its first tick, so its second pass's first tick turns the mode off, and its
+  // player dies in that pass, before the window, whose dead player's view shows no door, as no case's window does.
+  // So the case holds the door pass on every typeset of the window with nothing to draw, and its warm-up the frames
+  // that draw the doors. Alone it passes, and with 256 B of garbage injected per typeset it fails (the control).
+  it('the key-doors case: the committed replay at 60; its first pass draws the doors in the warm-up, its second turns immortal mode off on its first tick, and its player dies there, before the measured window', () => {
+    const c = CASES.find((x) => x.replay === 'key-doors')!;
+    expect(c).toMatchObject({ tier: 60, layouts: [] });
+    expect(c.file).toBeUndefined();
+    const rp = parseReplay(readFileSync(join(REPLAYS, 'key-doors.replay.txt'), 'utf8'));
+    if (!rp.ok) throw new Error(rp.reason);
+    const intents = expandReplay(rp.replay);
+    expect(intents.length).toBe(1701);
+    // The stream toggles the mode on its first tick only.
+    expect(intents.flatMap((x, t) => (x.toggleImmortal === 1 ? [t + 1] : []))).toEqual([1]);
+    const lv = parseLevel(readFileSync(fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url)), 'utf8'));
+    if (!lv.ok) throw new Error(lv.reason);
+    const [first, last] = windowOf(60);
+    const sim = createSim(lv.level, rp.replay.header.seed);
+    let mortal = -1;
+    let death = -1;
+    for (let t = 1; t <= last && death < 0; t++) {
+      stepSim(sim, intents[(t - 1) % intents.length]!);
+      if (t === 1) expect(sim.act.immortal).toBe(1);
+      if (mortal < 0 && sim.act.immortal === 0) mortal = t;
+      if (sim.act.health <= 0) death = t;
+    }
+    expect(mortal).toBe(intents.length + 1);
+    expect(death).toBe(2181);
+    expect(death).toBeLessThan(first);
+  });
+
+  it('the key-doors case alone passes: zero minor GC, heap growth within the limit; with 256 B of garbage per typeset it fails (exit 1)', () => {
+    const one = ['--expose-gc', ALLOC, '--replay', join(REPLAYS, 'key-doors.replay.txt'), '--tier', '60', '--frames', '1000', '--json'];
+    const r = exec(one);
+    const v = JSON.parse(r.out);
+    expect(v.cases[0]).toMatchObject({ replay: 'key-doors', tier: 60, minorGc: 0, pass: true });
+    expect(v.cases[0].heapGrowth).toBeLessThanOrEqual(HEAP_GROWTH_LIMIT);
+    expect(r.code).toBe(0);
+    const bad = exec([...one, '--inject-bytes', '256']);
+    const b = JSON.parse(bad.out);
+    expect(b.pass).toBe(false);
+    expect(b.cases[0].heapGrowth > HEAP_GROWTH_LIMIT || b.cases[0].minorGc > 0).toBe(true);
+    expect(bad.code).toBe(1);
+  }, 120_000);
 
   it('rejects a bad tier (exit 2)', () => {
     expect(exec(['--expose-gc', ALLOC, '--tier', '75', '--json']).code).toBe(2);

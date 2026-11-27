@@ -33,13 +33,20 @@
 // (tests/fixtures/alloc, on levels/typesetter-test.txt) at 30, walk-route with
 // every other strafe tick at half a walk, so the intents every step checks
 // hold whole and half strafes, small integers and doubles (TickIntent.strafe
-// is an amount; its player dies in the warm-up, as walk-route's does); plus a
-// layout change (LAYOUT_CHANGE) during the warm-up: portrait to landscape to
-// the tallest preset, whose view outgrows 64 rows. No case's measured window
-// holds a live creature beside a live player, or a walking player: the chase,
-// the separation, a creature's claim and the player's walk allocate today (the
-// test level's dry run, tests/replays/dry-run.replay.txt, looped, shows it),
-// paths outside the check's reach so far.
+// is an amount; its player dies in the warm-up, as walk-route's does); the
+// key-doors replay at 60, whose first pass, in the warm-up, draws the doors
+// (origin R7: the three locked doors framed, key 2 taken, the `?` door opening
+// and shutting), and whose second pass starts by turning immortal mode off (the
+// stream toggles it once, on its first tick), so its player dies before the
+// window, which then shows no door; plus a layout change (LAYOUT_CHANGE) during
+// the warm-up: portrait to landscape to the tallest preset, whose view outgrows
+// 64 rows. No case's measured window holds a live creature beside a live
+// player, or a walking player: the chase, the separation, a creature's claim
+// and the player's walk allocate today (the test level's dry run,
+// tests/replays/dry-run.replay.txt, looped, shows it), paths outside the
+// check's reach so far; and no window draws a door, switch or lift
+// (tests/tools/bench-alloc.test.ts), whose pass allocates nothing over 10,000
+// calls in a process of its own (tests/render/door-look.test.ts).
 // Looped, the two replays' players hold fire until they run out of ammo:
 // stress-arena's runs dry and lives, so its measured windows hold the rifle
 // shots of the slow refill (sim/actors.ts stepRefill: REFILL_AMMO rounds each
@@ -120,6 +127,7 @@ export const CASES: readonly AllocCase[] = [
   WEAPON_RANGE,
   DRY_ARENA,
   WALK_ROUTE_MIXED,
+  { replay: 'key-doors', tier: 60, layouts: [] },
   { replay: 'stress-arena', tier: 60, layouts: LAYOUT_CHANGE },
 ];
 
