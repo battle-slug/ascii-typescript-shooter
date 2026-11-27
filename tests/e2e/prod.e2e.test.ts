@@ -12,9 +12,10 @@
 // - Shift+I: the IMMORTAL label (so the player, who dies at idle on tick 683,
 //   lives through the refill's wait).
 // - Space held: LOW AMMO / 2 needs 5, then OUT OF AMMO / +5 in 5s / 3 fist at
-//   the bottom right, the status line saying each once; released, the
-//   countdown falls a second at a time to 1s, and the refill's 5 rounds turn
-//   the box to LOW AMMO in place: never hidden, nothing more said.
+//   the bottom left, stacked over the counter (left-aligned with it, 4 px
+//   above it: the map has the bottom right), the status line saying each once;
+//   released, the countdown falls a second at a time to 1s, and the refill's 5
+//   rounds turn the box to LOW AMMO in place: never hidden, nothing more said.
 // - 3: the fist (the rifle's frame before it shows no knuckles), its knuckles
 //   centred one row below its footprint's top; Space held: its blow raises
 //   them to the top; the box still LOW AMMO, and no page error (the check
@@ -340,7 +341,17 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     const out = outText(SECONDS[0] ?? 0);
     await until(p, 'Space held: OUT OF AMMO', (o) => p.page.waitForFunction((out) => window.__prodSignal?.shown.includes(out) === true, out, o));
     await p.up('Space');
-    expect(await placed(p, AMMO_ID), 'the signal').toMatchObject({ corner: 'bottom right', inside: true });
+    expect(await placed(p, AMMO_ID), 'the signal').toMatchObject({ corner: 'bottom left', inside: true });
+    const [kills, signal] = await p.page.evaluate(
+      (ids) =>
+        ids.map((id) => {
+          const r = document.getElementById(id)?.getBoundingClientRect();
+          return r === undefined ? null : { left: r.left, top: r.top, bottom: r.bottom };
+        }),
+      [KILLS_ID, AMMO_ID],
+    );
+    if (kills == null || signal == null) throw new Error('no box for the counter or the signal');
+    expect({ over: signal.bottom <= kills.top - 2, left: Math.abs(signal.left - kills.left) < 0.5 }, `the signal ${JSON.stringify(signal)} over the counter ${JSON.stringify(kills)}, at least 2 px from it, left-aligned with it`).toEqual({ over: true, left: true });
     await until(p, "the refill's LOW AMMO", (o) =>
       p.page.waitForFunction(
         ({ out, low }) => {

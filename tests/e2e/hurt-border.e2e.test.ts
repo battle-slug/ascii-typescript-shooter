@@ -151,8 +151,9 @@ const sameBox = (a: Box, b: Box): boolean => a.x0 === b.x0 && a.y0 === b.y0 && a
 
 /**
  * The page's labels over the view that are shown, by id, in device px as uiBoxes gives them: IMMORTAL (top right, while
- * the mode is on), the kill counter (bottom left, always) and the out-of-ammo signal (bottom right, at 5 rounds or
- * fewer). The counter's border sits 4 px in, inside the bottom strip's band, so the check must leave its pixels out.
+ * the mode is on), the kill counter (bottom left, always) and the out-of-ammo signal (stacked over the counter, at 5
+ * rounds or fewer). The counter's border sits 4 px in, inside the bottom strip's band, so the check must leave its
+ * pixels out.
  */
 function labelBoxes(g: Game): Promise<Record<string, Box>> {
   return g.page.evaluate((ids) => {

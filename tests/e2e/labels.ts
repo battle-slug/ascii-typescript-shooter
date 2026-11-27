@@ -1,7 +1,8 @@
 // The page's labels over the 3D view as the e2e tests read them on the built
 // page: the kill counter (#glyph-kills, bottom left), the out-of-ammo signal
-// (#glyph-ammo, bottom right) and its status line (#glyph-ammo-status), from
-// src/web/ui/status.ts, beside IMMORTAL's (ui/immortal.ts).
+// (#glyph-ammo, stacked over the counter) and its status line
+// (#glyph-ammo-status), from src/web/ui/status.ts, beside IMMORTAL's
+// (ui/immortal.ts).
 //
 // - labels(): their text (page.ts Labels; every Look carries it too): the
 //   counter's, the signal's while it shows (null while hidden), the status

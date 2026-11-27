@@ -5,8 +5,8 @@
 // From Start the first tick is idle (or Shift+I's), then the agent's fire,
 // held, drains the rifle: a round every RIFLE_PERIOD_TICKS from tick 2.
 // - Tick 266 (5 rounds left, LAUNCHER_AMMO): LOW AMMO / 2 needs 5 at the
-//   view's bottom right (#glyph-ammo), and its status line says so once;
-//   nothing shows at 6 rounds.
+//   view's bottom left, over the kill counter (#glyph-ammo), and its status
+//   line says so once; nothing shows at 6 rounds.
 // - Tick 296, the last round's: on that frame, the shot's kick and trace
 //   drawn, OUT OF AMMO / +5 in 5s / 3 fist, and one status write.
 // - The wait: the rifle stays whole and at rest on every tick from tick 302

@@ -11,10 +11,15 @@
 //   aria-hidden: read on demand, never announced (negative control: role=status
 //   is caught).
 // - The signal: #glyph-ammo, bold white on black in a 2 px white border at the
-//   bottom right, 4 px in, its lines centred; aria-hidden, hidden while off and
+//   bottom left, stacked over the counter: left-aligned with it (4 px in) and
+//   4 px above its top, so the map in the view's lower-right corner
+//   (render/map-plate.ts, at the user's request, before Stage 2) has that
+//   corner to itself. Its lines centred; aria-hidden, hidden while off and
 //   dead. Its status line, #glyph-ammo-status, a visually hidden role=status
 //   line, writes what the rule says, by dry spell; the refill's out to low
-//   never hides the box.
+//   never hides the box. Placed once, at mount, through the CSSOM: no style
+//   attribute is ever set (the built page's CSP), and no frame writes either
+//   label's style.
 // - Both paint over the stage (z-index 15) and under the dialog (20), the
 //   bottom dev bars (25) and the copy fallback (30); the text screen hides them
 //   with the shell. Every colour they draw is neutral, R, G and B within 8 of
@@ -28,38 +33,52 @@
 //   the signal is one line (--status-ws). IMMORTAL's font is theirs from 1600
 //   px wide and 12 px below that.
 // - Above #hint: a ResizeObserver on #hint sets --status-bottom to its height +
-//   4 px, so both labels sit just above it while it shows, follow its text when
-//   it re-wraps, and are 4 px in again when it hides.
+//   4 px, so the counter sits just above it while it shows and the signal just
+//   above the counter, the two rising together; they follow its text when it
+//   re-wraps, and are 4 px in again when it hides.
 // - Geometry, with the longest texts (OUT OF AMMO's three lines, or its one
 //   line on a short view, and the most kills a level can hold, four digits)
 //   and IMMORTAL with its widest stats (immortal mode's ledger at its cap,
 //   render/hit-record.ts LEDGER_MAX) at every layout preset, the pins (320x569,
 //   360x640 and 640x360 at dpr 1.5, the folded Fold 280x653 at dpr 3, 568x320
 //   and 568x270 at dpr 2), the 9- and 10-row grids (113x9 and 113x10 at scale
-//   2, 106x9 and 113x10 at scale 1) and a 39-column view: neither label meets
-//   the weapon's widest footprint, the aim mark or the aim cells, the view's
-//   centre, an edge-mark cell, #hint, the other label or IMMORTAL. Negative
-//   controls: the folded Fold at 12 px meets the launcher, and the signal at
-//   the top centre meets the centre on the 106x9 stage. The rects and the cells
-//   they cover are written to tests/.out/status-geometry.<browser>.json.
+//   2, 106x9 and 113x10 at scale 1), the 5-row 2560x262 view and a 39-column
+//   view: neither label meets the map's square (render/map-plate.ts mapRect,
+//   placed as the Session places it), the weapon's widest footprint, the aim
+//   mark or the aim cells, the view's centre, an edge-mark cell on a grid of 9
+//   rows or more (the envelope IMMORTAL's box keeps too), #hint, the other label
+//   or IMMORTAL; the signal, in every state it shows, sits above the counter,
+//   at least 2 px from it and left-aligned with it. One measured exception: on
+//   the 9-row grid at scale 1 (106x9, 640x150) the two labels need 40 px and the
+//   rows under the edge marks' hold 39, so the signal's top reaches 5 px into
+//   slot 2's mark cell in column 0, and only there (pinned). Negative
+//   controls: the signal put back at the bottom right (right 4 px, its bottom
+//   the counter's) meets the map's square on the 393x851 phone; the folded Fold
+//   at 12 px meets the launcher; the signal at the top centre meets the centre
+//   on the 106x9 stage. The ?record=1 bar (dev and preview builds, bottom
+//   right) meets neither label. The rects, the cells they cover and each font
+//   step's worst window are written to tests/.out/status-geometry.<browser>.json.
 // - Flash by area: the three labels' largest summed area inside any 341x256
 //   CSS px window (WCAG's 10° field, as the flash checker reads it,
 //   tuning.ts FLASH_WINDOW_CSS_W and _H) stays under 21,824 CSS px² (G176's
 //   single-event area, FLASH_AREA_CSS_PX2) at every view above and on the
-//   short and tall views at 16 and 20 px where IMMORTAL's box and the signal
-//   come closest (1920x262 to 3840x262, 1600x300 to 2560x400). Computed
-//   exactly: the area inside a window is bilinear between the windows whose
-//   edges meet a label's edges, so the largest is at one of those. The
-//   reasons and the controls: at desktop-2560 the labels' plain sum is over
-//   21,824 though no window holds two of them; IMMORTAL's stats uncapped (20
-//   px on IMMORTAL's own 1.5 pitch) put more than 21,824 in one window at
-//   2560x300; and two labels a window apart are seen together, one pixel
-//   further apart not.
+//   short and tall views at 16 and 20 px (1920x262 to 3840x262, 1600x300 to
+//   2560x400), where IMMORTAL's box at the top right and the signal at the
+//   bottom left never share a window. Computed exactly: the area inside a
+//   window is bilinear between the windows whose edges meet a label's edges,
+//   so the largest is at one of those. The reasons and the controls: at
+//   desktop-2560 the labels' plain sum is over 21,824 though no window holds
+//   all three; IMMORTAL's stats uncapped (20 px on IMMORTAL's own 1.5 pitch)
+//   beside the signal put back at the bottom right, the pair the stats' cap
+//   was made for, put more than 21,824 in one window at 2560x300; and two
+//   labels a window apart are seen together, one pixel further apart not.
 // - main.ts mounts them in #view at boot, after IMMORTAL, and shows the
 //   Session's kills and ammo state on every frame it uploads: with
 //   ?agent=1&lockstep=1, a scripted kill shows on that tick's frame, LOW AMMO at
-//   5 rounds and OUT OF AMMO at 0 on theirs, and the labels follow #hint when
-//   its text re-wraps at a width that keeps the grid.
+//   5 rounds and OUT OF AMMO at 0 on theirs, no frame writes either label's
+//   style, the labels follow #hint when its text re-wraps at a width that keeps
+//   the grid, and through resizes that change the grid's rows the signal never
+//   meets the square of the map the Session draws (Session.map).
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { commands, page as browserPage, server } from 'vitest/browser';
@@ -82,12 +101,15 @@ import { LAYOUT_PRESETS } from '../../src/core/layout/presets.ts';
 import { solveLayout, type Layout } from '../../src/core/layout/solve.ts';
 import { LEVEL_MAX_THINGS } from '../../src/core/level/format.ts';
 import { LEDGER_MAX } from '../../src/core/render/hit-record.ts';
+import { createMapRect, mapRect } from '../../src/core/render/map-plate.ts';
+import { createIntentRecorder } from '../../src/core/replay/recorder.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { FLASH_AREA_CSS_PX2, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, KEY_TURN_BAM_PER_TICK, WARN_MAX } from '../../src/core/tuning.ts';
 import { aimMarkCells } from '../../src/core/typeset/aim.ts';
 import { edgeMarkRow } from '../../src/core/typeset/edge-mark.ts';
-import { WEAPON_PIECES, weaponSize } from '../../src/core/typeset/weapon.ts';
+import { WEAPON_PIECES, WEAPON_SIZES, weaponSize } from '../../src/core/typeset/weapon.ts';
 import type { GlyphHook } from '../../src/web/agent-hook.ts';
+import { mountReplayUi, REPLAY_UI_ID } from '../../src/web/replay-ui.ts';
 import { COPY_FALLBACK_ID, mountCopy } from '../../src/web/ui/copy.ts';
 import { DIALOG_ID, mountDialog } from '../../src/web/ui/dialog.ts';
 import { IMMORTAL_ID, IMMORTAL_STATS_ID, mountImmortal, type ImmortalUi } from '../../src/web/ui/immortal.ts';
@@ -273,14 +295,15 @@ describe('the counter, the signal and the status line', () => {
     expect(liveRegion(kills), 'role=status is a live region').toBe(true);
   });
 
-  it('the counter at the bottom left and the signal at the bottom right of the view, 4 px in, over the stage; their boxes and fonts', async () => {
+  it('the counter at the bottom left of the view, 4 px in, and the signal stacked over it, left-aligned with it and 4 px above it, over the stage; their boxes and fonts', async () => {
     const { page, ui } = await mount();
     ui.show(12, AMMO_OUT + 4);
     const v = rect(page.view);
     const k = rect(byId(KILLS_ID));
     const a = rect(byId(AMMO_ID));
     expect([k.left - v.left, v.bottom - k.bottom].map(Math.round), 'the counter: bottom left, 4 px in').toEqual([4, 4]);
-    expect([v.right - a.right, v.bottom - a.bottom].map(Math.round), 'the signal: bottom right, 4 px in').toEqual([4, 4]);
+    expect([a.left - v.left, k.top - a.bottom].map(Math.round), 'the signal: 4 px in from the left, as the counter, and 4 px over its top').toEqual([4, 4]);
+    expect(a.left, 'left-aligned with the counter').toBeCloseTo(k.left, 1);
     const kc = getComputedStyle(byId(KILLS_ID));
     expect([kc.position, kc.zIndex, kc.fontSize, kc.lineHeight, kc.color, kc.backgroundColor, kc.borderTopWidth, kc.borderTopStyle, kc.borderTopColor, kc.paddingLeft, kc.paddingRight, kc.pointerEvents, kc.userSelect])
       .toEqual(['absolute', '15', '10px', '12.5px', 'rgb(204, 204, 204)', 'rgb(0, 0, 0)', '1px', 'solid', 'rgb(204, 204, 204)', '6px', '6px', 'none', 'none']);
@@ -328,6 +351,42 @@ describe('the counter, the signal and the status line', () => {
     }
     byId(KILLS_ID).textContent = killsText(1);
     expect(w.take()[KILLS_ID], 'the control: the same text again is a write').toEqual({ text: 1, attr: 0 });
+  });
+
+  it("placed once, at mount, through the CSSOM: no style attribute is set (the built page's CSP refuses one) while they mount, show every state, follow #hint and go, and across 60 frames of show() with the signal up nothing writes either label or the view's style; a style attribute set is caught (the control)", async () => {
+    const setAttribute = Element.prototype.setAttribute;
+    const named: string[] = [];
+    Element.prototype.setAttribute = function (this: Element, name: string, value: string): void {
+      named.push(name.toLowerCase());
+      setAttribute.call(this, name, value);
+    };
+    try {
+      const { page, ui } = await mount(236, 420);
+      for (const s of STATES) ui.show(3, s);
+      ui.show(3, LONGEST);
+      page.hint.hidden = false;
+      await until(() => page.view.style.getPropertyValue('--status-bottom') === `${rect(page.hint).height + 4}px`, 'the hint measured');
+      const w = writes([KILLS_ID, AMMO_ID, AMMO_STATUS_ID]);
+      const view = new MutationObserver(() => {});
+      view.observe(page.view, { attributes: true, attributeFilter: ['style'] });
+      for (let f = 0; f < 60; f++) {
+        ui.show(3, LONGEST);
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      const none = { [KILLS_ID]: { text: 0, attr: 0 }, [AMMO_ID]: { text: 0, attr: 0 }, [AMMO_STATUS_ID]: { text: 0, attr: 0 } };
+      expect(w.take(), '60 frames, the same state: no write to either label or the status line').toEqual(none);
+      expect(view.takeRecords(), "60 frames: no write to the view's style (--status-bottom)").toEqual([]);
+      w.stop();
+      view.disconnect();
+      ui.dispose();
+      expect(named.filter((n) => n === 'style'), `no style attribute among those set: ${named.join(', ')}`).toEqual([]);
+      expect(named, 'the attributes they set').toEqual(expect.arrayContaining(['aria-hidden', 'role']));
+      // The control: a style attribute set through setAttribute is seen.
+      document.createElement('div').setAttribute('style', 'left: 4px');
+      expect(named.filter((n) => n === 'style')).toEqual(['style']);
+    } finally {
+      Element.prototype.setAttribute = setAttribute;
+    }
   });
 
   it("the status line writes what the rule says: a held-fire drain and three refill cycles say low and out once each, a swap at 0 and a death nothing, and off after an out Ammo back.", async () => {
@@ -408,17 +467,25 @@ describe('the counter, the signal and the status line', () => {
     expect(coloursOf(byId(AMMO_ID)).every(neutral), 'the control').toBe(false);
   });
 
-  it('above #hint: --status-bottom is its height + 4 px while it shows, both labels just above it, following its text when it re-wraps in a narrower view, and 4 px again once it hides', async () => {
+  it('above #hint: --status-bottom is its height + 4 px while it shows, the counter just above it and the signal just above the counter, the two rising together and following its text when it re-wraps in a narrower view, and 4 px again once it hides', async () => {
     const { page, ui } = await mount(236, 420);
     ui.show(MOST_KILLS, LONGEST);
     const v = rect(page.view);
+    /** The signal over the counter: its bottom 4 px over the counter's top, its left the counter's. */
+    const stacked = (what: string): void => {
+      const k = rect(byId(KILLS_ID));
+      const a = rect(byId(AMMO_ID));
+      expect([a.bottom, a.left], `${what}: the signal over the counter`).toEqual([expect.closeTo(k.top - 4, 1), expect.closeTo(k.left, 1)]);
+    };
     const above = (): void => {
       const h = rect(page.hint);
-      for (const id of [KILLS_ID, AMMO_ID]) expect(rect(byId(id)).bottom, `${id} over #hint`).toBeCloseTo(h.top - 4, 1);
+      expect(rect(byId(KILLS_ID)).bottom, 'the counter over #hint').toBeCloseTo(h.top - 4, 1);
+      stacked('over #hint');
     };
     await frames();
     expect(page.view.style.getPropertyValue('--status-bottom') || '4px', 'hidden: 4 px in').toBe('4px');
     expect(rect(byId(KILLS_ID)).bottom).toBeCloseTo(v.bottom - 4, 1);
+    stacked('the hint hidden');
     page.hint.hidden = false;
     await until(() => page.view.style.getPropertyValue('--status-bottom') === `${rect(page.hint).height + 4}px`, 'the hint measured');
     above();
@@ -489,6 +556,15 @@ interface Measured {
   readonly ammoCells: readonly number[];
   /** The CSS px between each label and the weapon's widest footprint (the larger of the two axes' gaps). */
   readonly weaponGap: readonly number[];
+  /** The map's square as the labels' boxes ([] with no map), and the CSS px from the signal to it (null with no map). */
+  readonly map?: readonly number[];
+  readonly mapGap?: number | null;
+  /** The CSS px from the signal's bottom to the counter's top. */
+  readonly stackGap?: number;
+  /** How far the signal reaches into an edge-mark cell, CSS px (0: none; reported on every grid, checked from MARK_ROWS rows). */
+  readonly markReach?: number;
+  /** The ?record=1 bar's box as the labels' (dev and preview builds). */
+  readonly recordBar?: readonly number[];
   /** The three labels' summed area, CSS px². */
   readonly area: number;
   /** The most of it inside one 341x256 CSS px window, CSS px². */
@@ -504,9 +580,14 @@ interface Case {
   readonly dpr: number;
   /** The grid the case must be (cols x rows), for the named short and narrow views. */
   readonly grid?: string;
+  /**
+   * The one measured exception: the signal reaches at most `px` CSS px into slot `slot`'s edge-mark cell in column 0,
+   * and meets nothing else (with its longest text it does reach it, so the pin goes once it is no longer needed).
+   */
+  readonly reach?: { readonly slot: number; readonly px: number };
 }
 
-/** The layout presets at their CSS size, the pins, the 9- and 10-row grids and a 39-column view. */
+/** The layout presets at their CSS size, the pins, the 9- and 10-row grids, the 5-row 2560x262 view and a 39-column view. */
 const CASES: readonly Case[] = [
   ...Object.entries(LAYOUT_PRESETS).map(([id, p]): Case => ({ id, w: Math.floor(p.devW / p.dpr), h: Math.floor(p.devH / p.dpr), dpr: p.dpr })),
   { id: '320x569 at dpr 1.5', w: 320, h: 569, dpr: 1.5 },
@@ -517,15 +598,18 @@ const CASES: readonly Case[] = [
   { id: '568x270 at dpr 2', w: 568, h: 270, dpr: 2 },
   { id: '1366x235, 113x9 at scale 2', w: 1366, h: 235, dpr: 1, grid: '113x9' },
   { id: '1366x259, 113x10 at scale 2', w: 1366, h: 259, dpr: 1, grid: '113x10' },
-  { id: '640x150, 106x9 at scale 1', w: 640, h: 150, dpr: 1, grid: '106x9' },
+  // The counter (17 px at 12 px, 4 px in) and the one-line signal (19 px, 4 px over it) need 40 px; the 9-row grid's
+  // 12-px rows under the edge marks' rows (3-5) hold 39 with its margin.
+  { id: '640x150, 106x9 at scale 1', w: 640, h: 150, dpr: 1, grid: '106x9', reach: { slot: 2, px: 5 } },
   { id: '680x160, 113x10 at scale 1', w: 680, h: 160, dpr: 1, grid: '113x10' },
+  { id: '2560x262, 106x5 at scale 4', w: 2560, h: 262, dpr: 1, grid: '106x5' },
   { id: 'a 39-column view, 236x420', w: 236, h: 420, dpr: 1, grid: '39x31' },
 ];
 
 /**
- * The views where IMMORTAL's box and the out-of-ammo signal come closest at 16 and 20 px: under 300 px tall, both one
- * line in the same window; from 300 px, both three lines in a view about a window tall. Grids of 3 to 11 rows, below
- * the labels' own geometry checks, which hold from 9 rows: here only the flash bound is checked.
+ * The short and tall views at 16 and 20 px where IMMORTAL's box and the out-of-ammo signal were closest while the
+ * signal sat at the bottom right: under 300 px tall, both one line; from 300 px, both three lines in a view about a
+ * window tall. Grids of 3 to 11 rows: here the flash bound is checked, and that the box and the signal share no window.
  */
 const FLASH_VIEWS: readonly Case[] = [
   { id: '1920x262', w: 1920, h: 262, dpr: 1 },
@@ -538,6 +622,12 @@ const FLASH_VIEWS: readonly Case[] = [
   { id: '2560x400', w: 2560, h: 400, dpr: 1 },
 ];
 
+/** The edge marks are kept clear on grids of this many rows or more: the envelope IMMORTAL's box keeps (immortal.browser). */
+const MARK_ROWS = 9;
+
+/** Where the signal sat before the map took the view's lower-right corner, for the controls: the bottom right, its bottom the counter's. */
+const BOTTOM_RIGHT = Object.freeze({ left: 'auto', right: '4px', bottom: 'var(--status-bottom, 4px)' });
+
 /** The grid's cell boxes in CSS px (the stage at `st`, device px over dpr), and what each label must stay clear of. */
 interface Scene {
   readonly L: Layout;
@@ -545,9 +635,12 @@ interface Scene {
   readonly cell: (c0: number, r0: number, c1?: number, r1?: number) => Box;
   /** Each weapon's box at its size (none under #hint or where no size fits). */
   readonly weapons: readonly { readonly weapon: number; readonly box: Box }[];
+  /** The map's square (render/map-plate.ts mapRect, right of the widest weapon at its size, as the Session places it); null with no map. */
+  readonly map: Box | null;
   /** The aim mark's two cells and the aim cells between them. */
   readonly aim: readonly Box[];
-  readonly edges: readonly Box[];
+  /** Each warn slot's edge-mark cells, in column 0 and column cols − 1. */
+  readonly edges: readonly { readonly slot: number; readonly col: number; readonly box: Box }[];
   readonly centre: { readonly x: number; readonly y: number };
 }
 
@@ -567,22 +660,38 @@ function sceneOf(page: PageLayout, dpr: number): Scene {
     const c0 = (L.cols - p.w) >> 1;
     return [{ weapon, box: cell(c0, L.rows - p.h, c0 + p.w - 1, L.rows - 1) }];
   });
+  const m = mapRect(L.cols, L.rows, size < 0 ? 0 : (WEAPON_SIZES[size]?.w ?? 0), createMapRect());
   const aim = [...aimMarkCells(L.cols, L.rows).map(([c, r]) => cell(c, r)), cell((L.cols - 1) >> 1, (L.rows - 1) >> 1, L.cols >> 1, L.rows >> 1)];
-  const edges = Array.from({ length: WARN_MAX }, (_, slot) => edgeMarkRow(L.rows, slot)).flatMap((r) => [cell(0, r), cell(L.cols - 1, r)]);
-  return { L, st, cell, weapons, aim, edges, centre: { x: st.left + st.width / 2, y: st.top + st.height / 2 } };
+  const edges = Array.from({ length: WARN_MAX }, (_, slot) => [0, L.cols - 1].map((col) => ({ slot, col, box: cell(col, edgeMarkRow(L.rows, slot)) }))).flat();
+  return { L, st, cell, weapons, map: m.h === 0 ? null : cell(m.c0, m.r0, L.cols - 1, L.rows - 1), aim, edges, centre: { x: st.left + st.width / 2, y: st.top + st.height / 2 } };
 }
 
-/** What `b` meets of the scene, IMMORTAL, #hint and the `other` label: each by name. */
+/** The name clashes() gives slot `slot`'s edge-mark cell in column `col`. */
+const markName = (sc: Scene, slot: number, col: number): string => {
+  const e = sc.edges.find((m) => m.slot === slot && m.col === col);
+  if (e === undefined) throw new Error(`no slot ${slot} in column ${col}`);
+  return `slot ${slot}'s edge mark in column ${col} ${JSON.stringify(round(e.box))}`;
+};
+
+/** What `b` meets of the scene (the map, the weapon, the aim, the centre, the edge marks from MARK_ROWS rows), IMMORTAL, #hint and the `other` label: each by name. */
 function clashes(sc: Scene, b: Box, other: Box, imm: Box, hint: Box | null): string[] {
   const out: string[] = [];
+  if (sc.map !== null && meets(b, sc.map)) out.push(`the map ${JSON.stringify(round(sc.map))}`);
   for (const w of sc.weapons) if (meets(b, w.box)) out.push(`weapon ${w.weapon} ${JSON.stringify(round(w.box))}`);
   for (const a of sc.aim) if (meets(b, a)) out.push(`aim ${JSON.stringify(round(a))}`);
-  for (const e of sc.edges) if (meets(b, e)) out.push(`edge mark ${JSON.stringify(round(e))}`);
+  if (sc.L.rows >= MARK_ROWS) for (const e of sc.edges) if (meets(b, e.box)) out.push(markName(sc, e.slot, e.col));
   if (sc.centre.x > b.left && sc.centre.x < b.right && sc.centre.y > b.top && sc.centre.y < b.bottom) out.push('the centre');
   if (meets(b, other)) out.push('the other label');
   if (meets(b, imm)) out.push('IMMORTAL');
   if (hint !== null && meets(b, hint)) out.push('#hint');
   return out;
+}
+
+/** How far `b` reaches into the edge-mark cells it meets, in CSS px of the cell's height (0: it meets none). */
+function markReach(sc: Scene, b: Box): number {
+  let most = 0;
+  for (const e of sc.edges) if (meets(b, e.box)) most = Math.max(most, Math.min(b.bottom, e.box.bottom) - Math.max(b.top, e.box.top));
+  return most;
 }
 
 /** The grid columns and rows `b` covers, part of a cell counting: c0, c1, r0, r1 (clamped to the grid). */
@@ -603,8 +712,15 @@ function cellsUnder(sc: Scene, dpr: number, b: Box): number[] {
 /** The gap between two boxes: the larger of the two axes' gaps (positive when they do not meet). */
 const gap = (a: Box, b: Box): number => Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom);
 
+/** The signal `a` over the counter `k`: above it, at least 2 px from it, its left the counter's. */
+function expectStacked(a: Box, k: Box, what: string): void {
+  expect(a.bottom <= k.top, `${what}: the signal ${JSON.stringify(round(a))} above the counter ${JSON.stringify(round(k))}`).toBe(true);
+  expect(gap(a, k), `${what}: at least 2 px from the counter`).toBeGreaterThanOrEqual(2);
+  expect(a.left, `${what}: left-aligned with the counter`).toBeCloseTo(k.left, 1);
+}
+
 /** The page at `c`'s size with the longest texts, IMMORTAL shown with its widest stats, #hint as main.ts would set it; its scene and the labels' boxes. */
-async function measure(c: Case, style: Readonly<Record<string, string>> = {}): Promise<{ sc: Scene; kills: Box; ammo: Box; imm: Box; hint: Box | null; page: PageLayout }> {
+async function measure(c: Case, style: Readonly<Record<string, string>> = {}): Promise<{ sc: Scene; kills: Box; ammo: Box; imm: Box; hint: Box | null; page: PageLayout; ui: StatusUi }> {
   const { page, ui, immortal } = await mount(c.w, c.h);
   for (const [k, v] of Object.entries(style)) page.view.style.setProperty(k, v);
   ui.show(MOST_KILLS, LONGEST);
@@ -614,27 +730,59 @@ async function measure(c: Case, style: Readonly<Record<string, string>> = {}): P
     page.hint.hidden = false;
     await until(() => page.view.style.getPropertyValue('--status-bottom') === `${rect(page.hint).height + 4}px`, `${c.id}: the hint measured`);
   } else await frames();
-  return { sc, kills: box(rect(byId(KILLS_ID))), ammo: box(rect(byId(AMMO_ID))), imm: box(rect(byId(IMMORTAL_ID))), hint: sc.L.hint ? box(rect(page.hint)) : null, page };
+  return { sc, kills: box(rect(byId(KILLS_ID))), ammo: box(rect(byId(AMMO_ID))), imm: box(rect(byId(IMMORTAL_ID))), hint: sc.L.hint ? box(rect(page.hint)) : null, page, ui };
 }
 
-describe("geometry: with the longest texts and IMMORTAL's widest stats, neither label meets the weapon, the aim mark, the centre, an edge mark, #hint, the other label or IMMORTAL, and no 341x256 CSS px window holds 21,824 CSS px² of the three", () => {
+describe("geometry: with the longest texts and IMMORTAL's widest stats, neither label meets the map, the weapon, the aim mark, the centre, an edge mark, #hint, the other label or IMMORTAL, the signal sits over the counter, and no 341x256 CSS px window holds 21,824 CSS px² of the three", () => {
   afterAll(async () => {
-    await commands.writeFile(`tests/.out/status-geometry.${server.browser}.json`, `${report.map((r) => JSON.stringify(r)).join('\n')}\n`);
+    // Each font step's worst window, over every view measured at it.
+    const worst = new Map<string, Measured>();
+    for (const r of report) if (r.font !== '' && r.window > (worst.get(r.font)?.window ?? -1)) worst.set(r.font, r);
+    const steps = [...worst].sort(([a], [b]) => parseFloat(a) - parseFloat(b)).map(([font, r]) => ({ worstWindowAt: font, view: r.id, window: r.window, area: r.area }));
+    await commands.writeFile(`tests/.out/status-geometry.${server.browser}.json`, `${[...report, ...steps].map((r) => JSON.stringify(r)).join('\n')}\n`);
   });
 
   for (const c of CASES) {
     it(`${c.id}: ${c.w}x${c.h} CSS px, dpr ${c.dpr}`, async () => {
-      const { sc, kills, ammo, imm, hint, page } = await measure(c);
+      const { sc, kills, ammo, imm, hint, page, ui } = await measure(c);
       const grid = `${sc.L.cols}x${sc.L.rows}`;
       if (c.grid !== undefined) expect(grid, 'the grid').toBe(c.grid);
       const what = `${c.id} (${grid}, scale ${sc.L.s}): kills ${JSON.stringify(round(kills))}, ammo ${JSON.stringify(round(ammo))}`;
       expect(clashes(sc, kills, ammo, imm, hint), `${what}: the counter`).toEqual([]);
-      expect(clashes(sc, ammo, kills, imm, hint), `${what}: the signal`).toEqual([]);
+      // The signal in every state it shows (the longest last, as measured): clear of all of it, or on the one measured
+      // view only its pinned reach into one edge-mark cell; over the counter, left-aligned with it.
+      const pinned = c.reach === undefined ? null : markName(sc, c.reach.slot, 0);
+      for (const s of [...STATES.filter(ammoShown), LONGEST]) {
+        ui.show(MOST_KILLS, s);
+        const b = box(rect(byId(AMMO_ID)));
+        const state = `${what}: the signal in state ${s} ${JSON.stringify(round(b))}`;
+        const met = clashes(sc, b, kills, imm, hint);
+        if (pinned === null) expect(met, state).toEqual([]);
+        else {
+          expect(met.filter((x) => x !== pinned), state).toEqual([]);
+          expect(markReach(sc, b), `${state}: into ${pinned}`).toBeLessThanOrEqual(c.reach?.px ?? 0);
+        }
+        expectStacked(b, kills, state);
+      }
+      expect(box(rect(byId(AMMO_ID))), `${what}: the longest text again`).toEqual(ammo);
+      if (pinned !== null) expect(clashes(sc, ammo, kills, imm, hint), `${what}: the pinned reach, still there`).toEqual([pinned]);
       for (const b of [kills, ammo]) expect(meets(b, box(rect(page.view))) && b.left >= rect(page.view).left && b.right <= rect(page.view).right, `${what}: inside the view`).toBe(true);
+      if (hint !== null) {
+        expect(kills.bottom, `${what}: the counter just above #hint`).toBeCloseTo(hint.top - 4, 1);
+        expect(ammo.bottom, `${what}: the signal just above the counter`).toBeCloseTo(kills.top - 4, 1);
+      }
       expect(byId(IMMORTAL_ID).textContent, `${what}: IMMORTAL with its widest stats`).toBe(`${IMMORTAL_LABEL}\n${immortalStats(...WIDEST_STATS)}`);
       const total = area(kills) + area(ammo) + area(imm);
       const most = windowArea([kills, ammo, imm]);
       expect(most, `${what}: the three labels' largest area in a 10° window`).toBeLessThan(G176_AREA);
+      // The ?record=1 bar (dev and preview builds), mounted in #view as main.ts mounts it: at the bottom right, over the
+      // map's corner while a recording runs, and over neither label.
+      const unmount = mountReplayUi(createIntentRecorder(0), () => {
+        throw new Error('no export here');
+      }, page.view);
+      const bar = box(rect(byId(REPLAY_UI_ID)));
+      unmount();
+      for (const [name, b] of [['the counter', kills], ['the signal', ammo]] as const) expect(meets(bar, b), `${what}: the ?record=1 bar ${JSON.stringify(round(bar))} over ${name}`).toBe(false);
       const v = rect(page.view);
       const rel = (b: Box): number[] => round({ left: b.left - v.left, top: b.top - v.top, right: b.right - v.left, bottom: b.bottom - v.top });
       report.push({
@@ -651,6 +799,11 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
         killsCells: cellsUnder(sc, c.dpr, kills),
         ammoCells: cellsUnder(sc, c.dpr, ammo),
         weaponGap: sc.weapons.length === 0 ? [] : [kills, ammo].map((b) => Math.round(Math.min(...sc.weapons.map((w) => gap(b, w.box))) * 10) / 10),
+        map: sc.map === null ? [] : rel(sc.map),
+        mapGap: sc.map === null ? null : Math.round(gap(ammo, sc.map) * 10) / 10,
+        stackGap: Math.round((kills.top - ammo.bottom) * 10) / 10,
+        markReach: Math.round(markReach(sc, ammo) * 10) / 10,
+        recordBar: rel(bar),
         area: Math.round(total),
         window: Math.round(most),
       });
@@ -658,16 +811,18 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
   }
 
   for (const c of FLASH_VIEWS) {
-    it(`the flash bound at ${c.id}: no 341x256 CSS px window holds 21,824 CSS px² of the three labels`, async () => {
+    it(`the flash bound at ${c.id}: no 341x256 CSS px window holds 21,824 CSS px² of the three labels, and none holds IMMORTAL's box and the signal together`, async () => {
       const { sc, kills, ammo, imm, page } = await measure(c);
       const grid = `${sc.L.cols}x${sc.L.rows}`;
       const what = `${c.id} (${grid}, scale ${sc.L.s}): kills ${JSON.stringify(round(kills))}, ammo ${JSON.stringify(round(ammo))}, IMMORTAL ${JSON.stringify(round(imm))}`;
       expect(byId(IMMORTAL_ID).textContent, `${what}: IMMORTAL with its widest stats`).toBe(`${IMMORTAL_LABEL}\n${immortalStats(...WIDEST_STATS)}`);
       const most = windowArea([kills, ammo, imm]);
       expect(most, `${what}: the three labels' largest area in a 10° window`).toBeLessThan(G176_AREA);
+      expect(windowArea([ammo, imm]), `${what}: IMMORTAL's box and the signal never in one window`).toBe(Math.max(area(ammo), area(imm)));
+      expectStacked(ammo, kills, what);
       const v = rect(page.view);
       const rel = (b: Box): number[] => round({ left: b.left - v.left, top: b.top - v.top, right: b.right - v.left, bottom: b.bottom - v.top });
-      report.push({ id: c.id, css: [c.w, c.h], dpr: c.dpr, grid: `${grid} s${sc.L.s}`, font: getComputedStyle(byId(AMMO_ID)).fontSize, hint: sc.L.hint, weapon: '', kills: rel(kills), ammo: rel(ammo), immortal: rel(imm), killsCells: [], ammoCells: [], weaponGap: [], area: Math.round(area(kills) + area(ammo) + area(imm)), window: Math.round(most) });
+      report.push({ id: c.id, css: [c.w, c.h], dpr: c.dpr, grid: `${grid} s${sc.L.s}`, font: getComputedStyle(byId(AMMO_ID)).fontSize, hint: sc.L.hint, weapon: '', kills: rel(kills), ammo: rel(ammo), immortal: rel(imm), killsCells: [], ammoCells: [], weaponGap: [], stackGap: Math.round((kills.top - ammo.bottom) * 10) / 10, markReach: Math.round(markReach(sc, ammo) * 10) / 10, area: Math.round(area(kills) + area(ammo) + area(imm)), window: Math.round(most) });
     });
   }
 
@@ -680,17 +835,17 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
     expect(windowArea([at(0, 0, 1000, 1000)]), 'larger than a window: the window').toBe(FLASH_WINDOW_CSS_W * FLASH_WINDOW_CSS_H);
   });
 
-  it("the reason for the window: at desktop-2560 with IMMORTAL's widest stats the three labels' plain sum is over 21,824 CSS px², but no 10° window holds two of them", async () => {
+  it("the reason for the window: at desktop-2560 with IMMORTAL's widest stats the three labels' plain sum is over 21,824 CSS px², but no 10° window holds more than the stacked pair at the bottom left", async () => {
     const c = CASES.find((k) => k.id === 'desktop-2560');
     if (c === undefined) throw new Error('no desktop-2560');
     const { kills, ammo, imm } = await measure(c);
     const total = area(kills) + area(ammo) + area(imm);
     expect(total, 'the plain sum').toBeGreaterThan(G176_AREA);
-    expect(windowArea([kills, ammo, imm]), 'the most in one window: the largest label alone').toBe(Math.max(area(kills), area(ammo), area(imm)));
+    expect(windowArea([kills, ammo, imm]), 'the most in one window: the counter and the signal together, IMMORTAL apart').toBe(area(kills) + area(ammo));
     report.push({ id: 'the plain sum at desktop-2560', css: [c.w, c.h], dpr: c.dpr, grid: '', font: '', hint: false, weapon: '', kills: round(kills), ammo: round(ammo), immortal: round(imm), killsCells: [], ammoCells: [], weaponGap: [], area: Math.round(total), window: Math.round(windowArea([kills, ammo, imm])) });
   });
 
-  it("the control: IMMORTAL's stats uncapped, 20 px on its 1.5 pitch, put more than 21,824 CSS px² in one window at 2560x300, beside the signal", async () => {
+  it("the control: IMMORTAL's stats uncapped, 20 px on its 1.5 pitch, beside the signal put back at the bottom right, put more than 21,824 CSS px² in one window at 2560x300; at the bottom left, as built, the signal is in no window of the box's", async () => {
     const c = FLASH_VIEWS.find((k) => k.id === '2560x300');
     if (c === undefined) throw new Error('no 2560x300');
     const capped = await measure(c);
@@ -698,9 +853,24 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
     Object.assign(byId(IMMORTAL_STATS_ID).style, { fontSize: 'var(--status-font, 12px)', lineHeight: '1.5' });
     expect(getComputedStyle(byId(IMMORTAL_STATS_ID)).fontSize).toBe('20px');
     const imm = box(rect(byId(IMMORTAL_ID)));
-    const most = windowArea([capped.kills, capped.ammo, imm]);
-    expect(most, `uncapped: IMMORTAL ${JSON.stringify(round(imm))}`).toBeGreaterThan(G176_AREA);
-    report.push({ id: 'the stats uncapped at 2560x300', css: [c.w, c.h], dpr: c.dpr, grid: '', font: '', hint: false, weapon: '', kills: round(capped.kills), ammo: round(capped.ammo), immortal: round(imm), killsCells: [], ammoCells: [], weaponGap: [], area: Math.round(area(capped.kills) + area(capped.ammo) + area(imm)), window: Math.round(most) });
+    expect(windowArea([capped.ammo, imm]), `uncapped, the signal at the bottom left: IMMORTAL ${JSON.stringify(round(imm))} alone`).toBe(Math.max(area(capped.ammo), area(imm)));
+    Object.assign(byId(AMMO_ID).style, BOTTOM_RIGHT);
+    const right = box(rect(byId(AMMO_ID)));
+    const most = windowArea([capped.kills, right, imm]);
+    expect(most, `uncapped beside the signal at the bottom right ${JSON.stringify(round(right))}: IMMORTAL ${JSON.stringify(round(imm))}`).toBeGreaterThan(G176_AREA);
+    report.push({ id: 'the stats uncapped at 2560x300, the signal at the bottom right', css: [c.w, c.h], dpr: c.dpr, grid: '', font: '', hint: false, weapon: '', kills: round(capped.kills), ammo: round(right), immortal: round(imm), killsCells: [], ammoCells: [], weaponGap: [], area: Math.round(area(capped.kills) + area(right) + area(imm)), window: Math.round(most) });
+  });
+
+  it("the negative control: the signal put back at the bottom right, its bottom the counter's, meets the map's square on the 393x851 phone", async () => {
+    const phone: Case = { id: 'the 393x851 phone at dpr 2.75', w: 393, h: 851, dpr: 2.75 };
+    const { sc, kills, ammo, imm, hint } = await measure(phone);
+    if (sc.map === null) throw new Error('no map on the phone');
+    expect(clashes(sc, ammo, kills, imm, hint), `as built: the signal ${JSON.stringify(round(ammo))} clear`).toEqual([]);
+    Object.assign(byId(AMMO_ID).style, BOTTOM_RIGHT);
+    const right = box(rect(byId(AMMO_ID)));
+    expect([right.bottom, getComputedStyle(byId(AMMO_ID)).right], 'at the bottom right, 4 px in').toEqual([expect.closeTo(kills.bottom, 1), '4px']);
+    const met = clashes(sc, right, kills, imm, hint);
+    expect(met.some((x) => x.startsWith('the map')), `the signal at the bottom right ${JSON.stringify(round(right))}: ${met.join('; ')}`).toBe(true);
   });
 
   it('the negative control: the folded Fold at 12 px puts the signal over the launcher', async () => {
@@ -720,11 +890,12 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
     expect(`${sc.L.cols}x${sc.L.rows}`).toBe('106x9');
     const ammo = byId(AMMO_ID);
     const where = { kills: box(rect(byId(KILLS_ID))), imm: box(rect(byId(IMMORTAL_ID))) };
-    expect(clashes(sc, box(rect(ammo)), where.kills, where.imm, null), 'at the bottom right: clear').toEqual([]);
+    const central = (x: string): boolean => x.startsWith('aim') || x === 'the centre';
+    expect(clashes(sc, box(rect(ammo)), where.kills, where.imm, null).filter(central), 'as placed: clear of the aim mark and the centre').toEqual([]);
     Object.assign(ammo.style, { top: '4px', bottom: 'auto', left: '50%', right: 'auto', transform: 'translateX(-50%)', whiteSpace: 'pre' });
     const b = box(rect(ammo));
     const c = clashes(sc, b, where.kills, where.imm, null);
-    expect(c.some((x) => x.startsWith('aim') || x === 'the centre'), `the signal ${JSON.stringify(round(b))}: ${c.join('; ')}`).toBe(true);
+    expect(c.some(central), `the signal ${JSON.stringify(round(b))}: ${c.join('; ')}`).toBe(true);
   });
 });
 
@@ -788,9 +959,12 @@ describe("main.ts shows the Session's kills and ammo state (?agent=1&lockstep=1)
     }
   });
 
-  it('LOW AMMO at 5 rounds and OUT OF AMMO at 0, each on its own frame, with the status line saying each once; with fire held through the refill the box never hides and nothing more is said; the counter unchanged', () => {
+  it("LOW AMMO at 5 rounds and OUT OF AMMO at 0, each on its own frame, with the status line saying each once; with fire held through the refill the box never hides and nothing more is said; the counter unchanged; no frame writes either label's style", () => {
     const g = hook();
     const w = writes([AMMO_ID, AMMO_STATUS_ID]);
+    // Their places are the CSSOM's from mount on: no upload writes either label's style.
+    const styled = new MutationObserver(() => {});
+    for (const id of [KILLS_ID, AMMO_ID]) styled.observe(byId(id), { attributes: true, attributeFilter: ['style'] });
     try {
       const seen: [number, number][] = [];
       let prev = byId(AMMO_ID).hidden ? AMMO_OFF : -1;
@@ -824,8 +998,10 @@ describe("main.ts shows the Session's kills and ammo state (?agent=1&lockstep=1)
       expect(hides.takeRecords(), 'never hidden').toEqual([]);
       hides.disconnect();
       expect(w.texts(AMMO_STATUS_ID), 'no further message').toEqual([]);
+      expect(styled.takeRecords(), "every frame of the drain and the refill: no write to either label's style").toEqual([]);
     } finally {
       w.stop();
+      styled.disconnect();
     }
   });
 
@@ -848,12 +1024,14 @@ describe("main.ts shows the Session's kills and ammo state (?agent=1&lockstep=1)
     expect(hook().session?.options).toMatchObject({ mono: false, threatPreset: 'default', cvd: null });
   });
 
-  it('the labels sit above #hint while it shows (fewer than 40 columns), follow its text when it re-wraps at a width that keeps the grid, and are 4 px in again once it hides', async () => {
+  it('the labels sit above #hint while it shows (fewer than 40 columns), the signal over the counter, follow its text when it re-wraps at a width that keeps the grid, and are 4 px in again once it hides', async () => {
     const grid = (): string => /grid=(\d+x\d+)/.exec(page.stage.dataset['layout'] ?? '')?.[1] ?? '';
-    /** The counter, and the signal when it shows, just above #hint. */
+    /** The counter just above #hint, and the signal (it shows here) just above the counter, left-aligned with it. */
     const sitsAbove = (): boolean => {
       const h = rect(page.hint);
-      return shown(byId(KILLS_ID)) && [KILLS_ID, AMMO_ID].every((id) => !shown(byId(id)) || Math.abs(rect(byId(id)).bottom - (h.top - 4)) < 0.5);
+      const k = rect(byId(KILLS_ID));
+      const a = rect(byId(AMMO_ID));
+      return shown(byId(KILLS_ID)) && shown(byId(AMMO_ID)) && Math.abs(k.bottom - (h.top - 4)) < 0.5 && Math.abs(a.bottom - (k.top - 4)) < 0.5 && Math.abs(a.left - k.left) < 0.5;
     };
     let prev: { grid: string; hint: number } | null = null;
     let rewraps = 0;
@@ -864,7 +1042,7 @@ describe("main.ts shows the Session's kills and ammo state (?agent=1&lockstep=1)
         () => (page.stage.dataset['layout'] ?? '').startsWith(`dev=${Math.round(w * devicePixelRatio)}x`) && !page.hint.hidden && page.view.style.getPropertyValue('--status-bottom') === `${rect(page.hint).height + 4}px`,
         `${w} px: laid out, the hint shown and measured`,
       );
-      expect(sitsAbove(), `${w} px: both labels just above #hint`).toBe(true);
+      expect(sitsAbove(), `${w} px: the counter just above #hint, the signal just above the counter`).toBe(true);
       const now = { grid: grid(), hint: rect(page.hint).height };
       if (prev !== null && prev.grid === now.grid && prev.hint !== now.hint) rewraps++;
       prev = now;
@@ -873,5 +1051,62 @@ describe("main.ts shows the Session's kills and ammo state (?agent=1&lockstep=1)
     await browserPage.viewport(360, 640);
     await until(() => page.hint.hidden && page.view.style.getPropertyValue('--status-bottom') === '4px', 'the hint hidden');
     expect(rect(byId(KILLS_ID)).bottom).toBeCloseTo(rect(page.view).bottom - 4, 1);
+  });
+
+  it("through resizes that change the grid's rows (a shrink at once, a grow held, then applied) and its columns, the signal at its longest never meets the square of the map the Session draws (Session.map) and stays over the counter, left-aligned with it; no resize or upload writes either label's style", async () => {
+    const g = hook();
+    const ammo = byId(AMMO_ID);
+    expect([g.session?.ammoState, shown(ammo), ammo.textContent], 'out of ammo with a gun in hand, the countdown at its start: the longest text').toEqual([AMMO_OUT + 5, true, ammoText(AMMO_OUT + 5)]);
+    const styled = new MutationObserver(() => {});
+    for (const id of [KILLS_ID, AMMO_ID]) styled.observe(byId(id), { attributes: true, attributeFilter: ['style'] });
+    /** The layout main.ts solves for its measured stage once no row grow is held (solve.ts settleLayout). */
+    const settled = (L: Layout): Layout => solveLayout({ devW: L.devW, devH: L.devH });
+    /** The signal against the map the Session drew at the applied layout: never in its square, over the counter. */
+    const check = (what: string): { rows: number; font: string } => {
+      const L = g.layout();
+      const s = g.session;
+      if (L === null || s === null) throw new Error(`${what}: no layout`);
+      const m = s.map.rect;
+      expect(m.h, `${what}: a map`).toBeGreaterThan(0);
+      const st = rect(page.stage);
+      const d = devicePixelRatio;
+      const sq: Box = { left: st.left + (L.marginX + m.c0 * L.cellW) / d, top: st.top + (L.marginY + m.r0 * L.cellH) / d, right: st.left + (L.marginX + L.cols * L.cellW) / d, bottom: st.top + (L.marginY + L.rows * L.cellH) / d };
+      const a = box(rect(ammo));
+      expect(meets(a, sq), `${what} (${L.cols}x${L.rows}): the signal ${JSON.stringify(round(a))}, the map ${JSON.stringify(round(sq))}`).toBe(false);
+      expectStacked(a, box(rect(byId(KILLS_ID))), what);
+      return { rows: L.rows, font: getComputedStyle(ammo).fontSize };
+    };
+    const seen: { size: string; held: boolean; rows: number; font: string }[] = [];
+    try {
+      for (const [w, h] of [[393, 851], [393, 700], [393, 800], [393, 640], [851, 393], [640, 360], [1366, 235], [393, 851]] as const) {
+        await browserPage.viewport(w, h);
+        // Laid out at this size: a shrink or a change of columns applies at once; a grow of the rows is held for
+        // LAYOUT_GROW_HOLD_MS, the device size taken and the rows kept, then applies.
+        await until(() => {
+          const L = g.layout();
+          const st = rect(page.stage);
+          return L !== null && L.devW === Math.round(st.width * devicePixelRatio) && Math.abs(L.devH - st.height * devicePixelRatio) <= 1;
+        }, `${w}x${h}: laid out`);
+        const L = g.layout();
+        if (L === null) throw new Error('no layout');
+        const held = L.rows !== settled(L).rows;
+        seen.push({ size: `${w}x${h}`, held, ...check(`${w}x${h}${held ? ', a row grow held' : ''}`) });
+        if (held) {
+          await until(() => {
+            const now = g.layout();
+            return now !== null && now.rows === settled(now).rows;
+          }, `${w}x${h}: the grow applied`);
+          seen.push({ size: `${w}x${h}`, held: false, ...check(`${w}x${h}, the grow applied`) });
+        }
+      }
+      const narrow = seen.filter((e) => e.size.startsWith('393x'));
+      expect(new Set(narrow.map((e) => e.font)).size, `one font step at 393 px wide: ${JSON.stringify(narrow)}`).toBe(1);
+      expect(new Set(narrow.map((e) => e.rows)).size, `the rows change at 393 px wide: ${JSON.stringify(narrow)}`).toBeGreaterThan(2);
+      expect(seen.some((e) => e.held), `a row grow held: ${JSON.stringify(seen)}`).toBe(true);
+      expect(styled.takeRecords(), "no resize or upload wrote either label's style").toEqual([]);
+    } finally {
+      styled.disconnect();
+      await browserPage.viewport(360, 640);
+    }
   });
 });
