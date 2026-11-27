@@ -59,7 +59,9 @@
 // reaches (decodeSimInto's combat bounds), and nothing changes.
 //
 // The replays, the sections and the twin restores are tests/session/snapshot-
-// twins.ts's; the dry run's are checked in tests/session/snapshot-dry-run.test.ts.
+// twins.ts's; the dry run's are checked in tests/session/snapshot-dry-run.test.ts,
+// and the key-doors run's (its doors among them) in
+// tests/session/snapshot-key-doors.test.ts.
 
 import { describe, expect, it } from 'vitest';
 import { parseLevel } from '../../src/core/level/format.ts';

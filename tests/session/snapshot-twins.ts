@@ -34,6 +34,11 @@ export const SWITCH: Case = { name: 'weapon-switch', level: 'typesetter-test' };
  * the fist's strikes and its kill, the drop taken, the refill, and the count running again.
  */
 export const DRY: Case = { name: 'dry-run', level: 'typesetter-test' };
+/**
+ * The key-doors run (tools/bots/key-doors.ts): immortal mode on, key 2 taken, a use refused at the `!` door, the `?`
+ * door opened, waiting open, shutting fully and at rest again, the three locked doors framed in view.
+ */
+export const KEYS: Case = { name: 'key-doors', level: 'typesetter-test' };
 
 export interface Sections {
   /** Everything up to the render section's length field. */
