@@ -1,17 +1,19 @@
 // ?record=1 (task 1.9; plan: "Session API and agent interfaces"): the browser
 // records each tick's TickIntent into preallocated arrays and offers the run
 // as .replay.txt text. The text parses, and replaying it gives the live run's
-// per-tick simHash; marks land at their tick; a full recorder keeps the start
-// (a replay always runs from tick 0) and counts what it dropped. The text is
-// the lowest intent= version that holds the run: v4 with a fractional strafe,
-// v3 with the fist, v2 with an immortal toggle, else v1.
+// per-tick simHash (the live Session is made with the dev formats,
+// core/dev-formats.ts, which hold the sim hash); marks land at their tick; a
+// full recorder keeps the start (a replay always runs from tick 0) and counts
+// what it dropped. The text is the lowest intent= version that holds the run:
+// v4 with a fractional strafe, v3 with the fist, v2 with an immortal toggle,
+// else v1.
 
 import { describe, expect, it } from 'vitest';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { DEFAULT_RENDER_OPTIONS, withOptions } from '../../src/core/options.ts';
 import { expandReplay, parseReplay, REPLAY_COLUMNS_COMMENT, REPLAY_COLUMNS_COMMENT_V2, REPLAY_MAX_LINE, REPLAY_MAX_TICKS } from '../../src/core/replay/format.ts';
 import { createIntentRecorder, MARK_NOTE_MAX, recordingHeader } from '../../src/core/replay/recorder.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
-import { createSession } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { level, REPLAY_TIMEOUT_MS } from '../determinism/shared.ts';
 

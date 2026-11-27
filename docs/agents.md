@@ -44,18 +44,33 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   frame's first tick takes the keyboard's latched presses.
 - **Errors.** A bad level, layout, option, intent or snapshot throws
   `SessionError` and changes nothing.
-- **The dev formats** (revised before Stage 2, on 2026-11-26, at the user's request; the plan's page-size follow-up): the golden and
-  annotated frames, `planeHashes()` and `state()`'s summary live in
-  `src/core/dev-formats.ts` (`DEV_FORMATS`), which `SessionConfig.devFormats`
-  hands the Session. Its `createSession` is `session.ts`'s with them, and every
-  test, tool and helper that reads them makes its Session through it
-  (`replay/run.ts`, `tools/play.ts`, the bots, `web/harness.ts`); `main.ts`
-  passes them only behind `__DEV_TOOLS__`, so the dev and preview builds have
-  the whole API and production bundles none of their code
-  (`tests/build/dist.test.ts`; `tools/dist-check.ts DEV_FORMAT_MARKS`). Without
-  them `frame('golden')`, `frame('annotated')`, `planeHashes()` and `state()`
-  throw `SessionError`; the copy text, the cells, snapshots, `simHash` and
-  every getter are the same either way (`tests/session/dev-formats.test.ts`).
+- **The dev formats** (revised before Stage 2, on 2026-11-26, and for the
+  snapshot codec on 2026-11-27, at the user's request; the plan's page-size
+  follow-up): the golden and annotated frames, `planeHashes()`, `state()`'s
+  summary and the snapshot codec behind `snapshot()`, `restore()` and
+  `simHash()` live in `src/core/dev-formats.ts` (`DEV_FORMATS`), which
+  `SessionConfig.devFormats` hands the Session. Its `createSession` is
+  `session.ts`'s with them, and every test, tool and helper that reads them
+  makes its Session through it (`replay/run.ts`, `tools/play.ts`, the bots,
+  `web/harness.ts`); `main.ts` passes them only behind `__DEV_TOOLS__`, so the
+  dev and preview builds have the whole API, `window.__glyph.session`'s
+  included, and production bundles none of their code
+  (`tests/build/dist.test.ts`; `tools/dist-check.ts DEV_FORMAT_MARKS`). The
+  production page calls none of the seven: it reads the frame as `'cells'`,
+  copy reads `'text'`, and nothing in it snapshots, restores or hashes the
+  sim. The codec reaches the Session's state through one `SessionIO` object
+  (`session.ts`), which only a Session given the formats builds, the one path
+  from them into its private state: the sim, the flash governor, the actor
+  pass's render state, the shot and hit records and the grid's projection,
+  the option bits, the degrade step and the untypeset ticks, a restore's
+  `set()` (the options from their bits, the degrade step and the untypeset
+  ticks, the `options` getter's object rebuilt on its next read) and the
+  Session's typeset. The snapshot's bytes are the same wherever the codec
+  lives. Without the formats `frame('golden')`, `frame('annotated')`,
+  `planeHashes()`, `state()`, `snapshot()`, `restore()` and `simHash()` throw
+  `SessionError`, naming the call and the dev formats, and change nothing; the
+  copy text, the cells and every getter are the same either way
+  (`tests/session/dev-formats.test.ts`).
 - **Layouts** are the presets in `src/core/layout/presets.ts` (one per device row
   of the plan's layout table), or a size the solver turns into a grid, or a
   solved `Layout` (the browser's). A layout object must pass
@@ -88,7 +103,9 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   versions), and so is a bad shot record (`'snapshot has a bad shot record'`)
   or hit record (`'snapshot has a bad hit record'`: another length, another
   creature count than the level's, or a ledger the snapshot's own sim, its
-  immortal mode and armor, cannot hold).
+  immortal mode and armor, cannot hold). `snapshot()`, `restore()` and
+  `simHash()` are dev formats (above): a Session made without them refuses
+  each.
 - **The shot record** (`src/core/render/shot-record.ts`): the player's last 96
   shots, the fewest that keep a launcher shot, under continuous rifle fire
   after it, through its shell's longest flight (its time-out, about 180 cells

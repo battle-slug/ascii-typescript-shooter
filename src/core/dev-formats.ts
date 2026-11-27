@@ -1,23 +1,32 @@
 // The Session's dev formats (plan: "Session API and agent interfaces",
 // "Determinism and golden frames"; the page-size follow-up, "Split them out of
-// the production entry"): the golden and annotated frames, the plane hashes and
-// state()'s sim summary, which core/session.ts reads through SessionConfig
-// devFormats.
+// the production entry"): the golden and annotated frames, the plane hashes,
+// state()'s sim summary, and the snapshot codec behind snapshot(), restore()
+// and simHash(), which core/session.ts reads through SessionConfig devFormats.
 //
 // - Tests, tools, the browser harness and the dev and preview builds read
 //   them. The production page never does: main.ts reads the frame as 'cells',
-//   the copy path reads 'text', and state()'s readers (the debug HUD and the
-//   agent hook) are dev-only. So main.ts passes DEV_FORMATS only behind
+//   the copy path reads 'text', state()'s readers (the debug HUD and the agent
+//   hook) are dev-only, and nothing in the page snapshots, restores or hashes
+//   the sim (the replay hashes, the twin restores, tools/play.ts and agents
+//   through the hook do). So main.ts passes DEV_FORMATS only behind
 //   __DEV_TOOLS__, and a production build bundles none of this module and
 //   none of the formats it reads (tests/build/dist.test.ts; tools/dist-check.ts
 //   DEV_FORMAT_MARKS). Its constants are pure calls, as are the role names of
 //   cells/annotate.ts, the plane list of cells/planes.ts and the default
 //   golden header of cells/text.ts, so a page where nothing reads them drops
 //   them. Core never reads the flag.
+// - The codec reaches the Session's state through its SessionIO
+//   (core/session.ts), which only a Session given the formats builds: the
+//   sim, the flash governor, the actor pass's render state, the shot and hit
+//   records and the grid's projection, the option bits, the degrade step and
+//   the untypeset ticks, a restore's set() and the Session's typeset. Its bytes
+//   are SNAPSHOT_VERSION's layout (core/session.ts).
 // - createSession here is core/session.ts createSession with them: every test,
 //   tool and helper that reads them makes its Session through it (replay/run.ts,
-//   tools/play.ts, the bots, web/harness.ts, the tests). The formats only read
-//   the Session's current frame, or its sim and hit record, so a Session with
+//   tools/play.ts, the bots, web/harness.ts, the tests). The frames, the plane
+//   hashes and the summary only read the Session's current frame, or its sim
+//   and hit record, and the codec writes only on a restore, so a Session with
 //   them serves everything else exactly as one without them
 //   (tests/session/dev-formats.test.ts).
 
@@ -27,13 +36,30 @@ import { serializeFrame, type GoldenHeader } from './cells/text.ts';
 import { GEN_HASH as FONT_HASH } from './font/glyphs.gen.ts';
 import { BAM_TURN } from './math/angle.ts';
 import { fnv1a32, hex32 } from './math/hash.ts';
+import { isDegradeStep, optionsFromBits } from './options.ts';
 import { Species } from './render/contracts.ts';
-import type { HitRecord } from './render/hit-record.ts';
-import { createSession as createBareSession, type ActorSummary, type DevFormats, type PickupSummary, type ProjectileSummary, type Session, type SessionConfig, type SimSummary, type WarningSummary } from './session.ts';
-import { CreatureState, killCount, PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
-import type { Sim } from './sim/state.ts';
+import { createFlashGovernor, decodeGovernor, encodeGovernor } from './render/flash-governor.ts';
+import { createHitRecord, decodeHitRecord, encodeHitRecord, type HitRecord } from './render/hit-record.ts';
+import { createShotRecord, decodeShotRecord, encodeShotRecord } from './render/shot-record.ts';
+import {
+  createSession as createBareSession,
+  SessionError,
+  SNAPSHOT_VERSION,
+  type ActorSummary,
+  type DevFormats,
+  type PickupSummary,
+  type ProjectileSummary,
+  type Session,
+  type SessionConfig,
+  type SessionIO,
+  type SimSummary,
+  type WarningSummary,
+} from './session.ts';
+import { ACTOR_HEADER_BYTES, CreatureState, killCount, PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
+import { creatureByteOffset, decodeSimInto, encodeSim, simHash, simStateBytes, type Sim } from './sim/state.ts';
 import { NO_SLOT } from './sim/warn.ts';
 import { TUNING } from './tuning.ts';
+import { actorRenderValid, decodeActorRender, encodeActorRender, resetActorRender } from './typeset/actor-pass.ts';
 import { SPECIES_LETTERS } from './typeset/classes.ts';
 import { paletteTexture } from './typeset/palette.ts';
 import { GEN_HASH as RAMP_HASH } from './typeset/tone-ramp.gen.ts';
@@ -117,6 +143,124 @@ function contentHashes(): Readonly<Pick<GoldenHeader, 'font' | 'ramp' | 'palette
   });
 }
 
+// The snapshot codec (core/session.ts SNAPSHOT_VERSION's layout).
+const SNAP_MAGIC = [0x47, 0x53, 0x45, 0x53] as const;
+const SNAP_HEAD = 12;
+const SNAP_TAIL = 13;
+/** The render section's grid prefix: cols, rows, M. */
+const RENDER_GRID = 6;
+
+/** Session.snapshot(): the sim, the options, the degrade step, the untypeset ticks, the governor, the render section behind its grid, the shot record and the hit record. */
+function encodeSnapshot(io: SessionIO): Uint8Array<ArrayBuffer> {
+  const governor = io.governor;
+  const p = io.proj;
+  const s = encodeSim(io.sim);
+  const gv = governor === null ? new Uint8Array(0) : encodeGovernor(governor);
+  const ar = encodeActorRender(io.actors);
+  const rn = RENDER_GRID + ar.length;
+  const sr = encodeShotRecord(io.shots);
+  const hr = encodeHitRecord(io.hits);
+  const out = new Uint8Array(SNAP_HEAD + s.length + SNAP_TAIL + gv.length + 4 + rn + 4 + sr.length + 4 + hr.length);
+  const v = new DataView(out.buffer);
+  out.set(SNAP_MAGIC, 0);
+  v.setUint32(4, SNAPSHOT_VERSION, true);
+  v.setUint32(8, s.length, true);
+  out.set(s, SNAP_HEAD);
+  const t = SNAP_HEAD + s.length;
+  v.setUint32(t, io.bits, true);
+  v.setUint8(t + 4, io.step);
+  v.setUint32(t + 5, io.waiting, true);
+  v.setUint32(t + 9, gv.length, true);
+  out.set(gv, t + SNAP_TAIL);
+  const r = t + SNAP_TAIL + gv.length;
+  v.setUint32(r, rn, true);
+  v.setUint16(r + 4, p.N, true);
+  v.setUint16(r + 6, p.rows, true);
+  v.setUint16(r + 8, p.M, true);
+  out.set(ar, r + 4 + RENDER_GRID);
+  const q = r + 4 + rn;
+  v.setUint32(q, sr.length, true);
+  out.set(sr, q + 4);
+  const h = q + 4 + sr.length;
+  v.setUint32(h, hr.length, true);
+  out.set(hr, h + 4);
+  return out;
+}
+
+/**
+ * Session.restore(): every section is checked before anything changes (a bad one throws SessionError), then the sim,
+ * the governor, both records and the render section are decoded into the Session, the options, the degrade step and
+ * the untypeset ticks set, and the restore's typeset run. On the snapshot's own grid the render state then goes back
+ * to the snapshot's; on another grid the Session keeps what that typeset leaves, as a layout change does.
+ */
+function restoreSnapshot(io: SessionIO, bytes: Uint8Array): void {
+  if (!(bytes instanceof Uint8Array) || bytes.length < SNAP_HEAD + SNAP_TAIL) throw new SessionError('not a session snapshot (too short)');
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let i = 0; i < SNAP_MAGIC.length; i++) if (bytes[i] !== SNAP_MAGIC[i]) throw new SessionError('not a session snapshot (bad magic)');
+  const version = v.getUint32(4, true);
+  if (version !== SNAPSHOT_VERSION) throw new SessionError(`unsupported snapshot version ${version}: this build restores version ${SNAPSHOT_VERSION} only`);
+  const n = v.getUint32(8, true);
+  if (bytes.length < SNAP_HEAD + n + SNAP_TAIL) throw new SessionError('snapshot length does not match its header');
+  const t = SNAP_HEAD + n;
+  const gn = v.getUint32(t + 9, true);
+  const r = t + SNAP_TAIL + gn;
+  if (bytes.length < r + 4) throw new SessionError('snapshot length does not match its header');
+  const rn = v.getUint32(r, true);
+  const q = r + 4 + rn;
+  if (bytes.length < q + 4 || rn < RENDER_GRID) throw new SessionError('snapshot length does not match its header');
+  const qn = v.getUint32(q, true);
+  const hq = q + 4 + qn;
+  if (bytes.length < hq + 4) throw new SessionError('snapshot length does not match its header');
+  // The hit record ends the snapshot.
+  const hn = v.getUint32(hq, true);
+  if (bytes.length !== hq + 4 + hn) throw new SessionError('snapshot length does not match its header');
+  const { sim, governor } = io;
+  const bits = v.getUint32(t, true);
+  const step = v.getUint8(t + 4);
+  const waiting = v.getUint32(t + 5, true);
+  const gv = bytes.subarray(t + SNAP_TAIL, r);
+  if (governor === null ? gn !== 0 : !decodeGovernor(createFlashGovernor(governor.sources), gv)) throw new SessionError('snapshot has a bad flash governor state');
+  const ar = bytes.subarray(r + 4 + RENDER_GRID, q);
+  if (!actorRenderValid(ar)) throw new SessionError('snapshot has a bad render state');
+  const sb = bytes.subarray(q + 4, hq);
+  if (!decodeShotRecord(createShotRecord(), sb)) throw new SessionError('snapshot has a bad shot record');
+  // Its length, a creature count equal to this level's, and a ledger the snapshot's own sim can hold: its immortal
+  // mode and armor, the actor header's u8 @17 and i32 @4, read only from a sim section of this level's length
+  // (from any other, off with no armor, which only an empty ledger passes; decodeSimInto then refuses it).
+  const hb = bytes.subarray(hq + 4);
+  const fits = n === simStateBytes(sim);
+  const ah = SNAP_HEAD + creatureByteOffset(sim, 0) - ACTOR_HEADER_BYTES;
+  if (!decodeHitRecord(createHitRecord(sim.act.n), hb, fits && v.getUint8(ah + 17) === 1, fits ? v.getInt32(ah + 4, true) : 0)) throw new SessionError('snapshot has a bad hit record');
+  if (!isDegradeStep(step)) throw new SessionError('snapshot has a bad degrade step');
+  if (optionsFromBits(bits) === null) throw new SessionError('snapshot has unknown option bits');
+  const res = decodeSimInto(sim, bytes.subarray(SNAP_HEAD, SNAP_HEAD + n));
+  if (!res.ok) throw new SessionError(`snapshot: ${res.reason}`);
+  if (governor !== null) decodeGovernor(governor, gv);
+  // World points, ticks and counts: kept on any grid. Typesets read them and never write them, so they need no second decode below.
+  decodeShotRecord(io.shots, sb);
+  decodeHitRecord(io.hits, hb, sim.act.immortal === 1, sim.act.armor);
+  const p = io.proj;
+  const sameGrid = v.getUint16(r + 4, true) === p.N && v.getUint16(r + 6, true) === p.rows && v.getUint16(r + 8, true) === p.M;
+  // On another grid the latches carry, and the bearing-keyed offsets and the size list reset, as on a layout change.
+  decodeActorRender(io.actors, ar);
+  if (!sameGrid) resetActorRender(io.actors);
+  io.set(bits, step, waiting);
+  io.render();
+  // On the snapshot's own grid that typeset only shows the restored state: the
+  // render state goes back to the snapshot's, so the next typeset continues
+  // from it as the source would. On another grid it is the typeset of a layout
+  // change at this tick, and the session keeps all it leaves, as a layout
+  // change does: the size list and the sticky offsets it latched afresh, the
+  // latches it moved, the governor advanced by the untypeset ticks. So the run
+  // on is that layout change's, byte for byte, but for the frames' layoutId,
+  // which counts each session's own layouts.
+  if (sameGrid) {
+    io.set(bits, step, waiting);
+    if (governor !== null) decodeGovernor(governor, gv);
+    decodeActorRender(io.actors, ar);
+  }
+}
+
 // Pure calls, so a production build, where nothing reads them, drops them.
 /** Content hashes for golden headers; lut is '-' until typeset/edge-lut.ts exists (Stage 2). */
 export const CONTENT_HASHES = /* @__PURE__ */ contentHashes();
@@ -127,6 +271,9 @@ export const DEV_FORMATS: DevFormats = /* @__PURE__ */ Object.freeze<DevFormats>
   annotated: annotateFrame,
   planeHashes,
   summary: summarise,
+  snapshot: encodeSnapshot,
+  restore: restoreSnapshot,
+  simHash: (io) => simHash(io.sim),
 });
 
 /** core/session.ts createSession with the dev formats: the whole Session API, for tests, tools and the dev and preview builds. */

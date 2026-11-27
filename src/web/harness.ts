@@ -10,8 +10,8 @@
 // setOptions() is main.ts's option path: the Session re-renders at the current
 // tick and the palette row and texture follow (render-options.ts).
 // Dev and preview builds only. Its Session carries the dev formats
-// (core/dev-formats.ts createSession): the tests read state(), planeHashes()
-// and the annotated frame through it.
+// (core/dev-formats.ts createSession): the tests read state(), planeHashes(),
+// the annotated frame and the sim hash through it.
 
 import { createSession } from '../core/dev-formats.ts';
 import type { Layout } from '../core/layout/solve.ts';
