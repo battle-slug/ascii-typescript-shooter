@@ -33,11 +33,30 @@
 // not climb through, a sill, a ledge and a lift are openings and floor like
 // any other.
 //
+// roomDepths finds the rooms the map shows from a start cell (the player's):
+// a breadth-first search over cells by depth. For d = 0, 1 and 2:
+// - flood: from the cells at depth d, every open neighbour reached without
+//   entering another room takes depth d. A doorway's cell steps into any open
+//   cell; any other cell steps within its own kind;
+// - cross: from the room and corridor cells at depth d, a neighbour across a
+//   doorway or a mouth (into a doorway, or from a room's cell into a
+//   corridor's, or back) takes depth d + 1; from depth 2, doorway cells only.
+// Last, the doorway cells at 3 flood through their own doorway at 3, so each
+// doorway out of a depth-2 room is there whole: a 2-cell door shows its whole
+// block. Every other cell, rock included, is UNREACHED. So the player's room
+// is at 0, and in a doorway the doorway and every room it joins (nothing
+// flips while the player stands in it); the rooms one and two doorways away
+// are at 1 and 2; and a corridor three links away is not reached, so its
+// mouth shows as an opening in the outer room's wall.
+//
 // Every step is symmetric in x and y and independent of scan order: no axis
-// goes first, and no cell order decides a kind. Integer scans and one queue,
-// no floats, so the kinds are the same in every engine. roomKinds allocates
-// the kinds, a room number per cell and a queue, each of the grid's size,
-// and keeps only the kinds; it reads nothing outside the grid.
+// goes first, and no cell order decides a kind or a depth. Integer scans and
+// one queue, no floats, so the results are the same in every engine. Neither
+// function reads anything outside the grid. roomKinds allocates the kinds, a
+// room number per cell and a queue, each of the grid's size, and keeps only
+// the kinds. roomDepths is a pure function of its start cell, whatever its
+// buffers held, and allocates nothing; the map reruns it only when the
+// player's cell changes.
 
 import { Tag, type WorldGrid } from './contracts.ts';
 
@@ -57,7 +76,10 @@ export const RoomKind = Object.freeze({
 export const CORE = 3;
 /** The longest a passage set may be (the longer side of its bounding box) and still be a gap or a nook. */
 export const SHORT = 3;
+/** roomDepths' depth for a cell it does not reach: past the doorways out of the rooms two away, or rock. */
+export const UNREACHED = 255;
 
+const SOLID = RoomKind.solid;
 const ROOM = RoomKind.room;
 const CORRIDOR = RoomKind.corridor;
 const DOORWAY = RoomKind.doorway;
@@ -162,4 +184,57 @@ export function roomKinds(g: WorldGrid): Uint8Array {
     }
   }
   return kind;
+}
+
+/**
+ * Writes into `depth` each cell's distance in rooms from cell `start` (see the
+ * header): 0 in the start's room (in a doorway, the doorway and every room it
+ * joins), 1 and 2 in the rooms one and two doorways or mouths away, 3 in each
+ * whole doorway out of a depth-2 room, UNREACHED everywhere else, and
+ * everywhere when `start` is rock or off the grid. `kind` is roomKinds' output
+ * for a `w`-wide grid; `depth` and `q` have a slot per cell. Allocation-free.
+ */
+export function roomDepths(kind: Uint8Array, w: number, start: number, depth: Uint8Array, q: Int32Array): void {
+  depth.fill(UNREACHED);
+  const n = kind.length;
+  if (!Number.isInteger(start) || start < 0 || start >= n || kind[start] === SOLID) return;
+  depth[start] = 0;
+  q[0] = start;
+  let head = 0;
+  let tail = 1;
+  for (let d = 0; d <= 3; d++) {
+    // Flood: a doorway's cell steps into any open cell (at depth 3 into its own doorway only), any other cell within its kind.
+    for (let k = head; k < tail; k++) {
+      const i = q[k] ?? 0;
+      const ki = kind[i] ?? SOLID;
+      for (let e = 0; e < 4; e++) {
+        const j = neighbour(i, e, w, n);
+        if (j < 0 || depth[j] !== UNREACHED) continue;
+        const kj = kind[j] ?? SOLID;
+        if (kj === SOLID) continue;
+        if (ki === DOORWAY ? d < 3 || kj === DOORWAY : kj === ki) {
+          depth[j] = d;
+          q[tail++] = j;
+        }
+      }
+    }
+    if (d === 3) break;
+    // Cross: from this depth's room and corridor cells into a doorway, or over a mouth, at d + 1; from depth 2 into doorways only.
+    const end = tail;
+    for (let k = head; k < end; k++) {
+      const i = q[k] ?? 0;
+      const ki = kind[i] ?? SOLID;
+      if (ki === DOORWAY) continue;
+      for (let e = 0; e < 4; e++) {
+        const j = neighbour(i, e, w, n);
+        if (j < 0 || depth[j] !== UNREACHED) continue;
+        const kj = kind[j] ?? SOLID;
+        if (kj !== SOLID && kj !== ki && (d < 2 || kj === DOORWAY)) {
+          depth[j] = d + 1;
+          q[tail++] = j;
+        }
+      }
+    }
+    head = end;
+  }
 }

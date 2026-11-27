@@ -999,8 +999,8 @@ describe('roomKinds at the limits', () => {
     const k = roomKinds(g);
     expect(kindRuleBreaks(g, k)).toEqual([]);
     const c = census(k, g.w);
-    expect(c.rooms).toBeGreaterThan(50);
-    expect(c.corridors).toBeGreaterThan(50);
+    expect(c.rooms).toBeGreaterThan(200);
+    expect(c.corridors).toBeGreaterThan(200);
     expect(c.doorways).toBeGreaterThan(10);
     expect(asymmetry(g)).toEqual([]);
   }, 120_000);
@@ -1242,7 +1242,7 @@ describe('roomDepths at the limits', () => {
     expect(Array.from(depthsFrom(k, 3, 0))).toEqual(Array.from({ length: 9 }, () => 255));
   });
 
-  it(`the largest level (${LEVEL_MAX_DIM}×${LEVEL_MAX_DIM}), and the same grid with doors: from every 97th open cell the search equals the oracle`, () => {
+  it(`the largest level (${LEVEL_MAX_DIM}×${LEVEL_MAX_DIM}), and the same grid with doors: from every 97th open cell the search equals the oracle, and reaches depth 2 from most and 3 from some`, () => {
     const g = parsed(bigLevelText(stream(11, 'map-rooms/big'))).grid;
     const doors = remapGrid(g, g.w, g.h, (x, y) => y * g.w + x);
     let placed = 0;
@@ -1255,10 +1255,11 @@ describe('roomDepths at the limits', () => {
     expect(placed).toBeGreaterThan(100);
     for (const grid of [g, doors]) {
       const k = roomKinds(grid);
-      const open = openCells(k);
-      expect(oracleBreaks(k, grid.w, open.filter((_, t) => t % 97 === 0))).toEqual([]);
-      const far = open.map((s) => depthsFrom(k, grid.w, s)).filter((_, t) => t % 997 === 0);
-      expect(far.some((d) => d.includes(3))).toBe(true);
+      const starts = openCells(k).filter((_, t) => t % 97 === 0);
+      expect(oracleBreaks(k, grid.w, starts)).toEqual([]);
+      const reach = (depth: number): number => starts.filter((s) => depthsFrom(k, grid.w, s).includes(depth)).length;
+      expect(reach(2)).toBeGreaterThan(starts.length / 2);
+      expect(reach(3)).toBeGreaterThan(starts.length / 10);
     }
   }, 120_000);
 
@@ -1330,20 +1331,55 @@ describe('roomDepths allocates nothing', () => {
 });
 
 /**
- * The text of a 256×256 level: 900 random rectangles of floor carved into
- * rock inside a solid border, and up to 3 cells in each turned back to rock.
- * It has no [tags]: with them the text would pass LEVEL_MAX_CHARS.
+ * The text of a 256×256 level, its rooms linked across the whole grid: a
+ * lattice of 16 × 16 tiles of 16 cells, one room in each (3 to 12 cells a
+ * side), and each room joined to its east and to its south neighbour, 3 times
+ * in 4, by a passage 1 or 2 cells wide, straight where the two rooms' sides
+ * overlap and bent where they do not. So its links are gaps, corridors and
+ * mouths. It has no [tags]: with them the text would pass LEVEL_MAX_CHARS.
  */
 function bigLevelText(r: Sfc32): string {
   const n = LEVEL_MAX_DIM;
+  const tiles = 16;
+  const side = n / tiles;
   const cells = Array.from({ length: n }, () => Array.from({ length: n }, () => '#'));
-  for (let k = 0; k < 900; k++) {
-    const rw = 1 + nextBelow(r, 9);
-    const rh = 1 + nextBelow(r, 9);
-    const x0 = 1 + nextBelow(r, n - rw - 1);
-    const y0 = 1 + nextBelow(r, n - rh - 1);
-    for (let y = y0; y < y0 + rh; y++) for (let x = x0; x < x0 + rw; x++) (cells[y] ?? [])[x] = '.';
-    for (let p = nextBelow(r, 4); p > 0; p--) (cells[y0 + nextBelow(r, rh)] ?? [])[x0 + nextBelow(r, rw)] = '#';
+  /** Floor at (x, y), the border kept solid. */
+  const carve = (x: number, y: number): void => {
+    if (x > 0 && y > 0 && x < n - 1 && y < n - 1) (cells[y] ?? [])[x] = '.';
+  };
+  const rooms: { x: number; y: number; w: number; h: number }[] = [];
+  for (let ty = 0; ty < tiles; ty++) {
+    for (let tx = 0; tx < tiles; tx++) {
+      const w = 3 + nextBelow(r, 10);
+      const h = 3 + nextBelow(r, 10);
+      const room = { x: tx * side + 1 + nextBelow(r, side - 1 - w), y: ty * side + 1 + nextBelow(r, side - 1 - h), w, h };
+      rooms.push(room);
+      for (let y = room.y; y < room.y + h; y++) for (let x = room.x; x < room.x + w; x++) carve(x, y);
+    }
+  }
+  /** A passage `wide` cells across from room a to room b, which lies east of it (or south, with x and y swapped by `put`). */
+  const join = (a0: number, a1: number, aEnd: number, b0: number, b1: number, bStart: number, wide: number, put: (along: number, across: number) => void): void => {
+    const lo = Math.max(a0, b0);
+    const hi = Math.min(a1, b1) - wide;
+    const from = hi >= lo ? lo + nextBelow(r, hi - lo + 1) : a0 + nextBelow(r, a1 - a0);
+    const to = hi >= lo ? from : b0 + nextBelow(r, b1 - b0);
+    const bend = aEnd + nextBelow(r, Math.max(1, bStart - aEnd));
+    for (let k = 0; k < wide; k++) {
+      for (let t = aEnd; t <= bend; t++) put(t, from + k);
+      for (let c = Math.min(from, to); c <= Math.max(from, to); c++) put(bend + k, c);
+      for (let t = bend; t < bStart; t++) put(t, to + k);
+    }
+  };
+  for (let ty = 0; ty < tiles; ty++) {
+    for (let tx = 0; tx < tiles; tx++) {
+      const a = rooms[ty * tiles + tx];
+      const east = rooms[ty * tiles + tx + 1];
+      const south = rooms[(ty + 1) * tiles + tx];
+      if (a === undefined) continue;
+      const wide = 1 + nextBelow(r, 2);
+      if (tx + 1 < tiles && east !== undefined && nextBelow(r, 4) > 0) join(a.y, a.y + a.h, a.x + a.w, east.y, east.y + east.h, east.x, wide, (x, y) => carve(x, y));
+      if (ty + 1 < tiles && south !== undefined && nextBelow(r, 4) > 0) join(a.x, a.x + a.w, a.y + a.h, south.x, south.x + south.w, south.y, wide, (y, x) => carve(x, y));
+    }
   }
   const plan = cells.map((row) => row.join(''));
   const fy = plan.findIndex((row) => row.includes('.'));
