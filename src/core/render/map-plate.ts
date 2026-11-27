@@ -33,7 +33,11 @@
 //   in front of the pickup in the closet behind it.
 // - Flash-safe by construction (R14) in the flash checker's cell model, where a cell's luminance is the mean of its
 //   72 font px: the rim and the arrowhead never change; every other value weighs its colour's relative luminance in
-//   the brightest of the palette rows a frame can use, per mille, rounded up (MAP_WEIGHTS; the plate's wt).
+//   the brightest of the palette rows a frame can use, per mille, rounded up (MAP_WEIGHTS; the plate's wt). After the
+//   raster, a plate cell (6 × 12 px, the grid cell it covers) whose weights reach BUDGET loses its walls and doors
+//   (the blocks and the locked doors' bars), then its marks' pixels in scan order, until it is under BUDGET. So no
+//   plate cell's mean can move by FLASH_DELTA, at any rate or threshold, in any palette row, on any level or crowd;
+//   and since the square is fixed per layout, no cell switches between the plate and a lit surface.
 // - A pure function of the pristine level's room kinds, the live grid's doors, the player's position and yaw, the
 //   ActorView, the PickupView and the size: the depths are kept for one player cell and searched again when it
 //   changes, so the plate holds nothing a snapshot needs.
@@ -45,6 +49,7 @@
 
 import { BAM_TURN } from '../math/angle.ts';
 import { detSinCosIn } from '../math/detrig.ts';
+import { FONT_CELL_H, FONT_CELL_W } from '../font/glyphs.gen.ts';
 import { WARN_MAX } from '../tuning.ts';
 import { edgeMarkRow } from '../typeset/edge-mark.ts';
 import { ENTRIES, Family, SHADES } from '../typeset/palette.gen.ts';
@@ -55,10 +60,8 @@ import { BORDER_FONT_PX } from './pixel-map.ts';
 /** The map's rows: at least MAP_ROWS_MIN, at most MAP_ROWS_MAX. */
 export const MAP_ROWS_MIN = 3;
 export const MAP_ROWS_MAX = 12;
-/** Font px a map row (a cell's height; its 2 columns are as wide). */
-const ROW_PX = 12;
-/** The largest plate's side in font px. */
-export const MAP_MAX = MAP_ROWS_MAX * ROW_PX;
+/** The largest plate's side in font px: a map row is a cell high, its 2 columns as wide. */
+export const MAP_MAX = MAP_ROWS_MAX * FONT_CELL_H;
 /** Font px a world cell. */
 export const MAP_K = 3;
 /** Font px a world cell on a plate under MAP_SMALL_BELOW px, the maps of fewer than 6 rows: a 36-px map shows 7 cells about the player, not 4.7. */
@@ -109,6 +112,12 @@ export const MAP_WEIGHTS: readonly (readonly [value: number, perMille: number])[
   [GUNNER, 395],
   [SPITTER, 409],
 ] as const);
+
+/**
+ * A plate cell's changing pixels must weigh less than this, per mille: 72 px × FLASH_DELTA (0.1) is 7,200, less a
+ * margin, so the cell's mean moves by less than FLASH_DELTA in every palette row.
+ */
+export const BUDGET = 7100;
 
 /** A mark: w × h font px, row-major, 1 for ink. */
 export interface MapMark {
@@ -274,7 +283,8 @@ function stamp(p: MapPlate, k: number, m: MapMark, v: number): void {
  * Rasterizes the frame's map into p.px (its first p.size² bytes; nothing when p.size is 0): the rim; the walls of the
  * cells within two doorways of the player's (`kinds` the pristine level's roomKinds) and the doorways out of the
  * rooms two away, the shut doors filled (`g` the live grid); the untaken pickups in them; the shut locked doors'
- * bars and signs; the live creatures in them; the arrowhead at the centre.
+ * bars and signs; the live creatures in them; the arrowhead at the centre. Then the cap: no plate cell's weights
+ * reach BUDGET.
  */
 export function drawMap(p: MapPlate, kinds: Uint8Array, g: WorldGrid, pose: Pose, yawOf: { readonly yaw: number }, actors: ActorView, pickups: PickupView): void {
   const s = p.size;
@@ -381,4 +391,32 @@ export function drawMap(p: MapPlate, kinds: Uint8Array, g: WorldGrid, pose: Pose
   sc[2] = pose.x;
   sc[3] = pose.y;
   stamp(p, k, MARK_PLAYER, MAP_PLAYER);
+
+  // The cap, cell by cell: a cell whose weights reach BUDGET loses its walls and doors, then its marks' pixels in scan
+  // order while they would reach it.
+  const wt = p.wt;
+  for (let ct = 0; ct < s; ct += FONT_CELL_H) {
+    for (let cu = 0; cu < s; cu += FONT_CELL_W) {
+      let sum = 0;
+      for (let t = ct; t < ct + FONT_CELL_H; t++) for (let u = cu; u < cu + FONT_CELL_W; u++) sum += wt[px[t * s + u] ?? 0] ?? 0;
+      if (sum < BUDGET) continue;
+      sum = 0;
+      for (let t = ct; t < ct + FONT_CELL_H; t++) {
+        for (let u = cu; u < cu + FONT_CELL_W; u++) {
+          const v = px[t * s + u] ?? 0;
+          if (v === MAP_WALL || v === MAP_DOOR) px[t * s + u] = 0;
+          else sum += wt[v] ?? 0;
+        }
+      }
+      if (sum < BUDGET) continue;
+      sum = 0;
+      for (let t = ct; t < ct + FONT_CELL_H; t++) {
+        for (let u = cu; u < cu + FONT_CELL_W; u++) {
+          const x = wt[px[t * s + u] ?? 0] ?? 0;
+          if (sum + x >= BUDGET) px[t * s + u] = 0;
+          else sum += x;
+        }
+      }
+    }
+  }
 }
