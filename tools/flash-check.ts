@@ -3,7 +3,8 @@
 // (src/core/replay/flash-check.ts) at every layout preset, in colour, mono and
 // reduced-flash.
 //
-// Every run judges every cell (the scene and the overlay composited) against
+// Every run judges every cell (the scene, the overlay over it and the map in
+// the lower-right corner over both, composited as the sink draws them) against
 // the layout's own threshold, N_thr(L) (src/core/layout/flash-area.ts; revised
 // in Stage 1 execution). With no --replay it is the gate (`npm run flash`):
 // - every committed replay (tests/replays) on its own level, every preset and

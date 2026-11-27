@@ -8,6 +8,21 @@
 //    linear light: c is its glyph's ink coverage, L_fg its palette entry's
 //    relative luminance (the colour or the mono row), L_bg black, or
 //    SIGNAL_WHITE for a reverse-video cell.
+//    - The map in the view's lower-right corner (render/map-plate.ts, at the
+//      user's request, before Stage 2; observeFlashFrame's `map`, which
+//      runFlashCheck takes from Session.map) is composited as the GPU sink
+//      draws it, over the scene and the overlay of its square of cells. A
+//      covered cell's L is its plate cell's: the mean of the FONT_CELL_W ×
+//      FONT_CELL_H font px over it in the frame's palette row (a black pixel
+//      0), with no surface gain (it is no surface). Where the scene cell shows
+//      through the map (render/map-pierce.ts mapPierces: a hitscan warning, a
+//      projectile head) the cell takes the path above. The plate is flash-safe
+//      by construction: after its raster a cap keeps the summed weight of each
+//      plate cell's changing pixels (each its luminance in the brightest
+//      palette row a frame can use) under its budget, so no plate cell's mean
+//      can move by FLASH_DELTA in any palette row, on any level or crowd; and
+//      its square is fixed per layout, so no cell switches between the plate
+//      and a lit surface.
 // 2. Transitions (extreme to extreme, with hysteresis). Each cell follows
 //    runs of one direction from the previous run's extreme; a run reverses
 //    only once it has come FLASH_DELTA back from its own extreme, so a small
@@ -24,6 +39,12 @@
 //      six transitions were never counted.) A test may switch this identity
 //      rule off (FlashCheckOptions.identity 'none'), so that every change
 //      counts as in place; the gate never does.
+//    - Under the map a cell keeps the identity of the scene cell under it (its
+//      entity and role when it is an actor or an outline, else 0), so a
+//      creature letter that turns into a warning there changes in place and
+//      counts as it does anywhere, and a creature crossing under the map
+//      restarts the cell's run as anywhere. The plate cannot move a cell by
+//      FLASH_DELTA, so the identity never excuses a change of the plate.
 // 3. Area. Per sign, the cells whose last transition is that sign and in the
 //    last FLASH_CONCURRENT_TICKS + 1 ticks (so any two within
 //    ±FLASH_CONCURRENT_TICKS of each other) go into a summed-area table, and
@@ -91,6 +112,7 @@ import {
 } from '../tuning.ts';
 import { optionsFromBits } from '../options.ts';
 import { PAL_W, PaletteRow } from '../render/gpu-layout.ts';
+import { mapPierces } from '../render/map-pierce.ts';
 import { COLOR_RGB, CVD_KINDS, Family, MONO_RGB, SHADES, SIGNAL_WHITE, THREAT_PRESETS } from '../typeset/palette.gen.ts';
 import { cvdRow, paletteRowFor, paletteTexture } from '../typeset/palette.ts';
 import { TONE_INK } from '../typeset/tone-ramp.gen.ts';
@@ -128,6 +150,16 @@ export interface FlashCheckOptions {
    * (tests/replay/flash-check.test.ts). No gate sets it.
    */
   readonly identity?: 'actor' | 'none';
+}
+
+/**
+ * The map in the view's lower-right corner (render/map-plate.ts; Session.map is one): its plate of font px, side
+ * plate.size, row-major (0 black, else a palette entry + 1), which the GPU sink draws over the square of cells from
+ * (rect.c0, rect.r0), plate.size / FONT_CELL_W columns by plate.size / FONT_CELL_H rows. Size 0: no map.
+ */
+export interface FlashMap {
+  readonly plate: { readonly size: number; readonly px: Uint8Array };
+  readonly rect: { readonly c0: number; readonly r0: number };
 }
 
 export interface FlashReport {
@@ -451,11 +483,31 @@ export function setFlashArea(c: FlashCheck, area: FlashArea): void {
   if (c.cols > 0) relayWindows(c);
 }
 
-/** The composited luminance of logical cell (col, row); sets c.surfNow and c.whoNow. */
-function luminanceAt(c: FlashCheck, view: CellView, overlay: OverlayView | undefined, col: number, row: number): number {
+/** The motion rule's identity of a cell showing scene texel `flags`, `role`: an actor (its entity and role) or an outline; 0 for everything else, and for every cell with the rule off (test-only). */
+const identityOf = (c: FlashCheck, view: CellView, ci: number, flags: number, role: number): number =>
+  c.identityRule && ((flags & Flag.actor) !== 0 || role === OUTLINE_ROLE) ? ((view.entity[ci] ?? 0) * 32 + role + 1) >>> 0 : 0;
+
+/** The composited luminance of logical cell (col, row), under the map `m` where its plate covers the cell (else null); sets c.surfNow and c.whoNow. */
+function luminanceAt(c: FlashCheck, view: CellView, overlay: OverlayView | undefined, col: number, row: number, m: FlashMap | null): number {
   const ci = row * view.meta.stride + col + 1;
   const so = ci * TEXEL_BYTES;
   const g = view.gpu;
+  if (m !== null && !mapPierces(g[so + ROLE] ?? 0, g[so + FLAGS] ?? 0)) {
+    // The plate wins here: its cell's mean in the frame's palette row, no surface, the identity of the scene cell under it.
+    const { size, px } = m.plate;
+    const u0 = (col - m.rect.c0) * FONT_CELL_W;
+    const t0 = (row - m.rect.r0) * FONT_CELL_H;
+    let sum = 0;
+    for (let t = t0; t < t0 + FONT_CELL_H; t++) {
+      for (let u = u0; u < u0 + FONT_CELL_W; u++) {
+        const v = px[t * size + u] ?? 0;
+        if (v !== 0) sum += c.Y[v - 1] ?? 0;
+      }
+    }
+    c.surfNow = 0;
+    c.whoNow = identityOf(c, view, ci, g[so + FLAGS] ?? 0, g[so + ROLE] ?? 0);
+    return sum / CELL_PX;
+  }
   let src = g;
   let o = so;
   if (overlay !== undefined && col < overlay.cols && row < overlay.rows) {
@@ -469,9 +521,8 @@ function luminanceAt(c: FlashCheck, view: CellView, overlay: OverlayView | undef
   const role = src[o + ROLE] ?? 0;
   const L = cellLuminanceIn(src[o + GLYPH] ?? 0, src[o + FG] ?? 0, flags, c.Y);
   c.surfNow = src === g && (flags & Flag.reverse) === 0 && SURFACE_ROLE[g[so + ROLE] ?? 0] === 1 ? 1 : 0;
-  // The motion rule's identity: an actor (its entity and role) or an outline; 0 for everything else, and for every
-  // cell with the rule off (test-only).
-  c.whoNow = c.identityRule && src === g && ((flags & Flag.actor) !== 0 || role === OUTLINE_ROLE) ? ((view.entity[ci] ?? 0) * 32 + role + 1) >>> 0 : 0;
+  // The motion rule's identity: the scene's actor or outline, where the scene shows.
+  c.whoNow = src === g ? identityOf(c, view, ci, flags, role) : 0;
   if (c.surfaceGain === 1 || c.surfNow === 0) return L;
   const v = L * c.surfaceGain;
   return v > 1 ? 1 : v;
@@ -530,8 +581,8 @@ function restart(c: FlashCheck, i: number, L: number): void {
   c.emitted[i] = 0;
 }
 
-/** Feeds the frame presented at view.meta.tick (the overlay composited over it, when given). */
-export function observeFlashFrame(c: FlashCheck, view: CellView, overlay?: OverlayView): void {
+/** Feeds the frame presented at view.meta.tick (the overlay composited over it, and the map over both, when given). */
+export function observeFlashFrame(c: FlashCheck, view: CellView, overlay?: OverlayView, map?: FlashMap): void {
   const { cols, rows, tick } = view.meta;
   const fresh = cols !== c.cols || rows !== c.rows;
   if (fresh) resize(c, cols, rows);
@@ -539,12 +590,18 @@ export function observeFlashFrame(c: FlashCheck, view: CellView, overlay?: Overl
     c.yBits = view.meta.options;
     c.Y = lumaForOptionBits(c.yBits);
   }
+  // The map's square of cells, [mc0, mc1) × [mr0, mr1): empty with no map.
+  const side = map === undefined ? 0 : map.plate.size;
+  const mc0 = map === undefined ? 0 : map.rect.c0;
+  const mr0 = map === undefined ? 0 : map.rect.r0;
+  const mc1 = mc0 + Math.floor(side / FONT_CELL_W);
+  const mr1 = mr0 + Math.floor(side / FONT_CELL_H);
   let any = false;
   const since = tick - FLASH_CONCURRENT_TICKS;
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
       const i = row * cols + col;
-      const L = luminanceAt(c, view, overlay, col, row);
+      const L = luminanceAt(c, view, overlay, col, row, map !== undefined && col >= mc0 && col < mc1 && row >= mr0 && row < mr1 ? map : null);
       const wasSurf = c.surf[i] ?? 0;
       const wasWho = c.who[i] ?? 0;
       c.surf[i] = c.surfNow;
@@ -683,10 +740,11 @@ export function runFlashCheck(replay: Replay, levelText: string, opts: FlashRunO
       setFlashArea(real, a);
       setFlashArea(head, a);
     }
+    // The frame as presented: the cells, the overlay over them, and the map in the lower-right corner over both.
     const v = session.frame('cells');
-    observeFlashFrame(real, v, session.overlay);
-    observeFlashFrame(head, v, session.overlay);
-    observeFlashFrame(strict, v, session.overlay);
+    observeFlashFrame(real, v, session.overlay, session.map);
+    observeFlashFrame(head, v, session.overlay, session.map);
+    observeFlashFrame(strict, v, session.overlay, session.map);
   };
   watch();
   for (const run of replay.runs) {
