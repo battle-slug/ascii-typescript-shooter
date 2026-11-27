@@ -155,10 +155,11 @@ export function heaviestCell(px: Uint8Array, size: number, wt: ArrayLike<number>
 const DOORS = '=!?&';
 
 /**
- * A level through the parser from a plan: '#' solid, '=' '!' '?' '&' a door (plain, key 1-3), anything else open
- * floor; `things` are [things] lines, the player first (with no player line, the first open cell that is no door).
+ * A level's text from a plan: '#' solid, '=' '!' '?' '&' a door (plain, key 1-3), anything else open floor; `things`
+ * are [things] lines, the player first (with no player line, the player stands on the first open cell that is no
+ * door).
  */
-export function planLevel(plan: readonly string[], things: readonly string[] = []): Level {
+export function planText(plan: readonly string[], things: readonly string[] = []): string {
   const rows = plan.map((r) => r.replace(/[^#]/g, '.'));
   const tags = plan.map((r) => [...r].map((c) => (DOORS.includes(c) ? c : '.')).join(''));
   const heights = (open: string): string[] => rows.map((r) => r.replace(/\./g, open).replace(/#/g, '0'));
@@ -168,8 +169,12 @@ export function planLevel(plan: readonly string[], things: readonly string[] = [
     const x = (plan[y] ?? '').search(/[^#=!?&]/);
     lines = [`player ${x}.5 ${y}.5 0`, ...things];
   }
-  const text = ['#level format=v1 id=plan', '[plan]', ...rows, '[floor]', ...heights('0'), '[ceil]', ...heights('8'), '[tags]', ...tags, '[things]', ...lines, ''].join('\n');
-  const r = parseLevel(text);
+  return ['#level format=v1 id=plan', '[plan]', ...rows, '[floor]', ...heights('0'), '[ceil]', ...heights('8'), '[tags]', ...tags, '[things]', ...lines, ''].join('\n');
+}
+
+/** planText's level, through the parser. */
+export function planLevel(plan: readonly string[], things: readonly string[] = []): Level {
+  const r = parseLevel(planText(plan, things));
   if (!r.ok) throw new Error(`level ${r.line}:${r.col}: ${r.reason}`);
   return r.level;
 }

@@ -130,6 +130,19 @@ describe('tools/alloc-check.ts', () => {
     expect([...upload, 'planeHashes'].filter((g) => !typeset.includes(g))).toEqual(['planeHashes']);
   });
 
+  // The map in the view's lower-right corner: the Session draws its plate on every typeset, and the page will upload it
+  // from Session.map on every upload, so alloc-check reads the map on every typeset too, and a getter that allocated
+  // would fail the gate.
+  it('reads Session.map on every typeset, the plate the Session draws there', () => {
+    const alloc = readFileSync(ALLOC, 'utf8');
+    const i = alloc.indexOf('if (r.typeset) {');
+    const j = alloc.indexOf('\n    }\n', i);
+    const typeset = alloc.slice(i, j);
+    expect(typeset).toMatch(/\bsession\.map\.plate\b/);
+    // The control: the reads of the present branch, which does not typeset, hold no map.
+    expect(alloc.slice(alloc.indexOf('if (r.present)'), alloc.indexOf('return r.typeset;'))).not.toMatch(/\bsession\.map\b/);
+  });
+
   it('runs the CI matrix by default: both replays at every tier, the weapon-range, dry-arena and walk-route-mixed streams, plus a layout change to the tallest preset', () => {
     expect(CASES.map((c) => `${c.replay}@${c.tier}`)).toEqual([...TIERS.map((t) => `stress-arena@${t}`), ...TIERS.map((t) => `crowd-alert@${t}`), 'weapon-range@60', 'dry-arena@60', 'walk-route-mixed@30', 'stress-arena@60']);
     const last = CASES[CASES.length - 1]!;
