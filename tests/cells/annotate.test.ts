@@ -1,10 +1,14 @@
 // Annotated frames and per-plane hashes (task 0.9): both read the scene and
-// overlay composite of the logical window, like the golden planes.
+// overlay composite of the logical window, like the golden planes. The plane
+// hashes carry the map's too (its plate: render/map-plate.ts, at the user's
+// request, before Stage 2), which no cell plane reads and which reads no cell.
 
 import { describe, expect, it } from 'vitest';
 import { annotateFrame } from '../../src/core/cells/annotate.ts';
 import { cellIndex, createCellBuffer, createOverlayBuffer, Flag, writeCell, writeOverlayCell, type CellBuffer } from '../../src/core/cells/buffer.ts';
-import { planeHashes, PLANES } from '../../src/core/cells/planes.ts';
+import { mapHash, planeHashes, PLANES } from '../../src/core/cells/planes.ts';
+import { fnv1a32 } from '../../src/core/math/hash.ts';
+import { MAP_MAX } from '../../src/core/render/map-plate.ts';
 import { Role } from '../../src/core/cells/roles.ts';
 import { toClipboardText } from '../../src/core/cells/text.ts';
 
@@ -94,5 +98,36 @@ describe('planeHashes', () => {
     writeCell(s, -1, 1, g('#'), 1, Role.door, 0);
     writeCell(s, 5, 1, g('#'), 1, Role.door, 0);
     expect(planeHashes(s)).toEqual(planeHashes(frame()));
+  });
+
+  it('the map’s hash: fnv1a32 of the plate’s side, one byte (at most MAP_MAX), then its size² bytes, row-major; the array past them is not the frame’s', () => {
+    expect(MAP_MAX).toBeLessThan(256);
+    const px = new Uint8Array(MAP_MAX * MAP_MAX);
+    for (let i = 0; i < 12 * 12; i++) px[i] = (i * 37) % 65;
+    const plate = { size: 12, px };
+    expect(mapHash(plate)).toBe(fnv1a32(Uint8Array.from([12, ...px.subarray(0, 144)])));
+    px[144] = 9; // past the 12 × 12 frame
+    expect(mapHash(plate)).toBe(fnv1a32(Uint8Array.from([12, ...px.subarray(0, 144)])));
+    px[143] = (px[143]! + 1) % 65;
+    expect(mapHash(plate)).not.toBe(fnv1a32(Uint8Array.from([12, ...px.subarray(0, 143)])));
+    // No map: the side alone, 0; an empty plate of a side: that side and its zeros.
+    expect(mapHash({ size: 0, px })).toBe(fnv1a32(Uint8Array.of(0)));
+    expect(mapHash()).toBe(fnv1a32(Uint8Array.of(0)));
+    expect(mapHash({ size: 36, px: new Uint8Array(MAP_MAX * MAP_MAX) })).toBe(fnv1a32(Uint8Array.from([36, ...new Uint8Array(36 * 36)])));
+    expect(() => mapHash({ size: 256, px: new Uint8Array(256 * 256) })).toThrow(RangeError);
+  });
+
+  it('planeHashes carries the map’s hash, which reads only the plate: a plate pixel changes it alone, a cell never does', () => {
+    const plate = { size: 24, px: new Uint8Array(24 * 24).fill(3) };
+    const base = planeHashes(frame(), undefined, plate);
+    expect(base.map).toBe(mapHash(plate));
+    expect(planeHashes(frame()).map, 'no plate: no map').toBe(mapHash());
+    plate.px[100] = 5;
+    const moved = planeHashes(frame(), undefined, plate);
+    expect(moved.map).not.toBe(base.map);
+    for (const p of PLANES) expect(moved[p], p).toBe(base[p]);
+    const b = frame();
+    writeCell(b, 4, 0, g('#'), 5, Role.architecture, 0);
+    expect(planeHashes(b, undefined, plate).map).toBe(moved.map);
   });
 });

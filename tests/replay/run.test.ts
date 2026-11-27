@@ -1,5 +1,7 @@
 // replay/run.ts (task 0.9): a replay through the Session, with per-tick hashes
-// of the sim state and of each frame plane.
+// of the sim state, of each frame plane and of the map in the view's
+// lower-right corner (its plate: render/map-plate.ts, at the user's request,
+// before Stage 2), in hash files of format replay-hashes-v2.
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +9,8 @@ import { describe, expect, it } from 'vitest';
 import { PLANES } from '../../src/core/cells/planes.ts';
 import { createSession } from '../../src/core/dev-formats.ts';
 import { parseReplay, type Replay } from '../../src/core/replay/format.ts';
-import { firstDivergence, parseHashes, runReplay, serializeHashes, sessionForReplay, type ReplayHashes } from '../../src/core/replay/run.ts';
+import { fnv1a32 } from '../../src/core/math/hash.ts';
+import { firstDivergence, HASH_COLUMNS, HASHES_FORMAT, parseHashes, runReplay, serializeHashes, sessionForReplay, type ReplayHashes } from '../../src/core/replay/run.ts';
 import { SessionError } from '../../src/core/session.ts';
 import { expandReplay } from '../../src/core/replay/format.ts';
 
@@ -21,11 +24,19 @@ function replay(body: string, header = 'level=typesetter-test seed=42 layout=pix
 
 const WALK = replay('1 0 23860929 0 0 0 x20\n0 1 -4000000 0 1 0 x5\n1 0 0 0 0 0 x15\n');
 
+/** The map's hash, written out here: fnv1a32 of the plate's side (one byte) and then its size² bytes, row-major. */
+const plateHash = (p: { readonly size: number; readonly px: Uint8Array }): number => fnv1a32(Uint8Array.from([p.size, ...p.px.subarray(0, p.size * p.size)]));
+
 describe('runReplay', () => {
-  it('records tick 0 and every tick after it: the sim hash and the five plane hashes', () => {
+  it('records tick 0 and every tick after it: the sim hash, the five plane hashes and the map’s, in replay-hashes-v2’s eight columns', () => {
     const { hashes } = runReplay(WALK, LEVEL, { name: 'walk' });
     expect(hashes).toMatchObject({ replay: 'walk', level: 'typesetter-test', seed: 42, layout: 'pixel4a-portrait' });
     expect(hashes.ticks.map((t) => t.tick)).toEqual(Array.from({ length: 41 }, (_, i) => i));
+    expect(HASHES_FORMAT).toBe('replay-hashes-v2');
+    expect(HASH_COLUMNS).toEqual(['tick', 'sim', 'glyph', 'fg', 'semantic', 'entity', 'depth', 'map']);
+    expect(hashes.ticks.every((t) => Object.keys(t).length === HASH_COLUMNS.length)).toBe(true);
+    // The walk turns and moves the player, so the map turns and slides under the arrowhead.
+    expect(new Set(hashes.ticks.map((t) => t.map)).size).toBeGreaterThan(20);
   });
 
   it('equals stepping a Session by hand, with a typeset every tick', () => {
@@ -38,6 +49,8 @@ describe('runReplay', () => {
       expect(row.sim).toBe(s.simHash());
       const p = s.planeHashes();
       for (const plane of PLANES) expect(row[plane], `tick ${t} ${plane}`).toBe(p[plane]);
+      expect(row.map, `tick ${t} map`).toBe(p.map);
+      expect(row.map, `tick ${t}: the plate drawn, hashed`).toBe(plateHash(s.map.plate));
     }
   });
 
@@ -96,15 +109,32 @@ describe('hash files', () => {
   });
 
   it('parse rejects other formats and malformed rows', () => {
+    const text = serializeHashes(base());
     expect(parseHashes('nope')).toMatchObject({ ok: false });
-    expect(parseHashes(serializeHashes(base()).replace('replay-hashes-v1', 'replay-hashes-v9'))).toMatchObject({ ok: false });
-    expect(parseHashes(serializeHashes(base()).replace(/"[0-9a-f]{8}"/, '"xyz"'))).toMatchObject({ ok: false });
+    expect(text).toContain('"format": "replay-hashes-v2"');
+    expect(parseHashes(text.replace('replay-hashes-v2', 'replay-hashes-v9'))).toMatchObject({ ok: false });
+    expect(parseHashes(text.replace(/"[0-9a-f]{8}"/, '"xyz"'))).toMatchObject({ ok: false });
+    // A row with the map's hash missing.
+    expect(parseHashes(text.replace(/^( {4}\[7(?:, "[0-9a-f]{8}"){6}), "[0-9a-f]{8}"\]/m, '$1]'))).toEqual({ ok: false, reason: 'tick row 7 is malformed' });
+  });
+
+  it('a replay-hashes-v1 file (seven columns, no map) is refused, naming the format this build reads, replay-hashes-v2', () => {
+    const v1 = serializeHashes(base())
+      .replace('replay-hashes-v2', 'replay-hashes-v1')
+      .replace('["tick","sim","glyph","fg","semantic","entity","depth","map"]', '["tick","sim","glyph","fg","semantic","entity","depth"]')
+      .replace(/^( {4}\[\d+(?:, "[0-9a-f]{8}"){6}), "[0-9a-f]{8}"\]/gm, '$1]');
+    expect(v1).not.toContain('"map"');
+    const r = parseHashes(v1);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.reason).toMatch(/replay-hashes-v1/);
+    expect(r.reason).toMatch(/replay-hashes-v2/);
   });
 });
 
 describe('firstDivergence', () => {
   const a = runReplay(WALK, LEVEL).hashes;
-  const edit = (tick: number, layer: 'sim' | (typeof PLANES)[number]): ReplayHashes => ({
+  const edit = (tick: number, layer: 'sim' | (typeof PLANES)[number] | 'map'): ReplayHashes => ({
     ...a,
     ticks: a.ticks.map((t) => (t.tick === tick ? { ...t, [layer]: (t[layer] ^ 1) >>> 0 } : t)),
   });
@@ -119,6 +149,14 @@ describe('firstDivergence', () => {
     const both = { ...depth, ticks: depth.ticks.map((t) => (t.tick === 9 ? { ...t, sim: (t.sim ^ 1) >>> 0 } : t)) };
     expect(firstDivergence(a, both)).toEqual({ tick: 9, layer: 'sim' });
     expect(firstDivergence(edit(3, 'glyph'), edit(12, 'sim'))).toEqual({ tick: 3, layer: 'glyph' });
+  });
+
+  it('names the map, after the sim and the planes', () => {
+    expect(firstDivergence(a, edit(9, 'map'))).toEqual({ tick: 9, layer: 'map' });
+    const depth = edit(9, 'depth');
+    const both = { ...depth, ticks: depth.ticks.map((t) => (t.tick === 9 ? { ...t, map: (t.map ^ 1) >>> 0 } : t)) };
+    expect(firstDivergence(a, both)).toEqual({ tick: 9, layer: 'depth' });
+    expect(firstDivergence(edit(4, 'map'), edit(12, 'sim'))).toEqual({ tick: 4, layer: 'map' });
   });
 
   it('a shorter run diverges at its first missing tick', () => {

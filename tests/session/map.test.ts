@@ -457,7 +457,7 @@ describe('the map is not in the cells', () => {
     REPLAY_TIMEOUT_MS,
   );
 
-  it('copy as text and the planes never read the plate: scribbled over, they are as they were', () => {
+  it('copy as text and the cell planes never read the plate: scribbled over, they are as they were; only the map’s own hash moves', () => {
     const { s, intents } = onReplay('crowd-alert');
     s.step(intents.slice(0, 300), { render: 'last' });
     const text = s.frame('text');
@@ -465,7 +465,9 @@ describe('the map is not in the cells', () => {
     expect(text).toBe(toClipboardText(s.frame('cells'), s.overlay));
     s.map.plate.px.fill(7);
     expect(s.frame('text')).toBe(text);
-    expect(s.planeHashes()).toEqual(planes);
+    const after = s.planeHashes();
+    expect({ ...after, map: 0 }).toEqual({ ...planes, map: 0 });
+    expect(after.map, 'the map column reads the plate').not.toBe(planes.map);
   });
 });
 

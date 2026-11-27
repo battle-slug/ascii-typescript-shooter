@@ -3,12 +3,19 @@
 // of the turn-sweep replay, with the stand-in creatures in view (task 1.6). Characterizations: the behavior they back is in
 // session.test.ts (the start frame is the typesetter on the start cast) and
 // below. Accept a reviewed change with `npm run golden:accept`.
+//
+// The map in the view's lower-right corner (render/map-plate.ts, at the
+// user's request, before Stage 2) is not in the cells, so the frame goldens
+// leave it out. It has goldens of its own (tests/golden/map/<scene>.map.txt,
+// core/dev-formats.ts mapGolden), written by golden:accept in Node and
+// compared in the browsers (tests/determinism/map-goldens.shared.test.ts);
+// their format is pinned at the end.
 
 import { describe, expect, it } from 'vitest';
 import { cellIndex, FG, FLAGS, GLYPH, ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
 import { Role } from '../../src/core/cells/roles.ts';
 import { parseFrame } from '../../src/core/cells/text.ts';
-import { createSession } from '../../src/core/dev-formats.ts';
+import { createSession, mapGolden } from '../../src/core/dev-formats.ts';
 import { fovFor } from '../../src/core/layout/solve.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { castFrame, createCaster } from '../../src/core/render/caster.ts';
@@ -191,5 +198,40 @@ describe.each([
 
   it('matches its golden', async () => {
     await expectFrameGolden(s.frame('golden'), `session/stress-arena.${name}.frame.txt`, import.meta.url);
+  });
+});
+
+describe('the map golden’s format (core/dev-formats.ts mapGolden)', () => {
+  /** The cell format's base-64 digits (cells/text.ts): digit d is palette entry d. */
+  const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const s = sessionForReplay(REPLAY, LEVEL, { name: 'turn-sweep' });
+
+  it('a header, map-format=1 then the run (replay, tick, layout, size and k), and size lines of size characters, `.` for black, else the base-64 digit of the palette entry: it reads back to the plate', () => {
+    const text: string = mapGolden(s.map, { replay: 'turn-sweep', tick: s.tick, layout: s.layoutName });
+    const lines = text.split('\n');
+    const size = s.map.plate.size;
+    expect(size).toBe(108);
+    expect(lines.slice(0, 2)).toEqual(['map-format=1', 'replay=turn-sweep tick=0 layout=pixel4a-portrait size=108 k=3']);
+    expect(lines.at(-1), 'a final newline').toBe('');
+    const rows = lines.slice(2, -1);
+    expect(rows).toHaveLength(size);
+    expect(rows.every((r) => r.length === size && /^[.A-Za-z0-9+/]+$/.test(r))).toBe(true);
+    const back = Uint8Array.from(rows.join(''), (ch) => (ch === '.' ? 0 : B64.indexOf(ch) + 1));
+    expect(Buffer.from(back).equals(Buffer.from(s.map.plate.px.subarray(0, size * size)))).toBe(true);
+    expect(new Set(rows.join('')).size, 'black, the rim, the walls and the arrowhead at least').toBeGreaterThanOrEqual(4);
+  });
+
+  it('a map of 2 px a world cell says k=2; no map (under 9 rows) is the header alone, size 0 and no k', () => {
+    const small = createSession({ level: LEVEL, seed: 42, layout: { devW: 1366, devH: 216 } });
+    expect(mapGolden(small.map, { replay: '-', tick: 0, layout: small.layoutName }).split('\n')[1]).toBe('replay=- tick=0 layout=custom size=36 k=2');
+    const none = createSession({ level: LEVEL, seed: 42, layout: { devW: 2560, devH: 262 } });
+    expect(none.map.plate.size).toBe(0);
+    expect(mapGolden(none.map, { replay: '-', tick: 0, layout: none.layoutName })).toBe('map-format=1\nreplay=- tick=0 layout=custom size=0 k=-\n');
+  });
+
+  it('refuses a header token with a space and a plate value that is no palette entry', () => {
+    expect(() => mapGolden(s.map, { replay: 'turn sweep', tick: 0, layout: 'pixel4a-portrait' })).toThrow(RangeError);
+    const plate = { size: 12, px: new Uint8Array(144).fill(65) };
+    expect(() => mapGolden({ plate }, { replay: '-', tick: 0, layout: '-' })).toThrow(RangeError);
   });
 });

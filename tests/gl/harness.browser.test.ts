@@ -27,7 +27,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createMirrorScratch, renderMirror } from '../../src/core/render/frag-mirror.ts';
 import { buildAtlas, PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { panPxFor } from '../../src/core/render/pixel-map.ts';
-import { firstDivergence, parseHashes, type TickHashes } from '../../src/core/replay/run.ts';
+import { firstDivergence, HASH_COLUMNS, parseHashes, type TickHashes } from '../../src/core/replay/run.ts';
 import type { TickIntent } from '../../src/core/sim/input.ts';
 import { Pause } from '../../src/core/sim/pause.ts';
 import { WARN_TICKS } from '../../src/core/tuning.ts';
@@ -131,6 +131,9 @@ describe('the lockstep harness', () => {
         await check();
       }
     }
+    // Every column of the hash file, the map's in the lower-right corner among them (render/map-plate.ts), compared.
+    expect(HASH_COLUMNS).toContain('map');
+    expect(Object.keys(ticks[0]!).sort()).toEqual([...HASH_COLUMNS].sort());
     const d = firstDivergence(committed.hashes, { ...committed.hashes, ticks });
     expect(d, d === null ? '' : `first divergence: tick ${d.tick}, layer ${d.layer}`).toBeNull();
     expect(mismatches, mismatches.join('\n')).toEqual([]);

@@ -213,7 +213,7 @@ describe('the probe: one glyph at a slot', () => {
 });
 
 describe('a Session without probes', () => {
-  it('draws exactly the same scene: an empty probe view changes no scene texel, entity or depth; the bakeoff hides only the weapon and the aim mark', () => {
+  it('draws exactly the same scene: an empty probe view changes no scene texel, entity or depth; the bakeoff hides only the weapon, the aim mark and the map', () => {
     const a = createSession({ level: TS_TEXT, seed: 42, layout: 'pixel4a-portrait' });
     const b = createSession({ level: TS_TEXT, seed: 42, layout: 'pixel4a-portrait', probe: createProbeView(4) });
     for (let i = 0; i < 30; i++) {
@@ -225,7 +225,9 @@ describe('a Session without probes', () => {
     expect(Buffer.from(sb.gpu).equals(Buffer.from(sa.gpu))).toBe(true);
     expect(Buffer.from(sb.entity.buffer).equals(Buffer.from(sa.entity.buffer))).toBe(true);
     expect(Buffer.from(sb.depth.buffer).equals(Buffer.from(sa.depth.buffer))).toBe(true);
-    expect({ ...b.planeHashes(), glyph: 0, fg: 0, semantic: 0 }).toEqual({ ...a.planeHashes(), glyph: 0, fg: 0, semantic: 0 });
+    expect({ ...b.planeHashes(), glyph: 0, fg: 0, semantic: 0, map: 0 }).toEqual({ ...a.planeHashes(), glyph: 0, fg: 0, semantic: 0, map: 0 });
+    // No map with a probe view (render/map-plate.ts mapRect is given no weapon there).
+    expect([a.map.plate.size > 0, b.map.plate.size]).toEqual([true, 0]);
     // The overlays differ by the weapon and the aim mark alone (the bakeoff's own reticle stands in for the mark).
     const roles = (ov: typeof a.overlay): Set<number> => new Set(Array.from({ length: ov.cols * ov.rows }, (_, i) => ov.gpu[i * TEXEL_BYTES + ROLE]!));
     expect([Role.weapon, Role.aim].map((r) => roles(a.overlay).has(r))).toEqual([true, true]);
