@@ -48,10 +48,12 @@
 //   mark or the aim cells, the view's centre, an edge-mark cell on a grid of 9
 //   rows or more (the envelope IMMORTAL's box keeps too), #hint, the other label
 //   or IMMORTAL; the signal, in every state it shows, sits above the counter,
-//   at least 2 px from it and left-aligned with it. One measured exception: on
-//   the 9-row grid at scale 1 (106x9, 640x150) the two labels need 40 px and the
-//   rows under the edge marks' hold 39, so the signal's top reaches 5 px into
-//   slot 2's mark cell in column 0, and only there (pinned). Negative
+//   at least 2 px from it and left-aligned with it; under 300 px tall each is
+//   one line, and from there the signal shows its three. One measured
+//   exception: on the 9-row grid at scale 1 (106x9, 640x150) the two labels
+//   take 44 px from the view's bottom (40 with no gap between them) and the
+//   rows under the edge marks' rows hold 39, so the signal's top reaches 5 px
+//   into slot 2's mark cell in column 0, and only there (pinned). Negative
 //   controls: the signal put back at the bottom right (right 4 px, its bottom
 //   the counter's) meets the map's square on the 393x851 phone; the folded Fold
 //   at 12 px meets the launcher; the signal at the top centre meets the centre
@@ -598,8 +600,9 @@ const CASES: readonly Case[] = [
   { id: '568x270 at dpr 2', w: 568, h: 270, dpr: 2 },
   { id: '1366x235, 113x9 at scale 2', w: 1366, h: 235, dpr: 1, grid: '113x9' },
   { id: '1366x259, 113x10 at scale 2', w: 1366, h: 259, dpr: 1, grid: '113x10' },
-  // The counter (17 px at 12 px, 4 px in) and the one-line signal (19 px, 4 px over it) need 40 px; the 9-row grid's
-  // 12-px rows under the edge marks' rows (3-5) hold 39 with its margin.
+  // The counter (17 px at 12 px, 4 px in) and the one-line signal (19 px, 4 px over it) take 44 px from the view's
+  // bottom, 40 with no gap between them; the 9-row grid's 12-px rows under the edge marks' rows (3-5) hold 39 with its
+  // margin.
   { id: '640x150, 106x9 at scale 1', w: 640, h: 150, dpr: 1, grid: '106x9', reach: { slot: 2, px: 5 } },
   { id: '680x160, 113x10 at scale 1', w: 680, h: 160, dpr: 1, grid: '113x10' },
   { id: '2560x262, 106x5 at scale 4', w: 2560, h: 262, dpr: 1, grid: '106x5' },
@@ -719,6 +722,17 @@ function expectStacked(a: Box, k: Box, what: string): void {
   expect(a.left, `${what}: left-aligned with the counter`).toBeCloseTo(k.left, 1);
 }
 
+/** The lines a label's text takes: its box inside the border (no vertical padding) over its line height. */
+const linesIn = (id: string): number => {
+  const el = byId(id);
+  return Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight));
+};
+
+/** The counter one line, and the signal's longest text one line under 300 CSS px tall (index.html's --status-ws) and three from there. */
+function expectLines(c: Case, what: string): void {
+  expect([linesIn(KILLS_ID), linesIn(AMMO_ID)], `${what}: the counter's lines and the signal's`).toEqual([1, c.h < 300 ? 1 : 3]);
+}
+
 /** The page at `c`'s size with the longest texts, IMMORTAL shown with its widest stats, #hint as main.ts would set it; its scene and the labels' boxes. */
 async function measure(c: Case, style: Readonly<Record<string, string>> = {}): Promise<{ sc: Scene; kills: Box; ammo: Box; imm: Box; hint: Box | null; page: PageLayout; ui: StatusUi }> {
   const { page, ui, immortal } = await mount(c.w, c.h);
@@ -765,6 +779,7 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
         expectStacked(b, kills, state);
       }
       expect(box(rect(byId(AMMO_ID))), `${what}: the longest text again`).toEqual(ammo);
+      expectLines(c, what);
       if (pinned !== null) expect(clashes(sc, ammo, kills, imm, hint), `${what}: the pinned reach, still there`).toEqual([pinned]);
       for (const b of [kills, ammo]) expect(meets(b, box(rect(page.view))) && b.left >= rect(page.view).left && b.right <= rect(page.view).right, `${what}: inside the view`).toBe(true);
       if (hint !== null) {
@@ -820,6 +835,7 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
       expect(most, `${what}: the three labels' largest area in a 10° window`).toBeLessThan(G176_AREA);
       expect(windowArea([ammo, imm]), `${what}: IMMORTAL's box and the signal never in one window`).toBe(Math.max(windowArea([ammo]), windowArea([imm])));
       expectStacked(ammo, kills, what);
+      expectLines(c, what);
       const v = rect(page.view);
       const rel = (b: Box): number[] => round({ left: b.left - v.left, top: b.top - v.top, right: b.right - v.left, bottom: b.bottom - v.top });
       report.push({ id: c.id, css: [c.w, c.h], dpr: c.dpr, grid: `${grid} s${sc.L.s}`, font: getComputedStyle(byId(AMMO_ID)).fontSize, hint: sc.L.hint, weapon: '', kills: rel(kills), ammo: rel(ammo), immortal: rel(imm), killsCells: [], ammoCells: [], weaponGap: [], stackGap: Math.round((kills.top - ammo.bottom) * 10) / 10, markReach: Math.round(markReach(sc, ammo) * 10) / 10, area: Math.round(area(kills) + area(ammo) + area(imm)), window: Math.round(most) });
