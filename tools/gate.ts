@@ -8,10 +8,11 @@
 // - Vitest, in one run with GLYPH_GATE=1 (tests/gate-matrix.ts), which widens
 //   the layout and option lists of the property tests to every layout preset
 //   and every option combination: turn shift (and layout-independent simHash),
-//   the R2/R3 lints, actors never vanish, zero unwarned hits, copy equals the
-//   tick frame, and options are render-only (every combination leaves the
-//   frame's arrays as the defaults', so the per-frame checks at the default
-//   options hold for all of them). Each file carries its own negative controls.
+//   the R2/R3 lints, the R7 lint, actors never vanish, zero unwarned hits, copy
+//   equals the tick frame, and options are render-only (every combination
+//   leaves the frame's arrays as the defaults', so the per-frame checks at the
+//   default options hold for all of them). Each file carries its own negative
+//   controls.
 // - The tools: flash-check (the gate: every replay, preset and mode; WARN, exit
 //   3, passes), the production build and the size gate, the allocation check,
 //   letter-screen --chosen, gen:check, and bench (advisory: reported, never
@@ -124,6 +125,7 @@ interface FlashRow {
 export const STAGE1_CHECKS: readonly CheckSpec[] = Object.freeze([
   { id: 'turn-shift', title: 'Turn shift on col0 (caster and Session, across the seam and after a rotation) and layout-independent simHash', kind: 'vitest', files: ['tests/render/turn.property.test.ts'] },
   { id: 'r2-r3-lints', title: 'R2 (printable ASCII) and R3 (glyph classes) lints over every replayed tick and golden plane', kind: 'vitest', files: ['tests/lint/r3.test.ts', 'tests/cells/text.test.ts'] },
+  { id: 'r7-lint', title: 'R7 lint: over every replayed tick, the door, switch and lift cells exactly where a recount of the cast puts them, and the key signs in their keys’ colours', kind: 'vitest', files: ['tests/lint/r7.test.ts'] },
   {
     id: 'actors-never-vanish',
     title: 'Actors never vanish: no alerted creature blinks out over any replay; conservative claim, crowd spread, claim permutation, visibility rule',

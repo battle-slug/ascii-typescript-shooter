@@ -37,6 +37,7 @@ describe('the Stage 1 check list', () => {
     expect(STAGE1_CHECKS.map((c) => c.id)).toEqual([
       'turn-shift',
       'r2-r3-lints',
+      'r7-lint',
       'actors-never-vanish',
       'unwarned-hits',
       'copy-equals-frame',
