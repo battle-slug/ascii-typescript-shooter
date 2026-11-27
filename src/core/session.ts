@@ -63,18 +63,27 @@
 //   ShotView comes from the shot record (fillShotView, at the frame's tick),
 //   so the shot traces and impact marks (typeset/shots.ts) are drawn on every
 //   typeset too, from the snapshot's record after a restore.
+// - The doors, switches and lifts (render/door-look.ts; origin R7 and R1's
+//   door frames, drawn before Stage 2 at the user's request): every typeset,
+//   right after the typesetter, draws them over the frame it typeset, from
+//   the same cast, the live grid's tags and the pristine level's ceilings
+//   (each door's open height), so a re-render, a layout change or a restore
+//   draws the same doors with nothing new in the snapshot. Its scratch is
+//   built per layout with the caster. SessionConfig.doors false leaves it
+//   out (tests only).
 // - The map in the view's lower-right corner (render/map-plate.ts, at the
 //   user's request): the pristine level's room kinds are worked out once
-//   (render/map-rooms.ts roomKinds), and every typeset, after the typesetter,
-//   draws the plate from the sim's encoded state (the live grid's doors, the
-//   player's position and yaw, the live creatures, the untaken pickups) on the
-//   layout's square, so a re-render, a layout change or a restore draws the
-//   same map with nothing new in the snapshot. No map with a probe view (the
-//   dev bakeoff hides the weapon, so mapRect is given none). Session.map holds
-//   it; it is not in the cells, so copy text, the cell planes and the frame
-//   goldens leave it out. The replay hashes record its plate's hash in a column
-//   of its own (replay/run.ts, cells/planes.ts mapHash), and the dev formats
-//   write its goldens (mapGolden), both read from Session.map.
+//   (render/map-rooms.ts roomKinds), and every typeset, after the typesetter
+//   and the door look, draws the plate from the sim's encoded state (the live
+//   grid's doors, the player's position and yaw, the live creatures, the
+//   untaken pickups) on the layout's square, so a re-render, a layout change
+//   or a restore draws the same map with nothing new in the snapshot. No map
+//   with a probe view (the dev bakeoff hides the weapon, so mapRect is given
+//   none). Session.map holds it; it is not in the cells, so copy text, the
+//   cell planes and the frame goldens leave it out. The replay hashes record
+//   its plate's hash in a column of its own (replay/run.ts, cells/planes.ts
+//   mapHash), and the dev formats write its goldens (mapGolden), both read
+//   from Session.map.
 // - Every input from outside (level text, layout, options, intents, snapshot
 //   bytes) is validated; a bad one throws SessionError and changes nothing.
 
@@ -92,6 +101,7 @@ import { createRenderYawSlot, INT32_MAX, INT32_MIN } from './math/angle.ts';
 import { checkOptionPatch, DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, isDegradeStep, leverActive, optionBits, optionsFromBits, withOptions, type RenderOptions } from './options.ts';
 import { castFrame, createCaster, type Caster } from './render/caster.ts';
 import { createHurtView, createShotView, type ProbeView } from './render/contracts.ts';
+import { createDoorLook, drawDoors, type DoorLook } from './render/door-look.ts';
 import { createFlashGovernor, governLights, type FlashGovernor } from './render/flash-governor.ts';
 import { borderOn, createHitRecord, fillHurtView, hitBeforeTick, recordHits, type HitRecord } from './render/hit-record.ts';
 import { createMapPlate, createMapRect, drawMap, mapRect, type MapView } from './render/map-plate.ts';
@@ -134,6 +144,11 @@ export interface SessionConfig {
    * setOptions call can reach it.
    */
   readonly governor?: boolean;
+  /**
+   * false runs without the door look (render/door-look.ts): the re-bless check's reproduction run and the tests'
+   * twins only. Not a render option: no URL, key or setOptions call can reach it.
+   */
+  readonly doors?: boolean;
   /**
    * Dev only: the font-trial harness's probe glyphs (trial/bakeoff.ts), drawn
    * by the actor pass; outside their reveal ticks the view is blank. Render
@@ -526,6 +541,8 @@ export function createSession(cfg: SessionConfig): Session {
   /** The sim's views never grow: the typesetter is sized for them once per layout. */
   const viewCaps = { actors: sim.actors.capacity, projectiles: sim.projectiles.capacity, pickups: sim.pickups.capacity };
   let typesetter: Typesetter = createTypesetter(caster, viewCaps);
+  /** The door look's scratch, per layout like the typesetter. */
+  let doors: DoorLook = createDoorLook(caster);
   let buf: CellBuffer = createCellBuffer({ cols: 1, rows: 1 });
   let overlay: OverlayBuffer = createOverlayBuffer(1, 1);
   let typesets = 0;
@@ -550,11 +567,11 @@ export function createSession(cfg: SessionConfig): Session {
       layout = next;
       return;
     }
-    let built: { caster: Caster; typesetter: Typesetter; buf: CellBuffer; overlay: OverlayBuffer };
+    let built: { caster: Caster; typesetter: Typesetter; doors: DoorLook; buf: CellBuffer; overlay: OverlayBuffer };
     try {
       const proj = createProjection(next.cols, next.rows, fovFor(next));
       const c = createCaster(proj);
-      built = { caster: c, typesetter: createTypesetter(c, viewCaps), buf: createCellBuffer({ cols: next.cols, rows: next.rows, M: proj.M }), overlay: createOverlayBuffer(next.cols, next.rows) };
+      built = { caster: c, typesetter: createTypesetter(c, viewCaps), doors: createDoorLook(c), buf: createCellBuffer({ cols: next.cols, rows: next.rows, M: proj.M }), overlay: createOverlayBuffer(next.cols, next.rows) };
       // The BANDS latches persist across layout changes; only the bearing-keyed sticky offsets and the size list reset.
       carryActorRender(typesetter.actors, built.typesetter.actors);
     } catch (err) {
@@ -562,7 +579,7 @@ export function createSession(cfg: SessionConfig): Session {
     }
     layout = next;
     layoutId = (layoutId + 1) & 0xffff;
-    ({ caster, typesetter, buf, overlay } = built);
+    ({ caster, typesetter, doors, buf, overlay } = built);
   }
 
   // The frame path's objects, rewritten in place every typeset.
@@ -595,6 +612,9 @@ export function createSession(cfg: SessionConfig): Session {
     fillShotView(shots, sim.tick, view.shots);
     fillHurtView(hits, sim, sim.tick, hurt);
     typesetFrame(typesetter, caster, sim.world.grid, pose, ry, events, count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors, sim.projectiles, sim.pickups, probe, overlay, view, hurt);
+    // The doors, switches and lifts over the typeset frame, from its cast: each door's open height is the pristine
+    // level's ceilH (doors are stored open, and the live grid's ceilH moves with them).
+    if (cfg.doors !== false) drawDoors(doors, caster, sim.world.grid, sim.level.grid.ceilH, pose, buf);
     // The map: its square right of the widest weapon at its size (none with a probe view, which hides the weapon), a
     // map row a cell high.
     const size = probe === undefined ? weaponSize(layout.cols, layout.rows) : -1;

@@ -106,7 +106,8 @@ export type PaletteFamily = (typeof PALETTE_FAMILIES)[number];
 /**
  * A role's visibility floor (origin R8; plan: "Lighting and visibility"):
  * - none: follows scene light and fog (surfaces, weapon art, outlines, debris, splatter), or
- *   is drawn in a fixed tone (the aim mark, the shot trace and its impact mark);
+ *   is drawn in a fixed tone (the aim mark, the shot trace and its impact mark), or a key door's
+ *   sign, drawn at its key's entry (render/door-look.ts);
  * - creature: alerted or attacking creatures never drop below FLOOR_LEVEL in line
  *   of sight; unaware ones in L_DARK beyond D_CLOSE are hidden;
  * - selfLit: always full brightness, never relit (projectiles, the lock-on marker);
@@ -163,7 +164,11 @@ const THREAT: readonly PaletteFamily[] = ['threatA', 'threatB'];
 /** A creature cell's families: its species' family, or hurt while its creature is hit (R9). */
 const CREATURE: readonly PaletteFamily[] = [...THREAT, 'hurt'];
 const KEYS: readonly PaletteFamily[] = ['keyA', 'keyB', 'keyC'];
-/** Interactive roles draw their reserved glyph in patterns with strokes and blanks (e.g. `=]`). */
+/**
+ * Interactive roles draw their reserved glyph in patterns with strokes and blanks (e.g. `=]`). The page's door look
+ * (render/door-look.ts, after the typesetter) draws them: a door's field of `=`, or a locked door's of its key's sign,
+ * inside a frame of `[ ]` and `_` (role door, never a key colour); a switch's field of `^` and a lift's of `~`.
+ */
 const PATTERN = ` ${GLYPH_POOLS.strokes}`;
 /** One glyph per key: its locked door's pattern, and the symbol inside its pickup's braces. */
 const KEY_GLYPHS = '!?&';
@@ -183,6 +188,7 @@ const KEY_GLYPHS = '!?&';
 export const ROLE_RULES = Object.freeze({
   empty: rule(Role.empty, PRIORITY_NONE, { glyphs: ' ' }),
   architecture: rule(Role.architecture, 11, { glyphs: SHARED_GLYPHS, families: [...SCENERY, 'floor', 'ceiling'] }),
+  // The interactive roles (origin R7), drawn over the typeset frame by the page's door look (render/door-look.ts).
   door: rule(Role.door, 11, { glyphs: `=${PATTERN}`, owns: '=', families: SCENERY }),
   switch: rule(Role.switch, 11, { glyphs: `^${PATTERN}`, owns: '^', families: SCENERY }),
   lift: rule(Role.lift, 11, { glyphs: `~${PATTERN}`, owns: '~', families: SCENERY }),

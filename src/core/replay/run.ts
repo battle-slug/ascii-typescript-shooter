@@ -49,10 +49,12 @@ export interface RunOptions {
   readonly now?: () => number;
   /** false: no flash governor (the flash checker's negative control only). */
   readonly governor?: boolean;
+  /** false: no door look (render/door-look.ts; the re-bless check's reproduction run and the tests' twins only). */
+  readonly doors?: boolean;
 }
 
 /** A Session at tick 0 for the replay's header: level (checked by id), seed, layout and options. */
-export function sessionForReplay(replay: Replay, levelText: string, opts: Pick<RunOptions, 'name' | 'layout' | 'now' | 'governor'> = {}): Session {
+export function sessionForReplay(replay: Replay, levelText: string, opts: Pick<RunOptions, 'name' | 'layout' | 'now' | 'governor' | 'doors'> = {}): Session {
   const h = replay.header;
   const lv = parseLevel(levelText);
   if (!lv.ok) throw new SessionError(`level error at ${lv.line}:${lv.col}: ${lv.reason}`);
@@ -68,6 +70,7 @@ export function sessionForReplay(replay: Replay, levelText: string, opts: Pick<R
     ...(opts.name === undefined ? {} : { name: opts.name }),
     ...(opts.now === undefined ? {} : { now: opts.now }),
     ...(opts.governor === false ? { governor: false } : {}),
+    ...(opts.doors === false ? { doors: false } : {}),
   });
 }
 
