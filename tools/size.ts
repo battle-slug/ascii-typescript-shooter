@@ -8,10 +8,13 @@
 //    gzipped: 60 KB until a page would cross it, raised at the user's answer).
 // 3. Neither bundle may include a module from node_modules (module lists written
 //    by tools/vite-modules.ts during both builds).
+// 4. The library may include no module of the map in the view's lower-right
+//    corner (src/core/render/map-*.ts): the page bundles them, the library
+//    must not, so no typeset module or shared shader constant pulls them in.
 //
 // Usage: node tools/size.ts [--no-build] [--library f] [--library-modules f] [--page f] [--page-modules f] [--json]
-// Exit codes: 0 within budget, 1 over budget or a node_modules module, 2 usage,
-// a missing input or a failed build.
+// Exit codes: 0 within budget, 1 over budget, a node_modules module or a map
+// module in the library, 2 usage, a missing input or a failed build.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -39,8 +42,13 @@ export interface SizeReport {
   readonly page: { readonly bytes: number; readonly gzip9: number; readonly brotli11: number; readonly limit: number; readonly pass: boolean };
   /** Bundled modules from node_modules (must be empty). */
   readonly nodeModules: readonly string[];
+  /** The map's modules (src/core/render/map-*.ts) in the library (must be empty; the page may hold them). */
+  readonly mapModules: readonly string[];
   readonly pass: boolean;
 }
+
+/** A module of the map in the view's lower-right corner, which the library never bundles. */
+const MAP_MODULE = /(^|\/)src\/core\/render\/map-[^/]*$/;
 
 const gzip9 = (text: string): number => gzipSync(text, { level: 9 }).length;
 const brotli11 = (text: string): number => brotliCompressSync(text, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
@@ -49,9 +57,10 @@ export function measureSize(input: SizeInput): SizeReport {
   const lib = gzip9(input.library);
   const page = gzip9(input.page);
   const nodeModules = [...input.libraryModules, ...input.pageModules].filter((id) => /(^|\/)node_modules\//.test(id));
+  const mapModules = input.libraryModules.filter((id) => MAP_MODULE.test(id));
   const library = { bytes: input.library.length, gzip9: lib, limit: LIBRARY_LIMIT_GZIP, pass: lib <= LIBRARY_LIMIT_GZIP };
   const whole = { bytes: input.page.length, gzip9: page, brotli11: brotli11(input.page), limit: PAGE_LIMIT_GZIP, pass: page <= PAGE_LIMIT_GZIP };
-  return { library, page: whole, nodeModules, pass: library.pass && whole.pass && nodeModules.length === 0 };
+  return { library, page: whole, nodeModules, mapModules, pass: library.pass && whole.pass && nodeModules.length === 0 && mapModules.length === 0 };
 }
 
 function read(path: string, what: string): string {
@@ -93,6 +102,7 @@ function main(argv: readonly string[]): number {
       `${mark(r.library.pass)} typeset library  ${r.library.gzip9} B gzip -9 (limit ${r.library.limit} B, R21), ${r.library.bytes} B raw`,
       `${mark(r.page.pass)} dist/index.html  ${r.page.gzip9} B gzip -9, ${r.page.brotli11} B brotli 11 (provisional limit ${r.page.limit} B), ${r.page.bytes} B raw`,
       `${mark(r.nodeModules.length === 0)} node_modules in bundles: ${r.nodeModules.length === 0 ? 'none' : r.nodeModules.join(', ')}`,
+      `${mark(r.mapModules.length === 0)} map modules in the library: ${r.mapModules.length === 0 ? 'none' : r.mapModules.join(', ')}`,
     ].join('\n'),
   );
   return r.pass ? 0 : 1;
