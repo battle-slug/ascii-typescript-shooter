@@ -138,15 +138,20 @@ function refusesAndChangesNothing(what: string, read: (s: Session) => unknown): 
 }
 
 describe('a Session made without the dev formats', () => {
-  it("throws SessionError for frame('golden'), frame('annotated'), planeHashes() and state(), naming the dev formats, and the throws change nothing", () => {
+  // Each of the four runs two Sessions through 80 ticks of the replay, typeset every tick: a replay's length of work, timed as one.
+  it("throws SessionError for frame('golden'), frame('annotated'), planeHashes() and state(), naming the dev formats, and the throws change nothing", { timeout: REPLAY_TIMEOUT_MS }, () => {
     for (const [what, read] of FORMATS) refusesAndChangesNothing(what, read);
   });
 
-  it.each(CODEC)('throws SessionError for %s, the snapshot codec, naming it and the dev formats, and the throw changes nothing', (what, read) => {
-    refusesAndChangesNothing(what, read);
-  });
+  it.each(CODEC)(
+    'throws SessionError for %s, the snapshot codec, naming it and the dev formats, and the throw changes nothing',
+    (what, read) => {
+      refusesAndChangesNothing(what, read);
+    },
+    REPLAY_TIMEOUT_MS,
+  );
 
-  it('the control: the Session made with them serves each, and each is the dev format of the frame the Session holds; the bare Session given them is the same Session', () => {
+  it('the control: the Session made with them serves each, and each is the dev format of the frame the Session holds; the bare Session given them is the same Session', { timeout: REPLAY_TIMEOUT_MS }, () => {
     const s = createSession(CFG);
     s.step(INTENTS.slice(0, 40), { render: 'every' });
     for (const [what, read] of [...FORMATS, ...CODEC]) expect(() => read(s), what).not.toThrow();
@@ -224,7 +229,7 @@ describe('a Session made without the dev formats', () => {
 });
 
 describe('the snapshot codec writes through the SessionIO of a Session made with the dev formats', () => {
-  it("a restore sets the options and the degrade step it carries over options already read: a snapshot taken in mono at degrade step 1, restored into a Session in colour at step 0 that has read its options, reads back mono and step 1, draws the source's frame and is in its state, byte for byte, tick by tick on", () => {
+  it("a restore sets the options and the degrade step it carries over options already read: a snapshot taken in mono at degrade step 1, restored into a Session in colour at step 0 that has read its options, reads back mono and step 1, draws the source's frame and is in its state, byte for byte, tick by tick on", { timeout: REPLAY_TIMEOUT_MS }, () => {
     const cfg: SessionConfig = { level: CFG.level, seed: CFG.seed, layout: CFG.layout, name: NAME };
     const src = createSession(cfg);
     src.setOptions({ mono: true, degradeStep: 1 });
