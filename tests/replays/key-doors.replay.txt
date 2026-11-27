@@ -1,0 +1,218 @@
+#replay format=v1 intent=v2 level=typesetter-test seed=42 layout=pixel4a-portrait options=mono:0,reducedFlash:0,reducedMotion:0
+# move strafe turnBam fire use weapon [toggleImmortal]  [xN repeats]
+# Recorded by tools/bots/key-doors.ts: immortal mode on, out of the lit room and down the corridor to the
+# keys room, key 2 (?) taken, a use at the ! door refused (key 1 not held), the ? door opened, into its
+# closet and out, a full turn at the keyboard rate beside the doors while the ? door shuts, a walk
+# backwards north facing them, and a last sweep.
+# mark immortal mode on for the walk
+0 0 0 0 0 0 1
+0 0 0 0 0 0 x4
+# mark out of the lit room, down the corridor, east and into the keys room
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x2
+0 0 1070324026 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1070321998 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 4 0 0 0
+1 0 0 0 0 0
+0 0 1070701668 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x6
+# mark onto key 2, the ? key
+0 0 431218548 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 2 0 0 0
+1 0 0 0 0 0 x3
+# mark facing the doors from the keys row
+0 0 -428180425 0 0 0
+0 0 0 0 0 0 x30
+# mark to the ! door: a use, refused (key 1 not held)
+0 0 191391801 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 2 0 0 0
+1 0 0 0 0 0
+0 0 -191391802 0 0 0
+0 0 0 0 0 0 x5
+0 0 0 0 1 0
+0 0 0 0 0 0 x30
+# mark to the ? door: a use opens it
+0 0 -1068111362 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x9
+0 0 1068111362 0 0 0
+0 0 0 0 0 0 x5
+0 0 0 0 1 0
+0 0 0 0 0 0 x18
+# mark into its closet and out
+0 0 -17886597 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 -1 0 0 0
+1 0 0 0 0 0 x3
+0 0 -2129597050 0 0 0
+0 0 310872 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 0 0 0 0
+1 0 0 0 0 0 x10
+0 0 1 0 0 0
+1 0 0 0 0 0 x10
+0 0 -2 0 0 0
+1 0 0 0 0 0 x4
+# mark a full turn at the keyboard rate beside the doors, the ? door shutting
+0 0 23860929 0 0 0 x181
+# mark facing the doors, backwards north up the keys room, the doors shut
+0 0 2123311924 0 0 0
+-1 0 0 0 0 0 x80
+0 0 0 0 0 0 x200
+# mark a last sweep at the keyboard rate
+0 0 -23860929 0 0 0 x60
+0 0 23860929 0 0 0 x120
+0 0 0 0 0 0 x10

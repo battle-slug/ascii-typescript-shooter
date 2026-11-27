@@ -426,8 +426,9 @@ describe('when it counts: from the switch-on, zero on every tick that ends with 
       }
       onTicks[name] = on;
     }
-    // Only the dry run turns the mode on (tools/bots/dry-run.ts), and its stint keeps what its hits would have taken.
-    expect(Object.entries(onTicks).filter(([, n]) => n > 0).map(([name]) => name)).toEqual(['dry-run']);
+    // Only the dry run and the key-doors run turn the mode on (tools/bots/dry-run.ts, tools/bots/key-doors.ts), and the
+    // dry run's stint keeps what its hits would have taken; the key-doors run ends with the mode on.
+    expect(Object.entries(onTicks).filter(([, n]) => n > 0).map(([name]) => name)).toEqual(['dry-run', 'key-doors']);
     expect(kept, 'the dry run’s ticks with hits kept').toBeGreaterThan(100);
     // The dying run: mortal to its death and on.
     const { s, r, step } = recorder(room(5, ['player 1.5 3.5 0', 'gunner 8.5 3.5 180', 'gunner 8.5 2.5 180', 'spitter 10.5 4.5 180']), 1);
@@ -581,7 +582,12 @@ describe('the per-hit reference: the box on every tick of every stint of the tog
     ...REPLAY_NAMES.flatMap((name): [string, () => [Level, number, TickIntent[]]][] =>
       name === 'dry-run'
         ? [['dry-run, as committed (on from tick 1, off at its end)', () => toggled(name, [])]]
-        : [
+        : name === 'key-doors'
+          ? [
+              ['key-doors, as committed (on from tick 1 to its end)', () => toggled(name, [])],
+              ['key-doors, off at 301 and on again at 601', () => toggled(name, [301, 601])],
+            ]
+          : [
             [`${name}, the toggle on tick 1`, () => toggled(name, [1])],
             [`${name}, on at tick 1, off at 301, on again at 601`, () => toggled(name, [1, 301, 601])],
           ],
@@ -754,7 +760,8 @@ describe('the oracles', () => {
       for (const x of xs) b = step(x);
       return `${b!.hits}/${b!.hp}`;
     };
-    const names = REPLAY_NAMES.filter((n) => n !== 'dry-run');
+    // The two streams that toggle the mode themselves, on their first tick, are not toggled here.
+    const names = REPLAY_NAMES.filter((n) => n !== 'dry-run' && n !== 'key-doors');
     expect(Object.fromEntries(names.map((n) => [n, end(n, 1)]))).toEqual({
       'crowd-alert': '5/70',
       'door-use': '12/22',

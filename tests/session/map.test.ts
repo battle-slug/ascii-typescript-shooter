@@ -12,10 +12,13 @@
 //   plate, so has a fresh Session restored at a far tick, and a restore into another grid equals the layout change;
 // - the options change nothing in it (mono, the threat presets and ?cvd= are the sink's palette row);
 // - every tick of every committed replay: the plate lint (tests/render/map-checks.ts); the rim and the arrowhead
-//   the same on every frame; the cap never acts (the plate equals the one drawn with no cap; the heaviest cell two
-//   drops' `=` at 108 px, 0.0939, and 0.0721 at 36 px, under BUDGET's 0.0986); and at 108 px, every second tick,
-//   marks that meet clip in the stamp order: no locked door and no key loses a pixel, and every pixel another mark
-//   takes lies under a mark stamped later (a later drop's `=` or a creature's dot over a drop, a dot over a dot);
+//   the same on every frame; the cap acts only where a plate cell reaches BUDGET's 0.0986: on the key-doors run's 25
+//   ticks in the keys room 1-3 cells from the closets at 108 px, where it takes walls and door bars only, never a
+//   mark's pixel; elsewhere the plate equals the one drawn with no cap (the heaviest cell two drops' `=` at 108 px,
+//   0.0939, the keys room's 0.0985 on the key-doors run, and at 36 px 0.0721, the key-doors run's 0.0805); and at
+//   108 px, every second tick the cap leaves the plate as drawn, marks that meet clip in the stamp order: no locked
+//   door loses a pixel, a key only under a creature's dot, and every pixel another mark takes lies under a mark
+//   stamped later (a later drop's `=` or a creature's dot over a drop, a dot over a dot or a key);
 // - the map is not in the cells: the committed hash files' planes hold on every tick with the plate drawn, and copy
 //   text and the planes do not read it.
 
@@ -27,7 +30,7 @@ import { parseLevel } from '../../src/core/level/format.ts';
 import { solveLayout } from '../../src/core/layout/solve.ts';
 import { OPTION_DEFS, optionsFromPairs, type RenderOptions } from '../../src/core/options.ts';
 import { createProbeView, PickupKind, type WorldGrid } from '../../src/core/render/contracts.ts';
-import { BUDGET, createMapPlate, createMapRect, drawMap, MAP_CREATURE, MAP_KEY, MAP_PICKUP, MAP_PLAYER, MAP_RIM, MAP_WEIGHTS, MARK_ENEMY, MARK_PICKUP, MARK_PLAYER, mapRect, mapScale, type MapMark } from '../../src/core/render/map-plate.ts';
+import { BUDGET, createMapPlate, createMapRect, drawMap, MAP_CREATURE, MAP_DOOR, MAP_KEY, MAP_PICKUP, MAP_PLAYER, MAP_RIM, MAP_WALL, MAP_WEIGHTS, MARK_ENEMY, MARK_PICKUP, MARK_PLAYER, mapRect, mapScale, type MapMark } from '../../src/core/render/map-plate.ts';
 import { roomKinds } from '../../src/core/render/map-rooms.ts';
 import { expandReplay, type Replay } from '../../src/core/replay/format.ts';
 import { firstDivergence, parseHashes, runReplay, sessionForReplay } from '../../src/core/replay/run.ts';
@@ -365,13 +368,16 @@ describe('every committed replay, every tick', () => {
   };
 
   it(
-    'at its layout (108 px): the plate lint holds, the rim and the arrowhead never change, the cap never acts (the heaviest cell, two drops’ `=`, 0.0939), and every second tick marks that meet clip in the stamp order, no locked door or key losing a pixel',
+    'at its layout (108 px): the plate lint holds, the rim and the arrowhead never change, the cap acts only on the key-doors run by the closets and takes walls and door bars only (elsewhere the heaviest cell, two drops’ `=`, 0.0939), and every second tick marks that meet clip in the stamp order, no locked door losing a pixel and a key only under a creature’s dot',
     () => {
       const lint: string[] = [];
       const moved: string[] = [];
       const lost: string[] = [];
       const capped: string[] = [];
-      let heaviest = 0;
+      const took: string[] = [];
+      /** Per replay, the heaviest cell of the plates the cap leaves as drawn, and the tick it is on. */
+      const heaviest: Record<string, [number, number]> = {};
+      let heaviestDrawn = 0;
       const tally = new Map<string, { frames: number; hit: number; worst: number }>();
       const sizes = new Set<number>();
       for (const name of REPLAY_NAMES) {
@@ -389,38 +395,59 @@ describe('every committed replay, every tick', () => {
           const now = Buffer.from(fixedAt.map((i) => p.px[i] ?? 0));
           if (fixed === null) fixed = now;
           else if (!now.equals(fixed)) moved.push(`${name} tick ${s.tick}`);
-          // Drawn with no cap, the plate is the same: the cap never acts. Its heaviest cell, by the weights.
+          // Drawn with no cap, the plate is the same where the cap does not act. Where it acts, it has taken only
+          // walls and doors' fills and bars, never a mark's pixel. The heaviest cell, by the weights: of the plates
+          // the cap leaves as drawn, and of every plate as drawn.
           const uncapped = expected(s, sim(), true);
-          if (!uncapped.equals(plateBytes(s))) capped.push(`${name} tick ${s.tick}`);
-          heaviest = Math.max(heaviest, heaviestCell(uncapped.subarray(1), 108, WT));
+          const drawn = plateBytes(s);
+          heaviestDrawn = Math.max(heaviestDrawn, heaviestCell(drawn.subarray(1), 108, WT));
+          if (!uncapped.equals(drawn)) {
+            capped.push(`${name} tick ${s.tick}`);
+            for (let i = 1; i < drawn.length; i++) if (drawn[i] !== uncapped[i] && (drawn[i] !== 0 || (uncapped[i] !== MAP_WALL && uncapped[i] !== MAP_DOOR))) took.push(`${name} tick ${s.tick}: plate px ${i - 1} ${uncapped[i]} -> ${drawn[i]}`);
+            continue;
+          }
+          const h = heaviestCell(uncapped.subarray(1), 108, WT);
+          if (h > (heaviest[name]?.[0] ?? -1)) heaviest[name] = [h, s.tick];
           if (t % 2 === 0) lost.push(...marksMeet(s, sim().world.grid, f, tally).map((x) => `${name} tick ${s.tick}: ${x}`));
         }
       }
       expect([...sizes]).toEqual([108]);
       expect(lint.slice(0, 10)).toEqual([]);
       expect(moved.slice(0, 10)).toEqual([]);
-      expect(capped.slice(0, 10)).toEqual([]);
-      // Two drops' `=` in one plate cell (stress-arena, tick 247): 6,760 per mille, under BUDGET.
-      expect(heaviest).toBeCloseTo(6760 / 72000, 6);
-      expect(heaviest).toBeLessThan(BUDGET / 72000);
+      // The cap acts only on the key-doors run, standing in the keys room 1-3 cells from the closets, where a locked
+      // door's bright sign, its bars and the walls share a plate cell (render/map-plate.ts: walls and doors go first).
+      expect(capped.filter((c) => !c.startsWith('key-doors ')).slice(0, 10)).toEqual([]);
+      expect([capped.length, capped[0], capped.at(-1)]).toEqual([25, 'key-doors tick 662', 'key-doors tick 1224']);
+      expect(took.slice(0, 10)).toEqual([]);
+      // Two drops' `=` in one plate cell (stress-arena, tick 247): 6,760 per mille, under BUDGET; and on the key-doors
+      // run, where the cap leaves the plate as drawn, the keys room's heaviest cell is just under it.
+      const others = Object.entries(heaviest).filter(([name]) => name !== 'key-doors');
+      expect(Math.max(...others.map(([, [h]]) => h))).toBeCloseTo(6760 / 72000, 6);
+      expect(heaviest['stress-arena']).toEqual([expect.closeTo(6760 / 72000, 6), 247]);
+      expect(heaviest['key-doors']).toEqual([expect.closeTo(7089 / 72000, 6), 746]);
+      expect(heaviest['key-doors']![0]).toBeLessThan(BUDGET / 72000);
+      expect(heaviestDrawn).toBeLessThan(BUDGET / 72000);
       expect(lost.slice(0, 10)).toEqual([]);
-      // The shut locked doors and the keys keep every pixel; the drops' `=` and the dots pay where they meet.
+      // The shut locked doors keep every pixel. A key loses one only under a creature's dot, stamped after it (the
+      // key-doors run's chasers on the keys row: 4 frames, 1 px at most); the drops' `=` and the dots pay where they
+      // meet.
       expect(Object.fromEntries(tally)).toEqual({
-        'locked door': { frames: 216, hit: 0, worst: 0 },
-        key: { frames: 772, hit: 0, worst: 0 },
-        pickup: { frames: 4489, hit: 346, worst: 4 },
-        creature: { frames: 6011, hit: 21, worst: 2 },
+        'locked door': { frames: 1793, hit: 0, worst: 0 },
+        key: { frames: 2170, hit: 4, worst: 1 },
+        pickup: { frames: 5692, hit: 668, worst: 5 },
+        creature: { frames: 8298, hit: 225, worst: 4 },
       });
     },
     4 * REPLAY_TIMEOUT_MS,
   );
 
   it(
-    'on the 1366×216 stage (9 rows, 36 px at 2 px a cell): the plate lint holds, the cap never acts and the heaviest plate cell is at most 0.08 (0.0721)',
+    'on the 1366×216 stage (9 rows, 36 px at 2 px a cell): the plate lint holds, the cap never acts and the heaviest plate cell is under BUDGET (0.0721; on the key-doors run, in the `?` closet, 0.0805)',
     () => {
       const lint: string[] = [];
       const capped: string[] = [];
-      let heaviest = 0;
+      /** Per replay, the heaviest cell, and the tick it is on. */
+      const heaviest: Record<string, [number, number]> = {};
       for (const name of REPLAY_NAMES) {
         const { s, sim, intents, rp } = onReplay(name, { devW: 1366, devH: 216 });
         const doors = keyDoors(rp.header.level);
@@ -430,13 +457,16 @@ describe('every committed replay, every tick', () => {
           lint.push(...plateLint(s.map.plate.px, lintFrame(s, doors)).map((x) => `${name} tick ${s.tick}: ${x}`));
           const uncapped = expected(s, sim(), true);
           if (!uncapped.equals(plateBytes(s))) capped.push(`${name} tick ${s.tick}`);
-          heaviest = Math.max(heaviest, heaviestCell(uncapped.subarray(1), 36, WT));
+          const h = heaviestCell(uncapped.subarray(1), 36, WT);
+          if (h > (heaviest[name]?.[0] ?? -1)) heaviest[name] = [h, s.tick];
         }
       }
       expect(lint.slice(0, 10)).toEqual([]);
       expect(capped.slice(0, 10)).toEqual([]);
-      expect(heaviest).toBeLessThanOrEqual(0.08);
-      expect(heaviest).toBeCloseTo(5192 / 72000, 6);
+      const others = Object.entries(heaviest).filter(([name]) => name !== 'key-doors');
+      expect(Math.max(...others.map(([, [h]]) => h))).toBeCloseTo(5192 / 72000, 6);
+      expect(heaviest['key-doors']).toEqual([expect.closeTo(5793 / 72000, 6), 999]);
+      expect(heaviest['key-doors']![0]).toBeLessThan(BUDGET / 72000);
     },
     4 * REPLAY_TIMEOUT_MS,
   );

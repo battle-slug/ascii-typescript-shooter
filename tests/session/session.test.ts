@@ -376,7 +376,7 @@ describe('immortal mode’s reads: Session.immortalHits, Session.wouldHealth and
   );
 
   it.each(REPLAY_NAMES)(
-    'normal mode, %s: on every tick that ends with the mode off (all of them, but the dry run’s stint from tick 1 to 1059), the getters read 0 hits and the real health, and state().player 0 hits, the real health and the real armor',
+    'normal mode, %s: on every tick that ends with the mode off (all of them, but the dry run’s stint from tick 1 to 1059 and the key-doors run’s from tick 1 to its end), the getters read 0 hits and the real health, and state().player 0 hits, the real health and the real armor',
     { timeout: REPLAY_TIMEOUT_MS },
     (name) => {
       const rp = replay(name);
@@ -396,7 +396,7 @@ describe('immortal mode’s reads: Session.immortalHits, Session.wouldHealth and
         check();
       }
       expect(wrong).toEqual([]);
-      expect(off, 'ticks checked, tick 0 included').toBe(name === 'dry-run' ? 3 : xs.length + 1);
+      expect(off, 'ticks checked, tick 0 included').toBe(name === 'dry-run' ? 3 : name === 'key-doors' ? 1 : xs.length + 1);
     },
   );
 

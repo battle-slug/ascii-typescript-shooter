@@ -242,9 +242,10 @@ describe('hurtDamage and hurtAbsorb: this tick’s landed damage, and the share 
 describe('hurtN on the committed replays', () => {
   /**
    * Every replay's hits on the player (1 to 3 a tick), counted independently before hurtN existed: every damagePlayer
-   * call on a live player. The dry run's (tools/bots/dry-run.ts), recorded with hurtN, land while immortal mode is on.
+   * call on a live player. The dry run's and the key-doors run's (tools/bots/dry-run.ts, tools/bots/key-doors.ts),
+   * recorded with hurtN, land while immortal mode is on.
    */
-  const HITS: Readonly<Record<string, number>> = { 'crowd-alert': 5, 'door-use': 12, 'dry-run': 21, 'lift-ride': 8, 'stress-arena': 19, 'turn-sweep': 9, 'walk-route': 9, 'warn-at-tick-100': 6, 'weapon-switch': 3 };
+  const HITS: Readonly<Record<string, number>> = { 'crowd-alert': 5, 'door-use': 12, 'dry-run': 21, 'key-doors': 31, 'lift-ride': 8, 'stress-arena': 19, 'turn-sweep': 9, 'walk-route': 9, 'warn-at-tick-100': 6, 'weapon-switch': 3 };
 
   it.each(REPLAY_NAMES)('%s: non-zero on exactly the ticks health or armor fell, or immortal mode kept them, never below hitN, and the replay’s every hit counted', (name) => {
     const rp = replay(name);
@@ -252,8 +253,9 @@ describe('hurtN on the committed replays', () => {
     if (!lv.ok) throw new Error(lv.reason);
     const ks = trace(createSim(lv.level, rp.header.seed), expandReplay(rp));
     expect(ks.every((k) => k.health > 0), 'nobody dies in a replay').toBe(true);
-    // Only the dry run turns immortal mode on: while it is on, health and armor never fall, and the hits still count.
-    expect(ks.some((k) => k.immortal), 'immortal mode').toBe(name === 'dry-run');
+    // Only the dry run and the key-doors run turn immortal mode on: while it is on, health and armor never fall, and the
+    // hits still count.
+    expect(ks.some((k) => k.immortal), 'immortal mode').toBe(name === 'dry-run' || name === 'key-doors');
     const mortal = (ts: readonly number[]): number[] => ts.filter((t) => !ks[t - 1]!.immortal);
     expect(mortal(counted(ks))).toEqual(fell(ks));
     expect(mortal(fell(ks))).toEqual(fell(ks));
