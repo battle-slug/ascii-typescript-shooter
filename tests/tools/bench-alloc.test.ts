@@ -108,9 +108,9 @@ describe('tools/alloc-check.ts', () => {
   }, 120_000);
 
   // main.ts's uploadCurrent runs on every typeset; alloc-check's typeset branch must read each Session getter it reads
-  // (the palette sync's options, the cells and overlay texels, the frame border, immortal mode and its ledger's getters,
-  // the hits taken and the would-be health that the IMMORTAL label shows, the kill count and the ammo signal's state),
-  // so an allocating getter fails the gate, not only its own heap test.
+  // (the palette sync's options, the cells and overlay texels, the map's plate, the frame border, immortal mode and its
+  // ledger's getters, the hits taken and the would-be health that the IMMORTAL label shows, the kill count and the ammo
+  // signal's state), so an allocating getter fails the gate, not only its own heap test.
   it("reads on every typeset each Session getter main.ts's uploadCurrent reads, and immortal mode's ledger getters; a getter it misses is caught (the control)", () => {
     const main = readFileSync(fileURLToPath(new URL('../../src/web/main.ts', import.meta.url)), 'utf8');
     const alloc = readFileSync(ALLOC, 'utf8');
@@ -123,16 +123,16 @@ describe('tools/alloc-check.ts', () => {
     };
     const upload = readsIn(main, 'function uploadCurrent(): void {', '\n  }\n');
     const typeset = readsIn(alloc, 'if (r.typeset) {', '\n    }\n');
-    expect(upload).toEqual(['ammoState', 'frame', 'hurtBorder', 'immortal', 'immortalHits', 'kills', 'options', 'overlay', 'wouldHealth']);
+    expect(upload).toEqual(['ammoState', 'frame', 'hurtBorder', 'immortal', 'immortalHits', 'kills', 'map', 'options', 'overlay', 'wouldHealth']);
     expect(upload.filter((g) => !typeset.includes(g)), `alloc-check's typeset reads ${typeset.join(', ')}`).toEqual([]);
     expect(['immortalHits', 'wouldHealth'].filter((g) => !typeset.includes(g)), `alloc-check's typeset reads ${typeset.join(', ')}`).toEqual([]);
     // The control: a getter uploadCurrent read that alloc-check does not.
     expect([...upload, 'planeHashes'].filter((g) => !typeset.includes(g))).toEqual(['planeHashes']);
   });
 
-  // The map in the view's lower-right corner: the Session draws its plate on every typeset, and the page will upload it
-  // from Session.map on every upload, so alloc-check reads the map on every typeset too, and a getter that allocated
-  // would fail the gate.
+  // The map in the view's lower-right corner: the Session draws its plate on every typeset, and the page uploads it from
+  // Session.map on every upload (uploadCurrent, above), so alloc-check reads the map on every typeset too, and a getter
+  // that allocated would fail the gate.
   it('reads Session.map on every typeset, the plate the Session draws there', () => {
     const alloc = readFileSync(ALLOC, 'utf8');
     const i = alloc.indexOf('if (r.typeset) {');
