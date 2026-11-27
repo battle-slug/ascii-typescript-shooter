@@ -4,7 +4,12 @@
 // tick, through Session tick()) and at 30 Hz (2 ticks a typeset, through the
 // batch path) at both phases, on a replay's header layout or another layout.
 // A cell counts as shown only where it wins the layer composite (overlayWins):
-// every scene actor shows through it. A bare sim and a shot record stepped
+// every scene actor shows through it. And none shows under the map in the
+// lower-right corner (render/map-plate.ts, at the user's request, before Stage
+// 2): the sink draws its plate over every overlay texel of its square
+// (Session.map's rect; only a scene cell's warning or projectile head shows
+// through it, render/map-pierce.ts), so the shot marks there are hidden, and
+// counted (`covered`). A bare sim and a shot record stepped
 // beside the Session give each shot's tick, kind and end point, and each
 // frame's pose and the player's shells; end points are projected here with
 // Math.atan2 (about the view's centre), not with the actor pass's projection.
@@ -91,6 +96,8 @@ export interface OnScreen {
   impactOnly: number;
   /** Rifle shot typesets at ages 0..TRACE_TICKS − 1 whose muzzle cell held the trace with the fist in hand (weapon 3). */
   withFist: number;
+  /** Shot cells (a trace's or an impact's) the overlay held under the map's square, summed over the frames: the map hides them. */
+  covered: number;
   readonly failures: string[];
 }
 
@@ -111,7 +118,7 @@ export function onScreen(name: string, every: number, phase: number, layout?: Ru
   const M = proj.M;
   const intents = expandReplay(rp);
   const marks = new Set(aimMarkCells(cols, rows).map(([c, r]) => `${c},${r}`));
-  const out: OnScreen = { cols, rows, rifle: 0, launcher: 0, ageTypesets: new Map(), traced: new Map(), impactCells: 0, streakFrames: 0, heads: 0, headOnly: 0, impactOnly: 0, withFist: 0, failures: [] };
+  const out: OnScreen = { cols, rows, rifle: 0, launcher: 0, ageTypesets: new Map(), traced: new Map(), impactCells: 0, streakFrames: 0, heads: 0, headOnly: 0, impactOnly: 0, withFist: 0, covered: 0, failures: [] };
   const fail = (m: string): void => {
     if (out.failures.length < 20) out.failures.push(m);
   };
@@ -151,9 +158,14 @@ export function onScreen(name: string, every: number, phase: number, layout?: Ru
     const kept = (c: number, r: number): boolean => inGrid(c, r) && (ovAt(c, r).role === Role.weapon || (m < rows && c === cols >> 1 && r === m) || marks.has(`${c},${r}`));
     /** A cell a hit's impact moves off: a scene actor holds it, or the overlay keeps it. */
     const blocked = (c: number, r: number): boolean => actorAt(c, r) || kept(c, r);
-    /** A shot cell the composite shows at (c, r). */
+    // The map's square, flush with the grid's lower-right corner (none while its h is 0): its plate covers every
+    // overlay texel there.
+    const sq = s.map.rect;
+    const underMap = (c: number, r: number): boolean => sq.h > 0 && c >= sq.c0 && r >= sq.r0;
+    for (let r = sq.r0; sq.h > 0 && r < rows; r++) for (let c = sq.c0; c < cols; c++) if (isShotRole(ovAt(c, r).role)) out.covered++;
+    /** A shot cell the composite shows at (c, r): it wins the layer composite, and the map does not cover it. */
     const shown = (c: number, r: number): boolean => {
-      if (!inGrid(c, r)) return false;
+      if (!inGrid(c, r) || underMap(c, r)) return false;
       const t = ovAt(c, r);
       const o = cellIndex(stride, c, r) * TEXEL_BYTES;
       return isShotRole(t.role) && overlayWins(cv.gpu[o + FLAGS]!, cv.gpu[o + ROLE]!, t.role);

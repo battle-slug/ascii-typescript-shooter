@@ -10,12 +10,18 @@
 // 10° window in its own CSS cells (flashArea). With no area given, the checker
 // uses the strict area (STRICT_FLASH_AREA: N_THR_MIN in a 6 × 12 CSS cell's
 // window), which the older fixtures below keep.
+//
+// The map in the view's lower-right corner (render/map-plate.ts, at the user's
+// request, before Stage 2) is composited as the sink draws it: its fixtures, at
+// the end, hold the checker's model of it, the plate's cell mean with the
+// identity of the scene cell under it, to a warning, a projectile head, every
+// scene role and flag set, a crowd at N_thr 1 and the gate's own runs.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { cellIndex, createCellBuffer, createOverlayBuffer, writeCell, createFrameMeta, FG, FLAGS, GLYPH, ROLE, setFrameMeta, TEXEL_BYTES, type CellBuffer, type OverlayView } from '../../src/core/cells/buffer.ts';
+import { cellIndex, createCellBuffer, createOverlayBuffer, writeCell, writeOverlayCell, createFrameMeta, FG, FLAGS, GLYPH, ROLE, setFrameMeta, TEXEL_BYTES, type CellBuffer, type OverlayView } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
 import { FONT_CELL_H, FONT_CELL_W, FONT_ROWS } from '../../src/core/font/glyphs.gen.ts';
 import { LAYOUT_PRESETS, presetDpr, presetLayout } from '../../src/core/layout/presets.ts';
@@ -25,6 +31,8 @@ import {
   cellLuminance,
   createFlashCheck,
   flashReport,
+  headroomGain,
+  lumaForOptionBits,
   maxCssCellArea,
   N_THR_MIN,
   observeFlashFrame,
@@ -34,14 +42,22 @@ import {
   worseVerdict,
   type FlashCheck,
   type FlashCheckOptions,
+  type FlashMap,
   type FlashReport,
 } from '../../src/core/replay/flash-check.ts';
 import { DEFAULT_RENDER_OPTIONS, optionBits, optionsFromPairs, withOptions, type RenderOptions } from '../../src/core/options.ts';
 import { expandReplay } from '../../src/core/replay/format.ts';
+import { sessionForReplay } from '../../src/core/replay/run.ts';
 import { createSession } from '../../src/core/session.ts';
+import { parseLevel } from '../../src/core/level/format.ts';
+import { createMapPlate, createMapRect, drawMap, MAP_CREATURE, MAP_MAX, MAP_PLAYER, MAP_RIM, MAP_WALL, mapRect } from '../../src/core/render/map-plate.ts';
+import { MAP_PIERCE, mapPierces } from '../../src/core/render/map-pierce.ts';
+import { roomKinds } from '../../src/core/render/map-rooms.ts';
+import { createWorld } from '../../src/core/sim/world.ts';
+import { WEAPON_SIZES, weaponSize } from '../../src/core/typeset/weapon.ts';
 import { simYaw } from '../../src/core/math/angle.ts';
 import { castFrame, createCaster } from '../../src/core/render/caster.ts';
-import { AlertState, createActorView, createHurtView, createShotView, HURT_NONE, Species, type WorldGrid } from '../../src/core/render/contracts.ts';
+import { AlertState, createActorView, createHurtView, createPickupView, createShotView, HURT_NONE, Species, type WorldGrid } from '../../src/core/render/contracts.ts';
 import { HURT_TICKS } from '../../src/core/render/hit-record.ts';
 import { createProjection, renderYawFor } from '../../src/core/render/projection.ts';
 import { PAL_W, PaletteRow } from '../../src/core/render/gpu-layout.ts';
@@ -72,6 +88,7 @@ import {
 import { creatureVisibility, foggedLight, visShade } from '../../src/core/typeset/visibility.ts';
 import { level, replay } from '../determinism/shared.ts';
 import { drawnRows } from '../palette/views.ts';
+import { yawOfDeg } from '../render/map-checks.ts';
 import { level as roomLevel } from '../render/scene.ts';
 
 const BLANK = 0;
@@ -1362,4 +1379,280 @@ describe('the palette row each frame is drawn with (task 1.9)', () => {
     observeFlashFrame(check, buf);
     expect(check.L[0]).toBe(cellLuminance(HASH, creature, 0, 'color'));
   });
+});
+
+// The map in the view's lower-right corner (render/map-plate.ts; at the user's request, before Stage 2; R14): the
+// sink draws its plate of font px over the square of cells at the grid's lower right (Session.map), over the scene
+// and the overlay, but where the scene cell shows through it (render/map-pierce.ts: a hitscan warning, a projectile
+// head). The checker composites it as drawn: a covered cell reads the plate's cell mean, the mean of its
+// FONT_CELL_W × FONT_CELL_H font px in the frame's palette row, with no surface gain (it is no surface), and keeps
+// the identity of the scene cell under it; a cell that shows through takes its normal path.
+// - A warning toggling under the map counts as many large transitions as outside it (with no identity under the
+//   plate it would count none: every toggle would read as motion), and a head under the map reads as with no map.
+// - The sweep: what the checker stores for a covered cell, against mapPierces, over every scene role 0-31 and flag
+//   set with an overlay texel over each, in the colour and the mono row.
+// - A crowd of 30 creatures circling the turning player within 2 cells, the scene blank, at N_thr 1: the plate as
+//   drawn makes no transition in any palette row (its cap: no plate cell's changing pixels can move its mean by
+//   FLASH_DELTA), and its twin with every changing pixel white FAILs in every row.
+// - runFlashCheck, the gate's run, judges the map as drawn.
+describe('the map in the checker’s cell model', () => {
+  /** A 1 × 1 cell window at N_thr 1: every cell is its own flash area, so each of a cell's transitions counts once. */
+  const CELL_AREA = flashArea({ cellW: FLASH_WINDOW_CSS_W, cellH: FLASH_WINDOW_CSS_H }, 1);
+  const COLOR_ROW = lumaForOptionBits(0);
+  const MONO_BITS = optionBits(withOptions(DEFAULT_RENDER_OPTIONS, { mono: true }));
+  /** The bits of each palette row a frame can be drawn with: colour, mono, the threat presets and the ?cvd= views. */
+  const ROW_BITS: readonly number[] = [
+    ...new Set([
+      0,
+      MONO_BITS,
+      ...THREAT_PRESETS.map((t) => optionBits(withOptions(DEFAULT_RENDER_OPTIONS, { threatPreset: t }))),
+      ...CVD_KINDS.map((k) => optionBits(withOptions(DEFAULT_RENDER_OPTIONS, { cvd: k }))),
+    ]),
+  ];
+  const glyphOf = (ch: string): number => ch.charCodeAt(0) - 0x20;
+  const LETTER = glyphOf(SPECIES_LETTERS.hitscan);
+  /** An approaching shell's head (typeset/actor-pass.ts). */
+  const HEAD = glyphOf('@');
+  const HEAD_FG = Family.projectile * SHADES + SHADES - 1;
+  const TRAIL = glyphOf('.');
+  const TRAIL_FG = Family.projectile * SHADES + 1;
+
+  /** A map whose plate, of side `size`, covers the square of cells from (c0, r0); its pixel (u, t) is fill(u, t): 0 black, else a palette entry + 1. */
+  function plateMap(size: number, c0: number, r0: number, fill: (u: number, t: number) => number): FlashMap {
+    const px = new Uint8Array(size * size);
+    for (let t = 0; t < size; t++) for (let u = 0; u < size; u++) px[t * size + u] = fill(u, t);
+    return { plate: { size, px }, rect: { c0, r0 } };
+  }
+
+  /** The mean luminance, in palette row `luma`, of the FONT_CELL_W × FONT_CELL_H plate px under grid cell (col, row). */
+  function plateMean(m: FlashMap, col: number, row: number, luma: Float64Array): number {
+    const { size, px } = m.plate;
+    let sum = 0;
+    for (let t = (row - m.rect.r0) * FONT_CELL_H; t < (row - m.rect.r0 + 1) * FONT_CELL_H; t++) {
+      for (let u = (col - m.rect.c0) * FONT_CELL_W; u < (col - m.rect.c0 + 1) * FONT_CELL_W; u++) {
+        const v = px[t * size + u]!;
+        if (v !== 0) sum += luma[v - 1]!;
+      }
+    }
+    return sum / (FONT_CELL_W * FONT_CELL_H);
+  }
+
+  // A 40 × 20 grid; its map a 72-px plate, 12 × 6 cells at the lower right, every pixel wall grey (stone shade 2).
+  const GW = 40;
+  const GH = 20;
+  const SQUARE = plateMap(72, 28, 14, () => MAP_WALL);
+
+  /**
+   * Two seconds of a gunner's letter (an actor, entity 7) at cell (col, row), a hitscan warning (reverse video, in
+   * threat shade 0) every other 6 ticks, observed with `map`; `sample` reads the cell's stored luminance each tick.
+   */
+  function warning(col: number, row: number, map: FlashMap | undefined, sample?: (t: number, L: number) => void): FlashReport {
+    const check = createFlashCheck({ area: CELL_AREA });
+    const buf = createCellBuffer({ cols: GW, rows: GH });
+    for (let t = 0; t <= 2 * TICK_HZ; t++) {
+      const warn = Math.floor(t / 6) % 2 === 1;
+      writeCell(buf, col, row, LETTER, warn ? THREAT_FG0 : THREAT_FG0 + 2, Role.creatureLetter, Flag.actor | (warn ? Flag.reverse : 0));
+      buf.entity[cellIndex(buf.meta.stride, col, row)] = 7;
+      buf.meta = createFrameMeta({ cols: GW, rows: GH, tick: t });
+      observeFlashFrame(check, buf, undefined, map);
+      sample?.(t, check.L[row * GW + col]!);
+    }
+    return flashReport(check);
+  }
+
+  it('a 1 × 1 cell window at N_thr 1', () => {
+    expect(CELL_AREA.nThr).toBe(1);
+    expect(windowCellsFor(CELL_AREA, GW, GH)).toEqual([1, 1]);
+  });
+
+  it('a hitscan warning toggling every 6 ticks for 2 s at N_thr 1 counts as many large transitions under the map, composited, as outside it: the covered cell reads the plate between the warnings and the warning on them', () => {
+    const outside = warning(2, 2, SQUARE);
+    const under: number[] = [];
+    const inside = warning(35, 17, SQUARE, (_, L) => under.push(L));
+    expect(outside.transitions, JSON.stringify(outside)).toBe(20);
+    expect(inside.transitions, JSON.stringify(inside)).toBe(outside.transitions);
+    expect(warning(35, 17, undefined).transitions).toBe(outside.transitions);
+    expect(inside.verdict).toBe(outside.verdict);
+    // Composited: the plate's mean while the letter is plain (the map hides it), the warning's own while it is one.
+    const plate = plateMean(SQUARE, 35, 17, COLOR_ROW);
+    const warn = cellLuminance(LETTER, THREAT_FG0, Flag.actor | Flag.reverse);
+    expect(plate).toBeCloseTo(COLOR_ROW[MAP_WALL - 1]!, 12);
+    expect(Math.abs(plate - cellLuminance(LETTER, THREAT_FG0 + 2, Flag.actor))).toBeGreaterThan(0.01);
+    const bad = under.flatMap((L, t) => (Math.abs(L - (Math.floor(t / 6) % 2 === 1 ? warn : plate)) > 1e-12 ? [`tick ${t}: ${L}`] : []));
+    expect(bad).toEqual([]);
+  });
+
+  it('a projectile head under the map shows through it: its cell keeps the luminance and identity it has with no map, which a plate there would hide; the trail beside it reads the plate, keeping the trail’s identity', () => {
+    const frame = (map?: FlashMap): FlashCheck => {
+      const check = createFlashCheck({ area: CELL_AREA });
+      const buf = createCellBuffer({ cols: GW, rows: GH });
+      writeCell(buf, 35, 17, HEAD, HEAD_FG, Role.projectileHead, Flag.actor);
+      writeCell(buf, 34, 17, TRAIL, TRAIL_FG, Role.projectileTrail, Flag.actor);
+      buf.entity[cellIndex(buf.meta.stride, 35, 17)] = 9;
+      buf.entity[cellIndex(buf.meta.stride, 34, 17)] = 9;
+      buf.meta = createFrameMeta({ cols: GW, rows: GH, tick: 0 });
+      observeFlashFrame(check, buf, undefined, map);
+      return check;
+    };
+    const bare = frame();
+    const mapped = frame(SQUARE);
+    const head = 17 * GW + 35;
+    const trail = head - 1;
+    expect(bare.who[head]).toBe(9 * 32 + Role.projectileHead + 1);
+    expect([mapped.L[head], mapped.who[head]]).toEqual([bare.L[head], bare.who[head]]);
+    const plate = plateMean(SQUARE, 35, 17, COLOR_ROW);
+    expect(Math.abs(bare.L[head]! - plate), 'a plate cell there differs from the head by the flash step').toBeGreaterThan(FLASH_DELTA);
+    expect(mapped.L[trail]).toBeCloseTo(plateMean(SQUARE, 34, 17, COLOR_ROW), 12);
+    expect(mapped.L[trail]).not.toBe(bare.L[trail]);
+    expect([mapped.who[trail], mapped.surf[trail]]).toEqual([9 * 32 + Role.projectileTrail + 1, 0]);
+  });
+
+  it('mapPierces decides, over every scene role 0-31 and flag set with an overlay texel over each: a cell that shows through keeps its normal path (its luminance, identity and surface flag with no map); every other covered cell reads its plate cell in the frame’s palette row, no surface, with the identity of the scene cell under it', () => {
+    // A 144-px plate over a 24 × 12 grid, every palette entry somewhere, so each cell's mean differs; two frames hold
+    // the 512 combinations (role r = i >> 4, flags i & 15).
+    const S = MAP_MAX;
+    const MC = S / FONT_CELL_W;
+    const MR = S / FONT_CELL_H;
+    const map = plateMap(S, 0, 0, (u, t) => 1 + ((u * 7 + t * 13 + ((u * t) >> 3)) % 64));
+    const SCENE_GLYPH = HASH;
+    const SCENE_FG = Family.metal * SHADES + 3;
+    const OVER_GLYPH = glyphOf("'");
+    const OVER_FG = Family.marker * SHADES + 1;
+    const COMBOS = 32 * 16;
+    let pierced = 0;
+    let checked = 0;
+    const bad: string[] = [];
+    for (const bits of [0, MONO_BITS]) {
+      const luma = lumaForOptionBits(bits);
+      for (let first = 0; first < COMBOS; first += MC * MR) {
+        const buf = createCellBuffer({ cols: MC, rows: MR });
+        const ov = createOverlayBuffer(MC, MR);
+        for (let k = 0; k < MC * MR; k++) {
+          const i = first + k;
+          const c = k % MC;
+          const r = Math.floor(k / MC);
+          writeOverlayCell(ov, c, r, OVER_GLYPH, OVER_FG, Role.shotTrace, Flag.overlay);
+          if (i >= COMBOS) continue;
+          writeCell(buf, c, r, SCENE_GLYPH, SCENE_FG, i >> 4, i & 15);
+          buf.entity[cellIndex(buf.meta.stride, c, r)] = 1 + (i % 61);
+        }
+        buf.meta = createFrameMeta({ cols: MC, rows: MR, tick: 0, options: bits });
+        const bare = createFlashCheck({ palette: 'frame' });
+        const mapped = createFlashCheck({ palette: 'frame' });
+        observeFlashFrame(bare, buf, ov);
+        observeFlashFrame(mapped, buf, ov, map);
+        for (let k = 0; k < MC * MR && first + k < COMBOS; k++) {
+          const i = first + k;
+          const role = i >> 4;
+          const flags = i & 15;
+          const c = k % MC;
+          const r = Math.floor(k / MC);
+          const got = [mapped.L[k], mapped.who[k], mapped.surf[k]];
+          checked++;
+          if (mapPierces(role, flags)) {
+            pierced++;
+            if (JSON.stringify(got) !== JSON.stringify([bare.L[k], bare.who[k], bare.surf[k]])) bad.push(`bits ${bits} role ${role} flags ${flags}: ${got} shows through as ${[bare.L[k], bare.who[k], bare.surf[k]]}`);
+            continue;
+          }
+          const L = plateMean(map, c, r, luma);
+          const who = (flags & Flag.actor) !== 0 || role === Role.outline ? (1 + (i % 61)) * 32 + role + 1 : 0;
+          if (Math.abs((mapped.L[k] ?? -1) - L) > 1e-12 || mapped.who[k] !== who || mapped.surf[k] !== 0) bad.push(`bits ${bits} role ${role} flags ${flags}: ${got}, not the plate's ${L}, ${who}, 0`);
+          if (Math.abs(L - (bare.L[k] ?? -1)) < 1e-9) bad.push(`bits ${bits} role ${role} flags ${flags}: the plate's mean equals the cell's own, so the case tells nothing`);
+        }
+      }
+    }
+    expect(bad.slice(0, 10)).toEqual([]);
+    expect(checked).toBe(2 * COMBOS);
+    // A warning in its 8 flag sets with the reverse bit, a head in all 16: the table's two rows, in both palette rows.
+    expect(MAP_PIERCE).toHaveLength(2);
+    expect(pierced).toBe(2 * (8 + 16));
+  });
+
+  it('a crowd of 30 creatures circling the turning player within 2 cells, 2 s at N_thr 1 on pixel4a-portrait’s 108-px map, the scene blank: the plate as drawn makes no transition in any palette row; its twin with every changing pixel white FAILs in every row', () => {
+    const lv = parseLevel(level('stress-arena'));
+    if (!lv.ok) throw new Error(lv.reason);
+    const kinds = roomKinds(lv.level.grid);
+    const grid = createWorld(lv.level).grid;
+    const { cols, rows } = PORTRAIT;
+    const ws = weaponSize(cols, rows);
+    const rect = mapRect(cols, rows, WEAPON_SIZES[ws]?.w ?? 0, createMapRect());
+    expect(rect).toEqual({ c0: cols - 18, r0: rows - 9, h: 9 });
+    const plate = createMapPlate(kinds.length);
+    plate.size = FONT_CELL_H * rect.h;
+    const white = new Uint8Array(plate.size * plate.size);
+    const drawn: FlashMap = { plate, rect };
+    const twin: FlashMap = { plate: { size: plate.size, px: white }, rect };
+    const crowd = createActorView(30);
+    crowd.count = 30;
+    const pickups = createPickupView(1);
+    const buf = createCellBuffer({ cols, rows });
+    const real = ROW_BITS.map(() => createFlashCheck({ palette: 'frame', area: CELL_AREA }));
+    const bright = ROW_BITS.map(() => createFlashCheck({ palette: 'frame', area: CELL_AREA }));
+    /** Each frame's dot pixels: the creatures' colours on the plate. */
+    const dots: number[] = [];
+    for (let t = 0; t <= 2 * TICK_HZ; t++) {
+      // A sunflower of 30, gunners and spitters by turns, a turn a second about the player, breathing in and out.
+      for (let i = 0; i < 30; i++) {
+        const d = 2 * Math.sqrt((i + 0.5) / 30) * (0.7 + 0.3 * Math.sin(t / 7 + i));
+        const a = i * 2.39996 + (t * 2 * Math.PI) / TICK_HZ;
+        crowd.x[i] = 16 + d * Math.cos(a);
+        crowd.y[i] = 16 + d * Math.sin(a);
+        crowd.species[i] = i % 2;
+        crowd.entity[i] = 1 + i;
+      }
+      // The player turning at Shift's 120°/s: 2° a tick.
+      drawMap(plate, kinds, grid, { x: 16, y: 16, eyeZ: 0.5 }, { yaw: yawOfDeg(2 * t) }, crowd, pickups);
+      let n = 0;
+      for (let j = 0; j < white.length; j++) {
+        const v = plate.px[j]!;
+        white[j] = v === 0 || v === MAP_RIM || v === MAP_PLAYER ? v : MAP_PLAYER;
+        if (MAP_CREATURE.includes(v)) n++;
+      }
+      dots.push(n);
+      ROW_BITS.forEach((bits, k) => {
+        buf.meta = createFrameMeta({ cols, rows, tick: t, options: bits });
+        observeFlashFrame(real[k]!, buf, undefined, drawn);
+        observeFlashFrame(bright[k]!, buf, undefined, twin);
+      });
+    }
+    // Packed this close, later dots' halos and the arrowhead clip earlier dots (and the cap may trim the densest cells).
+    expect(Math.min(...dots), 'the crowd is drawn on every frame, two whole dots at least').toBeGreaterThanOrEqual(8);
+    expect(ROW_BITS.length).toBe(8);
+    for (const [k, bits] of ROW_BITS.entries()) {
+      const r = flashReport(real[k]!);
+      const b = flashReport(bright[k]!);
+      expect([r.verdict, r.transitions], `bits ${bits}: ${JSON.stringify(r)}`).toEqual(['PASS', 0]);
+      expect(b.verdict, `bits ${bits}: ${JSON.stringify(b)}`).toBe('FAIL');
+    }
+  });
+
+  it('runFlashCheck, the gate’s run, judges the map as drawn: on the stress replay at pixel4a-landscape, where the map covers lit surface cells, its reports equal a run observing every frame with Session.map, which differs from one without it', () => {
+    const REPLAY = replay('stress-arena');
+    const LEVEL = level('stress-arena');
+    const r = runFlashCheck(REPLAY, LEVEL, { layout: 'pixel4a-landscape' });
+    const s = sessionForReplay(REPLAY, LEVEL, { layout: 'pixel4a-landscape' });
+    s.setOptions({ mono: false, reducedFlash: false });
+    const area = flashArea(s.layout, presetDpr(s.layoutName));
+    const real = createFlashCheck({ palette: 'frame', area });
+    const head = createFlashCheck({ palette: 'frame', surfaceGain: headroomGain('color'), area });
+    const blindReal = createFlashCheck({ palette: 'frame', area });
+    const blindHead = createFlashCheck({ palette: 'frame', surfaceGain: headroomGain('color'), area });
+    const observe = (): void => {
+      const v = s.frame('cells');
+      observeFlashFrame(real, v, s.overlay, s.map);
+      observeFlashFrame(head, v, s.overlay, s.map);
+      observeFlashFrame(blindReal, v, s.overlay);
+      observeFlashFrame(blindHead, v, s.overlay);
+    };
+    expect(s.map.rect.h, 'the map is drawn').toBeGreaterThan(0);
+    observe();
+    for (const x of expandReplay(REPLAY)) {
+      s.step(x, { render: 'every' });
+      observe();
+    }
+    expect(r.real).toEqual(flashReport(real));
+    expect(r.headroom).toEqual(flashReport(head));
+    expect(flashReport(blindHead), 'the map moves this run: it covers surface cells the headroom gain lights').not.toEqual(flashReport(head));
+    expect(flashReport(blindReal).transitions).toBe(0);
+  }, 60_000);
 });
