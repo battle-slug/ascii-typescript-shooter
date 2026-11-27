@@ -14,8 +14,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { FG_COUNT } from '../../src/core/cells/buffer.ts';
-import { PALETTE_FAMILIES } from '../../src/core/cells/roles.ts';
+import { PALETTE_FAMILIES, type PaletteFamily } from '../../src/core/cells/roles.ts';
 import { DEFAULT_RENDER_OPTIONS, optionBits, withOptions } from '../../src/core/options.ts';
+import { LINTEL, POST_LEFT, POST_RIGHT, SIGN_FG, SIGN_GLYPH } from '../../src/core/render/door-look.ts';
 import { PAL_W } from '../../src/core/render/gpu-layout.ts';
 import { headroomGain, lumaForOptionBits, maxSurfaceLuminance } from '../../src/core/replay/flash-check.ts';
 import { ALERT_STEP, FLOOR_LEVEL } from '../../src/core/tuning.ts';
@@ -39,6 +40,7 @@ import {
   CREATURE,
   dE,
   drawnRows,
+  drawnY,
   entry,
   entryGap,
   familyId,
@@ -76,6 +78,7 @@ import {
   warnInkChange,
   warnInkStep,
   KEYS,
+  type DrawnRow,
   type Row,
 } from './views.ts';
 
@@ -107,7 +110,11 @@ const RED_HOT = 0.75;
 const KEY_L_GAP = 0.1;
 /** The flash checker's transition threshold (plan: "Flash safety", step 2). */
 const FLASH_STEP = 0.1;
-/** An in-place change of a creature cell: under FLASH_STEP, with room for the checker's rounding (R14). */
+/**
+ * The creature cells' in-place margin (R14): a creature cell changes in place at a hit's or a light step's rate, so
+ * its change stays under FLASH_STEP with room to spare. It is theirs alone: door cells, which change in place once
+ * per opening, are held to FLASH_STEP itself (the door cells' row model below).
+ */
 const IN_PLACE_MAX = 0.095;
 /** The border's luminance: under FLASH_STEP, so lifting a black pixel to it never makes a transition (R14). */
 const BORDER_MAX_Y = 0.095;
@@ -607,5 +614,75 @@ describe('hurt rules: negative controls', () => {
       'mono: brightest surface cell 0.0662, pinned 0.0560',
       'mono: headroom gain 15.10, pinned 17.86',
     ]);
+  });
+});
+
+describe('door cells (render/door-look.ts): under FLASH_STEP in every drawn row', () => {
+  /**
+   * Every cell the door look draws, as [glyph, family, shades]: a plain door's sign `=`, the posts `[ ]` and the lintel
+   * `_` in wood at every shade (they follow the light), and each key's sign at its one entry in every light.
+   */
+  type DoorCell = readonly [glyph: string, family: PaletteFamily, shades: readonly number[]];
+  const ch = (g: number): string => String.fromCharCode(0x20 + g);
+  const ALL_SHADES = [0, 1, 2, 3] as const;
+  const doorCells = (signFg: readonly number[]): DoorCell[] => [
+    [ch(SIGN_GLYPH[0]!), PALETTE_FAMILIES[signFg[0]! >> 2]!, ALL_SHADES],
+    ...[1, 2, 3].map((k): DoorCell => [ch(SIGN_GLYPH[k]!), PALETTE_FAMILIES[signFg[k]! >> 2]!, [signFg[k]! & 3]]),
+    ...[POST_LEFT, POST_RIGHT, LINTEL].map((g): DoorCell => [ch(g), 'wood', ALL_SHADES]),
+  ];
+  /** The brightest door cell of a drawn row (coverage × Y, the flash checker's cell model) and every cell at or over FLASH_STEP. */
+  function brightest(r: DrawnRow, cs: readonly DoorCell[]): { name: string; L: number; over: string[] } {
+    let best = { name: '', L: -1 };
+    const over: string[] = [];
+    for (const [g, f, shades] of cs) {
+      for (const s of shades) {
+        const L = coverage(g) * drawnY(r, f, s);
+        if (L > best.L) best = { name: `${g} ${f}.${s}`, L };
+        if (L >= FLASH_STEP) over.push(`${r.name}: ${g} ${f}.${s} ${L.toFixed(4)}`);
+      }
+    }
+    return { ...best, over };
+  }
+
+  it('the posts and the lintel are wood, the plain sign wood, the keys’ signs their keys’ families: the cells the model covers', () => {
+    expect(SIGN_FG.map((fg: number) => PALETTE_FAMILIES[fg >> 2])).toEqual(['wood', 'keyA', 'keyB', 'keyC']);
+    expect(SIGN_FG[0]! & 3).toBe(0);
+  });
+
+  // The bound is FLASH_STEP itself, not IN_PLACE_MAX (the creature cells' margin): a door cell changes in place once
+  // per opening, onto what stands behind the door, never three times a second, and the flash checker computes a
+  // cell's luminance in Float64 from these same 8-bit rows (replay/flash-check.ts), so it has no rounding to leave
+  // room for. The margin of each row goes to tests/.out/door-cells-report.txt.
+  it('every door cell stays under FLASH_STEP (0.1) in all 8 drawn rows: the brightest, `&` at keyC 0 in mono, 0.0980', () => {
+    const report: string[] = [];
+    let worst = { name: '', L: 0, row: '' };
+    for (const r of DRAWN) {
+      const b = brightest(r, doorCells(SIGN_FG));
+      expect(b.over).toEqual([]);
+      report.push(`${r.name}: brightest door cell ${b.name} ${b.L.toFixed(4)}, ${(FLASH_STEP - b.L).toFixed(4)} under FLASH_STEP`);
+      if (b.L > worst.L) worst = { ...b, row: r.name };
+    }
+    // And each cell at its brightest over the 8 rows: the signs `! ? &` at their entries, `=`, the posts and the lintel at wood 3.
+    for (const [g, f, shades] of doorCells(SIGN_FG)) {
+      const s = shades[shades.length - 1]!;
+      const rows = DRAWN.map((r) => [r.name, coverage(g) * drawnY(r, f, s)] as const).sort((a, b) => b[1] - a[1]);
+      report.push(`${g} ${f}.${s}: at most ${rows[0]![1].toFixed(4)} (${rows[0]![0]})`);
+    }
+    expect(DRAWN).toHaveLength(8);
+    expect(worst.name).toBe('& keyC.0');
+    expect(worst.row).toBe('mono');
+    expect(worst.L).toBeCloseTo(0.098, 4);
+    const out = new URL('../.out/', import.meta.url);
+    mkdirSync(out, { recursive: true });
+    writeFileSync(new URL('door-cells-report.txt', out), `${report.join('\n')}\n`);
+  });
+
+  it('the control: `?` at keyB shade 1 (0.1006 at its brightest) fails', () => {
+    const planted = [...SIGN_FG];
+    planted[2] = Family.keyB * 4 + 1;
+    const over = DRAWN.flatMap((r) => brightest(r, doorCells(planted)).over);
+    expect(over.length).toBeGreaterThan(0);
+    expect(over.every((s) => s.includes('? keyB.1'))).toBe(true);
+    expect(Math.max(...over.map((s) => Number(s.split(' ').pop())))).toBeCloseTo(0.1006, 4);
   });
 });
