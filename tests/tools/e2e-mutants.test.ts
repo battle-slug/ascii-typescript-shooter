@@ -21,8 +21,13 @@
 //   Esc with Shift): the rates e2e file catches each, but Esc's, which
 //   pause.e2e's Shift+Esc test catches; and Shift's level set behind
 //   __DEV_TOOLS__ is built for production, where prod.e2e's rates test
-//   catches it. Those three, the labels' mount, the stats' and Shift's level,
-//   are the only mutants built for production;
+//   catches it;
+// - the map's mutants (the Session's raster, the page's upload, the rooms two
+//   doorways deep, the heading, the shut door's fill, the square's share): the
+//   map e2e file catches each, on the test of the step it breaks; and the
+//   upload behind __DEV_TOOLS__ is built for production, where prod.e2e's map
+//   test alone catches it. Those four, the labels' mount, the stats', Shift's
+//   level and the map's upload, are the only mutants built for production;
 // - a mutant's build reaches its test: the run gives the e2e globalSetup that
 //   build's URL, '' for the other, which it takes as given, building nothing;
 // - the transform plugin replaces the one occurrence in its module only, and
@@ -45,6 +50,8 @@ const occurrences = (text: string, find: string): number => text.split(find).len
 const STATS = ['hurt-damage', 'ledger-health', 'ledger-reset', 'stats-dev-only', 'stats-write'];
 /** R22's keyboard rates mutants, by id: the turn and strafe rates, Shift's level, and Shift in the legend, the dialog and the pause. */
 const RATES = ['dialog-hint', 'fast-prod', 'fast-rate', 'fine-phase', 'hold-reset', 'legend-fast', 'shift-keyup', 'shift-level', 'shift-pause', 'shown-keys', 'slow-strafe'];
+/** The map's mutants, by id: the raster, the upload, the depths, the heading, the doors, the share, and the upload in production. */
+const MAP = ['map-depth', 'map-door', 'map-heading', 'map-off', 'map-prod', 'map-share', 'map-upload'];
 
 /** The plugin hooks with a context whose error() throws, as the bundler's does. */
 function hooks(m: Mutant): { transform: (code: string, id: string) => { code: string } | null; buildStart: () => void; buildEnd: (err?: Error) => void } {
@@ -95,18 +102,20 @@ describe('the e2e mutants', () => {
       statusRules: count('src/core/input/status.ts'),
       legend: count('src/core/input/legend.ts'),
       simInput: count('src/core/sim/input.ts'),
+      mapRooms: count('src/core/render/map-rooms.ts'),
+      mapPlate: count('src/core/render/map-plate.ts'),
     }).toEqual({
       controls: 8,
       actors: 8,
       hitRecord: 2,
       simState: 1,
-      main: 6,
+      main: 8,
       devices: 4,
       dialogRules: 2,
       dialogUi: 3,
       copy: 1,
       weapon: 2,
-      session: 8,
+      session: 9,
       shotRecord: 2,
       typesetter: 1,
       immortalUi: 3,
@@ -115,8 +124,10 @@ describe('the e2e mutants', () => {
       statusRules: 1,
       legend: 3,
       simInput: 4,
+      mapRooms: 1,
+      mapPlate: 3,
     });
-    expect(MUTANTS).toHaveLength(63);
+    expect(MUTANTS).toHaveLength(70);
     // frame()'s own first-tick flag, apart from the keyboard tick it shares with the agent's 'keys' (the rAF-loop test).
     expect(MUTANTS.find((m) => m.find === 'keyboardTick(i === 0)')).toMatchObject({ file: 'src/web/main.ts', replace: 'keyboardTick(false)', test: { file: 'frame-loop.e2e.test.ts' } });
   });
@@ -139,7 +150,7 @@ describe('the e2e mutants', () => {
 
   it("R24's mutants (the out-of-ammo signal, the refill, the switch, the fist, the drops and the kill counter): each of their five e2e files catches one at least, and the labels' mount behind __DEV_TOOLS__ is built for production", () => {
     const files = ['economy.e2e.test.ts', 'switch.e2e.test.ts', 'fist.e2e.test.ts', 'kills.e2e.test.ts', 'prod.e2e.test.ts'];
-    const ours = MUTANTS.filter((m) => files.includes(m.test.file) && !STATS.includes(m.id) && !RATES.includes(m.id));
+    const ours = MUTANTS.filter((m) => files.includes(m.test.file) && !STATS.includes(m.id) && !RATES.includes(m.id) && !MAP.includes(m.id));
     expect(ours.map((m) => m.id).sort()).toEqual([
       'digit3-rifle',
       'drop-untaken',
@@ -156,15 +167,16 @@ describe('the e2e mutants', () => {
     ]);
     for (const f of files) expect(ours.filter((m) => m.test.file === f).length, `${f} catches one at least`).toBeGreaterThan(0);
     // A preview build keeps the mount (__DEV_TOOLS__ is true there): only the production build can catch it, and prod.e2e must.
-    expect(MUTANTS.filter((m) => buildOf(m) === 'production').map((m) => m.id), "the mutants built for production: the labels' mount, the stats' and Shift's level").toEqual([
+    expect(MUTANTS.filter((m) => buildOf(m) === 'production').map((m) => m.id), "the mutants built for production: the labels' mount, the stats', Shift's level and the map's upload").toEqual([
       'labels-dev-only',
       'stats-dev-only',
       'fast-prod',
+      'map-prod',
     ]);
     const dev = ours.find((m) => m.id === 'labels-dev-only');
     expect(dev).toMatchObject({ file: 'src/web/main.ts', build: 'production', test: { file: 'prod.e2e.test.ts' } });
     expect(dev?.replace).toMatch(/^const statusUi = __DEV_TOOLS__ \? mountStatus\(view \?\? document\.body, hint\) : /);
-    expect(MUTANTS.filter((m) => m.build === undefined).length + 3, 'every other mutant is built in the preview, the default').toBe(MUTANTS.length);
+    expect(MUTANTS.filter((m) => m.build === undefined).length + 4, 'every other mutant is built in the preview, the default').toBe(MUTANTS.length);
   });
 
   it("R22's immortal-mode stats mutants: the sim's damage sum, the ledger's health and its reset at the switch-off, and the stats' write, each caught by the immortal e2e test's exact numbers; the stats' mount behind __DEV_TOOLS__, built for production, by prod.e2e's stats test, not the labels' one", () => {
@@ -212,6 +224,33 @@ describe('the e2e mutants', () => {
     const preview = ours.filter((m) => m.id !== 'shift-pause' && m.id !== 'fast-prod');
     expect(preview.map((m) => [m.test.file, buildOf(m)]), 'the rates e2e file, in the preview').toEqual(preview.map(() => ['rates.e2e.test.ts', 'preview']));
     expect(MUTANTS.filter((m) => m.test.title === prod?.test.title).map((m) => m.id), "prod.e2e's rates test: Shift's level in production only").toEqual(['fast-prod']);
+  });
+
+  it("the map's mutants: the Session's raster, the page's upload and the square's share caught by the map e2e file's first test, the rooms two doorways deep by its walk, the heading by its turn, the shut door's fill by its door; the upload behind __DEV_TOOLS__, built for production, by prod.e2e's map test alone", () => {
+    const ours = MUTANTS.filter((m) => MAP.includes(m.id));
+    expect(ours.map((m) => m.id).sort()).toEqual(MAP);
+    const byId = (id: string): Mutant | undefined => ours.find((m) => m.id === id);
+    // The Session draws the plate on every typeset (session.ts render), and the page uploads it with every frame (main.ts uploadCurrent).
+    expect(byId('map-off')).toMatchObject({ file: 'src/core/session.ts', find: 'drawMap(map.plate, map.kinds, sim.world.grid, pose, sim.player, sim.actors, sim.pickups);', replace: '' });
+    expect(byId('map-upload')).toMatchObject({ file: 'src/web/main.ts', find: 'session.map.plate)', replace: 'undefined)' });
+    // The depth search's last pass (render/map-rooms.ts roomDepths): bounded at 1, the rooms two away are only the cells first stepped into.
+    expect(byId('map-depth')).toMatchObject({ file: 'src/core/render/map-rooms.ts', find: 'd <= 3; d++', replace: 'd <= 1; d++' });
+    // The plate (render/map-plate.ts): the yaw's sine, the shut door's test, the square's share of the rows.
+    expect(byId('map-heading')).toMatchObject({ file: 'src/core/render/map-plate.ts', find: 'detSinCosIn(sc, BAM_TURN);', replace: 'detSinCosIn(sc, BAM_TURN);\n  sc[0] = -(sc[0] ?? 0);' });
+    expect(byId('map-door')).toMatchObject({ file: 'src/core/render/map-plate.ts', find: '(tag & Tag.door) !== 0 && (g.ceilH[i] ?? 0) <= (g.floorH[i] ?? 0)' });
+    expect(byId('map-door')?.replace).toBe('(tag & Tag.door) !== 0 && (g.ceilH[i] ?? 0) > (g.floorH[i] ?? 0)');
+    expect(byId('map-share')).toMatchObject({ file: 'src/core/render/map-plate.ts', find: 'rows * 0.3', replace: 'rows * 0.2' });
+    // Each preview one by the map e2e file's test for the step it breaks: the square at Start, the turn, the walk to the corridor, the door.
+    const preview = ours.filter((m) => m.id !== 'map-prod');
+    expect(preview.map((m) => [m.test.file, buildOf(m)]), 'the map e2e file, in the preview').toEqual(preview.map(() => ['map.e2e.test.ts', 'preview']));
+    const title = (id: string): string => byId(id)?.test.title ?? '';
+    expect(new Set(['map-off', 'map-upload', 'map-share'].map(title)).size, "the raster, the upload and the share: the first test's square at Start").toBe(1);
+    expect(new Set(preview.map((m) => m.test.title)).size, 'the depths, the heading and the door each by a test of its own').toBe(4);
+    // The upload behind __DEV_TOOLS__: every preview build keeps it; production, where only prod.e2e's map test sees the square bare.
+    const prod = byId('map-prod');
+    expect(prod).toMatchObject({ file: 'src/web/main.ts', find: 'session.map.plate)', build: 'production', test: { file: 'prod.e2e.test.ts' } });
+    expect(prod?.replace, "the upload's map in production only").toBe('__DEV_TOOLS__ ? session.map.plate : undefined)');
+    expect(MUTANTS.filter((m) => m.test.title === prod?.test.title).map((m) => m.id), "prod.e2e's map test: the upload in production only").toEqual(['map-prod']);
   });
 
   it("a mutant's build reaches its test: the run gives the e2e globalSetup that build's URL, '' for the other, which it takes as given (preview-server.ts givenPages), building nothing", () => {

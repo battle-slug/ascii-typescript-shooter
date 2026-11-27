@@ -3,9 +3,9 @@
 // the page; the tool builds the page with that change (a transform plugin
 // through tools/lib/preview-server.ts buildPage) in the mutant's build mode,
 // the preview by default, or production for a change only the production
-// build shows (the labels' mount, the IMMORTAL label's stats, or Shift's
-// level, put behind __DEV_TOOLS__, which a preview build keeps), serves it,
-// and runs the one e2e test that must catch it
+// build shows (the labels' mount, the IMMORTAL label's stats, Shift's level,
+// or the map's upload, put behind __DEV_TOOLS__, which a preview build
+// keeps), serves it, and runs the one e2e test that must catch it
 // against that URL (GLYPH_E2E_URL, or GLYPH_E2E_PROD_URL for production: the
 // e2e globalSetup builds nothing then), in Chromium by default. A mutant is
 // killed when its test fails.
@@ -57,6 +57,8 @@ const IMMORTAL_UI = 'src/web/ui/immortal.ts';
 const SIM_INPUT = 'src/core/sim/input.ts';
 const DEVICES = 'src/web/input/devices.ts';
 const LEGEND = 'src/core/input/legend.ts';
+const MAIN = 'src/web/main.ts';
+const MAP_PLATE = 'src/core/render/map-plate.ts';
 
 /** The tests the mutants run (their exact titles in tests/e2e/). */
 const T = Object.freeze({
@@ -167,6 +169,29 @@ const T = Object.freeze({
     file: 'prod.e2e.test.ts',
     title:
       "the production build's own frame loop, pumped one 60 Hz tick a frame: ArrowLeft, ShiftLeft+ArrowLeft, D and ShiftRight+D held 30 frames, each copied frame the Node twin's at its rate, never the other rate's; no agent hook, no page error, no CSP violation",
+  },
+  mapStart: {
+    file: 'map.e2e.test.ts',
+    title:
+      "behind the start dialog and after Start, every pixel of the map's square is the CPU mirror of the twin's frame with its map: dimmed by the dialog's backdrop, then as drawn at tick 0 and on tick 16, R15's band red over its edges; the arrowhead at its centre",
+  },
+  mapTurn: {
+    file: 'map.e2e.test.ts',
+    title: "Shift+ArrowLeft held 30 ticks: every frame the square is the twin's mirror, the plate turning under the arrowhead, which keeps its device pixels; a twin that never turned differs on every frame",
+  },
+  mapWalk: {
+    file: 'map.e2e.test.ts',
+    title:
+      "walk-route's path to the corridor: on the frame the player's cell crosses from the lit room into the corridor's mouth, the rooms drawn change as the twin's do, the dark room's cell drawn before and not after, the first closet's after and not before; the square the twin's there and after the quarter turns",
+  },
+  mapDoor: {
+    file: 'map.e2e.test.ts',
+    title: "door-use's path: the mech-room door's block drawn ahead of the arrowhead while it is shut, gone on the frame its cell opens; a twin that never used it still draws it there",
+  },
+  prodMap: {
+    file: 'prod.e2e.test.ts',
+    title:
+      "the production build draws the map: after Start its square is the CPU mirror of a Node twin's frame at the canvas's backing-store size; ArrowLeft held 30 pumped frames, every frame the twin's as the plate turns, the arrowhead's pixels staying; no agent hook, no page error, no CSP violation but WebKit's screenshot allowance",
   },
 });
 
@@ -388,6 +413,36 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
     replace: 'if (__DEV_TOOLS__) syncShift(c, e.shiftKey);',
     breaks: "Shift's level set by a keydown in dev and preview builds only, never in production: Shift held turns and strafes slow there",
     test: T.prodRates,
+    build: 'production' as const,
+  },
+  // The map in the view's lower-right corner (at the user's request, before Stage 2): the Session's raster and the page's upload, the rooms two doorways deep, the heading, the shut door's fill, the square's share of the rows, and the upload in production.
+  { id: 'map-off', file: SESSION, find: 'drawMap(map.plate, map.kinds, sim.world.grid, pose, sim.player, sim.actors, sim.pickups);', replace: '', breaks: 'the Session never draws the map: its square stays black', test: T.mapStart },
+  { id: 'map-upload', file: MAIN, find: 'session.map.plate)', replace: 'undefined)', breaks: 'the page never uploads the map: its square shows the 3D view', test: T.mapStart },
+  { id: 'map-depth', file: 'src/core/render/map-rooms.ts', find: 'd <= 3; d++', replace: 'd <= 1; d++', breaks: 'the rooms two doorways away keep only the cells the search first steps into', test: T.mapWalk },
+  {
+    id: 'map-heading',
+    file: MAP_PLATE,
+    find: 'detSinCosIn(sc, BAM_TURN);',
+    replace: 'detSinCosIn(sc, BAM_TURN);\n  sc[0] = -(sc[0] ?? 0);',
+    breaks: "the yaw's sine negated: the map turns the other way as the player turns (the same at the start, facing east)",
+    test: T.mapTurn,
+  },
+  {
+    id: 'map-door',
+    file: MAP_PLATE,
+    find: '(tag & Tag.door) !== 0 && (g.ceilH[i] ?? 0) <= (g.floorH[i] ?? 0)',
+    replace: '(tag & Tag.door) !== 0 && (g.ceilH[i] ?? 0) > (g.floorH[i] ?? 0)',
+    breaks: "the shut test inverted: a shut door's cell drawn as a gap in walls, an open one filled",
+    test: T.mapDoor,
+  },
+  { id: 'map-share', file: MAP_PLATE, find: 'rows * 0.3', replace: 'rows * 0.2', breaks: 'the map takes 20% of the rows, not 30%: a smaller square', test: T.mapStart },
+  {
+    id: 'map-prod',
+    file: MAIN,
+    find: 'session.map.plate)',
+    replace: '__DEV_TOOLS__ ? session.map.plate : undefined)',
+    breaks: 'the map uploaded in dev and preview builds only, never in production',
+    test: T.prodMap,
     build: 'production' as const,
   },
 ].map((m) => Object.freeze(m)));
