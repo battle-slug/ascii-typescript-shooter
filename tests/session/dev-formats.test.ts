@@ -157,7 +157,7 @@ describe('a Session made without the dev formats', () => {
     for (const [what, read] of [...FORMATS, ...CODEC]) expect(() => read(s), what).not.toThrow();
     const cells = s.frame('cells');
     expect(s.frame('annotated')).toEqual(DEV_FORMATS.annotated(cells, s.overlay));
-    expect(s.planeHashes()).toEqual(DEV_FORMATS.planeHashes(cells, s.overlay, s.map.plate));
+    expect(s.planeHashes()).toEqual(DEV_FORMATS.planeHashes(cells, s.overlay));
     expect(s.frame('golden')).toBe(DEV_FORMATS.golden(cells, s.overlay, { replay: NAME, seed: RP.header.seed, layout: RP.header.layout, degrade: OPTIONS.degradeStep }));
     // Restored to its own tick-40 snapshot (CODEC's restore), it snapshots those bytes again.
     expect([...s.snapshot()]).toEqual([...SNAP()]);

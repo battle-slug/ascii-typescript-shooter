@@ -2,7 +2,10 @@
 // "Determinism and golden frames"; the page-size follow-up, "Split them out of
 // the production entry"): the golden and annotated frames, the plane hashes,
 // state()'s sim summary, and the snapshot codec behind snapshot(), restore()
-// and simHash(), which core/session.ts reads through SessionConfig devFormats.
+// and simHash(), which core/session.ts reads through SessionConfig devFormats;
+// and the map's golden (mapGolden), read from Session.map: the map in the
+// view's lower-right corner (render/map-plate.ts, at the user's request,
+// before Stage 2) is in no cell, so the frame goldens leave it out.
 //
 // - Tests, tools, the browser harness and the dev and preview builds read
 //   them. The production page never does: main.ts reads the frame as 'cells',
@@ -32,8 +35,8 @@
 //   (tests/session/dev-formats.test.ts).
 
 import { annotateFrame } from './cells/annotate.ts';
-import { planeHashes } from './cells/planes.ts';
-import { serializeFrame, type GoldenHeader } from './cells/text.ts';
+import { planeHashes, type PlateView } from './cells/planes.ts';
+import { B64, serializeFrame, type GoldenHeader } from './cells/text.ts';
 import { GEN_HASH as FONT_HASH } from './font/glyphs.gen.ts';
 import { BAM_TURN } from './math/angle.ts';
 import { fnv1a32, hex32 } from './math/hash.ts';
@@ -56,6 +59,10 @@ import {
   type SimSummary,
   type WarningSummary,
 } from './session.ts';
+// After session.ts, which imports it first: the page's module graph holds this module (main.ts imports it, behind
+// __DEV_TOOLS__) though its bundle keeps none of it, and an import ahead of session.ts would move render/map-plate.ts
+// in the bundle.
+import { mapScale } from './render/map-plate.ts';
 import { ACTOR_HEADER_BYTES, CreatureState, killCount, PICKUP_NAMES, pickupId, projectileId } from './sim/actors.ts';
 import { creatureByteOffset, decodeSimInto, encodeSim, simHash, simStateBytes, type Sim } from './sim/state.ts';
 import { NO_SLOT } from './sim/warn.ts';
@@ -276,6 +283,47 @@ export const DEV_FORMATS: DevFormats = /* @__PURE__ */ Object.freeze<DevFormats>
   restore: restoreSnapshot,
   simHash: (io) => simHash(io.sim),
 });
+
+/** The map golden's format (tests/golden/map/<scene>.map.txt). */
+export const MAP_FORMAT_VERSION = 1;
+
+/** What a map golden's header names of its run. */
+export interface MapGoldenRun {
+  readonly replay: string;
+  readonly tick: number;
+  readonly layout: string;
+}
+
+const goldenToken = (key: string, v: string): string => {
+  if (!/^[!-~]+$/.test(v)) throw new RangeError(`map golden header ${key}=${JSON.stringify(v)} must be non-empty printable ASCII without spaces`);
+  return v;
+};
+
+/**
+ * The map's golden (format MAP_FORMAT_VERSION; tests/golden/map/<scene>.map.txt): the plate the sink draws in the
+ * view's lower-right corner (Session.map; render/map-plate.ts), LF line endings and a final newline:
+ *
+ *   map-format=1
+ *   replay=<name> tick=<n> layout=<preset> size=<side, font px> k=<font px a world cell; '-' with no map>
+ *   <size lines of size characters: '.' black, else the cell format's base-64 digit of the palette entry>
+ *
+ * So a golden's diff shows the map itself. Allocates; never on the per-frame path.
+ */
+export function mapGolden(map: { readonly plate: PlateView }, run: MapGoldenRun): string {
+  const { size, px } = map.plate;
+  if (!Number.isInteger(run.tick) || run.tick < 0) throw new RangeError(`map golden header tick=${run.tick} must be a tick`);
+  const lines = [`map-format=${MAP_FORMAT_VERSION}`, `replay=${goldenToken('replay', run.replay)} tick=${run.tick} layout=${goldenToken('layout', run.layout)} size=${size} k=${size === 0 ? '-' : mapScale(size)}`];
+  for (let t = 0; t < size; t++) {
+    let row = '';
+    for (let u = 0; u < size; u++) {
+      const v = px[t * size + u] ?? 0;
+      if (v > B64.length) throw new RangeError(`map plate value ${v} at (${u}, ${t}) is no palette entry + 1`);
+      row += v === 0 ? '.' : B64[v - 1];
+    }
+    lines.push(row);
+  }
+  return `${lines.join('\n')}\n`;
+}
 
 /** core/session.ts createSession with the dev formats: the whole Session API, for tests, tools and the dev and preview builds. */
 export function createSession(cfg: SessionConfig): Session {

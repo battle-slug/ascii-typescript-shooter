@@ -20,6 +20,7 @@
 //   text and the planes do not read it.
 
 import { describe, expect, it } from 'vitest';
+import { mapHash } from '../../src/core/cells/planes.ts';
 import { toClipboardText } from '../../src/core/cells/text.ts';
 import { DEV_FORMATS, createSession as createDevSession } from '../../src/core/dev-formats.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
@@ -462,12 +463,12 @@ describe('the map is not in the cells', () => {
     s.step(intents.slice(0, 300), { render: 'last' });
     const text = s.frame('text');
     const planes = s.planeHashes();
+    const map = mapHash(s.map.plate);
     expect(text).toBe(toClipboardText(s.frame('cells'), s.overlay));
     s.map.plate.px.fill(7);
     expect(s.frame('text')).toBe(text);
-    const after = s.planeHashes();
-    expect({ ...after, map: 0 }).toEqual({ ...planes, map: 0 });
-    expect(after.map, 'the map column reads the plate').not.toBe(planes.map);
+    expect(s.planeHashes()).toEqual(planes);
+    expect(mapHash(s.map.plate), 'the map column reads the plate').not.toBe(map);
   });
 });
 

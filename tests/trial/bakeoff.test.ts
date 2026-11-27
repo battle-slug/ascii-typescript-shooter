@@ -225,7 +225,7 @@ describe('a Session without probes', () => {
     expect(Buffer.from(sb.gpu).equals(Buffer.from(sa.gpu))).toBe(true);
     expect(Buffer.from(sb.entity.buffer).equals(Buffer.from(sa.entity.buffer))).toBe(true);
     expect(Buffer.from(sb.depth.buffer).equals(Buffer.from(sa.depth.buffer))).toBe(true);
-    expect({ ...b.planeHashes(), glyph: 0, fg: 0, semantic: 0, map: 0 }).toEqual({ ...a.planeHashes(), glyph: 0, fg: 0, semantic: 0, map: 0 });
+    expect({ ...b.planeHashes(), glyph: 0, fg: 0, semantic: 0 }).toEqual({ ...a.planeHashes(), glyph: 0, fg: 0, semantic: 0 });
     // No map with a probe view (render/map-plate.ts mapRect is given no weapon there).
     expect([a.map.plate.size > 0, b.map.plate.size]).toEqual([true, 0]);
     // The overlays differ by the weapon and the aim mark alone (the bakeoff's own reticle stands in for the mark).

@@ -1,15 +1,19 @@
 // Replay runs (plan: "Determinism and golden frames", Hashes): a replay through
 // the Session in lockstep, typeset every tick, recording per tick the sim hash
-// (sim/state.ts simHash) and one fnv1a32 per frame plane (cells/planes.ts).
+// (sim/state.ts simHash), one fnv1a32 per frame plane and the map's
+// (cells/planes.ts: the map in the view's lower-right corner, at the user's
+// request, before Stage 2, hashed as its plate, Session.map's, which is in no
+// cell plane).
 // Tick 0, the documented initial state, is recorded too. Its Sessions carry
 // the dev formats (core/dev-formats.ts createSession): the plane hashes, and
 // the golden, annotated and summary reads of every caller.
 //
-// The committed hash files (tests/golden/hashes/<replay>.json) hold one tick per
-// line, so a diff shows where a run changed; firstDivergence names the first
-// tick and layer that differ.
+// The committed hash files (tests/golden/hashes/<replay>.json, replay-hashes-v2:
+// the tick, the sim, the five planes, then the map) hold one tick per line, so a
+// diff shows where a run changed; firstDivergence names the first tick and layer
+// that differ. A replay-hashes-v1 file, from before the map's column, is refused.
 
-import { PLANES, type PlaneName } from '../cells/planes.ts';
+import { mapHash, PLANES, type PlaneName } from '../cells/planes.ts';
 import { createSession } from '../dev-formats.ts';
 import { parseLevel } from '../level/format.ts';
 import { hex32 } from '../math/hash.ts';
@@ -17,10 +21,12 @@ import { optionsFromPairs } from '../options.ts';
 import { SessionError, type LayoutInput, type LayoutPresetId, type Session } from '../session.ts';
 import type { Replay } from './format.ts';
 
-export const HASHES_FORMAT = 'replay-hashes-v1';
-export const HASH_COLUMNS = Object.freeze(['tick', 'sim', ...PLANES] as const);
+export const HASHES_FORMAT = 'replay-hashes-v2';
+/** The format before the map's column: seven columns, refused. */
+const HASHES_FORMAT_V1 = 'replay-hashes-v1';
+export const HASH_COLUMNS = Object.freeze(['tick', 'sim', ...PLANES, 'map'] as const);
 
-export type TickHashes = { readonly tick: number; readonly sim: number } & { readonly [K in PlaneName]: number };
+export type TickHashes = { readonly tick: number; readonly sim: number } & { readonly [K in PlaneName]: number } & { readonly map: number };
 
 export interface ReplayHashes {
   readonly replay: string;
@@ -67,7 +73,7 @@ export function sessionForReplay(replay: Replay, levelText: string, opts: Pick<R
 
 function record(s: Session): TickHashes {
   const p = s.planeHashes();
-  return { tick: s.tick, sim: s.simHash(), glyph: p.glyph, fg: p.fg, semantic: p.semantic, entity: p.entity, depth: p.depth };
+  return { tick: s.tick, sim: s.simHash(), glyph: p.glyph, fg: p.fg, semantic: p.semantic, entity: p.entity, depth: p.depth, map: mapHash(s.map.plate) };
 }
 
 /** Runs a replay from tick 0, one typeset per tick, hashing every tick. */
@@ -86,9 +92,9 @@ export function runReplay(replay: Replay, levelText: string, opts: RunOptions = 
   return { session, hashes: { replay: opts.name ?? '-', level: replay.header.level, seed: replay.header.seed, layout: session.layoutName, ticks } };
 }
 
-export type Divergence = { readonly tick: number; readonly layer: 'sim' | PlaneName | 'length' };
+export type Divergence = { readonly tick: number; readonly layer: 'sim' | PlaneName | 'map' | 'length' };
 
-/** The first tick where two runs differ, and the first differing layer in it (sim, then the planes in order). */
+/** The first tick where two runs differ, and the first differing layer in it (sim, then the planes in order, then the map). */
 export function firstDivergence(expected: ReplayHashes, actual: ReplayHashes): Divergence | null {
   const n = Math.min(expected.ticks.length, actual.ticks.length);
   for (let i = 0; i < n; i++) {
@@ -97,6 +103,7 @@ export function firstDivergence(expected: ReplayHashes, actual: ReplayHashes): D
     if (e === undefined || a === undefined) break;
     if (e.sim !== a.sim) return { tick: e.tick, layer: 'sim' };
     for (const p of PLANES) if (e[p] !== a[p]) return { tick: e.tick, layer: p };
+    if (e.map !== a.map) return { tick: e.tick, layer: 'map' };
   }
   return expected.ticks.length === actual.ticks.length ? null : { tick: n, layer: 'length' };
 }
@@ -105,7 +112,7 @@ export function firstDivergence(expected: ReplayHashes, actual: ReplayHashes): D
 // Hash files
 
 export function serializeHashes(h: ReplayHashes): string {
-  const rows = h.ticks.map((t) => `    [${t.tick}, ${[t.sim, ...PLANES.map((p) => t[p])].map((x) => `"${hex32(x)}"`).join(', ')}]`);
+  const rows = h.ticks.map((t) => `    [${t.tick}, ${[t.sim, ...PLANES.map((p) => t[p]), t.map].map((x) => `"${hex32(x)}"`).join(', ')}]`);
   return [
     '{',
     `  "format": "${HASHES_FORMAT}",`,
@@ -136,6 +143,7 @@ export function parseHashes(text: string): HashesParse {
   }
   if (typeof v !== 'object' || v === null) return { ok: false, reason: 'not an object' };
   const o = v as Record<string, unknown>;
+  if (o['format'] === HASHES_FORMAT_V1) return { ok: false, reason: `${HASHES_FORMAT_V1} has no map column: this build reads ${HASHES_FORMAT} only (npm run golden:accept rewrites a committed file)` };
   if (o['format'] !== HASHES_FORMAT) return { ok: false, reason: `format must be ${HASHES_FORMAT}` };
   const replay = o['replay'];
   const level = o['level'];
@@ -155,7 +163,7 @@ export function parseHashes(text: string): HashesParse {
     const hs = r.slice(1);
     if (!hs.every((x): x is string => typeof x === 'string' && RE_HEX.test(x))) return { ok: false, reason: `tick row ${i} has a bad hash` };
     const n = hs.map((x) => parseInt(x, 16));
-    ticks.push({ tick: i, sim: n[0] ?? 0, glyph: n[1] ?? 0, fg: n[2] ?? 0, semantic: n[3] ?? 0, entity: n[4] ?? 0, depth: n[5] ?? 0 });
+    ticks.push({ tick: i, sim: n[0] ?? 0, glyph: n[1] ?? 0, fg: n[2] ?? 0, semantic: n[3] ?? 0, entity: n[4] ?? 0, depth: n[5] ?? 0, map: n[6] ?? 0 });
   }
   return { ok: true, hashes: { replay, level, seed, layout, ticks } };
 }

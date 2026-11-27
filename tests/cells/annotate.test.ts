@@ -1,6 +1,6 @@
 // Annotated frames and per-plane hashes (task 0.9): both read the scene and
-// overlay composite of the logical window, like the golden planes. The plane
-// hashes carry the map's too (its plate: render/map-plate.ts, at the user's
+// overlay composite of the logical window, like the golden planes. Beside the
+// plane hashes, the map's (its plate: render/map-plate.ts, at the user's
 // request, before Stage 2), which no cell plane reads and which reads no cell.
 
 import { describe, expect, it } from 'vitest';
@@ -117,17 +117,18 @@ describe('planeHashes', () => {
     expect(() => mapHash({ size: 256, px: new Uint8Array(256 * 256) })).toThrow(RangeError);
   });
 
-  it('planeHashes carries the map’s hash, which reads only the plate: a plate pixel changes it alone, a cell never does', () => {
+  it('the map’s hash reads only the plate, and the planes none of it: a plate pixel moves the map’s alone, a cell never does', () => {
     const plate = { size: 24, px: new Uint8Array(24 * 24).fill(3) };
-    const base = planeHashes(frame(), undefined, plate);
-    expect(base.map).toBe(mapHash(plate));
-    expect(planeHashes(frame()).map, 'no plate: no map').toBe(mapHash());
+    const planes = planeHashes(frame());
+    const map = mapHash(plate);
+    expect(Object.keys(planes)).toEqual([...PLANES]);
     plate.px[100] = 5;
-    const moved = planeHashes(frame(), undefined, plate);
-    expect(moved.map).not.toBe(base.map);
-    for (const p of PLANES) expect(moved[p], p).toBe(base[p]);
+    expect(mapHash(plate)).not.toBe(map);
+    expect(planeHashes(frame())).toEqual(planes);
     const b = frame();
     writeCell(b, 4, 0, g('#'), 5, Role.architecture, 0);
-    expect(planeHashes(b, undefined, plate).map).toBe(moved.map);
+    expect(planeHashes(b).glyph).not.toBe(planes.glyph);
+    plate.px[100] = 3;
+    expect(mapHash(plate)).toBe(map);
   });
 });

@@ -51,7 +51,8 @@ export const ROW_END = '¦';
 /** The semantic plane's reverse bit. */
 export const SEMANTIC_REVERSE = 1 << 5;
 
-const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+/** The base-64 digits of the fg and semantic planes (digit d is value d); the map goldens write palette entries with them too. */
+export const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 /** Glyph n → its one-character string (ASCII 0x20 + n); the only glyph-to-text path. */
 export const GLYPH_CHARS: readonly string[] = Object.freeze(Array.from({ length: GLYPH_COUNT }, (_, n) => String.fromCharCode(0x20 + n)));

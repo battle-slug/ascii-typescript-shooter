@@ -24,6 +24,7 @@
 // pre-hide frame, and the warning fires WARN_TICKS sim ticks after it began.
 
 import { afterEach, describe, expect, it } from 'vitest';
+import { mapHash } from '../../src/core/cells/planes.ts';
 import { createMirrorScratch, renderMirror } from '../../src/core/render/frag-mirror.ts';
 import { buildAtlas, PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { panPxFor } from '../../src/core/render/pixel-map.ts';
@@ -65,7 +66,8 @@ function start(seed: number): { h: Harness; canvas: HTMLCanvasElement } {
   return { h: r.harness, canvas };
 }
 
-const record = (h: Harness): TickHashes => ({ tick: h.session.tick, sim: h.session.simHash(), ...h.session.planeHashes() });
+/** A hash file's row for the harness's frame: the sim, the cell planes, and the map's plate (as replay/run.ts records them). */
+const record = (h: Harness): TickHashes => ({ tick: h.session.tick, sim: h.session.simHash(), ...h.session.planeHashes(), map: mapHash(h.session.map.plate) });
 
 /** The mirror's pixels for the Session's current frame at its own pan. */
 function mirrorOf(h: Harness): Uint8Array {

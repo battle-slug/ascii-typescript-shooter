@@ -49,7 +49,6 @@ describe('runReplay', () => {
       expect(row.sim).toBe(s.simHash());
       const p = s.planeHashes();
       for (const plane of PLANES) expect(row[plane], `tick ${t} ${plane}`).toBe(p[plane]);
-      expect(row.map, `tick ${t} map`).toBe(p.map);
       expect(row.map, `tick ${t}: the plate drawn, hashed`).toBe(plateHash(s.map.plate));
     }
   });

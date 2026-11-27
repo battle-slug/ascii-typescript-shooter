@@ -71,8 +71,10 @@
 //   layout's square, so a re-render, a layout change or a restore draws the
 //   same map with nothing new in the snapshot. No map with a probe view (the
 //   dev bakeoff hides the weapon, so mapRect is given none). Session.map holds
-//   it; it is not in the cells, so copy text, the planes and the goldens leave
-//   it out.
+//   it; it is not in the cells, so copy text, the cell planes and the frame
+//   goldens leave it out. The replay hashes record its plate's hash in a column
+//   of its own (replay/run.ts, cells/planes.ts mapHash), and the dev formats
+//   write its goldens (mapGolden), both read from Session.map.
 // - Every input from outside (level text, layout, options, intents, snapshot
 //   bytes) is validated; a bad one throws SessionError and changes nothing.
 
