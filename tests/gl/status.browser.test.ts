@@ -818,7 +818,7 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
       expect(byId(IMMORTAL_ID).textContent, `${what}: IMMORTAL with its widest stats`).toBe(`${IMMORTAL_LABEL}\n${immortalStats(...WIDEST_STATS)}`);
       const most = windowArea([kills, ammo, imm]);
       expect(most, `${what}: the three labels' largest area in a 10° window`).toBeLessThan(G176_AREA);
-      expect(windowArea([ammo, imm]), `${what}: IMMORTAL's box and the signal never in one window`).toBe(Math.max(area(ammo), area(imm)));
+      expect(windowArea([ammo, imm]), `${what}: IMMORTAL's box and the signal never in one window`).toBe(Math.max(windowArea([ammo]), windowArea([imm])));
       expectStacked(ammo, kills, what);
       const v = rect(page.view);
       const rel = (b: Box): number[] => round({ left: b.left - v.left, top: b.top - v.top, right: b.right - v.left, bottom: b.bottom - v.top });
@@ -853,7 +853,7 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
     Object.assign(byId(IMMORTAL_STATS_ID).style, { fontSize: 'var(--status-font, 12px)', lineHeight: '1.5' });
     expect(getComputedStyle(byId(IMMORTAL_STATS_ID)).fontSize).toBe('20px');
     const imm = box(rect(byId(IMMORTAL_ID)));
-    expect(windowArea([capped.ammo, imm]), `uncapped, the signal at the bottom left: IMMORTAL ${JSON.stringify(round(imm))} alone`).toBe(Math.max(area(capped.ammo), area(imm)));
+    expect(windowArea([capped.ammo, imm]), `uncapped, the signal at the bottom left: IMMORTAL ${JSON.stringify(round(imm))} alone`).toBe(Math.max(windowArea([capped.ammo]), windowArea([imm])));
     Object.assign(byId(AMMO_ID).style, BOTTOM_RIGHT);
     const right = box(rect(byId(AMMO_ID)));
     const most = windowArea([capped.kills, right, imm]);
@@ -1078,7 +1078,7 @@ describe("main.ts shows the Session's kills and ammo state (?agent=1&lockstep=1)
     };
     const seen: { size: string; held: boolean; rows: number; font: string }[] = [];
     try {
-      for (const [w, h] of [[393, 851], [393, 700], [393, 800], [393, 640], [851, 393], [640, 360], [1366, 235], [393, 851]] as const) {
+      for (const [w, h] of [[393, 851], [393, 700], [393, 800], [393, 640], [851, 393], [640, 360], [1366, 290], [393, 851]] as const) {
         await browserPage.viewport(w, h);
         // Laid out at this size: a shrink or a change of columns applies at once; a grow of the rows is held for
         // LAYOUT_GROW_HOLD_MS, the device size taken and the rows kept, then applies.

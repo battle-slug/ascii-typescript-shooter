@@ -203,7 +203,7 @@ function boot(): void {
   if (legend !== null) mountLegend(legend, keyGroups);
   // Immortal mode's label and status line, over the 3D view: uploadCurrent shows the Session's mode and, while it is on, its hits and would-be health.
   const immortalUi = mountImmortal(view ?? document.body);
-  // The kill counter and the out-of-ammo signal, in the view's bottom corners (above #hint while it shows): uploadCurrent shows the Session's kills and ammo state.
+  // The kill counter and the out-of-ammo signal over it, in the view's bottom left (above #hint while it shows): uploadCurrent shows the Session's kills and ammo state.
   const statusUi = mountStatus(view ?? document.body, hint);
 
   // ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 // and the rule its status line speaks by (origin R24, at the user's request:
 // "Add a counter of monsters killed", and a clear "out of ammo" signal).
 // Pure: src/web/ui/status.ts shows the counter at the bottom left of the 3D
-// view and the signal at its bottom right, and says the signal's changes to a
+// view and the signal stacked over it, and says the signal's changes to a
 // screen reader.
 //
 // - Page text, never cells: the view's letters belong to creatures and it
