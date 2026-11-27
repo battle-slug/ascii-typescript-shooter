@@ -72,10 +72,29 @@
 // fast-prod mutant, built for production: Shift's level set by a keydown
 // only behind __DEV_TOOLS__, which every preview e2e file passes, and here
 // the Shift cases' frames are the slow twin's.
+//
+// The map in the view's lower-right corner (at the user's request, before
+// Stage 2: "in the right lower corner a map of the warfield should be shown.
+// It should rotate and move along with the player moving, so the player stays
+// at the center."), in production, on the pumped frame loop too: after Start,
+// its primed frame and 5 idle frames, every pixel of the map's square
+// (core/render/map-plate.ts mapRect on the canvas's grid: 106x29 at s 2 on
+// this 1280x701 stage, so 8 rows by 16 columns from column 90, row 21) on
+// screen (page.ts rgbAt) is the CPU mirror of a Node twin's frame with its
+// map at the canvas's backing-store size (page.ts mirrorRgb), and nothing of
+// the page is painted over the square. Then ArrowLeft held 30 frames: on
+// every frame the square is the twin's, stepped through the slow profile, and
+// the arrowhead's box (page.ts arrowheadBox) the same device pixels, while the
+// plate turns; a twin that never turned differs. No agent hook, no page
+// error, and no CSP violation but WebKit's screenshot allowance (page.ts
+// rgbAt). Its control is tools/e2e-mutants.ts's map-prod mutant, built for
+// production: main.ts uploads the plate only behind __DEV_TOOLS__, which
+// every preview e2e file passes, and here the square shows no map.
 
 import { describe, expect, it } from 'vitest';
 import { createSession } from '../../src/core/dev-formats.ts';
 import { IMMORTAL_LABEL, immortalMessage } from '../../src/core/input/immortal.ts';
+import { MAP_ROWS_MIN } from '../../src/core/render/map-plate.ts';
 import { keyTurnBam, type TickIntent } from '../../src/core/sim/input.ts';
 import { DT_MS, GUNNER_DAMAGE, KEY_STRAFE_SLOW, LAUNCHER_AMMO, PACE_MEASURE_MS, PLAYER_MAX_HEALTH, REFILL_AMMO, REFILL_TICKS, SPAWNER_DAMAGE, SPIT_DAMAGE, TICK_HZ } from '../../src/core/tuning.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
@@ -83,7 +102,7 @@ import { IMMORTAL_ID, IMMORTAL_STATS_ID, IMMORTAL_STATUS_ID } from '../../src/we
 import { AMMO_ID, AMMO_STATUS_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 import { idle, intent } from './keys.ts';
 import { expectStatsLaidOut } from './labels.ts';
-import { framesPass, LEVEL, PUMP_POLL_MS, useBrowser, type ProductionGame } from './page.ts';
+import { ENGINE, expectArrowhead, framesPass, LEVEL, mapSquare, mirrorRgb, PUMP_POLL_MS, rgbDiff, uiOver, useBrowser, type ProductionGame } from './page.ts';
 import { pieceOn } from './weapon-art.ts';
 
 /** The signal's lines, as the player reads them: low, and out with a gun in hand, `s` whole seconds to the refill. */
@@ -495,5 +514,64 @@ describe('the production build: no dev tools, its own rAF loop', () => {
       expect(p.pageErrors(), `${name}: no page error`).toEqual([]);
       expect(await p.csp(), `${name}: no CSP violation`).toEqual([]);
     }
+  }, 120_000);
+
+  it("the production build draws the map: after Start its square is the CPU mirror of a Node twin's frame at the canvas's backing-store size; ArrowLeft held 30 pumped frames, every frame the twin's as the plate turns, the arrowhead's pixels staying; no agent hook, no page error, no CSP violation but WebKit's screenshot allowance", async () => {
+    const p = await browser.openProduction({ pump: true });
+    expect(await p.page.evaluate(() => window.__glyph === undefined), 'no agent hook, though the URL asks for one').toBe(true);
+    // The stage the page solved its layout for: the canvas's backing store (CSS px are device px at dpr 1).
+    const size = await p.page.evaluate(() => {
+      const canvas = document.querySelector('#stage canvas');
+      if (!(canvas instanceof HTMLCanvasElement)) throw new Error('no canvas');
+      return { devW: canvas.width, devH: canvas.height };
+    });
+    const t = createSession({ level: LEVEL, seed: 0, layout: size });
+    const rect = { ...t.map.rect };
+    expect(rect.h, 'a map on this grid').toBeGreaterThanOrEqual(MAP_ROWS_MIN);
+    const sq = mapSquare(t.layout, rect);
+    await p.press('Enter');
+    await p.page.waitForFunction(
+      (id) => {
+        const d = document.getElementById(id);
+        return d !== null && getComputedStyle(d).display === 'none';
+      },
+      DIALOG_ID,
+      PUMP_WAIT,
+    );
+    expect(await uiOver(p.page, sq), 'nothing of the page over the square').toEqual([]);
+    expect(await p.pump(1), "Start's primed frame").toEqual({ ran: 1, frames: 1 });
+    expect((await p.pump(PUMP.idle)).ran, 'the idle frames').toBe(PUMP.idle);
+    t.step(idle(PUMP.idle), { render: 'every' });
+    /** The square on screen against the twin's mirror, every pixel. */
+    const look = async (what: string): Promise<Uint8Array> => {
+      const screen = await p.rgbAt(sq.x, sq.y, sq.w, sq.h);
+      const d = rgbDiff(screen, mirrorRgb(t, sq), sq);
+      expect(d.differ, `${what}: every pixel of the square is the twin's mirror (screen against mirror): ${d.examples.join('; ')}`).toBe(0);
+      return screen;
+    };
+    const first = await look(`tick ${PUMP.idle}`);
+    const head = expectArrowhead(first, t.layout, rect, `tick ${PUMP.idle}`);
+    const plate = t.map.plate.px.slice(0, t.map.plate.size ** 2);
+    await p.down('ArrowLeft');
+    let last = first;
+    for (let n = 1; n <= PUMP.held; n++) {
+      expect((await p.pump(1)).ran, `held frame ${n}`).toBe(1);
+      t.step(slowLeft(n), { render: 'every' });
+      last = await look(`held frame ${n}`);
+      const box = expectArrowhead(last, t.layout, rect, `held frame ${n}`);
+      expect(box.every((v, i) => v === head[i]), `held frame ${n}: the arrowhead's box, the same device pixels`).toBe(true);
+    }
+    await p.up('ArrowLeft');
+    // The screen is the twin's on every frame, and the twin's plate turned: most of its lit pixels moved (the creatures' dots alone move a few).
+    const lit = plate.reduce((n, v) => (v !== 0 ? n + 1 : n), 0);
+    const moved = t.map.plate.px.subarray(0, plate.length).reduce((n, v, i) => (v !== plate[i] ? n + 1 : n), 0);
+    expect(moved, `the plate turned: a quarter of its ${lit} lit pixels or more changed`).toBeGreaterThanOrEqual(lit / 4);
+    // The control: a twin that never turned.
+    const still = createSession({ level: LEVEL, seed: 0, layout: size });
+    still.step(idle(PUMP.idle + PUMP.held), { render: 'every' });
+    expect(rgbDiff(last, mirrorRgb(still, sq), sq).differ, 'the control: a twin that never turned differs').toBeGreaterThan(0);
+    expect(p.pageErrors(), 'no page error').toEqual([]);
+    const shots = 1 + PUMP.held;
+    expect(await p.csp(), "no CSP violation but WebKit's screenshot allowance, one a screenshot (page.ts rgbAt)").toEqual(ENGINE === 'webkit' ? Array.from({ length: shots }, () => ({ directive: 'style-src-elem', blocked: 'inline', sample: '' })) : []);
   }, 120_000);
 });
