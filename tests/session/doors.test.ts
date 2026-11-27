@@ -21,8 +21,8 @@
 //   replay run with it hashes as committed in its tick, sim, entity, depth and map columns on every tick, and in
 //   every column on every tick whose frame shows no door, switch or lift in its logical window (the composite the
 //   hashes read); with the pass on, the frames that show one, and only those, differ from it, in the glyph, fg and
-//   semantic columns alone (crowd-alert 102 ticks, door-use 393, lift-ride 412, turn-sweep 76, walk-route 107,
-//   weapon-switch 60, the others none);
+//   semantic columns alone (crowd-alert 102 ticks, door-use 393, key-doors 932, lift-ride 412, turn-sweep 76,
+//   walk-route 107, weapon-switch 60, the others none);
 // - copy as text shows the doors.
 
 import { readdirSync, readFileSync } from 'node:fs';
@@ -473,7 +473,7 @@ describe('doors: false, test-only', () => {
     'every committed replay: with it, no door, switch or lift is drawn, the frame is the pass’s but for each door cell, a tone cell of the wall’s or the floor’s, and the map is the same; its hashes are the committed ones but where a door shows, and the pass changes exactly those ticks, in the glyph, fg and semantic columns',
     () => {
       /** The ticks whose frame shows a door, switch or lift in its logical window, per replay (the others none). */
-      const DOOR_TICKS: Readonly<Record<string, number>> = { 'crowd-alert': 102, 'door-use': 393, 'lift-ride': 412, 'turn-sweep': 76, 'walk-route': 107, 'weapon-switch': 60 };
+      const DOOR_TICKS: Readonly<Record<string, number>> = { 'crowd-alert': 102, 'door-use': 393, 'key-doors': 932, 'lift-ride': 412, 'turn-sweep': 76, 'walk-route': 107, 'weapon-switch': 60 };
       const TONE = new Set([...GLYPH_POOLS.tone.replace(' ', '')].map((ch) => ch.charCodeAt(0) - 0x20));
       const TONE_FAMILIES = new Set<number>([Family.stone, Family.floor, Family.ceiling]);
       const COLUMNS = ['sim', 'glyph', 'fg', 'semantic', 'entity', 'depth', 'map'] as const;

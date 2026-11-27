@@ -9,6 +9,8 @@
 // against the one committed hash set; only Node may rewrite it (shared.ts).
 
 import { describe, expect, it } from 'vitest';
+import { ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
+import { Role } from '../../src/core/cells/roles.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
 import { divergenceMessage, engine, expectSharedHashes, HASHES, level, REPLAY_NAMES, REPLAY_TIMEOUT_MS, replay as readReplay } from './shared.ts';
 
@@ -55,6 +57,30 @@ describe('a mismatch against the committed set', () => {
     expect(tampered).not.toBe(committed);
     expect(await divergenceMessage(name, replay, LEVEL, hashes, committed, false)).toMatch(/first divergence: tick 61, layer length$/);
     expect(await divergenceMessage(name, replay, LEVEL, hashes, tampered, false)).toBe(`${await engine()}: first divergence: tick 39, layer sim`);
+  });
+
+  it('the key-doors set too (tools/bots/key-doors.ts): a glyph hash tampered on a tick its key doors are drawn (700) is named, before a sim hash tampered on the take of key 2 (708); that one alone, as the sim', async () => {
+    const name = 'key-doors';
+    const replay = readReplay(name);
+    let keyDoorsAt700 = 0;
+    const { hashes } = runReplay(replay, LEVEL, {
+      name,
+      to: 720,
+      onTick: (s, tick) => {
+        if (tick !== 700) return;
+        const cv = s.frame('cells');
+        for (let o = 0; o < cv.gpu.length; o += TEXEL_BYTES) if (cv.gpu[o + ROLE] === Role.keyDoor) keyDoorsAt700++;
+      },
+    });
+    expect(keyDoorsAt700, 'key door cells at tick 700').toBeGreaterThan(0);
+    const committed = HASHES.get(name)!;
+    const take = committed.replace(/^( {4}\[708, )"[0-9a-f]{8}"/m, '$1"00000000"');
+    const tampered = take.replace(/^( {4}\[700, "[0-9a-f]{8}", )"[0-9a-f]{8}"/m, '$1"00000000"');
+    expect(take).not.toBe(committed);
+    expect(tampered).not.toBe(take);
+    expect(await divergenceMessage(name, replay, LEVEL, hashes, committed, false)).toMatch(/first divergence: tick 721, layer length$/);
+    expect(await divergenceMessage(name, replay, LEVEL, hashes, tampered, false)).toBe(`${await engine()}: first divergence: tick 700, layer glyph`);
+    expect(await divergenceMessage(name, replay, LEVEL, hashes, take, false)).toBe(`${await engine()}: first divergence: tick 708, layer sim`);
   });
 
   it('the map column is compared too: a map hash tampered on tick 50 is named, and a depth hash tampered on the same tick before it', async () => {
