@@ -59,6 +59,7 @@ const DEVICES = 'src/web/input/devices.ts';
 const LEGEND = 'src/core/input/legend.ts';
 const MAIN = 'src/web/main.ts';
 const MAP_PLATE = 'src/core/render/map-plate.ts';
+const DOOR_LOOK = 'src/core/render/door-look.ts';
 
 /** The tests the mutants run (their exact titles in tests/e2e/). */
 const T = Object.freeze({
@@ -192,6 +193,21 @@ const T = Object.freeze({
     file: 'prod.e2e.test.ts',
     title:
       "the production build draws the map: after Start its square is the CPU mirror of a Node twin's frame at the canvas's backing-store size; ArrowLeft held 30 pumped frames, every frame the twin's as the plate turns, the arrowhead's pixels staying; no agent hook, no page error, no CSP violation but WebKit's screenshot allowance",
+  },
+  doorsKeys: {
+    file: 'doors.e2e.test.ts',
+    title:
+      "key-doors' path to tick 680, no key held: every locked door's sign its key's in its key's map entry, the rest of every door door brown; the ? door 12 cells or more, [ and ] either side of each row, its lintel over it; the twin's frame; a twin without the door look differs, drawing no door cell",
+  },
+  doorsCorridor: {
+    file: 'doors.e2e.test.ts',
+    title:
+      "door-use's path to tick 100, the mech-room door from the corridor's side: 40 = cells or more, door brown in role door, a [ column and a ] column either side, no lintel and no key's sign; the twin's frame; a twin without the door look differs, drawing no door cell",
+  },
+  doorsOpen: {
+    file: 'doors.e2e.test.ts',
+    title:
+      "E at the mech-room door with real keys (door-use's first 164 ticks: 0.86 cells from it, facing it, both posts in view): it opens on that tick, by DOOR_SPEED; within the 16 ticks of its rise the leaf leaves the view from the floor up, and both posts keep their cells; every frame the twin's",
   },
 });
 
@@ -444,6 +460,25 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
     breaks: 'the map uploaded in dev and preview builds only, never in production',
     test: T.prodMap,
     build: 'production' as const,
+  },
+  // The doors on the wall (origin R7 and R1's door frames, at the user's request before Stage 2): the Session's door pass, a locked door's key entry, the posts' ray step, and the open height the leaf and the header split at.
+  {
+    id: 'door-off',
+    file: SESSION,
+    find: 'if (cfg.doors !== false) drawDoors(doors, caster, sim.world.grid, sim.level.grid.ceilH, pose, buf);',
+    replace: '',
+    breaks: 'the Session never draws the doors: every door, switch and lift the plain wall beside it',
+    test: T.doorsKeys,
+  },
+  { id: 'door-key-colour', file: DOOR_LOOK, find: 'Family.keyB * 4', replace: 'Family.wood * 4', breaks: "key 2's door's sign `?` in door brown, not its key's entry", test: T.doorsKeys },
+  { id: 'door-posts', file: DOOR_LOOK, find: 'POST_STEP = 0.125', replace: 'POST_STEP = 0', breaks: 'no ray step is small enough for a post: no door has its frame', test: T.doorsOpen },
+  {
+    id: 'door-top',
+    file: SESSION,
+    find: 'sim.level.grid.ceilH',
+    replace: 'sim.world.grid.ceilH',
+    breaks: "the open height from the live grid, where a shut door's ceiling is its floor: the whole face header, no sign and no post",
+    test: T.doorsCorridor,
   },
 ].map((m) => Object.freeze(m)));
 

@@ -28,6 +28,10 @@
 //   upload behind __DEV_TOOLS__ is built for production, where prod.e2e's map
 //   test alone catches it. Those four, the labels' mount, the stats', Shift's
 //   level and the map's upload, are the only mutants built for production;
+// - the doors' mutants (the Session's door pass, a locked door's key entry,
+//   the posts' ray step, the open height taken from the live grid): the doors
+//   e2e file catches each in the preview, on the test of the step it breaks
+//   (the key doors, the plain door from the corridor's side, its opening);
 // - a mutant's build reaches its test: the run gives the e2e globalSetup that
 //   build's URL, '' for the other, which it takes as given, building nothing;
 // - the transform plugin replaces the one occurrence in its module only, and
@@ -52,6 +56,8 @@ const STATS = ['hurt-damage', 'ledger-health', 'ledger-reset', 'stats-dev-only',
 const RATES = ['dialog-hint', 'fast-prod', 'fast-rate', 'fine-phase', 'hold-reset', 'legend-fast', 'shift-keyup', 'shift-level', 'shift-pause', 'shown-keys', 'slow-strafe'];
 /** The map's mutants, by id: the raster, the upload, the depths, the heading, the doors, the share, and the upload in production. */
 const MAP = ['map-depth', 'map-door', 'map-heading', 'map-off', 'map-prod', 'map-share', 'map-upload'];
+/** The doors' mutants, by id: a key's entry, the Session's door pass, the posts' step, the open height. */
+const DOORS = ['door-key-colour', 'door-off', 'door-posts', 'door-top'];
 
 /** The plugin hooks with a context whose error() throws, as the bundler's does. */
 function hooks(m: Mutant): { transform: (code: string, id: string) => { code: string } | null; buildStart: () => void; buildEnd: (err?: Error) => void } {
@@ -104,6 +110,7 @@ describe('the e2e mutants', () => {
       simInput: count('src/core/sim/input.ts'),
       mapRooms: count('src/core/render/map-rooms.ts'),
       mapPlate: count('src/core/render/map-plate.ts'),
+      doorLook: count('src/core/render/door-look.ts'),
     }).toEqual({
       controls: 8,
       actors: 8,
@@ -115,7 +122,7 @@ describe('the e2e mutants', () => {
       dialogUi: 3,
       copy: 1,
       weapon: 2,
-      session: 9,
+      session: 11,
       shotRecord: 2,
       typesetter: 1,
       immortalUi: 3,
@@ -126,8 +133,9 @@ describe('the e2e mutants', () => {
       simInput: 4,
       mapRooms: 1,
       mapPlate: 3,
+      doorLook: 2,
     });
-    expect(MUTANTS).toHaveLength(70);
+    expect(MUTANTS).toHaveLength(74);
     // frame()'s own first-tick flag, apart from the keyboard tick it shares with the agent's 'keys' (the rAF-loop test).
     expect(MUTANTS.find((m) => m.find === 'keyboardTick(i === 0)')).toMatchObject({ file: 'src/web/main.ts', replace: 'keyboardTick(false)', test: { file: 'frame-loop.e2e.test.ts' } });
   });
@@ -251,6 +259,25 @@ describe('the e2e mutants', () => {
     expect(prod).toMatchObject({ file: 'src/web/main.ts', find: 'session.map.plate)', build: 'production', test: { file: 'prod.e2e.test.ts' } });
     expect(prod?.replace, "the upload's map in production only").toBe('__DEV_TOOLS__ ? session.map.plate : undefined)');
     expect(MUTANTS.filter((m) => m.test.title === prod?.test.title).map((m) => m.id), "prod.e2e's map test: the upload in production only").toEqual(['map-prod']);
+  });
+
+  it("the doors' mutants: the Session's door pass and a locked door's key entry caught by the doors e2e file's key doors test, the open height taken from the live grid by its plain door from the corridor's side, the posts' ray step by its opening; all in the preview", () => {
+    const ours = MUTANTS.filter((m) => DOORS.includes(m.id));
+    expect(ours.map((m) => m.id).sort()).toEqual(DOORS);
+    const byId = (id: string): Mutant | undefined => ours.find((m) => m.id === id);
+    // The pass (session.ts render): the call with its test-only guard, so the build is still valid with it gone; and
+    // its open heights from the live grid, where a shut door's ceiling is its floor, so the whole face is header.
+    expect(byId('door-off')).toMatchObject({ file: 'src/core/session.ts', find: 'if (cfg.doors !== false) drawDoors(doors, caster, sim.world.grid, sim.level.grid.ceilH, pose, buf);', replace: '' });
+    expect(byId('door-top')).toMatchObject({ file: 'src/core/session.ts', find: 'sim.level.grid.ceilH', replace: 'sim.world.grid.ceilH' });
+    // The look (render/door-look.ts): key 2's sign in door brown, and no ray step small enough for a post.
+    expect(byId('door-key-colour')).toMatchObject({ file: 'src/core/render/door-look.ts', find: 'Family.keyB * 4', replace: 'Family.wood * 4' });
+    expect(byId('door-posts')).toMatchObject({ file: 'src/core/render/door-look.ts', find: 'POST_STEP = 0.125', replace: 'POST_STEP = 0' });
+    // Each by the doors e2e file in the preview: the pass runs in every build alike, so no production build is needed.
+    expect(ours.map((m) => [m.test.file, buildOf(m)]), 'the doors e2e file, in the preview').toEqual(ours.map(() => ['doors.e2e.test.ts', 'preview']));
+    const title = (id: string): string => byId(id)?.test.title ?? '';
+    expect(title('door-key-colour'), "the key's entry and the whole pass: the key doors' test").toBe(title('door-off'));
+    expect(new Set(ours.map((m) => m.test.title)).size, 'the key doors, the plain door and its opening: a test each').toBe(3);
+    expect(MUTANTS.filter((m) => m.test.file === 'doors.e2e.test.ts').map((m) => m.id).sort(), 'no other mutant names the doors e2e file').toEqual(DOORS);
   });
 
   it("a mutant's build reaches its test: the run gives the e2e globalSetup that build's URL, '' for the other, which it takes as given (preview-server.ts givenPages), building nothing", () => {
