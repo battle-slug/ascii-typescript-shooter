@@ -24,6 +24,10 @@
 //   pickup is whole once its door opens;
 // - two rooms deep: a room three links away inside the disc draws nothing, the rooms one and two links away draw
 //   their walls, and every creature and pickup in a shown room draws, out of sight too;
+// - the cap, flash safety by construction (R14): a crowd of 30 creatures within 2 cells of the player and a
+//   checkerboard of shut doors keep every plate cell's changing pixels under BUDGET, so under FLASH_DELTA in every
+//   palette row; in the keys room close to the closets it drops the bar of a cell where a door's bright sign, a bar
+//   and a pickup meet;
 // - the plate lint (tests/render/map-checks.ts) and its control, a threat-coloured wall pixel;
 // - render/map-pierce.ts, the one table of what shows through the map: a hitscan warning and a projectile head;
 // - 10,000 drawMap calls allocate nothing, in a process of their own (tests/render/map-plate-calls.ts), against a
@@ -41,6 +45,7 @@ import { DEFAULT_RENDER_OPTIONS, optionBits, withOptions } from '../../src/core/
 import { createActorView, createPickupView, PickupKind, Species, type ActorView, type PickupView, type WorldGrid } from '../../src/core/render/contracts.ts';
 import { MAP_PIERCE, mapPierceMacro, mapPierces } from '../../src/core/render/map-pierce.ts';
 import {
+  BUDGET,
   createMapPlate,
   createMapRect,
   drawMap,
@@ -72,7 +77,7 @@ import { roomKinds, UNREACHED } from '../../src/core/render/map-rooms.ts';
 import { BORDER_FONT_PX } from '../../src/core/render/pixel-map.ts';
 import { lumaForOptionBits } from '../../src/core/replay/flash-check.ts';
 import { createWorld } from '../../src/core/sim/world.ts';
-import { WARN_MAX } from '../../src/core/tuning.ts';
+import { FLASH_DELTA, WARN_MAX } from '../../src/core/tuning.ts';
 import { aimMarkCells } from '../../src/core/typeset/aim.ts';
 import { edgeMarkRow } from '../../src/core/typeset/edge-mark.ts';
 import { COLOR_RGB, CVD_KINDS, Family, SHADES, THREAT_PRESETS } from '../../src/core/typeset/palette.gen.ts';
@@ -807,6 +812,21 @@ describe('the keys room: its locked doors and the closets behind them', () => {
       expect(stat.get('ammo')?.poses, `${size} px`).toBeGreaterThan(0);
     }
   });
+
+  const FIVE: readonly [number, number][] = [...THREE, [37.5, 26.5], [45.5, 25.5]];
+
+  it('the cap, close to the closets at 108 px: where a door’s bright sign, a bar and the closet’s pickup share a plate cell, the cell loses its door pixels, a whole bar, in 6 of 360 door-poses from five spots', () => {
+    const stat = marksThatMeet(108, FIVE);
+    expect([1, 2, 3].map((n) => stat.get(`locked door ${n}`))).toEqual([
+      { poses: 120, hit: 0, worst: 0, ink: 14, bars: 0, sign: 0 },
+      { poses: 120, hit: 2, worst: 5, ink: 15, bars: 2, sign: 0 },
+      { poses: 120, hit: 4, worst: 5, ink: 18, bars: 4, sign: 0 },
+    ]);
+  });
+
+  it('the cap at 36 px: door 2 loses a whole bar in 16 of its 48 poses from the three spots, the sign never', () => {
+    expect(marksThatMeet(36, THREE).get('locked door 2')).toEqual({ poses: 48, hit: 16, worst: 5, ink: 15, bars: 16, sign: 0 });
+  });
 });
 
 describe('two rooms deep: what the plate draws', () => {
@@ -903,6 +923,94 @@ describe('two rooms deep: what the plate draws', () => {
       const f: LintFrame = { size: S, player: { x: 4, y: 3, yaw: yawOfDeg(deg) }, creatures, pickups: picks, keyDoors: [] };
       expect(plateLint(px, f), `${deg}°`).toEqual([]);
     }
+  });
+});
+
+describe('the cap: no plate cell can move by the flash step', () => {
+  /** The palette rows' luminance tables, by entry. */
+  const ROWS = LUMA_ROWS.map(([name, Y]) => [name, Y] as const);
+  /**
+   * Each 6 × 12 px plate cell (the flash checker's cell over the map) of a drawn plate: its changing pixels' summed
+   * weight must be under BUDGET, and their mean luminance under FLASH_DELTA in every palette row (the rim and the
+   * arrowhead never change, so they count for nothing). Returns what breaks that, and the heaviest cell's weight.
+   */
+  function overBudget(p: MapPlate, at: string): { bad: string[]; heaviest: number } {
+    const s = p.size;
+    const bad: string[] = [];
+    let heaviest = 0;
+    for (let cy = 0; cy < s; cy += 12) {
+      for (let cx = 0; cx < s; cx += 6) {
+        let sum = 0;
+        const lum = new Float64Array(ROWS.length);
+        for (let t = cy; t < cy + 12; t++) {
+          for (let u = cx; u < cx + 6; u++) {
+            const v = p.px[t * s + u] ?? 0;
+            if (v === 0 || v === MAP_RIM || v === MAP_PLAYER) continue;
+            sum += p.wt[v] ?? 0;
+            ROWS.forEach(([, Y], r) => (lum[r] = (lum[r] ?? 0) + (Y[v - 1] ?? 0) / 72));
+          }
+        }
+        heaviest = Math.max(heaviest, sum);
+        if (sum >= BUDGET) bad.push(`${at}: cell (${cx / 6}, ${cy / 12}) weighs ${sum}`);
+        ROWS.forEach(([name], r) => {
+          if ((lum[r] ?? 0) >= FLASH_DELTA) bad.push(`${at}: cell (${cx / 6}, ${cy / 12}) ${(lum[r] ?? 0).toFixed(4)} in ${name}`);
+        });
+      }
+    }
+    return { bad, heaviest };
+  }
+
+  it('BUDGET: 72 px × FLASH_DELTA, per mille, less a margin', () => {
+    expect(BUDGET).toBe(7100);
+    expect(BUDGET).toBeLessThan(72 * FLASH_DELTA * 1000);
+  });
+
+  it('a crowd of 30 creatures within 2 cells of the player: every plate cell under BUDGET in every palette row, at every size and 72 headings; the cap cuts the heaviest to within a pixel of it', () => {
+    const arena = committed('stress-arena');
+    const ak = roomKinds(arena.grid);
+    const ag = createWorld(arena).grid;
+    // A sunflower of 30, gunners and spitters by turns.
+    const crowd = actorView(Array.from({ length: 30 }, (_, i) => ({ x: 16 + 2 * Math.sqrt((i + 0.5) / 30) * Math.cos(i * 2.39996), y: 16 + 2 * Math.sqrt((i + 0.5) / 30) * Math.sin(i * 2.39996), species: i % 2 })));
+    expect(Array.from({ length: 30 }, (_, i) => Math.hypot((crowd.x[i] ?? 0) - 16, (crowd.y[i] ?? 0) - 16)).every((d) => d <= 2)).toBe(true);
+    const bad: string[] = [];
+    let heaviest = 0;
+    for (let h = MAP_ROWS_MIN; h <= MAP_ROWS_MAX; h++) {
+      const p = plateOf(12 * h, ak.length);
+      for (let deg = 0; deg < 360; deg += 5) {
+        draw(p, ak, ag, 16, 16, deg, crowd, NO_PICKUPS);
+        const r = overBudget(p, `${12 * h} px ${deg}°`);
+        bad.push(...r.bad.slice(0, 3));
+        heaviest = Math.max(heaviest, r.heaviest);
+      }
+    }
+    expect(bad.slice(0, 10)).toEqual([]);
+    expect(heaviest).toBeGreaterThan(BUDGET - 674);
+  });
+
+  it('a checkerboard of shut doors, plain and locked (= ! ? &): every plate cell under BUDGET in every palette row, at every size and 72 headings; the cap cuts the heaviest to within a pixel of it', () => {
+    const N = 25;
+    const plan = Array.from({ length: N }, (_, y) => Array.from({ length: N }, (_, x) => (x === 0 || y === 0 || x === N - 1 || y === N - 1 ? '#' : (x + y) % 2 === 0 ? ('=!?&'[((x + y) / 2 + y) % 4] ?? '=') : '.')).join(''));
+    const lv = planLevel(plan, ['player 11.5 12.5 0']);
+    const kinds = roomKinds(lv.grid);
+    const live = createWorld(lv).grid;
+    const bad: string[] = [];
+    let heaviest = 0;
+    for (let h = MAP_ROWS_MIN; h <= MAP_ROWS_MAX; h++) {
+      const p = plateOf(12 * h, kinds.length);
+      for (let deg = 0; deg < 360; deg += 5) {
+        draw(p, kinds, live, 11.5, 12.5, deg);
+        const r = overBudget(p, `${12 * h} px ${deg}°`);
+        bad.push(...r.bad.slice(0, 3));
+        heaviest = Math.max(heaviest, r.heaviest);
+      }
+    }
+    expect(bad.slice(0, 10)).toEqual([]);
+    expect(heaviest).toBeGreaterThan(BUDGET - 674);
+  });
+
+  it('the rim and the arrowhead weigh nothing, so the cap never takes them', () => {
+    const p = createMapPlate(1);
+    expect([p.wt[MAP_RIM], p.wt[MAP_PLAYER], p.wt[0]]).toEqual([0, 0, 0]);
   });
 });
 
