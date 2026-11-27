@@ -8,6 +8,7 @@
 // a file snapshot, so `npm run golden:accept` can rewrite it; a browser only
 // compares against it and never writes a golden. A browser mismatch fails with
 // `first divergence: tick T, layer L` and writes the frames there to tests/.out/.
+// The map goldens (tests/golden/map/<scene>.map.txt) go the same way.
 
 import { expect } from 'vitest';
 import { parseReplay, type Replay } from '../../src/core/replay/format.ts';
@@ -20,6 +21,8 @@ const LEVELS = glob(import.meta.glob('../../levels/*.txt', { query: '?raw', impo
 const REPLAYS = glob(import.meta.glob('../replays/*.replay.txt', { query: '?raw', import: 'default', eager: true }), /^.*\/|\.replay\.txt$/g);
 /** The committed hash files by replay name. */
 export const HASHES = glob(import.meta.glob('../golden/hashes/*.json', { query: '?raw', import: 'default', eager: true }), /^.*\/|\.json$/g);
+/** The committed map goldens by scene (core/dev-formats.ts mapGolden). */
+export const MAP_GOLDENS = glob(import.meta.glob('../golden/map/*.map.txt', { query: '?raw', import: 'default', eager: true }), /^.*\/|\.map\.txt$/g);
 
 /** A per-test timeout for tests that run a whole replay (crowd-alert is 1,080 ticks; parallel files slow it). */
 export const REPLAY_TIMEOUT_MS = 60_000;
@@ -86,6 +89,29 @@ export async function divergenceMessage(name: string, rp: Replay, levelText: str
     files.push(await writeOut(`${name}-tick${t}.${who}.actual.frame.txt`, frame));
   }
   return `${who}: first divergence: tick ${d.tick}, layer ${d.layer}${files.length > 0 ? ` (actual frames: ${files.join(', ')})` : ''}`;
+}
+
+/**
+ * Checks a map golden against tests/golden/map/<scene>.map.txt. In Node this is
+ * the file snapshot (tests/golden.ts expectMapGolden, written by golden:accept);
+ * in a browser the committed file must exist and match exactly, a mismatch
+ * naming its first differing line.
+ */
+export async function expectSharedMapGolden(scene: string, actual: string, fromTest: string): Promise<void> {
+  if (!IN_BROWSER) {
+    const { expectMapGolden } = await import('../golden.ts');
+    await expectMapGolden(actual, `map/${scene}.map.txt`, fromTest);
+    return;
+  }
+  const committed = MAP_GOLDENS.get(scene);
+  expect(committed, `${await engine()}: no committed tests/golden/map/${scene}.map.txt (record it in Node: npm run golden:accept)`).toBeDefined();
+  if (committed === undefined || committed === actual) return;
+  const a = committed.split('\n');
+  const b = actual.split('\n');
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  const file = await writeOut(`${scene}.${await engine()}.actual.map.txt`, actual);
+  expect.fail(`${await engine()}: map golden ${scene} differs from line ${i + 1} (actual: ${file})`);
 }
 
 /**

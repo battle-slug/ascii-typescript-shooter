@@ -1,7 +1,8 @@
 // Golden helpers. Goldens are characterization tests (plan: "Determinism and
 // golden frames"): a missing file fails under CI=1, `npm run golden:accept`
-// rewrites them. On a mismatch the message carries tools/frame-diff.ts output
-// or the first divergence of a hash file, and the actual frames go to tests/.out/.
+// rewrites them. On a mismatch the message carries tools/frame-diff.ts output,
+// the first divergence of a hash file or the first differing line of a map
+// golden, and the actual frames go to tests/.out/.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
@@ -39,6 +40,33 @@ export async function expectFrameGolden(actual: string, rel: string, fromTest: s
       }
       message = `golden ${rel} differs (actual written to ${out}):\n${diff}`;
     }
+  }
+  const fromDir = dirname(fileURLToPath(fromTest));
+  await expect(actual, message).toMatchFileSnapshot(relative(fromDir, abs));
+}
+
+/** The first line where two texts differ (1-based), or null when they are equal. */
+export function firstDifferingLine(expected: string, actual: string): number | null {
+  if (expected === actual) return null;
+  const a = expected.split('\n');
+  const b = actual.split('\n');
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  return i + 1;
+}
+
+/**
+ * Matches a map golden (core/dev-formats.ts mapGolden: the map in the view's
+ * lower-right corner, at the user's request, before Stage 2) against
+ * tests/golden/<rel>; on a mismatch the message names the first differing line
+ * (line 3 is the plate's first row) and the actual golden goes to tests/.out/.
+ */
+export async function expectMapGolden(actual: string, rel: string, fromTest: string): Promise<void> {
+  const abs = fileURLToPath(new URL(`./golden/${rel}`, import.meta.url));
+  let message = `map golden ${rel}`;
+  if (existsSync(abs)) {
+    const line = firstDifferingLine(readFileSync(abs, 'utf8'), actual);
+    if (line !== null) message = `map golden ${rel} differs from line ${line} (actual written to ${writeOut(rel.replace(/\//g, '__'), actual)})`;
   }
   const fromDir = dirname(fileURLToPath(fromTest));
   await expect(actual, message).toMatchFileSnapshot(relative(fromDir, abs));
