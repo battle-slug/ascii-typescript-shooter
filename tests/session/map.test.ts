@@ -12,13 +12,14 @@
 //   plate, so has a fresh Session restored at a far tick, and a restore into another grid equals the layout change;
 // - the options change nothing in it (mono, the threat presets and ?cvd= are the sink's palette row);
 // - every tick of every committed replay: the plate lint (tests/render/map-checks.ts); the rim and the arrowhead
-//   the same on every frame; the cap acts only where a plate cell reaches BUDGET's 0.0986: on the key-doors run's 25
-//   ticks in the keys room 1-3 cells from the closets at 108 px, where it takes walls and door bars only, never a
-//   mark's pixel; elsewhere the plate equals the one drawn with no cap (the heaviest cell two drops' `=` at 108 px,
-//   0.0939, the keys room's 0.0985 on the key-doors run, and at 36 px 0.0721, the key-doors run's 0.0805); and at
-//   108 px, every second tick the cap leaves the plate as drawn, marks that meet clip in the stamp order: no locked
-//   door loses a pixel, a key only under a creature's dot, and every pixel another mark takes lies under a mark
-//   stamped later (a later drop's `=` or a creature's dot over a drop, a dot over a dot or a key);
+//   the same on every frame; the cap acts only where a plate cell reaches BUDGET's 0.0986: on 25 of the key-doors
+//   run's ticks at 108 px, in the keys room, where a plate cell holds the `?` or the `&` door's bright sign, its bars
+//   and its closet's pickup, and there it takes walls and door bars only, never a mark's pixel; elsewhere the plate
+//   equals the one drawn with no cap (the heaviest cell two drops' `=` at 108 px, 0.0939, the keys room's 0.0985 on
+//   the key-doors run, and at 36 px 0.0721, the key-doors run's 0.0805); and at 108 px, every second tick the cap
+//   leaves the plate as drawn, marks that meet clip in the stamp order: no locked door loses a pixel, a key only
+//   under a creature's dot, and every pixel another mark takes lies under a mark stamped later (a later drop's `=`
+//   or a creature's dot over a drop, a dot over a dot or a key);
 // - the map is not in the cells: the committed hash files' planes hold on every tick with the plate drawn, and copy
 //   text and the planes do not read it.
 
@@ -368,7 +369,7 @@ describe('every committed replay, every tick', () => {
   };
 
   it(
-    'at its layout (108 px): the plate lint holds, the rim and the arrowhead never change, the cap acts only on the key-doors run by the closets and takes walls and door bars only (elsewhere the heaviest cell, two drops’ `=`, 0.0939), and every second tick marks that meet clip in the stamp order, no locked door losing a pixel and a key only under a creature’s dot',
+    'at its layout (108 px): the plate lint holds, the rim and the arrowhead never change, the cap acts only on the key-doors run in the keys room and takes walls and door bars only (elsewhere the heaviest cell, two drops’ `=`, 0.0939), and every second tick marks that meet clip in the stamp order, no locked door losing a pixel and a key only under a creature’s dot',
     () => {
       const lint: string[] = [];
       const moved: string[] = [];
@@ -414,8 +415,9 @@ describe('every committed replay, every tick', () => {
       expect([...sizes]).toEqual([108]);
       expect(lint.slice(0, 10)).toEqual([]);
       expect(moved.slice(0, 10)).toEqual([]);
-      // The cap acts only on the key-doors run, standing in the keys room 1-3 cells from the closets, where a locked
-      // door's bright sign, its bars and the walls share a plate cell (render/map-plate.ts: walls and doors go first).
+      // The cap acts only on the key-doors run, in the keys room (from its doorway in the north wall to beside the
+      // locked doors), where a plate cell holds the `?` or the `&` door's bright sign, its bars and its closet's pickup,
+      // the walls there too at times (render/map-plate.ts: walls and doors go first).
       expect(capped.filter((c) => !c.startsWith('key-doors ')).slice(0, 10)).toEqual([]);
       expect([capped.length, capped[0], capped.at(-1)]).toEqual([25, 'key-doors tick 662', 'key-doors tick 1224']);
       expect(took.slice(0, 10)).toEqual([]);
