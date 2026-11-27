@@ -18,14 +18,15 @@
 //   dev tools, so no window.__glyph and no lockstep clock, and main.ts's own
 //   rAF loop runs the ticks from Start, as in play. It waits for the boot on
 //   the DOM (the first layout's canvas, the start dialog's focused button);
-//   a test reads only the DOM and the clipboard (copy as text), with real
-//   keys (tests/e2e/prod.e2e.test.ts). openProduction({ pump: true }) adds
-//   the frame pump to its init scripts: the page's requestAnimationFrame
-//   only queues its callback, and pump(n) runs the queued callbacks n times,
-//   each frame 1000/60 ms of the page's time after the one before, so
-//   main.ts's own frame(), pace() and keyboard tick run one 60 Hz tick a
-//   frame, as a Node twin of those ticks can, exactly. Its waits poll on an
-//   interval, never on animation frames, which only the pump runs.
+//   a test reads only the DOM, the clipboard (copy as text) and screenshots
+//   (rgbAt), with real keys (tests/e2e/prod.e2e.test.ts).
+//   openProduction({ pump: true }) adds the frame pump to its init scripts:
+//   the page's requestAnimationFrame only queues its callback, and pump(n)
+//   runs the queued callbacks n times, each frame 1000/60 ms of the page's
+//   time after the one before, so main.ts's own frame(), pace() and keyboard
+//   tick run one 60 Hz tick a frame, as a Node twin of those ticks can,
+//   exactly. Its waits poll on an interval, never on animation frames, which
+//   only the pump runs.
 // - Init scripts run before the page's own and are exempt from its CSP: a
 //   securitypolicyviolation recorder; a navigator.clipboard.writeText recorder
 //   that resolves, or rejects on request (WebKit grants no clipboard
@@ -41,12 +42,20 @@
 //   the ones a test planted and checked (the boot controls, and a WebKit
 //   screenshot's violation: see rgbAt).
 // - It reads only through read(), frameText(), layout() and the Session's
-//   getters (overlay, frame('cells'), hurtBorder, simHash(), planeHashes()),
-//   and the DOM (a Look carries the labels' text over the view), never the
-//   Session's mutators; it steps only through the agent's clock.
-// - Screenshots (rgbAt, and inkAt over it): a region of the composited page,
-//   the canvas with whatever the page's UI paints over it, decoded in the page
-//   to R, G and B per pixel.
+//   getters (overlay, frame('cells'), hurtBorder, map, simHash(),
+//   planeHashes()), and the DOM (a Look carries the labels' text over the
+//   view), never the Session's mutators; it steps only through the agent's
+//   clock.
+// - Screenshots (rgbAt, and inkAt over it, on either page): a region of the
+//   composited page, the canvas with whatever the page's UI paints over it,
+//   decoded in the page to R, G and B per pixel.
+// - The map in the view's lower-right corner (core/render/map-plate.ts):
+//   map() reads the page's Session.map (its square, its plate's pixels and
+//   the room depths it was drawn from); mapSquare() is the square's
+//   rectangle on the canvas, mirrorRgb() the CPU mirror of a Session's frame
+//   with its map over a rectangle (render/frag-mirror.ts: the twin's map, as
+//   the shader draws it), arrowheadBox() the player's fixed mark with its
+//   halo, and uiOver() the page's own elements painted over a rectangle.
 // - The aim mark at every step: in 'start' and 'paused' (expectDialog) and after
 //   every advance, both cells of the mark hold Role.aim with its glyph, and the
 //   frame text shows that glyph wherever the composite gives the mark the cell
@@ -76,14 +85,20 @@ import { afterAll, afterEach, beforeAll, expect, inject } from 'vitest';
 import { overlayWins } from '../../src/core/cells/buffer.ts';
 import { Role } from '../../src/core/cells/roles.ts';
 import { createSession } from '../../src/core/dev-formats.ts';
+import { FONT_CELL_H } from '../../src/core/font/glyphs.gen.ts';
 import type { DialogState } from '../../src/core/input/dialog.ts';
 import type { Layout } from '../../src/core/layout/solve.ts';
 import type { RenderOptions } from '../../src/core/options.ts';
 import { createShotView } from '../../src/core/render/contracts.ts';
+import { createMirrorScratch, shadePixel, type MirrorInput } from '../../src/core/render/frag-mirror.ts';
+import { buildAtlas, PAL_W, PaletteRow } from '../../src/core/render/gpu-layout.ts';
+import { MAP_PLAYER, MARK_PLAYER, type MapRect } from '../../src/core/render/map-plate.ts';
+import { panPxFor } from '../../src/core/render/pixel-map.ts';
 import type { Session, SimSummary } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { AMMO_DROP, AMMO_MAX, AMMO_PICKUP, FIST_PERIOD_TICKS, LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS, RIFLE_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { AIM_FG, AIM_FLAGS, AIM_GLYPH_EVEN, AIM_GLYPH_ODD, aimMarkCells } from '../../src/core/typeset/aim.ts';
+import { paletteTexture } from '../../src/core/typeset/palette.ts';
 import { SHOT_TRACE_GLYPH } from '../../src/core/typeset/shots.ts';
 import { muzzleRow } from '../../src/core/typeset/weapon.ts';
 import type { AgentRead } from '../../src/web/agent-hook.ts';
@@ -459,6 +474,176 @@ function captureInPage(): Omit<Capture, 'overlay'> & { readonly overlay: string 
   return { tick: s.tick, layout: g.layout(), state: g.read().state, sim: s.simHash(), text: g.frameText(), planes: s.planeHashes(), overlay: btoa(t) };
 }
 
+/** A rectangle of the canvas in device px (CSS px at dpr 1): x and y its top-left pixel, w × h pixels. */
+export interface Rect {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+/** The map's square (core/render/map-plate.ts mapRect: 2h columns by h rows from column c0, row r0) on the layout's grid, in device px. */
+export const mapSquare = (L: Layout, r: Readonly<MapRect>): Rect => ({ x: L.marginX + r.c0 * L.cellW, y: L.marginY + r.r0 * L.cellH, w: 2 * r.h * L.cellW, h: r.h * L.cellH });
+
+/**
+ * The player's mark on the map, fixed: map-plate.ts stamps MARK_PLAYER upright at the plate's centre (size >> 1, the
+ * plate a map row a cell high), placed as every mark is (its top-left the centre less half its size, rounded), in a
+ * one-pixel black halo, after every other mark. Its box, the halo included, on the canvas in device px, and the box's
+ * ink, one byte a device pixel, row-major: 1 on the mark, 0 on its halo.
+ */
+export function arrowheadBox(L: Layout, r: Readonly<MapRect>): { readonly box: Rect; readonly ink: Uint8Array } {
+  const sq = mapSquare(L, r);
+  const c = (FONT_CELL_H * r.h) >> 1;
+  const { w, h, ink } = MARK_PLAYER;
+  const u0 = Math.round(c - w / 2) - 1;
+  const t0 = Math.round(c - h / 2) - 1;
+  const box = { x: sq.x + u0 * L.s, y: sq.y + t0 * L.s, w: (w + 2) * L.s, h: (h + 2) * L.s };
+  const out = new Uint8Array(box.w * box.h);
+  for (let j = 0; j < box.h; j++) {
+    for (let i = 0; i < box.w; i++) {
+      const u = Math.floor(i / L.s) - 1;
+      const t = Math.floor(j / L.s) - 1;
+      out[j * box.w + i] = u >= 0 && u < w && t >= 0 && t < h ? (ink[t * w + u] ?? 0) : 0;
+    }
+  }
+  return { box, ink: out };
+}
+
+/**
+ * On a screenshot `screen` of the map's square (rgbAt over mapSquare(L, r)): the arrowhead's box holds the mark in
+ * MAP_PLAYER's colour in palette row `row`, in its black halo, each font px L.s × L.s device px. The box's pixels, R, G
+ * and B a pixel, row-major, to hold against another frame's.
+ */
+export function expectArrowhead(screen: Uint8Array, L: Layout, r: Readonly<MapRect>, what: string, row: number = PaletteRow.color): Uint8Array {
+  const sq = mapSquare(L, r);
+  const { box, ink } = arrowheadBox(L, r);
+  const white = paletteRgb(MAP_PLAYER - 1, row);
+  const out = new Uint8Array(box.w * box.h * 3);
+  const bad: string[] = [];
+  for (let j = 0; j < box.h; j++) {
+    for (let i = 0; i < box.w; i++) {
+      const o = ((box.y - sq.y + j) * sq.w + box.x - sq.x + i) * 3;
+      const px = [screen[o] ?? -1, screen[o + 1] ?? -1, screen[o + 2] ?? -1] as const;
+      out.set(px, (j * box.w + i) * 3);
+      const want = ink[j * box.w + i] === 1 ? white : ([0, 0, 0] as const);
+      if (px[0] !== want[0] || px[1] !== want[1] || px[2] !== want[2]) bad.push(`(${box.x + i}, ${box.y + j}): ${px.join(',')}, not ${want.join(',')}`);
+    }
+  }
+  expect(bad.slice(0, 5), `${what}: the arrowhead at the square's centre, in its halo (${bad.length} pixels off)`).toEqual([]);
+  return out;
+}
+
+const ATLAS = buildAtlas();
+const PALETTE = paletteTexture();
+
+/** Palette entry `entry`'s colour in palette row `row`, as the shader looks it up (gpu-layout.ts: PAL_W entries a row, RGBA). */
+export function paletteRgb(entry: number, row: number = PaletteRow.color): readonly [number, number, number] {
+  const o = (row * PAL_W + entry) * 4;
+  return [PALETTE[o] ?? 0, PALETTE[o + 1] ?? 0, PALETTE[o + 2] ?? 0];
+}
+
+/**
+ * The CPU mirror of Session `t`'s current frame (render/frag-mirror.ts, the shader's, line for line) over `r` on its
+ * layout's canvas, with its map (t.map.plate) and its frame border as t.hurtBorder says (the page sets both from its
+ * Session on every upload), in palette row `row`: R, G and B for each pixel, row-major (rgbAt's format).
+ */
+export function mirrorRgb(t: Session, r: Rect, row: number = PaletteRow.color): Uint8Array {
+  const L = t.layout;
+  const cells = t.frame('cells');
+  const f: MirrorInput = {
+    grid: L,
+    devW: L.devW,
+    devH: L.devH,
+    scene: cells.gpu,
+    overlay: t.overlay.gpu,
+    atlas: ATLAS,
+    palette: PALETTE,
+    paletteRow: row,
+    panPx: panPxFor(cells.meta.frac, L.cellW),
+    shakeX: 0,
+    shakeY: 0,
+    border: t.hurtBorder,
+    map: t.map.plate,
+  };
+  const k = createMirrorScratch();
+  const px = new Uint8Array(4);
+  const out = new Uint8Array(r.w * r.h * 3);
+  for (let j = 0; j < r.h; j++) {
+    for (let i = 0; i < r.w; i++) {
+      shadePixel(f, r.x + i, r.y + j, k, px, 0);
+      const o = (j * r.w + i) * 3;
+      out[o] = px[0] ?? 0;
+      out[o + 1] = px[1] ?? 0;
+      out[o + 2] = px[2] ?? 0;
+    }
+  }
+  return out;
+}
+
+/** Where two RGB images of rectangle `r` differ: the pixels that do, and the first few named. */
+export function rgbDiff(a: Uint8Array, b: Uint8Array, r: Rect): { readonly differ: number; readonly examples: readonly string[] } {
+  let differ = 0;
+  const examples: string[] = [];
+  for (let i = 0; i < r.w * r.h; i++) {
+    const o = i * 3;
+    if (a[o] === b[o] && a[o + 1] === b[o + 1] && a[o + 2] === b[o + 2]) continue;
+    differ++;
+    if (examples.length < 5) examples.push(`(${r.x + (i % r.w)}, ${r.y + Math.floor(i / r.w)}): ${a[o] ?? -1},${a[o + 1] ?? -1},${a[o + 2] ?? -1} against ${b[o] ?? -1},${b[o + 1] ?? -1},${b[o + 2] ?? -1}`);
+  }
+  return { differ, examples };
+}
+
+/**
+ * The boxes of the page's own elements painted over `r`, in device px: every visible element but the canvas, its
+ * ancestors and the dialog's backdrop, a translucent layer over the whole view that dims what it covers. None means a
+ * screenshot of `r` is the canvas's pixels (dimmed while a dialog is up).
+ */
+export function uiOver(page: Page, r: Rect): Promise<Rect[]> {
+  return page.evaluate(
+    ({ r, dialogId }) => {
+      const canvas = document.querySelector('#stage canvas');
+      if (canvas === null) throw new Error('no canvas');
+      const skip = new Set<Element>([canvas]);
+      for (let e = canvas.parentElement; e !== null; e = e.parentElement) skip.add(e);
+      const backdrop = document.getElementById(dialogId);
+      if (backdrop !== null) skip.add(backdrop);
+      const out: { x: number; y: number; w: number; h: number }[] = [];
+      for (const el of document.body.querySelectorAll('*')) {
+        if (skip.has(el) || getComputedStyle(el).visibility !== 'visible') continue;
+        for (const b of el.getClientRects()) {
+          if (b.width <= 0 || b.height <= 0 || b.right <= r.x || b.left >= r.x + r.w || b.bottom <= r.y || b.top >= r.y + r.h) continue;
+          out.push({ x: Math.floor(b.left), y: Math.floor(b.top), w: Math.ceil(b.right) - Math.floor(b.left), h: Math.ceil(b.bottom) - Math.floor(b.top) });
+        }
+      }
+      return out;
+    },
+    { r, dialogId: DIALOG_ID },
+  );
+}
+
+/** The page's Session.map now (core/render/map-plate.ts MapView): its square, its plate's side and pixels, and the room depths the plate was drawn from. */
+export interface PageMap {
+  readonly rect: MapRect;
+  readonly size: number;
+  /** The plate's size × size pixels, row-major: 0 black, else a palette entry + 1. */
+  readonly px: Uint8Array;
+  /** Each level cell's depth in rooms from the player's cell (render/map-rooms.ts roomDepths): the rooms drawn. */
+  readonly depth: Uint8Array;
+}
+
+/** In the page: the Session's map, its bytes in base64. Self-contained (it is serialized into the page). */
+function mapInPage(): Omit<PageMap, 'px' | 'depth'> & { readonly px: string; readonly depth: string } {
+  const m = window.__glyph?.session?.map;
+  if (m === undefined) throw new Error('no Session');
+  const b64 = (u: Uint8Array): string => {
+    let t = '';
+    for (let i = 0; i < u.length; i += 0x2000) t += String.fromCharCode(...u.subarray(i, i + 0x2000));
+    return btoa(t);
+  };
+  const size = m.plate.size;
+  return { rect: { c0: m.rect.c0, r0: m.rect.r0, h: m.rect.h }, size, px: b64(m.plate.px.subarray(0, size * size)), depth: b64(m.plate.depth) };
+}
+
 export interface Game {
   readonly page: Page;
   readonly context: BrowserContext;
@@ -510,6 +695,8 @@ export interface Game {
   expectCaptures(captures: readonly Capture[], what: string): void;
   /** expectCaptures of the current frame. */
   expectTwinFrame(what: string): Promise<void>;
+  /** The page's Session.map now: its square, its plate's pixels and the room depths the plate was drawn from. */
+  map(): Promise<PageMap>;
   /**
    * The page's pixels over a rectangle of the canvas, in device px (CSS px at dpr 1), from a page.screenshot: 1 for
    * ink, 0 for black, row-major. Decoded in the page (createImageBitmap and a 2D canvas), so no PNG decoder is needed.
@@ -521,8 +708,8 @@ export interface Game {
 
 /**
  * The production build, as players get it (useBrowser().openProduction(), tests/e2e/prod.e2e.test.ts): no dev tools,
- * so no window.__glyph and no lockstep clock, and main.ts's own rAF loop runs the ticks from Start. A test reads its DOM
- * and its clipboard writes (copy as text), and plays it with real keys.
+ * so no window.__glyph and no lockstep clock, and main.ts's own rAF loop runs the ticks from Start. A test reads its DOM,
+ * its clipboard writes (copy as text) and its screenshots (rgbAt), and plays it with real keys.
  */
 export interface ProductionGame {
   readonly page: Page;
@@ -543,6 +730,8 @@ export interface ProductionGame {
    * the one queued); the callbacks it ran, and the frames pumped in all.
    */
   pump(n: number): Promise<Pumped>;
+  /** Game.rgbAt on this page: the screenshot's R, G and B for each pixel of a rectangle of the canvas, in device px, the canvas's CSS box its backing store at dpr 1. */
+  rgbAt(x: number, y: number, w: number, h: number): Promise<Uint8Array>;
 }
 
 /** The production page's options (useBrowser().openProduction()). */
@@ -626,6 +815,69 @@ class OpenedPage {
     const log = await this.csp();
     expect(log.slice(this.allowed), 'no CSP violation').toEqual([]);
     expect(this.errors.slice(this.allowedErrors), 'no uncaught error in the page').toEqual([]);
+  }
+
+  /** The canvas's backing store a screenshot's page must have (a GamePage's layout's), or null for whatever the canvas has. */
+  protected expectedStage(): { readonly devW: number; readonly devH: number } | null {
+    return null;
+  }
+
+  async inkAt(x: number, y: number, w: number, h: number): Promise<Uint8Array> {
+    const rgb = await this.rgbAt(x, y, w, h);
+    const ink = new Uint8Array(w * h);
+    for (let i = 0; i < ink.length; i++) ink[i] = Math.max(rgb[i * 3] ?? 0, rgb[i * 3 + 1] ?? 0, rgb[i * 3 + 2] ?? 0) > INK_MIN ? 1 : 0;
+    return ink;
+  }
+
+  async rgbAt(x: number, y: number, w: number, h: number): Promise<Uint8Array> {
+    const canvas = await this.page.evaluate(() => {
+      const c = document.querySelector('#stage canvas');
+      if (!(c instanceof HTMLCanvasElement)) return null;
+      const r = c.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height, dpr: window.devicePixelRatio, devW: c.width, devH: c.height };
+    });
+    if (canvas === null) throw new Error('no canvas');
+    // At dpr 1 with the canvas's CSS box its backing size, a screenshot pixel is a canvas pixel.
+    const stage = this.expectedStage() ?? canvas;
+    expect(canvas, "the canvas's CSS box is its backing store, at dpr 1").toEqual({ x: 0, y: 0, w: stage.devW, h: stage.devH, dpr: 1, devW: stage.devW, devH: stage.devH });
+    const logged = (await this.csp()).length;
+    const png = await this.page.screenshot({ clip: { x, y, width: w, height: h }, type: 'png', caret: 'initial', animations: 'allow' });
+    if (ENGINE === 'webkit') {
+      // Playwright's WebKit screenshot toggles a style sheet in the page to sync its animations (screenshotter.ts
+      // inPagePrepareForScreenshots: `<style>body {}</style>` appended to the head, then removed), which the page's CSP
+      // blocks: one style-src-elem violation of an inline style, Playwright's, not the page's.
+      await expect.poll(async () => (await this.csp()).slice(logged), { timeout: 5000 }).toEqual([{ directive: 'style-src-elem', blocked: 'inline', sample: '' }]);
+      this.allowCsp(1);
+    }
+    // The PNG decoded in the page, its RGB handed back as base64 (one byte a channel, no alpha: the canvas is opaque).
+    const rgb = await this.page.evaluate(
+      async ({ b64, w, h }) => {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        if (ctx === null) throw new Error('no 2d context');
+        ctx.drawImage(bmp, 0, 0);
+        const d = ctx.getImageData(0, 0, w, h).data;
+        const out = new Uint8Array(w * h * 3);
+        for (let i = 0; i < w * h; i++) {
+          out[i * 3] = d[i * 4] ?? 0;
+          out[i * 3 + 1] = d[i * 4 + 1] ?? 0;
+          out[i * 3 + 2] = d[i * 4 + 2] ?? 0;
+        }
+        let s = '';
+        for (let i = 0; i < out.length; i += 0x2000) s += String.fromCharCode(...out.subarray(i, i + 0x2000));
+        return btoa(s);
+      },
+      { b64: png.toString('base64'), w, h },
+    );
+    const out = new Uint8Array(Buffer.from(rgb, 'base64'));
+    expect(out.length, 'the screenshot decoded: 3 bytes a pixel').toBe(w * h * 3);
+    return out;
   }
 }
 
@@ -844,59 +1096,13 @@ class GamePage extends OpenedPage implements Game {
     this.expectCaptures([await this.capture()], what);
   }
 
-  async inkAt(x: number, y: number, w: number, h: number): Promise<Uint8Array> {
-    const rgb = await this.rgbAt(x, y, w, h);
-    const ink = new Uint8Array(w * h);
-    for (let i = 0; i < ink.length; i++) ink[i] = Math.max(rgb[i * 3] ?? 0, rgb[i * 3 + 1] ?? 0, rgb[i * 3 + 2] ?? 0) > INK_MIN ? 1 : 0;
-    return ink;
+  async map(): Promise<PageMap> {
+    const m = await this.page.evaluate(mapInPage);
+    return { ...m, px: bytesOf(m.px), depth: bytesOf(m.depth) };
   }
 
-  async rgbAt(x: number, y: number, w: number, h: number): Promise<Uint8Array> {
-    const canvas = await this.page.evaluate(() => {
-      const r = document.querySelector('#stage canvas')?.getBoundingClientRect();
-      return r === undefined ? null : { x: r.x, y: r.y, w: r.width, h: r.height, dpr: window.devicePixelRatio };
-    });
-    if (canvas === null) throw new Error('no canvas');
-    // At dpr 1 with the canvas's CSS box its backing size, a screenshot pixel is a canvas pixel.
-    expect(canvas, "the canvas's CSS box is its backing store, at dpr 1").toEqual({ x: 0, y: 0, w: this.layout.devW, h: this.layout.devH, dpr: 1 });
-    const logged = (await this.csp()).length;
-    const png = await this.page.screenshot({ clip: { x, y, width: w, height: h }, type: 'png', caret: 'initial', animations: 'allow' });
-    if (ENGINE === 'webkit') {
-      // Playwright's WebKit screenshot toggles a style sheet in the page to sync its animations (screenshotter.ts
-      // inPagePrepareForScreenshots: `<style>body {}</style>` appended to the head, then removed), which the page's CSP
-      // blocks: one style-src-elem violation of an inline style, Playwright's, not the page's.
-      await expect.poll(async () => (await this.csp()).slice(logged), { timeout: 5000 }).toEqual([{ directive: 'style-src-elem', blocked: 'inline', sample: '' }]);
-      this.allowCsp(1);
-    }
-    // The PNG decoded in the page, its RGB handed back as base64 (one byte a channel, no alpha: the canvas is opaque).
-    const rgb = await this.page.evaluate(
-      async ({ b64, w, h }) => {
-        const bin = atob(b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-        const c = document.createElement('canvas');
-        c.width = w;
-        c.height = h;
-        const ctx = c.getContext('2d', { willReadFrequently: true });
-        if (ctx === null) throw new Error('no 2d context');
-        ctx.drawImage(bmp, 0, 0);
-        const d = ctx.getImageData(0, 0, w, h).data;
-        const out = new Uint8Array(w * h * 3);
-        for (let i = 0; i < w * h; i++) {
-          out[i * 3] = d[i * 4] ?? 0;
-          out[i * 3 + 1] = d[i * 4 + 1] ?? 0;
-          out[i * 3 + 2] = d[i * 4 + 2] ?? 0;
-        }
-        let s = '';
-        for (let i = 0; i < out.length; i += 0x2000) s += String.fromCharCode(...out.subarray(i, i + 0x2000));
-        return btoa(s);
-      },
-      { b64: png.toString('base64'), w, h },
-    );
-    const out = new Uint8Array(Buffer.from(rgb, 'base64'));
-    expect(out.length, 'the screenshot decoded: 3 bytes a pixel').toBe(w * h * 3);
-    return out;
+  protected override expectedStage(): { readonly devW: number; readonly devH: number } {
+    return this.layout;
   }
 }
 
