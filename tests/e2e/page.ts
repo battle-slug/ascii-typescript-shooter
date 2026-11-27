@@ -11,8 +11,10 @@
 //   safety option every build honours) and no ?layout=, so the grid is the
 //   measured one. (A preset keeps its own grid in any stage:
 //   pixel4a-landscape's 2340x1080 device px would leave the weapon's rows past
-//   this canvas, which shows only what fits.) open() waits for the Session and
-//   #stage[data-layout], and checks the grid fits the canvas.
+//   this canvas, which shows only what fits.) open({ cvd: 'p' }) adds ?cvd=p,
+//   the protan view (a dev and preview view, core/options.ts; 'd' and 't' the
+//   deutan and tritan ones), which the twins take too. open() waits for the
+//   Session and #stage[data-layout], and checks the grid fits the canvas.
 // - openProduction() opens the production build (tests/e2e/setup.ts serves
 //   both) the same way, at ?agent=1&lockstep=1, which it ignores: it has no
 //   dev tools, so no window.__glyph and no lockstep clock, and main.ts's own
@@ -54,8 +56,17 @@
 //   the room depths it was drawn from); mapSquare() is the square's
 //   rectangle on the canvas, mirrorRgb() the CPU mirror of a Session's frame
 //   with its map over a rectangle (render/frag-mirror.ts: the twin's map, as
-//   the shader draws it), arrowheadBox() the player's fixed mark with its
-//   halo, and uiOver() the page's own elements painted over a rectangle.
+//   the shader draws it, in the palette the page builds for the twin's
+//   options, its ?cvd= row included), arrowheadBox() the player's fixed mark
+//   with its halo, and uiOver() the page's own elements painted over a
+//   rectangle.
+// - The doors on the wall (core/render/door-look.ts, origin R7): doorCells()
+//   and sessionDoorCells() list a frame's cells of the door roles (a door, a
+//   locked door, a switch, a lift: posts and lintels are door cells too),
+//   postsOf() a door's posts among them and lowestRow() its leaf's lowest
+//   row, cellsRect() the rectangle on the canvas that holds a list of cells,
+//   and expectMirrored() holds a rectangle on screen to the mirror of a
+//   Session's frame with its map, every pixel, nothing of the page over it.
 // - The aim mark at every step: in 'start' and 'paused' (expectDialog) and after
 //   every advance, both cells of the mark hold Role.aim with its glyph, and the
 //   frame text shows that glyph wherever the composite gives the mark the cell
@@ -82,13 +93,13 @@
 import { readFileSync } from 'node:fs';
 import { chromium, webkit, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, expect, inject } from 'vitest';
-import { overlayWins } from '../../src/core/cells/buffer.ts';
+import { overlayWins, type U8 } from '../../src/core/cells/buffer.ts';
 import { Role } from '../../src/core/cells/roles.ts';
 import { createSession } from '../../src/core/dev-formats.ts';
 import { FONT_CELL_H } from '../../src/core/font/glyphs.gen.ts';
 import type { DialogState } from '../../src/core/input/dialog.ts';
 import type { Layout } from '../../src/core/layout/solve.ts';
-import type { RenderOptions } from '../../src/core/options.ts';
+import type { CvdKind, RenderOptions } from '../../src/core/options.ts';
 import { createShotView } from '../../src/core/render/contracts.ts';
 import { createMirrorScratch, shadePixel, type MirrorInput } from '../../src/core/render/frag-mirror.ts';
 import { buildAtlas, PAL_W, PaletteRow } from '../../src/core/render/gpu-layout.ts';
@@ -98,7 +109,7 @@ import type { Session, SimSummary } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { AMMO_DROP, AMMO_MAX, AMMO_PICKUP, FIST_PERIOD_TICKS, LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS, RIFLE_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { AIM_FG, AIM_FLAGS, AIM_GLYPH_EVEN, AIM_GLYPH_ODD, aimMarkCells } from '../../src/core/typeset/aim.ts';
-import { paletteTexture } from '../../src/core/typeset/palette.ts';
+import { cvdRow, paletteTexture } from '../../src/core/typeset/palette.ts';
 import { SHOT_TRACE_GLYPH } from '../../src/core/typeset/shots.ts';
 import { muzzleRow } from '../../src/core/typeset/weapon.ts';
 import type { AgentRead } from '../../src/web/agent-hook.ts';
@@ -167,6 +178,11 @@ export interface OpenOptions {
   readonly lockstep?: boolean;
   /** ?mono=1 (a safety option, honoured in every build): the page draws in the mono palette row. The twins take it too. */
   readonly mono?: boolean;
+  /**
+   * ?cvd=p, d or t (a debug view the preview build reads, core/options.ts): the page draws in palette row 3, the colour
+   * row under a protan, deutan or tritan simulation. The twins take it too.
+   */
+  readonly cvd?: CvdKind;
 }
 
 interface InitArgs {
@@ -536,18 +552,41 @@ export function expectArrowhead(screen: Uint8Array, L: Layout, r: Readonly<MapRe
 const ATLAS = buildAtlas();
 const PALETTE = paletteTexture();
 
-/** Palette entry `entry`'s colour in palette row `row`, as the shader looks it up (gpu-layout.ts: PAL_W entries a row, RGBA). */
-export function paletteRgb(entry: number, row: number = PaletteRow.color): readonly [number, number, number] {
-  const o = (row * PAL_W + entry) * 4;
-  return [PALETTE[o] ?? 0, PALETTE[o + 1] ?? 0, PALETTE[o + 2] ?? 0];
+/** The palette textures with a ?cvd= row 3, by view, built once each. */
+const CVD_PALETTES = new Map<CvdKind, U8>();
+
+/**
+ * The palette texture a preview page draws with for options `o` (web/render-options.ts paletteFor, its dev views
+ * read): row 3 the ?cvd= view's simulation, else a copy of the colour row. The e2e twins keep the default threat
+ * preset.
+ */
+function paletteFor(o: Pick<RenderOptions, 'cvd'>): U8 {
+  if (o.cvd === null) return PALETTE;
+  let p = CVD_PALETTES.get(o.cvd);
+  if (p === undefined) {
+    p = paletteTexture('default', cvdRow(o.cvd));
+    CVD_PALETTES.set(o.cvd, p);
+  }
+  return p;
+}
+
+/**
+ * Palette entry `entry`'s colour in palette row `row`, as the shader looks it up (gpu-layout.ts: PAL_W entries a row,
+ * RGBA), in the palette the page builds for options `o` (a twin's: its ?cvd= row 3; none, the default palette).
+ */
+export function paletteRgb(entry: number, row: number = PaletteRow.color, o: Pick<RenderOptions, 'cvd'> = { cvd: null }): readonly [number, number, number] {
+  const p = paletteFor(o);
+  const i = (row * PAL_W + entry) * 4;
+  return [p[i] ?? 0, p[i + 1] ?? 0, p[i + 2] ?? 0];
 }
 
 /**
  * The CPU mirror of Session `t`'s current frame (render/frag-mirror.ts, the shader's, line for line) over `r` on its
  * layout's canvas, with its map (t.map.plate) and its frame border as t.hurtBorder says (the page sets both from its
- * Session on every upload), in palette row `row`: R, G and B for each pixel, row-major (rgbAt's format).
+ * Session on every upload), in palette row `row` of the palette the page builds for t's options (its ?cvd= row
+ * included): R, G and B for each pixel, row-major (rgbAt's format). `{ map: false }` leaves the map out: a control.
  */
-export function mirrorRgb(t: Session, r: Rect, row: number = PaletteRow.color): Uint8Array {
+export function mirrorRgb(t: Session, r: Rect, row: number = PaletteRow.color, o: { readonly map?: boolean } = {}): Uint8Array {
   const L = t.layout;
   const cells = t.frame('cells');
   const f: MirrorInput = {
@@ -557,13 +596,13 @@ export function mirrorRgb(t: Session, r: Rect, row: number = PaletteRow.color): 
     scene: cells.gpu,
     overlay: t.overlay.gpu,
     atlas: ATLAS,
-    palette: PALETTE,
+    palette: paletteFor(t.options),
     paletteRow: row,
     panPx: panPxFor(cells.meta.frac, L.cellW),
     shakeX: 0,
     shakeY: 0,
     border: t.hurtBorder,
-    map: t.map.plate,
+    ...(o.map === false ? {} : { map: t.map.plate }),
   };
   const k = createMirrorScratch();
   const px = new Uint8Array(4);
@@ -619,6 +658,92 @@ export function uiOver(page: Page, r: Rect): Promise<Rect[]> {
     },
     { r, dialogId: DIALOG_ID },
   );
+}
+
+/**
+ * The door roles (cells/roles.ts), which only the door look draws (core/render/door-look.ts): a plain door's sign and
+ * every door's frame, its posts `[ ]` and its lintel `_` (door); a switch's sign (switch); a lift's (lift); a locked
+ * door's sign (keyDoor).
+ */
+export const DOOR_ROLES: readonly number[] = Object.freeze([Role.door, Role.switch, Role.lift, Role.keyDoor]);
+
+/** A cell of a door role in a frame's scene: its logical column and row, its glyph's character, its fg and its role. */
+export interface DoorCell {
+  readonly c: number;
+  readonly r: number;
+  readonly ch: string;
+  readonly fg: number;
+  readonly role: number;
+}
+
+/** The door cells of a scene's logical window: cols × rows, a row `stride` texels (a spare column each side). */
+function doorCellsIn(scene: ArrayLike<number>, cols: number, rows: number, stride: number): DoorCell[] {
+  const out: DoorCell[] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const t = texel(scene, r * stride + c + 1);
+      if (DOOR_ROLES.includes(t.role)) out.push({ c, r, ch: glyphChar(t.glyph), fg: t.fg, role: t.role });
+    }
+  }
+  return out;
+}
+
+/** The door cells of the page's frame, as a look took it. */
+export const doorCells = (v: Look): DoorCell[] => doorCellsIn(v.scene, v.cols, v.rows, v.stride);
+
+/** The door cells of Session `t`'s current frame (a twin's: a production page's frame is only on screen). */
+export function sessionDoorCells(t: Session): DoorCell[] {
+  const f = t.frame('cells');
+  return doorCellsIn(f.gpu, f.meta.cols, f.meta.rows, f.meta.stride);
+}
+
+/** A door's posts among `cells`: the places of its `[` cells and of its `]` cells, `c,r`. */
+export function postsOf(cells: readonly DoorCell[]): { readonly left: string[]; readonly right: string[] } {
+  return { left: cells.filter((x) => x.ch === '[').map((x) => `${x.c},${x.r}`), right: cells.filter((x) => x.ch === ']').map((x) => `${x.c},${x.r}`) };
+}
+
+/** The lowest row among `cells` holding the sign `ch` (a door's leaf), or −1 with none in view. */
+export const lowestRow = (cells: readonly DoorCell[], ch: string): number => cells.reduce((m, x) => (x.ch === ch ? Math.max(m, x.r) : m), -1);
+
+/**
+ * The rectangle of the canvas, in device px, that holds `cells` on layout L's grid: their bounding box widened by `pad`
+ * cells on each side (the scene's sub-cell pan moves a column by up to a cell), inside the grid.
+ */
+export function cellsRect(L: Layout, cells: readonly Pick<DoorCell, 'c' | 'r'>[], pad = 1): Rect {
+  if (cells.length === 0) throw new Error('cellsRect: no cells');
+  let c0 = L.cols;
+  let c1 = -1;
+  let r0 = L.rows;
+  let r1 = -1;
+  for (const { c, r } of cells) {
+    c0 = Math.min(c0, c);
+    c1 = Math.max(c1, c);
+    r0 = Math.min(r0, r);
+    r1 = Math.max(r1, r);
+  }
+  c0 = Math.max(0, c0 - pad);
+  c1 = Math.min(L.cols - 1, c1 + pad);
+  r0 = Math.max(0, r0 - pad);
+  r1 = Math.min(L.rows - 1, r1 + pad);
+  return { x: L.marginX + c0 * L.cellW, y: L.marginY + r0 * L.cellH, w: (c1 - c0 + 1) * L.cellW, h: (r1 - r0 + 1) * L.cellH };
+}
+
+/**
+ * Rectangle `r` of the canvas on screen (rgbAt, on either page) is the CPU mirror of Session `t`'s current frame with
+ * its map (mirrorRgb) in palette row `row`, every pixel, with nothing of the page painted over it. The screenshot.
+ */
+export async function expectMirrored(
+  g: { readonly page: Page; rgbAt(x: number, y: number, w: number, h: number): Promise<Uint8Array> },
+  t: Session,
+  r: Rect,
+  what: string,
+  row: number = PaletteRow.color,
+): Promise<Uint8Array> {
+  expect(await uiOver(g.page, r), `${what}: nothing of the page over it`).toEqual([]);
+  const screen = await g.rgbAt(r.x, r.y, r.w, r.h);
+  const d = rgbDiff(screen, mirrorRgb(t, r, row), r);
+  expect(d.differ, `${what}: every pixel is the twin's mirror with its map (screen against mirror): ${d.examples.join('; ')}`).toBe(0);
+  return screen;
 }
 
 /** The page's Session.map now (core/render/map-plate.ts MapView): its square, its plate's side and pixels, and the room depths the plate was drawn from. */
@@ -936,7 +1061,7 @@ class GamePage extends OpenedPage implements Game {
   }
 
   static async open(browser: Browser, o: OpenOptions): Promise<GamePage> {
-    const url = `${servedUrl('e2eUrl')}?agent=1${o.lockstep === false ? '' : '&lockstep=1'}${o.mono === true ? '&mono=1' : ''}`;
+    const url = `${servedUrl('e2eUrl')}?agent=1${o.lockstep === false ? '' : '&lockstep=1'}${o.mono === true ? '&mono=1' : ''}${o.cvd !== undefined ? `&cvd=${o.cvd}` : ''}`;
     const { context, page, errors } = await newPage(browser, { eat: [...(o.eat ?? [])], eatUp: [...(o.eatUp ?? [])], clipboard: o.clipboard ?? 'resolve', pump: false }, url);
     try {
       await page.waitForFunction(() => window.__glyph?.session != null && document.querySelector('#stage[data-layout]') !== null, undefined, { timeout: 30_000 });
@@ -944,9 +1069,13 @@ class GamePage extends OpenedPage implements Game {
       if (layout === null) throw new Error('no layout after boot');
       expect(layout.rows * layout.cellH, 'the grid fits the canvas: rows').toBeLessThanOrEqual(layout.devH);
       expect(layout.cols * layout.cellW, 'the grid fits the canvas: columns').toBeLessThanOrEqual(layout.devW);
-      const options: Partial<RenderOptions> = o.mono === true ? { mono: true } : {};
-      const on = await page.evaluate(() => window.__glyph?.session?.options.mono ?? null);
-      expect(on, 'the Session draws in mono exactly when ?mono=1 asks').toBe(o.mono === true);
+      const options: Partial<RenderOptions> = { ...(o.mono === true ? { mono: true } : {}), ...(o.cvd !== undefined ? { cvd: o.cvd } : {}) };
+      const on = await page.evaluate(() => {
+        const s = window.__glyph?.session;
+        return s === null || s === undefined ? null : { mono: s.options.mono, cvd: s.options.cvd };
+      });
+      expect(on?.mono, 'the Session draws in mono exactly when ?mono=1 asks').toBe(o.mono === true);
+      expect(on?.cvd, 'the Session draws the ?cvd= view exactly when the URL asks for one').toBe(o.cvd ?? null);
       const g = new GamePage(context, page, layout, errors, options);
       await g.expectDialog('start');
       return g;
