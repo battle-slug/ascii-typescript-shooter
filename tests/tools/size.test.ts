@@ -76,6 +76,19 @@ describe('measureSize', () => {
     for (const m of ['src/core/render/map-rooms.ts', 'src/core/render/map-pierce.ts']) expect(measureSize({ library: '', libraryModules: [...lib, m], page: '', pageModules: [] }).mapModules, m).toEqual([m]);
   });
 
+  // The door look lives in render/door-look.ts, which the page bundles and the size-gated typesetter library must
+  // not: a typeset module importing it would pull the pass into the library.
+  it('fails a library whose module list holds the door look (src/core/render/door-look.ts); the page may hold it', () => {
+    const lib = ['src/core/typeset/index.ts', 'src/core/render/gpu-layout.ts', 'src/core/render/contracts.ts'];
+    const planted = measureSize({ library: '', libraryModules: [...lib, 'src/core/render/door-look.ts'], page: '', pageModules: [] });
+    expect(planted.doorModules).toEqual(['src/core/render/door-look.ts']);
+    expect(planted.mapModules).toEqual([]);
+    expect(planted.pass).toBe(false);
+    const clean = measureSize({ library: '', libraryModules: lib, page: '', pageModules: ['src/core/render/door-look.ts', 'src/core/render/map-plate.ts'] });
+    expect(clean.doorModules).toEqual([]);
+    expect(clean.pass).toBe(true);
+  });
+
   const builds: string[] = [];
   afterAll(() => {
     for (const dir of builds.splice(0)) {
@@ -84,7 +97,7 @@ describe('measureSize', () => {
     }
   });
 
-  it('the real library, built as the gate builds it, bundles no render/map- module and passes', () => {
+  it('the real library, built as the gate builds it, bundles no render/map- module and no door look, and passes', () => {
     const out = mkdtempSync(join(tmpdir(), 'glyph-library-'));
     builds.push(out);
     execFileSync(process.execPath, [join(ROOT, 'node_modules/vite/bin/vite.js'), 'build', '--config', 'vite.typeset.config.ts', '--outDir', out, '--logLevel', 'error'], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -93,6 +106,8 @@ describe('measureSize', () => {
     expect(libraryModules).toContain('src/core/render/gpu-layout.ts');
     const r = measureSize({ library: readFileSync(join(out, 'typeset.js'), 'utf8'), libraryModules, page: '', pageModules: [] });
     expect(r.mapModules).toEqual([]);
+    expect(r.doorModules).toEqual([]);
+    expect(libraryModules.filter((m) => m.includes('door-look'))).toEqual([]);
     expect(r.library.pass).toBe(true);
     expect(r.pass).toBe(true);
   }, 60_000);
@@ -128,7 +143,7 @@ describe('tools/size.ts', () => {
 
   it('--json prints both measurements', () => {
     const r = JSON.parse(exec(...files(lib), '--json').out);
-    expect(r).toMatchObject({ ok: true, pass: true, library: { limit: LIBRARY_LIMIT_GZIP, pass: true }, page: { pass: true }, nodeModules: [], mapModules: [] });
+    expect(r).toMatchObject({ ok: true, pass: true, library: { limit: LIBRARY_LIMIT_GZIP, pass: true }, page: { pass: true }, nodeModules: [], mapModules: [], doorModules: [] });
   });
 
   it('a library module list holding a render/map- module: a FAIL line naming it, beside the node_modules line, and exit 1', () => {
@@ -140,5 +155,18 @@ describe('tools/size.ts', () => {
     expect(ok.code).toBe(0);
     expect(ok.out).toMatch(/^ok   map modules in the library: none$/m);
     expect(ok.out.split('\n').findIndex((l) => l.includes('map modules'))).toBe(ok.out.split('\n').findIndex((l) => l.includes('node_modules in bundles')) + 1);
+  });
+
+  it('a library module list holding the door look: a FAIL line naming it, after the map line, and exit 1', () => {
+    const doorMods = f('typeset-door.modules.json', JSON.stringify(['src/core/typeset/index.ts', 'src/core/render/door-look.ts']));
+    const planted = exec('--library', lib, '--library-modules', doorMods, '--page', page, '--page-modules', pageMods);
+    expect(planted.code).toBe(1);
+    expect(planted.out).toMatch(/^FAIL door modules in the library: src\/core\/render\/door-look\.ts$/m);
+    expect(planted.out).toMatch(/^ok   map modules in the library: none$/m);
+    const ok = exec(...files(lib));
+    expect(ok.code).toBe(0);
+    expect(ok.out).toMatch(/^ok   door modules in the library: none$/m);
+    const lines = ok.out.split('\n');
+    expect(lines.findIndex((l) => l.includes('door modules'))).toBe(lines.findIndex((l) => l.includes('map modules')) + 1);
   });
 });
