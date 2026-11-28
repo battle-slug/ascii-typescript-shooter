@@ -1808,8 +1808,12 @@ copy, the frame goldens, the plane hashes and the R3 lint never see it.
 
 `npm run gate:stage1` (`tools/gate.ts 1`) runs Stage 1's scriptable checks,
 reusing the tests and tools above, and lists what people still have to sign
-off. About 7 minutes locally (the R3 lint, vanish and flash runs are the long poles); `--only id,id` runs a
-subset (with what it depends on: `size` brings `build`).
+off. About 16 minutes locally (revised before Stage 2, on 2026-11-28, at the
+user's request: 989 s, measured with the doors' `r7-lint` check, the
+longest at 987 s, beside `options-render-only` at 825 s, the R3 lint at
+732 s, vanish at 689 s and the flash runs at 610 s, all running at once);
+`--only id,id` runs a subset (with what it depends on: `size` brings
+`build`).
 
 - **The Vitest checks** run in one `--project unit` Vitest run with
   `GLYPH_GATE=1`. `tests/gate-matrix.ts` (`GATE`, `gateLayouts`,
