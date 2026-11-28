@@ -1,20 +1,33 @@
 Reference still 07: Key doors and pickups
 
-View: the key room (scenes `keys`, `pickups`) facing the three key doors.
+View: the key room (scenes `keys`, `pickups`) facing south, the three key doors in its south
+wall ahead, key 2 taken and its `?` door opening.
 Frame: a 60x22 crop of the 3D view (glyph plane only, no HUD). Coordinates are
 (col,row) from the top-left, 0-based. Colors are not shown; see the README.
 
 Elements, by the stage they arrive in:
-Stage 1  `!` (cols 13-18), `?` (cols 27-32), `&` (cols 41-46), rows 8-14: the three locked
-          doors, one reserved glyph per key.
-Stage 1  `{!}` (28-30,19): the key for the `!` door; a key pickup shows its door's glyph.
-Stage 1  `{+}` (39-41,17): a near pickup in its delimited form.
-Stage 1  `$` (18,16): a far pickup in its single-cell form (`{+}` and `$` switch with the
-          `BANDS.pickupForm` hysteresis band).
-Stage 2  door jambs `|` and lintels `_`; room edges.
-Stage 3  brick on the near 3 columns of each side wall.
+Stage 1  `&` (cols 13-18), `?` (cols 27-32), `!` (cols 41-46), rows 8-14: the three locked
+          doors, one reserved glyph per key, each a field of its key's sign in its key's colour,
+          in the game's order facing south: the `&` door (x = 45) on the left, the `!` door
+          (x = 37) on the right (before Stage 2, at the user's request; this still drew them
+          in the mirror order until then). The `?` door is opening: its leaf has risen to rows
+          8-10, and below it the gap shows its closet, its back wall `;` and its floor `.`.
+Stage 1  door jambs `[` (cols 12, 26, 40) and `]` (cols 19, 33, 47), rows 8-14, on the wall
+          beside each door, and lintels `_` (row 7) over each door's columns, in door brown,
+          never a key colour; the `?` door's stay while it opens (before Stage 2, at the user's
+          request: they were Stage 2's, drawn `|`).
+Stage 1  `{&}` (6-8,19): the key for the `&` door, on the floor in front of the doors; a key
+          pickup shows its door's glyph, in its key's colour.
+Stage 1  `$` (29,14): the ammo in the `?` door's closet, far, in its single-cell form (near it
+          would be `{=}`; the two switch with the `BANDS.pickupForm` hysteresis band). The
+          level's health, ammo and armor lie in the closets behind the three doors, so only an
+          open door shows one (before Stage 2, at the user's request: this still had them on
+          the keys room's floor, where the level has none but the keys).
+Stage 2  room edges.
+Stage 3  brick on the near 3 columns of each side wall, never beside a door's frame.
 
-Stage 1 look of this frame: every edge and brick cell shows its surface's tone instead.
+Stage 1 look of this frame: every edge and brick cell but the door frames shows its surface's
+tone instead.
 
 === frame 60x22 ===
 \\........................................................//
@@ -25,18 +38,18 @@ _][+++\;............................................;/+++][_
 _][+++;;;:|++++++++++++++++++++++++++++++++++++++|:;;;+++][_
 [__+++;;;:|++++++++++++++++++++++++++++++++++++++|:;;;+++__|
 _][+++;;;:|++______++++++++______++++++++______++|:;;;+++][_
-[__+++;;;:|+|!!!!!!|++++++|??????|++++++|&&&&&&|+|:;;;+++__|
-_][+++;;;:|+|!!!!!!|++++++|??????|++++++|&&&&&&|+|:;;;+++][_
-[__+++;;;:|+|!!!!!!|++++++|??????|++++++|&&&&&&|+|:;;;+++__|
-_][+++;;;:|+|!!!!!!|++++++|??????|++++++|&&&&&&|+|:;;;+++][_
-[__+++;;;:|+|!!!!!!|++++++|??????|++++++|&&&&&&|+|:;;;+++__|
-_][+++;;;:|+|!!!!!!|++++++|??????|++++++|&&&&&&|+|:;;;+++][_
-[__+++;;;:|+|!!!!!!|++++++|??????|++++++|&&&&&&|+|:;;;+++__|
-_][+++;;;:|______________________________________|:;;;+++][_
-[__+++;;/-........$...............................-\;;+++__|
-_][+++/-:::::::::::::::::::::::::::::::{+}::::::::::-\+++][_
+[__+++;;;:|+[&&&&&&]++++++[??????]++++++[!!!!!!]+|:;;;+++__|
+_][+++;;;:|+[&&&&&&]++++++[??????]++++++[!!!!!!]+|:;;;+++][_
+[__+++;;;:|+[&&&&&&]++++++[??????]++++++[!!!!!!]+|:;;;+++__|
+_][+++;;;:|+[&&&&&&]++++++[;;;;;;]++++++[!!!!!!]+|:;;;+++][_
+[__+++;;;:|+[&&&&&&]++++++[;;;;;;]++++++[!!!!!!]+|:;;;+++__|
+_][+++;;;:|+[&&&&&&]++++++[......]++++++[!!!!!!]+|:;;;+++][_
+[__+++;;;:|+[&&&&&&]++++++[..$...]++++++[!!!!!!]+|:;;;+++__|
+_][+++;;;:|________________......________________|:;;;+++][_
+[__+++;;/-........................................-\;;+++__|
+_][+++/-::::::::::::::::::::::::::::::::::::::::::::-\+++][_
 [__++/::::::::::::::::::::::::::::::::::::::::::::::::\++__|
-_][/-:::::::::::::::::::::::{!}::::::::::::::::::::::::-\][_
+_][/-:{&}::::::::::::::::::::::::::::::::::::::::::::::-\][_
 [/-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;-\|
 -;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;-
 === end ===

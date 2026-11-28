@@ -9,8 +9,8 @@ Eight hand-written target frames for the hybrid look: structural line glyphs at 
 | `03-dark-room.txt` | `dark` | the visibility rule: alerted shown, unalerted only inside the darkness floor range |
 | `04-crowd.txt` | `crowd` | 7 creatures behind a sill, outlines kept apart, the lock-on marker |
 | `05-corridor.txt` | `corridor` | the far hitscan warning, both projectile forms, the shipped rifle, the aim mark, fog |
-| `06-door.txt` | `door`, `switch`, `lift` | door, switch and lift glyphs |
-| `07-key-doors-pickups.txt` | `keys`, `pickups` | the three key doors, a key pickup, both pickup forms |
+| `06-door.txt` | `door`, `switch`, `lift` | door, switch and lift glyphs, and the door's frame (the frame revised before Stage 2, on 2026-11-28, at the user's request) |
+| `07-key-doors-pickups.txt` | `keys`, `pickups` | the three key doors in the game's order facing south, framed, one opening on its closet; a key pickup; both pickup forms (revised before Stage 2, on 2026-11-28, at the user's request: the doors' order, their frames, and the pickups behind the doors, as the level has them) |
 | `08-close-combat.txt` | `lit` | brick up close, an outline against texture, splatter, muzzle light, the shipped rifle, the aim mark |
 
 ## Format
@@ -25,9 +25,9 @@ Plain text cannot show color, shade or reverse video. The notes say where those 
 
 Every element in the notes is tagged with the stage it arrives in. A stage's Look check covers only its own elements.
 
-- **Stage 1:** tone shading (ramp `␠ . : ; + % #`), static and dynamic light, fog, the visibility rule, color, identity letters (case = alert state), the 1-cell dark outline, hitscan warnings, projectiles `* @`, pickups `{+}` and `$` (ammo's own `{=}`, revised before Stage 2, on 2026-11-26, at the user's request, is in no still: the stills' `{+}` are health and armor), the lock-on glyphs `> <`, and the interactive glyphs `= ^ ~ ! ? &`. On the overlay layer: the weapon art (the shipped rifle and launcher, at rest and kicking), the aim mark, and the shot trace and impact marks (all revised before Stage 2: the weapon art was Stage 2's). In Stage 1 every surface cell takes the tone path, so the Stage 1 version of a still has each edge and brick cell replaced by its surface's tone.
+- **Stage 1:** tone shading (ramp `␠ . : ; + % #`), static and dynamic light, fog, the visibility rule, color, identity letters (case = alert state), the 1-cell dark outline, hitscan warnings, projectiles `* @`, pickups `{+}` and `$` (ammo's own `{=}`, revised before Stage 2, on 2026-11-26, at the user's request, is in no still: the stills' `{+}` is health, in 01, and 07's `$` is the far form of the ammo in its `?` closet, revised before Stage 2, on 2026-11-28, at the user's request), the lock-on glyphs `> <`, and the interactive glyphs `= ^ ~ ! ? &`, with the door jambs `[ ]` and lintels `_` of R1's door frames (the frames revised before Stage 2, on 2026-11-28, at the user's request, when the game began to draw the doors: they were Stage 2's). On the overlay layer: the weapon art (the shipped rifle and launcher, at rest and kicking), the aim mark, and the shot trace and impact marks (all revised before Stage 2: the weapon art was Stage 2's). In Stage 1 every surface cell takes the tone path, so the Stage 1 version of a still has each edge and brick cell replaced by its surface's tone, but for the door frames, which the game draws in Stage 1.
   - **The creature art is in no still** (revised before Stage 2, on 2026-11-24, at the user's request). The art, at six sizes from 2 rows up with its walk, attack and pain poses, and the red hit arrived in Stage 1, after the stills were drawn, so every creature in them is its identity letter with its outline. The game draws a creature that projects 2 rows or more as its art, so the close `Y` of `08-close-combat.txt` is drawn as a figure there: compare its letter, case and outline, not its size. How the art and the hit cues read is the playtest protocol's (`../typesetter-protocol.md`, "Creature shapes, the red hit and the red border").
-- **Stage 2:** structure edges (`| / \ _ -`, door jambs and lintels, sill lines), splatter, and the weapon's muzzle-flash frames on the overlay layer.
+- **Stage 2:** structure edges (`| / \ _ -`, sill lines; the door jambs and lintels moved to Stage 1 before Stage 2, on 2026-11-28, at the user's request), splatter, and the weapon's muzzle-flash frames on the overlay layer.
 - **Stage 3:** procedural textures (brick `[__|__]`) on near surfaces, switching to tone by projected texel size, and hysteresis (which no still can show).
 
 ## Glyph classes used, by role
@@ -39,9 +39,10 @@ These follow the plan's provisional glyph budget. Task 1.1 finalizes it in `ROLE
 | Creature letters | `t T y Y` only (identity letters) |
 | Outline | blank |
 | Projectiles | `*` (lateral), `@` (approaching); trail `-` |
-| Pickups | `{+}` (health, armor), `{!}` (key), `$`; none draws ammo's `{=}` |
+| Pickups | `{+}` (health), `{&}` (key), `$` (07's closet's ammo, far); none draws ammo's `{=}` |
 | Lock-on marker | `> <` |
-| Interactive | `=` door, `^` switch, `~` lift, `! ? &` key doors |
+| Interactive | `=` door, `^` switch, `~` lift, `! ? &` key doors, each a field on its wall (drawn since before Stage 2, 2026-11-28) |
+| Door frames | `[ ]` jambs and `_` lintels, in door brown (Stage 1 since before Stage 2, 2026-11-28, at the user's request; the brick texture's glyphs too, so brick stays off a door's neighbouring cells) |
 | Tone | `␠ . : ; + % #` |
 | Edges | `\| / \ _ -` |
 | Texture | `[ ] _ \|` (brick) |

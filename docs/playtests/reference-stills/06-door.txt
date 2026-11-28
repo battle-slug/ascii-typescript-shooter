@@ -5,16 +5,24 @@ Frame: a 60x22 crop of the 3D view (glyph plane only, no HUD). Coordinates are
 (col,row) from the top-left, 0-based. Colors are not shown; see the README.
 
 Elements, by the stage they arrive in:
-Stage 1  `=` (cols 25-34, rows 7-14): the door surface carries the reserved door glyph
-          (task 1.1 decides how a door surface lays it out).
-Stage 1  `^` (40,10): a switch on the back wall, the reserved switch glyph.
-Stage 1  `~` (rows 17-18, cols 37-48): the lift platform on the floor, the reserved lift glyph.
+Stage 1  `=` (cols 25-34, rows 7-14): the door's leaf, a field of the reserved door glyph in
+          door brown, as the game draws it (before Stage 2, at the user's request).
+Stage 1  the door's frame, in door brown: its jambs `[` (col 24) and `]` (col 35), rows 7-14,
+          on the wall either side of it, and its lintel `_` (row 6) over it, the room being
+          taller than the door (before Stage 2, at the user's request: they were Stage 2's
+          structure edges, drawn `|`).
+Stage 1  `^` (40,10): a switch, the reserved switch glyph. The game draws a switch's whole face
+          as a field of `^` in tech (before Stage 2, at the user's request); a single `^` like
+          this one, a centre plate, is a possible later refinement.
+Stage 1  `~` (rows 17-18, cols 37-48): the lift platform on the floor, a field of the reserved
+          lift glyph in metal, as the game draws a lift's top and its riser (before Stage 2, at
+          the user's request).
 Stage 1  tone as in the lit room.
-Stage 2  the door's jambs `|` (cols 24 and 35) and lintel `_` (row 6) as structure edges;
-          room edges.
-Stage 3  brick on the near 4 columns of each side wall.
+Stage 2  room edges.
+Stage 3  brick on the near 4 columns of each side wall, never beside the door's frame.
 
-Stage 1 look of this frame: every edge and brick cell shows its surface's tone instead.
+Stage 1 look of this frame: every edge and brick cell but the door's frame shows its surface's
+tone instead.
 
 === frame 60x22 ===
 \\........................................................//
@@ -24,14 +32,14 @@ _][_%%++\_........................................_/++%%_][_
 [__|%%++++\__..______________________________..__/++++%%[__|
 _][_%%++++;;;\|++++++++++++++++++++++++++++++|/;;;++++%%_][_
 [__|%%++++;;;;|++++++++++__________++++++++++|;;;;++++%%[__|
-_][_%%++++;;;;|+++++++++|==========|+++++++++|;;;;++++%%_][_
-[__|%%++++;;;;|+++++++++|==========|+++++++++|;;;;++++%%[__|
-_][_%%++++;;;;|+++++++++|==========|+++++++++|;;;;++++%%_][_
-[__|%%++++;;;;|+++++++++|==========|++++^++++|;;;;++++%%[__|
-_][_%%++++;;;;|+++++++++|==========|+++++++++|;;;;++++%%_][_
-[__|%%++++;;;;|+++++++++|==========|+++++++++|;;;;++++%%[__|
-_][_%%++++;;;;|+++++++++|==========|+++++++++|;;;;++++%%_][_
-[__|%%++++;;;;|+++++++++|==========|+++++++++|;;;;++++%%[__|
+_][_%%++++;;;;|+++++++++[==========]+++++++++|;;;;++++%%_][_
+[__|%%++++;;;;|+++++++++[==========]+++++++++|;;;;++++%%[__|
+_][_%%++++;;;;|+++++++++[==========]+++++++++|;;;;++++%%_][_
+[__|%%++++;;;;|+++++++++[==========]++++^++++|;;;;++++%%[__|
+_][_%%++++;;;;|+++++++++[==========]+++++++++|;;;;++++%%_][_
+[__|%%++++;;;;|+++++++++[==========]+++++++++|;;;;++++%%[__|
+_][_%%++++;;;;|+++++++++[==========]+++++++++|;;;;++++%%_][_
+[__|%%++++;;;;|+++++++++[==========]+++++++++|;;;;++++%%[__|
 _][_%%++++;;;/|______________________________|\;;;++++%%_][_
 [__|%%++++;/-..................................-\;++++%%[__|
 _][_%%+++/-:::::::::::::::::::::::::::~~~~~~~~~~:-\+++%%_][_
