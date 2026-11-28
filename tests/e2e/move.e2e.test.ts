@@ -3,8 +3,8 @@
 // tick forward, S and Down back; with Shift held (ShiftLeft), the keyboard's
 // full rates, A and D strafe 0.08 a tick and Left and Right turn
 // KEY_TURN_BAM_PER_TICK a tick; without it (R22, at the user's request:
-// slower, to aim at far creatures) A and D strafe half a walk, KEY_STRAFE_SLOW
-// of it, and Left and Right turn at the fine start of the profile (sim/input.ts
+// slower, to aim at far creatures) A and D strafe KEY_STRAFE_SLOW of a walk,
+// and Left and Right turn at the fine start of the profile (sim/input.ts
 // keyTurnBam); each while held and not once released. The player starts
 // facing east (yaw 0): forward is +x, screen-right +y.
 //
@@ -39,8 +39,9 @@ function moveCase(key: string, does: string, want: TickIntent, step: readonly [n
 }
 
 /**
- * Without Shift: one key held for 2 frames, then a frame released. Its nth held tick gives `want(n)` (half a walk's
- * strafe, or the turn's profile, sim/input.ts keyTurnBam), each held tick steps `step`, and the released tick nothing.
+ * Without Shift: one key held for 2 frames, then a frame released. Its nth held tick gives `want(n)` (the slow strafe,
+ * KEY_STRAFE_SLOW of a walk, or the turn's profile, sim/input.ts keyTurnBam), each held tick steps `step`, and the
+ * released tick nothing.
  */
 function slowCase(key: string, does: string, want: (n: number) => TickIntent, step: readonly [number, number]): ControlCase {
   const wants = [want(1), want(2)];
@@ -66,8 +67,8 @@ const CASES: readonly ControlCase[] = [
   moveCase('KeyD', 'strafes 0.08 right', intent({ strafe: 1 }), [0, near(WALK)], 0, true),
   moveCase('ArrowLeft', 'turns KEY_TURN_BAM_PER_TICK left', intent({ turnBam: -K }), [0, 0], -K, true),
   moveCase('ArrowRight', 'turns KEY_TURN_BAM_PER_TICK right', intent({ turnBam: K }), [0, 0], K, true),
-  slowCase('KeyA', 'strafes 0.04 left, half a walk,', () => intent({ strafe: -KEY_STRAFE_SLOW }), [0, near(-WALK * KEY_STRAFE_SLOW)]),
-  slowCase('KeyD', 'strafes 0.04 right, half a walk,', () => intent({ strafe: KEY_STRAFE_SLOW }), [0, near(WALK * KEY_STRAFE_SLOW)]),
+  slowCase('KeyA', 'strafes left, KEY_STRAFE_SLOW of a walk,', () => intent({ strafe: -KEY_STRAFE_SLOW }), [0, near(-WALK * KEY_STRAFE_SLOW)]),
+  slowCase('KeyD', 'strafes right, KEY_STRAFE_SLOW of a walk,', () => intent({ strafe: KEY_STRAFE_SLOW }), [0, near(WALK * KEY_STRAFE_SLOW)]),
   slowCase('ArrowLeft', 'turns left at the fine start, KEY_FINE_TURN_BAM_PER_TICK,', (n) => intent({ turnBam: -keyTurnBam(n, false) }), [0, 0]),
   slowCase('ArrowRight', 'turns right at the fine start, KEY_FINE_TURN_BAM_PER_TICK,', (n) => intent({ turnBam: keyTurnBam(n, false) }), [0, 0]),
 ];
