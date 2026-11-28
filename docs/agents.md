@@ -280,8 +280,8 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
   `#` comment never carries a toggle.
 - `intent=v3` (revised before Stage 2, on 2026-11-26, at the user's request) is v2 plus weapon 3, the fist: the weapon field takes 0
   to 3, and under v1 and v2 a line that selects 3 fails (`weapon 3 needs
-  intent=v3`). The seventh field is allowed under v2 and v3 alike, and a v3
-  stream is written with v2's columns comment. The writer picks the lowest
+  intent=v3`). The seventh field is allowed under v2, v3 and v4 alike, and a
+  v3 stream is written with v2's columns comment. The writer picks the lowest
   version that holds the stream (v3 only when some tick selects the fist, else
   v2 when some tick toggles, else v1), so every other stream stays as it was,
   and a build that reads only v1 and v2 rejects a fist file at line 1.
