@@ -37,7 +37,8 @@ These exist:
 - the `?mono=1` view (every build) and the `?cvd=d` and `?cvd=t` simulations (preview builds);
 - the Stage 1 creatures, alert states, hitscan warnings and projectiles;
 - the creatures' art at its six sizes and five poses, the red hit, the dying hold and the red frame border (revised before Stage 2, on 2026-11-24, at the user's request);
-- ammo's own look (`{=}`), the kills' drops, the out-of-ammo signal, the automatic switch, the slow refill, the fist and the kill counter (revised before Stage 2, on 2026-11-26, at the user's request).
+- ammo's own look (`{=}`), the kills' drops, the out-of-ammo signal, the automatic switch, the slow refill, the fist and the kill counter (revised before Stage 2, on 2026-11-26, at the user's request);
+- the map in the view's lower-right corner, heading-up, two rooms deep, with the out-of-ammo signal moved to the bottom left above the kill counter (revised before Stage 2, on 2026-11-28, at the user's request).
 
 Two things are still missing:
 - the preview deploy, which is written up in [../testing/preview-deploy.md](../testing/preview-deploy.md) but not set up yet;
@@ -160,13 +161,28 @@ Added before Stage 2, on 2026-11-26, when the keyboard's turn and strafe became 
 - **Accidents with Shift held:** note any accidental copy (C) or immortal toggle (I) while the tester holds Shift for speed.
 - **Windows** (once per gate, a Windows tester): play a minute holding the right Shift (Controls, above), and note whether the Filter Keys question came up and was answered.
 
+### The map (all blocks)
+
+Added before Stage 2, on 2026-11-28, when the map in the view's lower-right corner arrived at the user's request (origin R25; the plan's Phase 1 status, "A map in the lower-right corner, two rooms deep"). It is heading-up: the white arrowhead at its centre is the player, always pointing the way the player faces, and the rooms turn and slide under it; it shows the player's room and the rooms one or two doorways away, behind shut doors too, every live enemy in them as a dot, seen or not, and every pickup and key as a mark. In each block the developer asks and notes the answers:
+- **The nearest enemy, by the map** (portrait and landscape phone blocks, at arm's length; colour and monochrome blocks). In the lit room at the start, and in the crowd room after R7, the tester looks only at the map and says, within about 1 s, which way the nearest enemy dot is from the arrowhead (ahead, left, right, behind), and turns to face it: the turn needed is the dot's angle from straight up.
+- **The nearest ammo, by the map.** In the keys room with the doors open (R6), and after a kill with its drop on the floor, the tester finds the nearest `=` on the map and says where it is.
+- **Each mark told apart** in colour and monochrome: an enemy (a small solid dot), health (a thin cross `+`), ammo (two bars `=`), armor (a shield), each key (`!`, `?`, `&`), a shut door (a filled block in the wall line), a locked door (its key's sign between two bars, told from the key itself, which has no bars), and the arrowhead. The tester names each the first time it shows, and says whether a locked door reads as a door.
+- **The dots are seen at all** on a phone at arm's length: in the lit room and the stress arena (R8) the tester points out each dot. If testers miss them on a phone, the escalation is 3×3 dots at 4 px a world cell, on phones only.
+- **Turning and walking with the map.** Turn without Shift (the fine start, then the 40°/s cruise) and with it (120°/s), with reduced motion off and then on (`?reducedMotion=1`; the map keeps turning, as the 3D view does): the tester says whether the map still reads while turning, and whether it causes any discomfort at Shift's rate, where most of its pixels change every tick. Walking slides it; ask the same.
+- **Its size and scale** on a phone: whether the map is too small, too large, or shows too little (3 font px a world cell shows the player's room and the near part of its neighbours), and whether the corner hides anything the tester wanted to see in the 3D view.
+- **Openings that are not passable:** the window between the stairs room and the keys room (32, 20) and the crowd pen's sill are drawn as openings, since the map draws no heights; the tester says whether either misleads them.
+- **The walls' contrast:** in daylight or bright room light (one block, phone), whether the map's dim grey walls still read.
+- **Frame time on the floor device** with the map drawn (the device protocol's run): note it beside the run, since the map adds a raster to every frame.
+
+Pass: every tester names each mark in colour and monochrome, finds the nearest dot's direction within about 1 s, and reports no discomfort. A no gets a note with the replay and tick.
+
 ### Turning and strafing (all blocks)
 
 After each block, ask: "Did anything make you uncomfortable, dizzy or tired? Did the walls seem to crawl or shimmer while you strafed? Did the view step or jump while you turned?" Pass: no tester reports discomfort, nobody reports crawling walls, and nobody sees stepping while turning at either keyboard rate, without Shift and with it (origin R12).
 
 ### Look check (once per gate)
 
-The developer and one tester compare the game with each still in `reference-stills/`, at the same scene and pose, covering only the elements tagged with stages delivered so far. Each still is approved or gets a note on what differs. Stills 05 and 08 are drawn as a whole 60x22 view, so their rifle has the small size a 60x22 grid gets: on a device compare the weapon's shape and the aim mark's place, not their size (the stills' README, "The overlay in a crop"). No still draws the creature art, which arrived before Stage 2 (2026-11-24): compare a creature's letter, case and outline there, and judge the art with the items above.
+The developer and one tester compare the game with each still in `reference-stills/`, at the same scene and pose, covering only the elements tagged with stages delivered so far. Each still is approved or gets a note on what differs. Stills 05 and 08 are drawn as a whole 60x22 view, so their rifle has the small size a 60x22 grid gets: on a device compare the weapon's shape and the aim mark's place, not their size (the stills' README, "The overlay in a crop"). No still draws the creature art, which arrived before Stage 2 (2026-11-24): compare a creature's letter, case and outline there, and judge the art with the items above. No still draws the map either (2026-11-28, before Stage 2): the stills are crops of the 3D view's cells, and the map is drawn over them; judge it with its items above.
 
 ## Recording sheet
 
@@ -214,6 +230,8 @@ Total noticed: ___ / 10 (pass ≥ 9).
 **Ammo and the fist** (per block): ammo told from health ☐ mono ☐  trial 8 with braces, colour ___ / 10, mono ___ / 10 (pass ≥ 9; portrait and mono blocks)  out-of-ammo box noticed ☐ (≤ 1 s; replay + tick: ______) mono ☐  never taken for a hit ☐  countdown understood ☐  fist found from the legend ☐  punch reads, at each size: large ☐ medium ☐ small ☐ tiny ☐  rest rim acceptable ☐  fist's numbers: speed ______ damage ______ reach ______  drop seen and taken ☐  kill count read at a glance ☐  notes: ______
 
 **The slow turn and Shift** (per block): far gunner by taps, shots ___ seconds ___ (portrait and desktop)  half turn without Shift ______ with Shift ______  Shift released near a target slows enough ☐  start too sticky? ______ cruise ______ strafe ______  Shift found unprompted ☐  accidental C or I with Shift held: ______  Windows, a minute of right Shift: Filter Keys question? ______
+
+**The map** (per block): nearest dot's direction ≤ 1 s ☐ mono ☐  nearest `=` found ☐  marks named: enemy ☐ health ☐ ammo ☐ armor ☐ keys ☐ shut door ☐ locked door ☐ (told from its key ☐)  dots seen on the phone ☐  reads while turning: slow ☐ Shift ☐ reduced motion ☐  discomfort at Shift's rate? ______  size and scale: ______  corner hides something? ______  window or sill misleading? ______  walls in daylight ☐  floor-device frame time: ______
 
 **Comfort** (per block): discomfort? ______  crawling or shimmering walls? ______  stepping while turning without Shift? ______ with Shift? ______
 

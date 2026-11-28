@@ -30,10 +30,11 @@ s.kills;               // the creatures killed, every one the player's (allocate
 s.ammoState;           // the out-of-ammo signal's state (core/input/status.ts; allocates nothing)
 s.immortalHits;        // immortal mode's hits since the switch-on, 0 while off (allocates nothing)
 s.wouldHealth;         // the health at the switch-on less what those hits would have taken (allocates nothing)
+s.map;                 // the map in the view's lower-right corner: its plate, its square and the room kinds (below, The map)
 s.setOptions({ mono: true, degradeStep: 1 });     // render only; never touches the sim
 s.setLayout('pixel4a-landscape');                 // or { devW, devH } in device pixels
 const snap = s.snapshot(); s.restore(snap);       // deterministic bytes: sim + render state (below)
-s.simHash(); s.planeHashes();                     // what replay/run.ts records per tick
+s.simHash(); s.planeHashes();                     // what replay/run.ts records per tick, beside mapHash(s.map.plate)
 ```
 
 - **Lockstep.** Nothing happens between calls: a Session has no clock. `step()`
@@ -323,8 +324,13 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
   its header names.
   Their per-tick hashes are in
   `tests/golden/hashes/<replay>.json`, one tick per line:
-  `[tick, sim, glyph, fg, semantic, entity, depth]`. On a mismatch the test names
-  the first divergence (tick and layer) and writes the frames there to `tests/.out/`.
+  `[tick, sim, glyph, fg, semantic, entity, depth, map]`, the file's
+  `"format"` `replay-hashes-v2` (revised before Stage 2, on 2026-11-28, at the
+  user's request: the eighth column is the map's hash, below, The map; a
+  `replay-hashes-v1` file, the seven columns before it, is refused with a
+  message naming v2, and `npm run golden:accept` rewrites one). On a mismatch
+  the test names the first divergence (tick and layer, `map` after the planes)
+  and writes the frames there to `tests/.out/`.
 - `src/core/replay/run.ts` runs a replay: `runReplay(replay, levelText, { to, onTick })`.
 
 ## tools/play.ts
@@ -375,7 +381,7 @@ the baseline, one per mutant and a summary (its usage errors are still one
 |---|---|---|
 | `tools/play.ts` | `play` | 0 ok; 1 bad replay or level; 2 usage, or a bad REPL command |
 | `tools/frame-diff.ts a b` | `frame-diff` | 0 equal; 1 different (side by side, `^` under changed cells); 2 |
-| `tools/size.ts` | `size` | 0 within budget; 1 over budget or a node_modules module; 2 |
+| `tools/size.ts` | `size` | 0 within budget; 1 over budget, a node_modules module, or a `src/core/render/map-*` module in the typeset library (the map is the page's; revised before Stage 2, on 2026-11-28, at the user's request); 2 |
 | `tools/dist-check.ts` | `dist-check` | 0 clean; 1 a dev-only string (the Session's dev formats among them, `DEV_FORMAT_MARKS`, and the snapshot codec's refusals, `SNAPSHOT_CODEC_MARKS`), a string no page may ship (pointer lock, `movementX`, a hidden cursor, or "doom" in any case), a missing font notice or label (`REQUIRED`: the kill counter's and the out-of-ammo signal's ids and words, immortal mode's stats and the start dialog's Shift sentence), or a CSP mismatch (the sha256 of every inline script and style, recomputed from the page, must be exactly its policy's, one policy meta before them, no `'unsafe-*'`); 2 |
 | `tools/bots/crowd-alert.ts`, `tools/bots/stress-arena.ts`, `tools/bots/dry-run.ts` `[--out f] [--check]` | | 0 written, or identical to the committed replay; 1 `--check` and different; 2 |
 | `tools/alloc-check.ts [--replay f] [--layout id] [--tier 60\|120\|30] [--warmup N] [--frames N]` | `alloc-check` (no `--replay`, `--tier` or `--layout`: the CI matrix) | 0 every case passes; 1 a minor GC or heap growth over 64 KB in a case; 2 (needs `--expose-gc`) |
@@ -490,7 +496,9 @@ controls). To change one of these replays, change its bot and re-record.
   run with the mode on.
 - **The kill counter and the out-of-ammo signal** (`src/web/ui/status.ts`,
   their text, state and status rule `src/core/input/status.ts`; revised before Stage 2, on 2026-11-26, at the user's request), in
-  every build: two labels over the 3D view's bottom corners, IMMORTAL's
+  every build: two labels at the 3D view's bottom left (revised before Stage 2,
+  on 2026-11-28, at the user's request: the signal was at the bottom right,
+  where the map now is, below, The map), IMMORTAL's
   style (`#ccc` and white on black, R = G = B, so never red), at
   `index.html`'s `--status-font` (9 px under 360 CSS px wide, 10 px under
   600, 12 px, 16 px from 1600 and 20 px from 2400). main.ts shows
@@ -498,7 +506,9 @@ controls). To change one of these replays, change its bot and re-record.
   `show()` writes the DOM only when one changed.
   - `#glyph-kills`, bottom left: `KILLS n`, mounted as `KILLS 0`, a plain
     element a screen reader reads on demand, never announced.
-  - `#glyph-ammo`, bottom right, bold white in a white border, aria-hidden:
+  - `#glyph-ammo`, stacked above the counter, left-aligned with it and 4 px
+    over its top (its `bottom` the counter's plus its one line, two borders
+    and the 4 px), bold white in a white border, aria-hidden:
     `LOW AMMO` / `2 needs 5` at 1 to 5 rounds (`LAUNCHER_AMMO`), where 2 is
     refused; at 0 `OUT OF AMMO` / `+5 in Ns` / `3 fist` with a gun in hand, the
     last line left out with the fist, N the whole seconds to the refill, 5 on
@@ -512,16 +522,24 @@ controls). To change one of these replays, change its bot and re-record.
     seconds; 3 is the fist; kills drop ammo.` on the spell's first out, and
     `Ammo back.` on reaching 6 rounds after an out. Nothing else speaks: the
     refill, a later out, a swap at 0, the countdown or a death.
-  - Both sit 4 px in, lifted above `#hint` while it shows (a ResizeObserver
-    on it sets `--status-bottom`), at z-index 15 with IMMORTAL, under the
-    dialog, the bottom dev bars and the copy UI. They are page DOM, never
-    cells: not in the copy text, the goldens or the hashes. Measured at every
-    preset and on 9- and 10-row grids, they never meet the centre, the aim
-    mark, the weapon or each other (`tests/gl/status.browser.test.ts`), but
-    they can sit over a few cells of the view's bottom corners: a close
-    creature's feet, a side pickup, a projectile or a trace, and in the
-    committed replays one spitter's letter (15 cells, on 13 frames), never a
-    warning, the weapon, the aim mark or an edge mark.
+  - Both sit 4 px in from the left, lifted together above `#hint` while it
+    shows (a ResizeObserver on it sets `--status-bottom`, which both
+    `bottom`s read), at z-index 15 with IMMORTAL, under the dialog, the
+    bottom dev bars and the copy UI. They are page DOM, never cells: not in
+    the copy text, the goldens or the hashes. Measured at every preset, the
+    pins and on 9- and 10-row grids, they never meet the centre, the aim
+    mark, the weapon, the map's square or each other, the signal stays above
+    the counter and left-aligned with it, and on grids of 9 rows or more they
+    meet no edge mark but on 106x9 at scale 1, where the signal's top reaches
+    5 px into the last warn slot's mark cell in column 0
+    (`tests/gl/status.browser.test.ts`). They can sit over a few cells of the
+    view's bottom left: measured over every tick of the 10 committed replays
+    on the 29 measured pages' grids, under the counter creature bodies (feet),
+    a pickup, a projectile or a trace, a creature's letter in 14 cells (14
+    frames, Chromium's geometry; 15 in WebKit's), and door, lift and key-door
+    cells; the signal shows only in the dry run, over bodies and in 10 cells
+    a letter (16), only on the scale-1 9- and 10-row grids and a 39-column
+    view; never a warning, the weapon, the aim mark or an edge mark.
 - **Game keys count only while the game runs:** while the pause mask
   (`src/core/sim/pause.ts`) is 0, and for keys not aimed at a form field or a
   button. Otherwise a key latches nothing and keeps its default, so the copy
@@ -872,9 +890,23 @@ one; `npx playwright install chromium webkit` once):
 - `tests/gl/status.browser.test.ts` (revised before Stage 2, on 2026-11-26, at the user's request): the kill counter and the
   out-of-ammo signal on the page's own layout at every preset, the pins and
   9- and 10-row grids: their rects clear of the centre, the aim mark, the
-  weapon and each other, lifted above `#hint` (a re-wrap included), their
-  text written once a change, never red in any palette or CVD row, and the
-  box shown through a refill with fire held.
+  weapon, the map's square and each other, the signal stacked above the
+  counter and left-aligned with it (revised before Stage 2, on 2026-11-28, at
+  the user's request), lifted above `#hint` (a re-wrap included), their text
+  written once a change, never red in any palette or CVD row, and the box
+  shown through a refill with fire held; each view's rects, the cells under
+  them and each font step's worst 10° window go to
+  `tests/.out/status-geometry.<engine>.json`.
+- `tests/gl/map-sink.browser.test.ts` (revised before Stage 2, on 2026-11-28,
+  at the user's request): the real shader equals the mirror byte for byte
+  with the map's plate, over Session frames on three grids, both margins,
+  three pans, colour and mono, the frame border off and on; a synthetic plate
+  over scene cells of every role and flag set lets only a warning and a
+  projectile head through; a context loss and restore keep the map. Every
+  other test that compares the presented frame with the mirror or a bare
+  sink gives it the Session's map (`harness.browser`, `options.browser`,
+  `frame-border-page.browser`, `boot-loss.browser`, `frame-border.browser`,
+  and `tests/e2e/hurt-border.e2e.test.ts`).
 - `tests/gl/frame-border.browser.test.ts` (revised before Stage 2, on
   2026-11-24): the shader equals the mirror at zero tolerance with the frame
   border on and off, in every palette row, at even and odd margins; a context
@@ -979,6 +1011,18 @@ runs them). They are Node tests that drive the built page through the
   `HURT_TICKS`, its pixels redder on screen (darker in mono), and killed on
   tick 26, held in its last live typeset's cells (tick 25's) until M (40).
   The Look's `hurtBorder` is read through the hook's Session getter.
+- **The map on screen** (revised before Stage 2, on 2026-11-28, at the
+  user's request): `map` holds every pixel of the map's square to the CPU
+  mirror of the twin's frame with its map (`MirrorInput.map`), behind the
+  start dialog (exactly the mirror's channels halved by the backdrop) and
+  after Start, while Shift+ArrowLeft turns it 30 ticks (the arrowhead on the
+  same device pixels), on walk-route's path where the drawn rooms change at
+  the corridor's mouth (read from `Session.map`'s depths), on door-use's
+  path where the door's block goes on the frame its cell opens, on a walk
+  into the keys room (the locked doors' marks while shut, key 1's sign gone
+  on the frame it is taken), and in mono (F6); `prod` holds the production
+  build's square to the mirror of a Node twin's frame at the canvas's
+  backing-store size, while the page's own pumped loop turns it.
 - **At every step** the aim mark is checked (in `start`, `paused` and after
   every advance: both cells hold it, and the text shows it where it wins the
   composite), and after every keyboard tick that fires, the next frame holds
@@ -1054,8 +1098,10 @@ half strafes in one stream; and `stress-arena` with a layout
 change to the tallest preset during the warm-up. The refill puts rifle shots
 into stress-arena's windows too (dry from tick 1,004 of the looped stream).
 Per typeset the tool reads what main.ts reads, `hurtBorder`, `immortal`,
-`kills`, `ammoState`, `immortalHits` and `wouldHealth` among them
-(`tests/tools/bench-alloc.test.ts` pins the list). Each case runs 4,500 warm-up typesets,
+`kills`, `ammoState`, `immortalHits` and `wouldHealth` among them, and the map
+the Session draws on every typeset, `session.map`'s plate (revised before Stage
+2, on 2026-11-28, at the user's request; `tests/tools/bench-alloc.test.ts` pins
+the list). Each case runs 4,500 warm-up typesets,
 `gc()`, then 3,000 typesets with no minor GC and at most 64 KB of heap growth.
 It lowers V8's tier-up thresholds (`V8_FLAGS` in the tool): the check is about
 the optimized steady state, which the once-a-frame functions reach only after
@@ -1261,11 +1307,14 @@ bit, health) and the shot record (in the snapshot), so a re-render,
 - **The aim mark** (`src/core/typeset/aim.ts`): `-` on a grid with an odd row
   count, `_` on an even one, on row `(rows − 1) >> 1`, one cell either side of
   the aim cells (columns `((cols − 1) >> 1) − 1` and `(cols >> 1) + 1`), never on
-  them; role `aim` (16), marker white. It is the composite's one exception
-  (`cells/buffer.ts OVERLAY_OVER_ACTOR`): it beats a creature body, while a
-  letter, a warning, a projectile, the lock-on marker and a pickup show through
-  it, as everywhere the layers are composited (copy, goldens, plane hashes, the
-  shader and its mirror, the flash checker).
+  them; role `aim` (16), marker white. It is the scene and overlay
+  composite's one exception (`cells/buffer.ts OVERLAY_OVER_ACTOR`): it beats a
+  creature body, while a letter, a warning, a projectile, the lock-on marker and
+  a pickup show through it, as everywhere the layers are composited (copy,
+  goldens, plane hashes, the shader and its mirror, the flash checker). The map
+  in the lower-right corner, drawn over that composite, is origin R5's second
+  exception, with a table of its own (below, The map; revised before Stage 2,
+  on 2026-11-28, at the user's request).
 - **The shot trace and impact marks** (`src/core/typeset/shots.ts`), from the
   shot record's `ShotView` and the player's shells: each rifle shot's trace at
   ages 0-3 (4 ticks, so each shot of a 10/s burst shows its own; 2 typesets at
@@ -1302,6 +1351,143 @@ bit, health) and the shot record (in the snapshot), so a re-render,
   and 11520×2160 have 1): at the headroom gain they raise runs there that
   already WARN or FAIL. A change that brightens surfaces re-checks them there
   (below, Flash safety).
+
+## The map (revised before Stage 2)
+
+Revised before Stage 2, on 2026-11-28, at the user's request (origin R25): a
+map of the level in the 3D view's lower-right corner, heading-up, of the
+player's room and the rooms within two doorways of it, with their enemies as
+dots and their pickups and keys as marks. The Session draws it on every
+typeset, in every build; the GPU sink draws it over the cells. **Read it as
+`session.map`:** it is in no cell, so `frame('cells')`, `frame('text')` and
+copy, the frame goldens, the plane hashes and the R3 lint never see it.
+
+- **`Session.map`** (`render/map-plate.ts MapView`), the same object on every
+  read, allocating nothing:
+  - `rect`, the square in cells: 2h columns by h rows from column `c0`, row
+    `r0`, flush with the grid's lower-right corner. `mapRect` makes h 30% of
+    the rows, floored (`rows * 0.3`), at least `MAP_ROWS_MIN` (3) and at most
+    `MAP_ROWS_MAX` (12), its top row under the last edge-mark row (the edge
+    marks' rows straddle the aim mark's) and its left column a column right
+    of the widest weapon's footprint at its size (the fist fits inside the
+    guns'). h is 0, no map, with no weapon (under 9 rows, under `#hint`'s 40
+    columns, or with a probe view, the dev bakeoff) or when fewer than 3 rows
+    fit. On the e2e page's 106x28 grid it is 8 rows from row 20 at column 90,
+    on 106x29 from row 21.
+  - `plate`: `size`, the side in font px, 12 a map row (0 with no map; at
+    most `MAP_MAX`, 144), and `px`, the pixels, row-major with stride `size`,
+    the first size² bytes of a `MAP_MAX²` array: 0 black, where the sink
+    keeps its ground (black, or the frame border's band), else a palette
+    entry + 1, drawn in the frame's palette row as a glyph's `fg` is. Beside
+    them `depth`, each level cell's depth in rooms from cell `at`, the
+    player's at the last typeset.
+  - `kinds`, one `RoomKind` a level cell (`render/map-rooms.ts roomKinds`,
+    once per session, on the pristine level, every door open): 0 `solid`
+    (rock), 1 `room` (a room's core or one of its nooks), 2 `corridor`, 3
+    `doorway` (a gap or a door, shut or open). A free cell inside a fully free
+    3×3 block (`CORE`) is a room's core and touching cores are one room; each
+    4-connected set of the other free cells is a gap if it is at most `SHORT`
+    (3) long and touches two rooms or more, a nook of its room if it touches
+    one, and a corridor otherwise, whatever its bends; door cells are
+    doorways. Two touching cells of one kind are in one room or corridor, so
+    no room ids are kept. Every step is symmetric in x and y.
+- **The depths** (`roomDepths`, run again only when the player's cell
+  changes, a pure function of that cell): 0 the player's room (in a doorway,
+  the doorway and every room it joins), 1 and 2 the rooms one and two
+  doorways or corridor mouths away, 3 each whole doorway out of a depth-2
+  room, `UNREACHED` (255) the rest, rock included.
+- **The raster** (`drawMap`, on every typeset, after the typesetter and the
+  door look; allocation-free, its doubles through `plate.sc`):
+  - a disc of radius `mapRadius(size)`, size/2 − `BORDER_FONT_PX` − 1 font
+    px, inside a 1-px rim in metal shade 1, so nothing lies in the frame
+    border's band; the square's corners are black. `MAP_K` (3) font px a
+    world cell, `MAP_K_SMALL` (2) on a plate under 72 px (a map under 6
+    rows);
+  - heading-up: a world point (dx, dy) from the player at yaw θ (x east,
+    y south) is the plate point u = c + k·(dy·cosθ − dx·sinθ), t = c −
+    k·(dx·cosθ + dy·sinθ), c = size/2, the sine and cosine from
+    `math/detrig.ts`, so ahead is up and the player's right is right;
+  - over every cell at depth 3 or less: each side that faces rock in the
+    pristine level as a 1-px line in stone shade 2, and a shut door (its
+    ceiling at its floor in the live grid) filled in wood shade 2, its sides
+    and lines 1/(2k) of a cell apart; an open door is a gap;
+  - then, each upright in a 1-px black halo and each later one clipping the
+    earlier where they meet: the untaken pickups at depth 2 or less (`+`
+    health, `=` ammo, a drop too, a shield armor, in pickup shade 1; keys 1-3
+    as `!` `?` `&` in keyA 3, keyB 0 and keyC 0); each shut locked door at
+    depth 3 or less, two wood-2 bars and then its key's sign in its key's
+    entry; the live creatures at depth 2 or less, 2×2 dots in threatA 0 (the
+    gunner) or threatB 0 (the spitter); last the notched arrowhead, marker
+    white, at the centre, pointing up;
+  - the cap: a plate cell (the 6 × 12 font px over a grid cell) whose
+    values weigh `BUDGET` (7,100) per mille or more, each value its colour's
+    relative luminance in the brightest of the 8 palette rows, rounded up
+    (`MAP_WEIGHTS`: walls 112, doors 113, pickups 338, the keys 311, 674 and
+    372, the dots 395 and 409; the rim and the arrowhead never change and
+    weigh 0), loses its wall and door pixels, then its marks' pixels in scan
+    order, until it is under it. So no plate cell can move by `FLASH_DELTA`.
+    On the committed replays it acts only on key-doors' 108-px map, on 25
+    ticks between 662 and 1224, dropping only door bars and wall pixels; the
+    heaviest cell it leaves alone there is 0.0985.
+- **What shows through** (`render/map-pierce.ts`, which imports only
+  `cells/roles.ts`): `MAP_PIERCE`, `[Role.creatureLetter, Flag.reverse]` (a
+  hitscan warning) and `[Role.projectileHead, 0]`. In the map's square the
+  plate wins over the scene and the overlay, but where the scene cell's role
+  and flags match a row. The shader takes `mapPierceMacro()`'s `MAP_PIERCES`
+  after `glslDefines()`, and the CPU mirror and the flash checker call
+  `mapPierces`, so the three agree, and a sweep over every scene role and
+  flag set holds them to it.
+- **The sink.** main.ts's uploadCurrent and the harness call
+  `renderer.upload(cells, overlay, session.map.plate)`; the renderer keeps it
+  in an R8UI 144×144 texture on unit 4 (one `texSubImage2D` of size² bytes),
+  sets `uMapH`, the map's rows, and keeps the last plate for a context
+  restore. `render/frag-mirror.ts` takes it as `MirrorInput.map`, and
+  `tests/gl/map-sink.browser.test.ts` holds the real shader to the mirror
+  byte for byte with the map, in Chromium and WebKit.
+- **The hash column.** `replay/run.ts` records `mapHash(session.map.plate)`
+  after the five planes on every tick: fnv1a32 of the plate's side, one
+  byte, then its size² bytes (with no map, of the side 0 alone). The hash
+  files are `replay-hashes-v2` (above, Replays), so every replay compares the
+  map on every tick in Node, Chromium and WebKit.
+- **The map's goldens** (`tests/golden/map/<scene>.map.txt`, written by
+  `golden:accept` in Node with `dev-formats.ts mapGolden`, compared in Node
+  and both browsers): `map-format=1`, then `replay=<name> tick=<n>
+  layout=<preset> size=<side> k=<font px a world cell, '-' with no map>`,
+  then `size` lines of `size` characters, `.` black and else the base-64
+  digit of the palette entry. Seven scenes: `start.pixel4a-portrait` and
+  `-landscape` (turn-sweep at tick 0), `stress-arena.reduced-flash` and
+  `-motion` (tick 60), `turn-sweep.tick-100`, `crowd-alert.tick-930` and
+  `door-use.tick-205` (the door open). Beside them
+  `tests/golden/map/rooms-<level>.txt` pictures each committed level's kinds
+  (`map-rooms-format=1`), and `tests/golden/render/map.pixels.txt` draws a
+  plate of every mark through the mirror at 2× and 3×.
+- **The flash checker** (`replay/flash-check.ts`; `observeFlashFrame(c,
+  view, overlay, map)`, which `runFlashCheck` gives `session.map`): in the
+  map's square a cell's luminance is the mean of its plate cell's 72 font px
+  in the frame's palette row, with no surface gain, unless `mapPierces` lets
+  the scene cell through; and it keeps the identity of the scene cell under
+  it (its entity and role when it is an actor or an outline, else 0), so a
+  creature letter that turns into a warning under the map changes in place
+  and counts as it does anywhere. Since the cap keeps every plate cell under
+  `FLASH_DELTA`, the identity never excuses a change of the plate.
+- **No options, no state.** The map reads no render option (it keeps
+  turning under reduced motion; the palette row recolours it), and it is a
+  pure function of encoded sim state (the live grid's doors, the player's
+  position and yaw, the `ActorView`, the `PickupView`), the pristine level
+  and the layout: nothing of it is in the snapshot (`SNAPSHOT_VERSION` stays
+  7). A twin restored at every tick draws the uninterrupted run's plate, so
+  does a fresh Session restored at the last, and a restore into another grid
+  draws the layout change's (`tests/session/map.test.ts`).
+- **The tests:** `tests/render/map-rooms.test.ts` (the kinds on every
+  committed level and on 3,000 random plans, the same under transposition
+  and mirroring, and the depths equal to a room-graph search from every open
+  cell), `tests/render/map-plate.test.ts` (the square on every layout, the
+  marks, the halo, the stamp order, the cap's fixtures, the colours'
+  weights, and the wall's door entries equal to the map's),
+  `tests/session/map.test.ts`, `tests/gl/map-sink.browser.test.ts`,
+  `tests/determinism/hashes.shared.test.ts` and `map-goldens.shared.test.ts`,
+  `tests/replay/flash-check.test.ts`, and `tests/e2e/map.e2e.test.ts` and
+  `prod.e2e.test.ts` (below, End-to-end tests).
 
 ## Flash safety (task 1.8)
 
@@ -1393,11 +1579,29 @@ bit, health) and the shot record (in the snapshot), so a re-render,
   user's request) are page DOM, so the checker never sees them, and neutral
   (R = G = B), so never red. They are bounded by area: their largest summed
   area in any 341 × 256 CSS px window stays under 21,824 CSS px² at every
-  breakpoint (`tests/gl/status.browser.test.ts`; at most 20,801, 95.3%, with
-  both one-line boxes of a view 2560 or 3840 px wide and under 300 px tall),
+  breakpoint (`tests/gl/status.browser.test.ts`; at most 15,724, 72.0%, in
+  WebKit, 15,313 in Chromium, the signal stacked above the counter at 20 px;
+  revised before Stage 2, on 2026-11-28, at the user's request: with the
+  signal at the bottom right it was 20,801, both one-line boxes of a view
+  2560 or 3840 px wide and under 300 px tall, a pair no window holds now),
   and a label appears or goes only on an edge-triggered event (Shift+I, a dry
   spell's start or end). The flash solution's gap 8 has the steps and the
   accepted gap: the bound reserves nothing for the cells' own flashes.
+- **The map is flash-safe by construction** (revised before Stage 2, on
+  2026-11-28, at the user's request; above, The map): its cap keeps every
+  plate cell's mean, the checker's model of a covered cell, under
+  `FLASH_DELTA` in every palette row, and its square is fixed per layout, so
+  the headroom gain never applies to it. Its fixtures (`tests/render/map-plate.test.ts`,
+  `tests/replay/flash-check.test.ts`): a crowd of 30 within 2 cells and a
+  door checkerboard (uncapped, cells of 0.1179 and 0.1116) stay under
+  `BUDGET` in every cell at every size, 72 headings and all 8 rows; the
+  crowd under the map at N_thr 1 makes 0 transitions in all 8 rows, and its
+  white twin (every changing plate pixel white, no cap) FAILs in all 8; a
+  warning toggling under the map counts its 20 transitions as it does
+  outside; and on the DPR-1 monitors the map adds no transition to the
+  stress, dry, crowd and turn replays, whose white twins FAIL at N_thr 1 (8
+  to 16 a second). With the checker compositing the map, `npm run flash`
+  keeps every verdict; six headroom runs are calmer.
 - **The frame border is never a flash per pixel** (revised before Stage 2, on
   2026-11-24): every pixel it changes goes from black to `BORDER_FG`, whose Y
   is at most 0.0890 in every palette row (under `?cvd=d`), under
@@ -1461,7 +1665,10 @@ bit, health) and the shot record (in the snapshot), so a re-render,
   `__glyph.copy()` takes the same path.
 - **Copy as text never includes the key legend** or the labels over the view
   (IMMORTAL, the kill counter and the out-of-ammo signal): the text is the
-  frame, and they are page DOM outside it. The legend is `user-select: none`, so a
+  frame, and they are page DOM outside it. Nor the map in the view's
+  lower-right corner (revised before Stage 2, on 2026-11-28, at the user's
+  request; above, The map): the sink draws it over the cells, so in its corner
+  the copy holds the 3D view's cells under it. The legend is `user-select: none`, so a
   stray double-click on it selects nothing and Ctrl/Cmd+C still copies the
   frame, not a key name (`tests/gl/legend.browser.test.ts`).
 - The manual paste checks (Discord, Slack, VS Code, TextEdit) are
