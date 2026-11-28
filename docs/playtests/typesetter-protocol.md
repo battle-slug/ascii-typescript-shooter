@@ -38,7 +38,8 @@ These exist:
 - the Stage 1 creatures, alert states, hitscan warnings and projectiles;
 - the creatures' art at its six sizes and five poses, the red hit, the dying hold and the red frame border (revised before Stage 2, on 2026-11-24, at the user's request);
 - ammo's own look (`{=}`), the kills' drops, the out-of-ammo signal, the automatic switch, the slow refill, the fist and the kill counter (revised before Stage 2, on 2026-11-26, at the user's request);
-- the map in the view's lower-right corner, heading-up, two rooms deep, with the out-of-ammo signal moved to the bottom left above the kill counter (revised before Stage 2, on 2026-11-28, at the user's request).
+- the map in the view's lower-right corner, heading-up, two rooms deep, with the out-of-ammo signal moved to the bottom left above the kill counter (revised before Stage 2, on 2026-11-28, at the user's request);
+- the doors, locked doors, switches and lifts drawn apart from the wall, each door framed and each locked door showing its key's sign in its key's colour (revised before Stage 2, on 2026-11-28, at the user's request).
 
 Two things are still missing:
 - the preview deploy, which is written up in [../testing/preview-deploy.md](../testing/preview-deploy.md) but not set up yet;
@@ -55,9 +56,9 @@ From `levels/typesetter-test.txt` (`[scenes]`, in cells; x grows east, y grows s
 | `dark` | 28 2 37 11 | the visibility rule: alerted shown, unalerted only inside the darkness floor range | 1 |
 | `lamp` | 40 2 45 7 | a flickering lamp changes surfaces only, never creatures, projectiles, pickups or warnings | 1 |
 | `corridor` | 2 14 77 15 | maximum range; the far hitscan gunner at (76.5, 14.5); fog; strafing | 1 |
-| `door`, `switch`, `lift` | 6 16 8 17; 3 28; 10 21 11 21 | the interactive glyphs, a door opening, a lift moving | 1 (edges 2) |
+| `door`, `switch`, `lift` | 6 16 8 17; 3 28; 10 21 11 21 | the interactive glyphs, a door's frame, a door opening, a lift moving | 1, the door frames too since before Stage 2, on 2026-11-28, at the user's request (other edges 2) |
 | `stairs`, `ledge`, `window` | 17 24 24 26; 22 18 25 23; 31 19 33 21 | height steps, a ledge, seeing through a window | 1 (edges 2) |
-| `keys`, `pickups` | 33 18 49 28; 36 29 46 31 | the three key doors `! ? &`, key pickups, pickup forms | 1 |
+| `keys`, `pickups` | 33 18 49 28; 36 29 46 31 | the three key doors `! ? &` (from the keys room facing south, `&` on the left and `!` on the right), framed, key pickups, pickup forms | 1 |
 | `crowd` | 55 20 62 25 | 7 creatures behind a see-over sill | 1 |
 | `stress` | 50 32 77 57 | 12 enemies, 20 projectile spawners, 4 dynamic lights | 1 |
 | `bakeoff` | 2 32 30 53 | unused: the font trials run on `levels/bakeoff.txt` (device protocol, section 2) | — |
@@ -71,9 +72,9 @@ Every tester plays the same routes in the same order, so the recordings compare.
 | **R1 Three rooms** | Start (3.5, 6.5), yaw 0. Walk east along y = 6.5 through `lit`, `dim` and `dark` to (36.5, 6.5). Look at the centre of each room: (8, 6.5), (21, 6.5), (33, 6.5). | 2 creatures per room. Call each one as it becomes visible. |
 | **R2 Lamp** | From (36.5, 6.5) north-east through the gap at (38.5, 4.5) into `lamp`; stand at (42.5, 4.5) for 5 s; return. | Say whether anything other than walls and floor flickers. |
 | **R3 Corridor** | Back west to (6.5, 6.5), south through (6.5, 12.5) to the corridor at (6.5, 14.5); face east; strafe side to side with Shift while walking east to (40.5, 14.5); turn around; return to (6.5, 14.5). | The far gunner is visible when alerted. |
-| **R4 Mech** | From (7.5, 15) south through the door (7, 16–17) into the mech room; use the switch at (3, 28); ride the lift at (10.5, 21). | Name the door, switch and lift glyphs when first seen. |
+| **R4 Mech** | From (7.5, 15) south through the door (7, 16–17) into the mech room; use the switch at (3, 28); ride the lift at (10.5, 21). | Name the door, switch and lift glyphs when first seen: since before Stage 2 (on 2026-11-28, at the user's request) the door is a field of `=` framed by `[ ]` with a `_` lintel on the room's side, the switch's face a field of `^` and the lift's riser and top fields of `~`. |
 | **R5 Heights** | From the corridor south through (19.5, 16.5); climb the stairs (17–24, 24–26) to the ledge (23.5, 20.5); look east through the window (32, 20). | |
-| **R6 Keys** | From the corridor south through (40.5, 16.5); take the keys at (35.5, 20.5), (39.5, 20.5) and (43.5, 20.5); open the key doors on the south wall (row 28, x = 37, 41, 45); walk over the pickups (36–46, 29–31). | Name each key's door before opening it. |
+| **R6 Keys** | From the corridor south through (40.5, 16.5); take the keys at (35.5, 20.5), (39.5, 20.5) and (43.5, 20.5); open the key doors on the south wall (row 28, x = 37, 41, 45); walk over the pickups (36–46, 29–31). | Name each key's door before opening it: since before Stage 2 (on 2026-11-28, at the user's request) each locked door is a framed field of its key's sign, `!`, `?` or `&`, the symbol inside the key's braces, in its key's colour. |
 | **R7 Crowd** | From the corridor south through (58.5, 16.5) to (58.5, 18.5), facing south (yaw 90) over the sill. Look for 5 s, then fire once to alert the pen and look for 5 s more. | Scored separately (below). |
 | **R8 Stress** | From the crowd room south through (60.5, 29.5) into `stress`; circle-strafe around (63.5, 44.5) with continuous turning for 60 s, at full speed: with Shift. | Threat calls continue; also the perf route. Holding Shift, a strafe key and the opposite turn key (A with Right, or D with Left) circles the point about 2.3 cells ahead, as before Shift existed; tap the turn key for a wider circle. |
 
@@ -114,7 +115,7 @@ Added before Stage 2, when the weapon art, the aim mark, the shot trace and immo
   1. take a hit while mortal (the lit room's gunner lands its first shot within a second of Start), so the health is below 100;
   2. press Shift+I;
   3. take key1 at (35.5, 20.5) (keys are still taken in immortal mode);
-  4. in the same room, face the `!` door in its south wall at (37, 28) and press E;
+  4. in the same room, face the `!` door in its south wall at (37, 28), the framed field of `!` on the right of the three as the room faces south (drawn so since before Stage 2, on 2026-11-28, at the user's request), and press E;
   5. step onto the health pack: it stays on the floor, the dev readout's `HP` stays put, and the box's `HP` does not rise;
   6. press Shift+I again where you stand: the pack is taken at once.
 
@@ -176,6 +177,18 @@ Added before Stage 2, on 2026-11-28, when the map in the view's lower-right corn
 
 Pass: every tester names each mark in colour and monochrome, finds the nearest dot's direction within about 1 s, and reports no discomfort. A no gets a note with the replay and tick.
 
+### Doors, locked doors, switches and lifts (all blocks)
+
+Added before Stage 2, on 2026-11-28, when the doors arrived at the user's request ("I cannot find the door that the key opens. The doors should be clearly distinguishable on the wall. It should be also distinguishable on the map."; origin R7, R1's door frames; the plan's Phase 1 status, "Doors you can find, on the wall and on the map"). Every door is a field of its reserved sign, framed by door-brown brackets `[ ]` on the wall beside it and a lintel `_` above it where the room is taller: `=` on a plain door, and on a locked door its key's sign, `!`, `?` or `&`, the symbol inside the key pickup's braces, in the key's colour. A switch's face is a field of `^`, a lift's riser and top fields of `~`. On the map a shut door is a door-brown block in the wall's line, a locked door its key's sign between two bars, an open door a gap. Nothing changes once a key is held. In each block the developer asks and notes the answers:
+- **Find the key's door** (the user's item; portrait phone and desktop blocks, in colour and in the monochrome block). In the keys room (R6), the tester takes one key, not told which door it opens, then finds its door, first on the wall and then on the map, and says "there" at each. Time each from the take to the call (the replay's ticks against the call), and note a wrong door. Repeat with another key in mono.
+- **A door reads as a door** near and far, shut, opening and open: R4's mech-room door from the corridor (no lintel on that side, the posts close it) and from the mech room, the keys room's three from the room and from the corridor at about 13 cells (where they are their signs under their lintels, with no brackets), and an open door's frame around the gap. The tester names each: door, locked door (which key), switch, lift.
+- **`&` against `#`** (the monochrome block, a phone at arm's length): the `&` door, beside the keys room's lit wall, where the wall draws `#` close up at a grazing angle. The tester says whether the `&` field ever reads as wall. `&` is the reserved glyph the legibility screen rates closest to `#`.
+- **`^` and `~` beside their look-alikes:** the switch's `^` field (R4) with a shot's impact mark `"` beside it (fire at the wall next to the switch), and the lift's `~` field with the aim mark's `-` and a projectile trail's `-` near it. The tester says whether either is ever taken for the other. If a playtest finds `&`, `^` or `~` unreadable, the fallback, a 2-cell pattern or a new glyph, is the user's choice; note which and where.
+- **A shut door on the map in black-and-white mode** (the monochrome block): door-use's plain door seen on the map from the corridor and from the mech room. In mono its block is the wall's grey, a filled block in the thin wall line; the tester says whether it reads as a door.
+- **A door in a dark room:** no door on the test level stands in a dark room, so this item runs on the first level that has one, and meanwhile on the dimmest door there is. The tester says whether a door in dim light still reads: the frame and a plain door dim with their wall, a locked door's sign keeps its key's colour, and in total darkness a door is blank like its wall.
+
+Pass: every tester finds each key's door on the wall and on the map, in colour and in mono, and names every door kind. A no gets a note with the replay and tick.
+
 ### Turning and strafing (all blocks)
 
 After each block, ask: "Did anything make you uncomfortable, dizzy or tired? Did the walls seem to crawl or shimmer while you strafed? Did the view step or jump while you turned?" Pass: no tester reports discomfort, nobody reports crawling walls, and nobody sees stepping while turning at either keyboard rate, without Shift and with it (origin R12).
@@ -232,6 +245,8 @@ Total noticed: ___ / 10 (pass ≥ 9).
 **The slow turn and Shift** (per block): far gunner by taps, shots ___ seconds ___ (portrait and desktop)  half turn without Shift ______ with Shift ______  Shift released near a target slows enough ☐  start too sticky? ______ cruise ______ strafe ______  Shift found unprompted ☐  accidental C or I with Shift held: ______  Windows, a minute of right Shift: Filter Keys question? ______
 
 **The map** (per block): nearest dot's direction ≤ 1 s ☐ mono ☐  nearest `=` found ☐  marks named: enemy ☐ health ☐ ammo ☐ armor ☐ keys ☐ shut door ☐ locked door ☐ (told from its key ☐)  dots seen on the phone ☐  reads while turning: slow ☐ Shift ☐ reduced motion ☐  discomfort at Shift's rate? ______  size and scale: ______  corner hides something? ______  window or sill misleading? ______  walls in daylight ☐  floor-device frame time: ______
+
+**The doors** (per block): key's door found on the wall ___ s, on the map ___ s, mono ___ s / ___ s  wrong door? ______  door kinds named near ☐ far ☐ opening ☐ open ☐  `&` against `#` in mono reads ☐  `^` against `"` ☐  `~` against `-` ☐  shut door on the mono map reads ☐  dim-room door reads ☐  notes: ______
 
 **Comfort** (per block): discomfort? ______  crawling or shimmering walls? ______  stepping while turning without Shift? ______ with Shift? ______
 
