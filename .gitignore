@@ -4,8 +4,79 @@ coverage/
 .vite/
 *.log
 .DS_Store
-/perf-exports/
-/test-results/
-/playwright-report/
+perf-exports/
+test-results/
+playwright-report/
 .tsbuild/
 dist-size/
+
+# Editors: vim swap and undo files, backups, Emacs autosaves and locks
+*.sw[a-p]
+.*.sw[a-p]
+*~
+*.un~
+\#*#
+.#*
+Session.vim
+.netrwhist
+
+# macOS and Windows metadata
+._*
+.AppleDouble/
+.Spotlight-V100/
+.Trashes/
+.fseventsd/
+Thumbs.db
+desktop.ini
+
+# IDEs, tags and merge leftovers
+.idea/
+*.iml
+.vscode/
+.history/
+.fleet/
+/tags
+/TAGS
+/GTAGS
+*.orig
+*.rej
+*.bak
+
+# Secrets
+.env
+.env.*
+!.env.example
+.envrc
+.dev.vars
+*.pem
+.netrc
+.git-credentials
+.pypirc
+
+# Build output and caches
+*.tsbuildinfo
+*.map
+blob-report/
+__screenshots__/
+.vitest-attachments/
+.wrangler/
+.cache/
+.eslintcache
+
+# Profiles, traces and logs
+*.cpuprofile
+*.heapsnapshot
+trace.zip
+Trace-*.json
+npm-debug.log*
+
+# Tool output and the default export names
+gate.json
+/*.replay.txt
+perf-20*.json
+glyph-20*.replay.txt
+glyph-font-trial-20*.json
+
+# Agent state
+.claude/settings.local.json
+CLAUDE.local.md
