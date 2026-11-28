@@ -1535,9 +1535,16 @@ copy, the frame goldens, the plane hashes and the R3 lint never see it.
     372, the dots 395 and 409; the rim and the arrowhead never change and
     weigh 0), loses its wall and door pixels, then its marks' pixels in scan
     order, until it is under it. So no plate cell can move by `FLASH_DELTA`.
-    On the committed replays it acts only on key-doors' 108-px map, on 25
-    ticks between 662 and 1224, dropping only door bars and wall pixels; the
-    heaviest cell it leaves alone there is 0.0985.
+    On the committed replays it acts only on key-doors, on a plate cell that
+    holds the `?` or the `&` door's sign, its bars and its closet's pickup,
+    and there it drops only door bars and wall pixels: on 25 ticks between
+    662 and 1224 at the replays' header layout, `pixel4a-portrait`'s 108-px
+    map (12 more of the 17 presets have it), and on the same 25 at 132 px
+    (`iphone11-portrait`); on 31 between 634 and 1623 at 120 px
+    (`iphone11-landscape` and `iphone11-landscape-safe`); on 12 between 772
+    and 1147 at 72 px (`a51-landscape`); and never on the 1366×216 stage's
+    36 px. The heaviest cell it leaves alone is 0.0985 at each of the four
+    sizes it acts on.
 - **What shows through** (`render/map-pierce.ts`, which imports only
   `cells/roles.ts`): `MAP_PIERCE`, `[Role.creatureLetter, Flag.reverse]` (a
   hitscan warning) and `[Role.projectileHead, 0]`. In the map's square the
