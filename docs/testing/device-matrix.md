@@ -114,7 +114,7 @@ Revised before Stage 2, on 2026-11-24, at the user's request: the creatures' art
 Revised before Stage 2, on 2026-11-26, at the user's request: ammo's look, the drops, the out-of-ammo signal, the switch, the refill, the fist and the kill counter, also checked in Firefox by hand, and after any change to `src/web/ui/status.ts`, `src/core/input/status.ts`, `src/core/sim/actors.ts` or `src/core/typeset/weapon.ts`:
 
 - [ ] `KILLS 0` shows at the bottom left from the first frame, behind the start dialog too, and counts each kill.
-- [ ] With immortal mode on, held Space with the rifle runs the ammo down: `LOW AMMO` / `2 needs 5` at 5 rounds, then `OUT OF AMMO` / `+5 in 5s` / `3 fist` at the bottom right, counting down a second at a time; 5 s later the 5 rounds turn it to `LOW AMMO` in place, never hidden in between. 2 does nothing then.
+- [ ] With immortal mode on, held Space with the rifle runs the ammo down: `LOW AMMO` / `2 needs 5` at 5 rounds, then `OUT OF AMMO` / `+5 in 5s` / `3 fist`, stacked above `KILLS n` at the bottom left and left-aligned with it (revised before Stage 2, on 2026-11-28, at the user's request: it was at the bottom right, where the map is now), counting down a second at a time; 5 s later the 5 rounds turn it to `LOW AMMO` in place, never hidden in between. 2 does nothing then.
 - [ ] 3 shows the fist resting one row low; Space strikes, the fist rising and falling back inside its place, and two blows kill a gunner within reach, whose 10 rounds lie where it fell as `{=}` (or `$` far off) and are taken by walking onto them.
 - [ ] The level's ammo pickup draws `{=}` near, health and armor `{+}`.
 
@@ -122,7 +122,23 @@ Revised before Stage 2, on 2026-11-26, at the user's request: the keyboard turns
 
 - [ ] Firefox by hand, both rates: Left held turns slowly, starting fine and speeding up; with Shift held it turns at the full rate at once, and A or D strafe half as far without Shift. W, S, Up and Down move the same with Shift and without.
 
+Revised before Stage 2, on 2026-11-28, at the user's request: the map in the view's lower-right corner and the doors drawn apart from their walls, also checked in Firefox by hand, and after any change to `src/core/render/map-*.ts`, `src/core/render/door-look.ts`, `src/web/gl/shader.ts`, `src/web/gl/renderer.ts` or `src/web/ui/status.ts`:
+
+- [ ] The map, round, at the lower right of the view, turns as Left and Right turn the view, slowly and with Shift, its white arrowhead fixed at the centre pointing up, and slides as W walks; walking from the lit room into the corridor changes the rooms it draws.
+- [ ] On it: a shut door's brown block (the mech-room door), a locked door's sign between two bars in its key's colour (the keys room), each enemy a dot that goes at its kill, and each key's sign that goes when the key is taken.
+- [ ] Behind the pause dialog the map is dimmed with the view, and Shift+C's copied text holds no map: in its corner the copy holds the 3D view's cells.
+- [ ] The doors on the wall: the mech-room door a field of `=` framed by `[ ]` (with a `_` lintel from the mech room's side), the keys room's three a framed field each of `&`, `?` and `!` from left to right facing south, each in its key's colour; E at the mech-room door opens it, the leaf rising out of the view while the frame stays; the switch's face `^` and the lift's `~`.
+
 Note the Firefox version and the OS in the stage gate notes.
+
+## Every phone: the map
+
+Revised before Stage 2, on 2026-11-28, at the user's request (origin R25). Browser and e2e CI draw the map in Chromium and WebKit on a desktop page, so on each phone in the matrix, with its paired keyboard, upright and sideways, through the preview deploy ([preview-deploy.md](preview-deploy.md)):
+
+- [ ] The map is round, at the lower right of the view, above the key strip and right of the gun, clear of the rounded corners, the notch and the home indicator; on the iPhone sideways, inside the safe area too.
+- [ ] The arrowhead stays put while ArrowLeft and ArrowRight turn the view, slowly and with Shift; walking slides the map; rotating the phone moves the map to the new corner on the next frame.
+- [ ] At arm's length the enemy dots and the pickup marks are seen at all (the playtest protocol's map items judge them).
+- [ ] The out-of-ammo signal, when it shows, sits at the bottom left above `KILLS n`, clear of the map and the gun.
 
 ## Every browser and device: the two keyboard rates and Shift
 
