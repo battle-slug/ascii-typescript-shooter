@@ -471,7 +471,7 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
     test: T.doorsKeys,
   },
   { id: 'door-key-colour', file: DOOR_LOOK, find: 'Family.keyB * 4', replace: 'Family.wood * 4', breaks: "key 2's door's sign `?` in door brown, not its key's entry", test: T.doorsKeys },
-  { id: 'door-posts', file: DOOR_LOOK, find: 'POST_STEP = 0.125', replace: 'POST_STEP = 0', breaks: 'no ray step is small enough for a post: no door has its frame', test: T.doorsOpen },
+  { id: 'door-posts', file: DOOR_LOOK, find: 'POST_STEP = 0.125', replace: 'POST_STEP = 0', breaks: 'no ray step is small enough for a post: no door has its posts (the lintel stays)', test: T.doorsOpen },
   {
     id: 'door-top',
     file: SESSION,
