@@ -22,6 +22,13 @@
 //   closets' pickups 2 cells behind their shut doors), the later in the stamp order clips the earlier: at 108 px
 //   every locked door keeps every pixel, at 36 px door 2 loses at most 5 of its 15 to door 3, and each closet's
 //   pickup is whole once its door opens;
+// - the wall's doors (render/door-look.ts) and the map's door marks share their colours: each locked door's sign on
+//   the wall is in MAP_KEY's entry for its key, the wall's frame as drawn and a plain door's sign are MAP_DOOR's
+//   family, and each key pickup's sign, read from a typeset frame, is in its door sign's family (the controls: key
+//   2's map entry moved to keyC, and the wall's `?` moved to keyC, each fail);
+// - a 1-cell shut plain door's block against an enemy dot, on a level copy whose `?` door is plain: at 24 headings at
+//   2 and 3 px a cell the 5 × 5 ink windows centred on them differ by at least 3 px, counting the block's wall contact
+//   and the dot's black halo (the control: the door drawn as the dot's bitmap in its halo fails);
 // - two rooms deep: a room three links away inside the disc draws nothing, the rooms one and two links away draw
 //   their walls, and every creature and pickup in a shown room draws, out of sight too;
 // - the cap, flash safety by construction (R14): a crowd of 30 creatures within 2 cells of the player and a
@@ -38,11 +45,13 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import type { CellView } from '../../src/core/cells/buffer.ts';
 import { Flag, Role } from '../../src/core/cells/roles.ts';
 import { parseLevel, type Level } from '../../src/core/level/format.ts';
 import { LAYOUT_PRESET_IDS, presetLayout } from '../../src/core/layout/presets.ts';
 import { DEFAULT_RENDER_OPTIONS, optionBits, withOptions } from '../../src/core/options.ts';
-import { createActorView, createPickupView, PickupKind, Species, type ActorView, type PickupView, type WorldGrid } from '../../src/core/render/contracts.ts';
+import { createActorView, createPickupView, KEY_MASK, PickupKind, Species, Tag, type ActorView, type PickupView, type WorldGrid } from '../../src/core/render/contracts.ts';
+import { SIGN_FG, SIGN_GLYPH } from '../../src/core/render/door-look.ts';
 import { MAP_PIERCE, mapPierceMacro, mapPierces } from '../../src/core/render/map-pierce.ts';
 import {
   BUDGET,
@@ -76,6 +85,7 @@ import {
 import { roomKinds, UNREACHED } from '../../src/core/render/map-rooms.ts';
 import { BORDER_FONT_PX } from '../../src/core/render/pixel-map.ts';
 import { lumaForOptionBits } from '../../src/core/replay/flash-check.ts';
+import { createSession } from '../../src/core/session.ts';
 import { createWorld } from '../../src/core/sim/world.ts';
 import { FLASH_DELTA, WARN_MAX } from '../../src/core/tuning.ts';
 import { aimMarkCells } from '../../src/core/typeset/aim.ts';
@@ -826,6 +836,242 @@ describe('the keys room: its locked doors and the closets behind them', () => {
 
   it('the cap at 36 px: door 2 loses a whole bar in 16 of its 48 poses from the three spots, the sign never', () => {
     expect(marksThatMeet(36, THREE).get('locked door 2')).toEqual({ poses: 48, hit: 16, worst: 5, ink: 15, bars: 16, sign: 0 });
+  });
+});
+
+describe('the map’s door marks and the wall’s doors share their colours', () => {
+  // The wall's doors (render/door-look.ts, drawn over every typeset frame) and the map's door marks are one look in
+  // two views (origin R7; the map at the user's request): a locked door's sign takes on the wall the key entry its
+  // mark's sign takes on the map, the wall's door frame and a plain door's sign are door brown as the map's blocks and
+  // bars are, and each key's sign is in the family of the key pickup that opens its door, so a player who saw `{?}` on
+  // the floor looks for a `?` in that colour on the wall and on the map. Each tie reads what the views draw from: the
+  // tables at HEAD (door-look.ts SIGN_FG, MAP_KEY, MAP_DOOR), the wall's frame as a Session draws it, and the
+  // pickups' colours from a typeset frame (the typesetter keeps its pickup families to itself).
+  const TEXT = readLevel('typesetter-test');
+
+  /** The cells a Session on the level typesets on its first frame with the player at (x, y) facing `deg` (0 east, 90 south), on layout preset `layout`: the door look's pass included. */
+  function frameFrom(x: number, y: number, deg: number, layout: string): CellView {
+    expect(TEXT.match(/^player .*$/gm), 'the level has one player line').toHaveLength(1);
+    return createSession({ level: TEXT.replace(/^player .*$/m, `player ${x} ${y} ${deg}`), seed: 0, layout }).frame('cells');
+  }
+
+  interface Cell {
+    readonly c: number;
+    readonly r: number;
+    readonly ch: string;
+    readonly fg: number;
+    readonly role: number;
+  }
+
+  /** The cells of a frame's logical window, row-major. */
+  function cellsOf(f: CellView): Cell[] {
+    const { cols, rows, stride } = f.meta;
+    const out: Cell[] = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const o = 4 * (r * stride + c + 1);
+        out.push({ c, r, ch: String.fromCharCode(0x20 + (f.gpu[o] ?? 0)), fg: f.gpu[o + 1] ?? 0, role: f.gpu[o + 2] ?? 0 });
+      }
+    }
+    return out;
+  }
+
+  /** A plate value's palette entry: a value is the entry + 1. */
+  const entryOf = (v: number): number => v - 1;
+
+  /**
+   * The faults of the tie between the wall's doors and the map's door marks: each locked door's sign entry on the wall
+   * (`signFg`, by kind as door-look.ts SIGN_FG has it: a plain door, then keys 1-3) is the map's entry for its key
+   * (`mapKey`, as MAP_KEY), entry for entry; a plain door's sign and every frame cell the wall draws (`frame`, their fg)
+   * are in the family of the map's doors (`mapDoor`, as MAP_DOOR).
+   */
+  function tieFaults(signFg: readonly number[], mapKey: readonly number[], frame: readonly number[], mapDoor: number): string[] {
+    const out: string[] = [];
+    for (let key = 1; key <= 3; key++) {
+      const wall = signFg[key] ?? -1;
+      const map = entryOf(mapKey[key - 1] ?? 0);
+      if (wall !== map) out.push(`key ${key}: the wall's sign at entry ${wall}, the map's at ${map}`);
+    }
+    const door = entryOf(mapDoor) >> 2;
+    const plain = (signFg[0] ?? -1) >> 2;
+    if (plain !== door) out.push(`a plain door's sign: family ${plain}, the map's doors ${door}`);
+    for (const family of new Set(frame.map((fg) => fg >> 2))) if (family !== door) out.push(`the wall's frame: family ${family}, the map's doors ${door}`);
+    return out;
+  }
+
+  /** The wall's door frames as drawn: the keys room's three locked doors from (41.5, 19) facing south on pixel4a-portrait, their posts and lintels. */
+  let frameCells: Cell[] | null = null;
+  const wallFrame = (): Cell[] => (frameCells ??= cellsOf(frameFrom(41.5, 19, 90, 'pixel4a-portrait')).filter((k) => k.role === Role.door && (k.ch === '[' || k.ch === ']' || k.ch === '_')));
+
+  it('on the wall a locked door’s sign is in the map’s entry for its key, key by key (SIGN_FG against MAP_KEY: keyA 3, keyB 0, keyC 0); the wall’s frame as drawn, posts and lintels, and a plain door’s sign are in the map’s door brown (MAP_DOOR’s family, wood)', () => {
+    const frame = wallFrame();
+    expect(new Set(frame.map((k) => k.ch)), 'the posts and the lintels in view').toEqual(new Set(['[', ']', '_']));
+    expect(frame.length, 'the three doors’ frames').toBeGreaterThan(20);
+    expect(tieFaults(SIGN_FG, MAP_KEY, frame.map((k) => k.fg), MAP_DOOR)).toEqual([]);
+  });
+
+  it('the control: MAP_KEY[1] set to keyC (keyC 0, key 3’s entry) fails the tie', () => {
+    const planted = MAP_KEY.map((v: number, i: number) => (i === 1 ? Family.keyC * SHADES + 1 : v));
+    expect(tieFaults(SIGN_FG, planted, wallFrame().map((k) => k.fg), MAP_DOOR)).toEqual([`key 2: the wall's sign at entry ${Family.keyB * SHADES}, the map's at ${Family.keyC * SHADES}`]);
+  });
+
+  /**
+   * Each key's braced pickup signs in frame f, by key 1-3: the fg of every cell in role pickup that holds the key's
+   * sign as the wall draws it (door-look.ts SIGN_GLYPH) between a `{` and a `}`.
+   */
+  function pickupSigns(f: CellView): number[][] {
+    const all = cellsOf(f);
+    const at = new Map(all.map((k) => [`${k.c},${k.r}`, k]));
+    return [1, 2, 3].map((key) =>
+      all
+        .filter((k) => k.role === Role.pickup && k.ch === String.fromCharCode(0x20 + (SIGN_GLYPH[key] ?? 0)) && at.get(`${k.c - 1},${k.r}`)?.ch === '{' && at.get(`${k.c + 1},${k.r}`)?.ch === '}')
+        .map((k) => k.fg),
+    );
+  }
+
+  /** The faults of the family tie: each key's braced pickup sign in view, and each of its cells in the family of the key's sign on the wall (`signFg`, as door-look.ts SIGN_FG). */
+  function familyFaults(signFg: readonly number[], signs: readonly (readonly number[])[]): string[] {
+    const out: string[] = [];
+    signs.forEach((fgs, i) => {
+      const key = i + 1;
+      const wall = (signFg[key] ?? -1) >> 2;
+      if (fgs.length === 0) out.push(`key ${key}: no braced pickup sign in view`);
+      for (const fg of fgs) if (fg >> 2 !== wall) out.push(`key ${key}: the pickup's sign in family ${fg >> 2}, the wall's in ${wall}`);
+    });
+    return out;
+  }
+
+  /** The layouts the pickups' families are read on, each from (39.5, 27.5) facing north: {!} {?} {&} all in view. */
+  const PICKUP_LAYOUTS = ['desktop-1920', 'pixel4a-portrait'] as const;
+  const pickupFrames = new Map<string, number[][]>();
+  const signsOn = (layout: string): number[][] => {
+    let s = pickupFrames.get(layout);
+    if (s === undefined) pickupFrames.set(layout, (s = pickupSigns(frameFrom(39.5, 27.5, 270, layout))));
+    return s;
+  };
+
+  it('each key pickup’s sign is in its door sign’s family, key by key, read from a frame typeset from (39.5, 27.5) facing north on desktop-1920 and pixel4a-portrait, where {!} {?} {&} all show (their entries are the pickups’ own: lit, a pickup takes its family’s brightest shade, while a key door’s sign keeps its key’s one flash-safe entry)', () => {
+    for (const layout of PICKUP_LAYOUTS) {
+      const signs = signsOn(layout);
+      expect(signs.map((s) => s.length), `${layout}: {!} {?} {&} in view`).toEqual([1, 1, 1]);
+      expect(familyFaults(SIGN_FG, signs), layout).toEqual([]);
+    }
+  });
+
+  it('the control: the wall’s `?` entry moved to keyC fails the family tie against the pickup’s frame', () => {
+    const planted = SIGN_FG.map((fg: number, kind: number) => (kind === 2 ? Family.keyC * SHADES : fg));
+    for (const layout of PICKUP_LAYOUTS) expect(familyFaults(planted, signsOn(layout)), layout).toEqual([`key 2: the pickup's sign in family ${Family.keyB}, the wall's in ${Family.keyC}`]);
+  });
+});
+
+describe('a 1-cell shut plain door’s block against an enemy dot', () => {
+  // No level has a 1-cell shut plain door yet (this level's plain door is 2 cells deep, and its 1-cell doors are locked:
+  // a sign between bars on the map). On a map of 2 px a cell (under 6 rows: the 36-px plates of the 9- and 10-row
+  // grids, the 48-px one of a 14-row grid) such a door's block is about a dot's size, and in black-and-white mode it is
+  // the wall's grey, so it must differ from an enemy's dot by its shape (R11): the block is joined to the wall line,
+  // the dot stands in its one-pixel black halo. A copy of the level with its `?` door (41, 28) made plain, the level's
+  // pickups (the closet's ammo behind the door among them), a gunner 1.5 cells north of the door and the player 3
+  // cells north of the gunner: at each of 24 headings, on the 36- and 48-px plates (2 px a cell) and the 108-px one
+  // (3), the binary ink masks (any pixel not black) of the 5 × 5 windows centred on the block and on the dot differ by
+  // at least 3 px. The marks' own pixels alone do not tell them apart: at heading 0 on the 36-px plate the block is
+  // 6 px, 2 wide and 3 tall, against the dot's 2 × 2.
+  const lv = committed('typesetter-test');
+  const DOOR = 28 * lv.grid.w + 41;
+  const keyed = lv.grid.tags[DOOR] ?? 0;
+  lv.grid.tags[DOOR] = keyed & ~KEY_MASK;
+  const kinds = roomKinds(lv.grid);
+  const live = createWorld(lv).grid;
+  const picks = pickupView(levelPickups(lv));
+  const GUNNER = actorView([{ x: 41.5, y: 26.5, species: Species.hitscan }]);
+  const DOT = MAP_CREATURE[Species.hitscan]!;
+  const [X, Y] = [41.5, 23.5];
+  const SIZES = [36, 48, 108] as const;
+  const HEADINGS = Array.from({ length: 24 }, (_, i) => 15 * i);
+
+  type Px = readonly [number, number];
+
+  /** One look at the door and the dot: the plate's pixels, the door cell's centre on it, the block's pixels (door brown within k + 1 px of that centre) and the dot's. */
+  function look(size: number, deg: number): { px: Uint8Array; centre: Px; block: Px[]; dot: Px[] } {
+    const px = draw(plateOf(size, kinds.length), kinds, live, X, Y, deg, GUNNER, picks);
+    const centre = platePoint(size, X, Y, yawOfDeg(deg), 41.5, 28.5);
+    const rad = mapScale(size) + 1;
+    const block: Px[] = [];
+    const dot: Px[] = [];
+    for (let t = 0; t < size; t++) {
+      for (let u = 0; u < size; u++) {
+        const v = px[t * size + u] ?? 0;
+        if (v === MAP_DOOR && Math.hypot(u + 0.5 - centre[0], t + 0.5 - centre[1]) <= rad) block.push([u, t]);
+        if (v === DOT) dot.push([u, t]);
+      }
+    }
+    return { px, centre, block, dot };
+  }
+
+  /** The shut door drawn as an enemy's dot instead: its block cleared, the 2 × 2 dot's bitmap stamped on the door's centre in door brown, in its one-pixel black halo, as drawMap stamps a mark. */
+  function asDot(l: ReturnType<typeof look>, size: number): { px: Uint8Array; block: Px[] } {
+    const px = Uint8Array.from(l.px);
+    for (const [u, t] of l.block) px[t * size + u] = 0;
+    const { ink, u0, t0 } = stamped(MARK_ENEMY, l.centre[0], l.centre[1]);
+    for (let t = t0 - 1; t <= t0 + MARK_ENEMY.h; t++) for (let u = u0 - 1; u <= u0 + MARK_ENEMY.w; u++) px[t * size + u] = 0;
+    for (const [u, t] of ink) px[t * size + u] = MAP_DOOR;
+    return { px, block: ink };
+  }
+
+  /** The rounded centroid of some pixels. */
+  const centroid = (pts: readonly Px[]): Px => [Math.round(pts.reduce((a, [u]) => a + u, 0) / pts.length), Math.round(pts.reduce((a, [, t]) => a + t, 0) / pts.length)];
+  /** The 5 × 5 window of ink (any pixel not black) of a plate centred on pixel (u, t), row-major. */
+  const window5 = (px: Uint8Array, size: number, [u, t]: Px): boolean[] => Array.from({ length: 25 }, (_, i) => (px[(t - 2 + Math.floor(i / 5)) * size + u - 2 + (i % 5)] ?? 0) !== 0);
+  /** The pixels the 5 × 5 ink windows centred on the block and on the dot differ by. */
+  const windowsApart = (px: Uint8Array, size: number, block: readonly Px[], dot: readonly Px[]): number => {
+    const a = window5(px, size, centroid(block));
+    const b = window5(px, size, centroid(dot));
+    return a.filter((x, i) => x !== b[i]).length;
+  };
+
+  /** Over every plate size and heading: the least the windows differ by, by size, and every case under 3 px. */
+  function blockAgainstDot(drawnAsDot: boolean): { least: Record<number, number>; under: string[] } {
+    const least: Record<number, number> = {};
+    const under: string[] = [];
+    for (const size of SIZES) {
+      for (const deg of HEADINGS) {
+        const l = look(size, deg);
+        expect(l.dot, `${size} px ${deg}°: the dot whole`).toHaveLength(4);
+        expect(l.block.length, `${size} px ${deg}°: the block drawn`).toBeGreaterThanOrEqual(4);
+        const d = drawnAsDot ? asDot(l, size) : { px: l.px, block: l.block };
+        const apart = windowsApart(d.px, size, d.block, l.dot);
+        least[size] = Math.min(least[size] ?? Infinity, apart);
+        if (apart < 3) under.push(`${size} px ${deg}°: ${apart} px`);
+      }
+    }
+    return { least, under };
+  }
+
+  it('the level copy: the `?` door is a plain door, shut; the gunner is the only creature', () => {
+    expect([keyed & Tag.door, keyed & KEY_MASK], 'the level’s ? door: a door with key 2').toEqual([Tag.door, Tag.key2]);
+    expect([(lv.grid.tags[DOOR] ?? 0) & Tag.door, (lv.grid.tags[DOOR] ?? 0) & KEY_MASK], 'the copy’s: a plain door').toEqual([Tag.door, 0]);
+    expect((live.ceilH[DOOR] ?? 0) <= (live.floorH[DOOR] ?? 0), 'shut').toBe(true);
+    expect(GUNNER.count).toBe(1);
+  });
+
+  it('at each of 24 headings on the 36- and 48-px plates (2 px a cell) and the 108-px one (3 px), the 5 × 5 ink windows centred on the block and on the dot differ by at least 3 px: at least 6 at 2 px a cell and 11 at 3, as drawn; the marks’ own pixels alone differ by 2 at heading 0 on the 36-px plate', () => {
+    const r = blockAgainstDot(false);
+    expect(r.under).toEqual([]);
+    expect(r.least).toEqual({ 36: 6, 48: 6, 108: 11 });
+    // The marks alone, each at its box's top-left: what a comparison of their bitmaps sees (the mark tests above).
+    const l = look(36, 0);
+    const own = (pts: readonly Px[]): Set<string> => {
+      const u0 = Math.min(...pts.map(([u]) => u));
+      const t0 = Math.min(...pts.map(([, t]) => t));
+      return new Set(pts.map(([u, t]) => `${u - u0},${t - t0}`));
+    };
+    expect(own(l.block)).toEqual(new Set(['0,0', '1,0', '0,1', '1,1', '0,2', '1,2']));
+    expect(shapeDistance(own(l.block), own(l.dot)), 'the marks’ own pixels alone, at the best 1-px shift').toBe(2);
+  });
+
+  it('the control: the shut door drawn as the dot’s 2 × 2 bitmap in its black halo fails the pin', () => {
+    const r = blockAgainstDot(true);
+    expect(r.under.length, r.under.join('; ')).toBeGreaterThan(0);
+    expect(Math.min(...Object.values(r.least))).toBeLessThan(3);
   });
 });
 

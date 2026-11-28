@@ -38,7 +38,11 @@
 //    frame its cell opens (the use). The control: a twin that never used the
 //    door still draws the block on that frame.
 // 5. A walk to the keys room (immortal mode on, so the corridor's far gunner
-//    cannot end it): facing north two cells short of key 1, each locked
+//    cannot end it): on the way in, walking south 9.6 cells from the three
+//    locked doors, the wall draws them as the map marks them: in the twin's
+//    cells each door's sign is in its key's map entry, each of its rows
+//    between a `[` and a `]` in the map's door brown, and the page's frame is
+//    the twin's. Then, facing north two cells short of key 1, each locked
 //    door's mark, its key's sign between two door bars, is on screen where its
 //    cell is, and key 1's sign whole where the key lies; walking on, the
 //    sign's last pixel is gone on the frame key 1 is taken, the doors' marks
@@ -48,6 +52,7 @@
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { Role } from '../../src/core/cells/roles.ts';
 import { createSession } from '../../src/core/dev-formats.ts';
 import { FONT_CELL_H } from '../../src/core/font/glyphs.gen.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
@@ -63,7 +68,7 @@ import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { DOOR_SPEED, KEY_TURN_BAM_PER_TICK as K } from '../../src/core/tuning.ts';
 import { WEAPON_SIZES, weaponSize } from '../../src/core/typeset/weapon.ts';
 import { idle, intent, SHIFT, startAndSetup } from './keys.ts';
-import { expectArrowhead, LEVEL, mapSquare, mirrorRgb, paletteRgb, rgbDiff, stateOf, uiOver, useBrowser, type Game, type Rect } from './page.ts';
+import { expectArrowhead, LEVEL, mapSquare, mirrorRgb, paletteRgb, rgbDiff, sessionDoorCells, stateOf, uiOver, useBrowser, type DoorCell, type Game, type Rect } from './page.ts';
 
 /** The turn of step 2: Shift+ArrowLeft, the full rate, held this many ticks. */
 const TURN_TICKS = 30;
@@ -266,6 +271,35 @@ const TO_KEYS: readonly (readonly [number, TickIntent])[] = [
   [63, WALK],
   [1, intent({ turnBam: QUARTER })],
 ];
+/** The walk's ticks. */
+const TO_KEYS_TICKS = TO_KEYS.reduce((n, [c]) => n + c, 0);
+/** The walk's tick where the player, walking south into the keys room, faces the three locked doors 9.6 cells ahead, from (40.5, 18.4): each of them framed on every row of its sign. */
+const FACING_DOORS = 616;
+
+/** Each key's sign, by key 0-2: the symbol its pickup shows in braces, {!} {?} {&}, which the wall draws on its locked door. */
+const KEY_SIGN: readonly string[] = ['!', '?', '&'];
+
+/**
+ * The locked doors among a frame's door cells, by key 0-2: their sign cells (role keyDoor), how many of them are off
+ * the key's map entry (MAP_KEY: the wall draws a locked door's sign in its map mark's colour), the rows they lie on, and
+ * how many of those rows are one run of the sign between a `[` and a `]` in role door, in the map's door brown
+ * (MAP_DOOR's family, the bars' around the map's sign).
+ */
+function wallDoors(cells: readonly DoorCell[]): { readonly sign: string; readonly cells: number; readonly offEntry: number; readonly rows: number; readonly framed: number }[] {
+  const at = new Map(cells.map((x) => [`${x.c},${x.r}`, x]));
+  const post = (x: DoorCell | undefined, ch: string): boolean => x !== undefined && x.ch === ch && x.role === Role.door && x.fg >> 2 === (MAP_DOOR - 1) >> 2;
+  return KEY_SIGN.map((sign, key) => {
+    const signs = cells.filter((x) => x.role === Role.keyDoor && x.ch === sign);
+    const rows = [...new Set(signs.map((x) => x.r))];
+    const framed = rows.filter((r) => {
+      const cs = signs.filter((x) => x.r === r).map((x) => x.c);
+      const c0 = Math.min(...cs);
+      const c1 = Math.max(...cs);
+      return c1 - c0 + 1 === cs.length && post(at.get(`${c0 - 1},${r}`), '[') && post(at.get(`${c1 + 1},${r}`), ']');
+    });
+    return { sign, cells: signs.length, offEntry: signs.filter((x) => x.fg !== (MAP_KEY[key] ?? 0) - 1).length, rows: rows.length, framed: framed.length };
+  });
+}
 
 /** The mech-room door's mover (door-use opens it: fire-use.e2e's E), at its first cell. */
 const mechDoor = (s: SimSummary): { phase: string; travel: number } => {
@@ -426,10 +460,29 @@ describe('the map in the lower-right corner, on the built page', () => {
     await g.expectTwin('the door opening');
   }, 120_000);
 
-  it("a walk to the keys room: each locked door's mark, its key's sign between two door bars, on screen where its cell is while shut, and key 1's sign where it lies; walking on to it, the sign's last pixel gone on the frame key 1 is taken, the doors still shut and marked", async () => {
+  it("a walk to the keys room: on the way in, facing the locked doors, the wall draws each one's sign in its key's map entry between posts in the map's door brown, in the twin's cells and the page's frame; then each locked door's mark, its key's sign between two door bars, on screen where its cell is while shut, and key 1's sign where it lies; walking on to it, the sign's last pixel gone on the frame key 1 is taken, the doors still shut and marked", async () => {
     const g = await browser.open();
     await startAndSetup(g);
-    await play(g, TO_KEYS);
+    await play(g, slice(TO_KEYS, 0, FACING_DOORS));
+    // On the way in, facing south: the three locked doors on the wall, drawn in their map marks' colours.
+    const way = await g.look('facing the locked doors');
+    const p = stateOf(way).player;
+    expect({ tick: way.read.tick, facing: p.yaw, at: [p.x, p.y] }, 'walking south into the keys room, 9.6 cells from the doors').toEqual({
+      tick: FACING_DOORS,
+      facing: QUARTER,
+      at: [expect.closeTo(40.54, 1), expect.closeTo(18.42, 1)],
+    });
+    const wall = wallDoors(sessionDoorCells(g.twin()));
+    expect(
+      wall.map((d) => ({ sign: d.sign, offEntry: d.offEntry, framed: d.framed === d.rows })),
+      `in the twin's cells, each locked door's sign in its key's map entry, each of its rows between a [ and a ] in the map's door brown (${JSON.stringify(wall)})`,
+    ).toEqual(KEY_SIGN.map((sign) => ({ sign, offEntry: 0, framed: true })));
+    expect(
+      wall.map((d) => d.rows >= 6 && d.cells >= 30),
+      'each door in view, its sign 30 cells or more on 6 rows or more',
+    ).toEqual([true, true, true]);
+    await g.expectTwinFrame('facing the locked doors');
+    await play(g, slice(TO_KEYS, FACING_DOORS, TO_KEYS_TICKS));
     const L = g.layout;
     const rect = { ...g.twin().map.rect };
     const sq = mapSquare(L, rect);
