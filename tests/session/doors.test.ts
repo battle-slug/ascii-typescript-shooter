@@ -44,7 +44,7 @@ import { createProjection, renderYawOf } from '../../src/core/render/projection.
 import { expandReplay, type Replay } from '../../src/core/replay/format.ts';
 import { parseHashes, sessionForReplay } from '../../src/core/replay/run.ts';
 import { createSession, SessionError, type DevFormats, type LayoutInput, type Session, type SessionConfig, type SessionIO } from '../../src/core/session.ts';
-import type { TickIntent } from '../../src/core/sim/input.ts';
+import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { poseInto } from '../../src/core/sim/player.ts';
 import type { Sim } from '../../src/core/sim/state.ts';
 import { MAX_RANGE, MAX_RANGE_CUT } from '../../src/core/tuning.ts';
@@ -467,6 +467,29 @@ describe('doors: false, test-only', () => {
     const modules = readdirSync(web, { recursive: true }).map(String).filter((f) => f.endsWith('.ts'));
     expect(modules).toContain('main.ts');
     expect(modules.filter((f) => switches(readFileSync(web + f, 'utf8')).length > 0)).toEqual([]);
+  });
+
+  it('read once, when the Session is made, as governor is: the caller’s config object changed after createSession changes nothing drawn, on render() and on a step, either way', () => {
+    // The bare Session (core/session.ts, the page's), in the keys room facing its three locked doors, beside a twin
+    // made from an untouched config with the same switch: each one's door cells, and whether the two frames are equal.
+    type Mutable = { -readonly [K in keyof SessionConfig]: SessionConfig[K] };
+    const doorsOf = (s: Session): number => doorCells(s.frame('cells')).split(' ').filter((t) => t !== '').length;
+    const drawn = (s: Session, twin: Session): [number, number, boolean] => [doorsOf(s), doorsOf(twin), Buffer.from(s.frame('cells').gpu).equals(Buffer.from(twin.frame('cells').gpu))];
+    for (const made of [true, false]) {
+      const cfg: Mutable = { level: KEYS_ROOM, seed: 1, layout: 'desktop-1920', doors: made };
+      const s = createSession(cfg);
+      const twin = createSession({ level: KEYS_ROOM, seed: 1, layout: 'desktop-1920', doors: made });
+      const n = made ? doorsOf(twin) : 0;
+      if (made) expect(n, 'the door cells in view').toBeGreaterThan(100);
+      expect(drawn(s, twin), `made with doors: ${made}`).toEqual([n, n, true]);
+      cfg.doors = !made;
+      s.render();
+      twin.render();
+      expect(drawn(s, twin), `made with doors: ${made}, then set ${!made}: render()`).toEqual([n, n, true]);
+      s.step(IDLE_INTENT);
+      twin.step(IDLE_INTENT);
+      expect(drawn(s, twin), `made with doors: ${made}, then set ${!made}: a step`).toEqual([n, n, true]);
+    }
   });
 
   it(
