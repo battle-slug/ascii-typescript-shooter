@@ -59,6 +59,7 @@ describe('a mismatch against the committed set', () => {
     expect(await divergenceMessage(name, replay, LEVEL, hashes, tampered, false)).toBe(`${await engine()}: first divergence: tick 39, layer sim`);
   });
 
+  // 720 ticks with their frames, a replay's work: the replays' timeout, as theirs is.
   it('the key-doors set too (tools/bots/key-doors.ts): a glyph hash tampered on a tick its key doors are drawn (700) is named, before a sim hash tampered on the take of key 2 (708); that one alone, as the sim', async () => {
     const name = 'key-doors';
     const replay = readReplay(name);
@@ -81,7 +82,7 @@ describe('a mismatch against the committed set', () => {
     expect(await divergenceMessage(name, replay, LEVEL, hashes, committed, false)).toMatch(/first divergence: tick 721, layer length$/);
     expect(await divergenceMessage(name, replay, LEVEL, hashes, tampered, false)).toBe(`${await engine()}: first divergence: tick 700, layer glyph`);
     expect(await divergenceMessage(name, replay, LEVEL, hashes, take, false)).toBe(`${await engine()}: first divergence: tick 708, layer sim`);
-  });
+  }, REPLAY_TIMEOUT_MS);
 
   it('the map column is compared too: a map hash tampered on tick 50 is named, and a depth hash tampered on the same tick before it', async () => {
     const name = 'door-use';
