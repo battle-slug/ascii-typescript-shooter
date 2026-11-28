@@ -1,6 +1,7 @@
 // The flash-safety stress replay (task 1.8): tests/replays/stress-arena.replay.txt
 // on levels/stress-arena.txt, checked at every layout preset in one render mode.
-// The checker judges every cell (the scene and the overlay composited) against
+// The checker judges every cell (the scene, the overlay over it and the map in
+// the lower-right corner over both, composited as the sink draws them) against
 // each layout's own threshold, at gain 1 and at the headroom gain (revised in
 // Stage 1 execution: task 1.8 judged surfaces only, against N_THR_MIN).
 
