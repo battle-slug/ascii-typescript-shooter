@@ -320,11 +320,11 @@ describe('tools/alloc-check.ts', () => {
   });
 
   // The walk-route-mixed case (TickIntent.strafe is an amount, a multiple of 1/8 of a walk, at the user's request: the
-  // keyboard's strafe without Shift is half a walk): walk-route with every other strafe tick at half a walk, so one
-  // stream's intents hold whole and half strafes, small integers and doubles, which Session.step's intent check reads
-  // on every tick, at the 30 Hz tier (two ticks a typeset). Looped, its player dies in the warm-up, as walk-route's
-  // does, so the window checks the strafes on a dead player: a walking player allocates today (the player's walk,
-  // moveBody), so no case's window walks.
+  // keyboard's slow strafe, KEY_STRAFE_SLOW, is a fraction of one): walk-route with every other strafe tick at half a
+  // walk, so one stream's intents hold whole and half strafes, small integers and doubles, which Session.step's intent
+  // check reads on every tick, at the 30 Hz tier (two ticks a typeset). Looped, its player dies in the warm-up, as
+  // walk-route's does, so the window checks the strafes on a dead player: a walking player allocates today (the
+  // player's walk, moveBody), so no case's window walks.
   it('the walk-route-mixed case: walk-route with every other strafe tick at half a walk, written intent=v4, at the 30 Hz tier; its window checks whole and half strafes on every loop', () => {
     const c = CASES.find((x) => x.replay === 'walk-route-mixed');
     expect(c).toMatchObject({ tier: 30, layouts: [], file: 'tests/fixtures/alloc/walk-route-mixed.replay.txt' });

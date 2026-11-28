@@ -235,8 +235,8 @@ const CASES: readonly Case[] = [
   moveCase('KeyD', 'strafes 0.08 right', intent({ strafe: 1 }), [0, near(WALK)], 0, [intent({ strafe: KEY_STRAFE_SLOW }), intent({ strafe: KEY_STRAFE_SLOW })]),
   moveCase('ArrowLeft', 'turns KEY_TURN_BAM_PER_TICK left', LEFT, [0, 0], -K, [slowLeft(1), slowLeft(2)]),
   moveCase('ArrowRight', 'turns KEY_TURN_BAM_PER_TICK right', intent({ turnBam: K }), [0, 0], K, [intent({ turnBam: keyTurnBam(1, false) }), intent({ turnBam: keyTurnBam(2, false) })]),
-  heldCase('KeyA', 'strafes 0.04 left, half a walk, without Shift', 3, () => intent({ strafe: -KEY_STRAFE_SLOW }), [0, near(-WALK * KEY_STRAFE_SLOW)]),
-  heldCase('KeyD', 'strafes 0.04 right, half a walk, without Shift', 3, () => intent({ strafe: KEY_STRAFE_SLOW }), [0, near(WALK * KEY_STRAFE_SLOW)]),
+  heldCase('KeyA', 'strafes left, KEY_STRAFE_SLOW of a walk, without Shift', 3, () => intent({ strafe: -KEY_STRAFE_SLOW }), [0, near(-WALK * KEY_STRAFE_SLOW)]),
+  heldCase('KeyD', 'strafes right, KEY_STRAFE_SLOW of a walk, without Shift', 3, () => intent({ strafe: KEY_STRAFE_SLOW }), [0, near(WALK * KEY_STRAFE_SLOW)]),
   heldCase('ArrowLeft', 'turns left at the fine start, KEY_FINE_TURN_BAM_PER_TICK, without Shift', 3, slowLeft, [0, 0]),
   heldCase('ArrowRight', 'turns right at the fine start, KEY_FINE_TURN_BAM_PER_TICK, without Shift', 3, (n) => intent({ turnBam: keyTurnBam(n, false) }), [0, 0]),
   {
@@ -282,7 +282,7 @@ const CASES: readonly Case[] = [
     },
   },
   {
-    name: '3, then D and Space held without Shift: the fist strikes on the first Space tick while the player strafes 0.04 a tick, half a walk, never rooted',
+    name: '3, then D and Space held without Shift: the fist strikes on the first Space tick while the player strafes KEY_STRAFE_SLOW of a walk a tick, never rooted',
     script: [...tap('Digit3'), frame(), down('KeyD'), down('Space'), ...frames(5), up('Space'), up('KeyD')],
     want: [intent({ weapon: 3 }), ...Array<TickIntent>(5).fill(intent({ strafe: KEY_STRAFE_SLOW, fire: 1 }))],
     effect(r, s0) {

@@ -264,7 +264,7 @@ const PRESETS: readonly Layout[] = LAYOUT_PRESET_IDS.map((id) => presetLayout(id
 /** The column bound on a set of grids: `ticks` ticks of `fine` turn less than the aim gap on every one. */
 const underGap = (ticks: number, fine: number, grids: readonly Layout[]): boolean => grids.every((L) => ticks * deg(fine) < gapDeg(L));
 
-describe('the keyboard’s rates without Shift: a fine start, a ramp, a slow cruise and a half strafe', () => {
+describe('the keyboard’s rates without Shift: a fine start, a ramp, a slow cruise and a slow strafe', () => {
   const K = T.KEY_TURN_BAM_PER_TICK;
   const FINE = T.KEY_FINE_TURN_BAM_PER_TICK;
   const SLOW = T.KEY_SLOW_TURN_BAM_PER_TICK;

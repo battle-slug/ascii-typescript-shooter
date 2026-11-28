@@ -20,10 +20,10 @@
 //   queued waits for the next 'keys' call. Both forms return 0 while paused,
 //   and the resume drops whatever was queued. A tick that pins the keyboard's
 //   full turn or strafe (KEY_TURN_BAM_PER_TICK, a whole walk) has Shift held;
-//   without it the turn starts fine (keyTurnBam) and the strafe is half a walk,
-//   Shift pressed or released mid-hold changes the rate and not the hold, and
-//   read().controls carries Fast in held while Shift is down, never in pressed
-//   or keys.
+//   without it the turn starts fine (keyTurnBam) and the strafe is
+//   KEY_STRAFE_SLOW of a walk, Shift pressed or released mid-hold changes the
+//   rate and not the hold, and read().controls carries Fast in held while
+//   Shift is down, never in pressed or keys.
 // - ?record=1 records those ticks as it records the agent's: the replay text,
 //   run at seed 0, ends on the page's simHash.
 
@@ -218,7 +218,7 @@ describe("window.__glyph.clock.advance(n, 'keys')", () => {
     expectTwin('the two forms');
   });
 
-  it("without Shift ArrowLeft turns the fine start, with Shift held KEY_TURN_BAM_PER_TICK, the hold going on through both; read().controls with Shift held: Fast (256) in held, never in pressed or keys; Shift alone is an idle tick; D without Shift strafes half a walk", async () => {
+  it("without Shift ArrowLeft turns the fine start, with Shift held KEY_TURN_BAM_PER_TICK, the hold going on through both; read().controls with Shift held: Fast (256) in held, never in pressed or keys; Shift alone is an idle tick; D without Shift strafes KEY_STRAFE_SLOW of a walk", async () => {
     const g = hook();
     const slowLeft = (n: number): TickIntent => intent({ turnBam: -keyTurnBam(n, false) });
     await userEvent.keyboard('{ArrowLeft>}');
@@ -237,8 +237,8 @@ describe("window.__glyph.clock.advance(n, 'keys')", () => {
     advance('keys', IDLE);
     await userEvent.keyboard('{/Shift}');
     await userEvent.keyboard('{d>}');
-    const half = intent({ strafe: KEY_STRAFE_SLOW });
-    advance('keys', half, half);
+    const slowRight = intent({ strafe: KEY_STRAFE_SLOW });
+    advance('keys', slowRight, slowRight);
     await userEvent.keyboard('{/d}');
     advance('keys', IDLE);
     expect(g.read().controls).toEqual(NOTHING);
@@ -322,7 +322,7 @@ describe("window.__glyph.clock.advance(n, 'keys')", () => {
     expectTwin('Shift held through the pause');
   });
 
-  it("?record=1 records the keyboard's ticks with the agent's, its half strafe as intent=v4: the replay text is every tick the page ran, and run at seed 0 it ends on the page's simHash", async () => {
+  it("?record=1 records the keyboard's ticks with the agent's, its slow strafe as intent=v4: the replay text is every tick the page ran, and run at seed 0 it ends on the page's simHash", async () => {
     let text = '';
     const capture = (t: string): Promise<void> => {
       text = t;
@@ -342,7 +342,7 @@ describe("window.__glyph.clock.advance(n, 'keys')", () => {
     const parsed = parseReplay(text);
     if (!parsed.ok) throw new Error(`line ${parsed.line}: ${parsed.reason}`);
     expect(parsed.replay.header).toMatchObject({ level: 'typesetter-test', seed: 0 });
-    expect(text.split('\n')[0], "the keyboard's toggle and half strafe are recorded: intent=v4").toContain(' intent=v4 ');
+    expect(text.split('\n')[0], "the keyboard's toggle and slow strafe are recorded: intent=v4").toContain(' intent=v4 ');
     const recorded = parsed.replay.runs.flatMap((r) => Array<TickIntent>(r.count).fill(r.intent));
     expect(recorded).toEqual(ran);
     const s = createSession({ level: levelText, seed: parsed.replay.header.seed, layout: 'pixel4a-landscape' });

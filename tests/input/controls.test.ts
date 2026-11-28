@@ -75,7 +75,7 @@ describe('keyboard', () => {
     expect(c.shift).toBe(false);
   });
 
-  it('WASD moves and strafes; the arrow keys turn (and up/down move): without Shift A and D strafe half a walk and the turn starts fine; with either Shift key, a whole walk and KEY_TURN_BAM_PER_TICK; W, S, Up and Down never change', () => {
+  it('WASD moves and strafes; the arrow keys turn (and up/down move): without Shift A and D strafe KEY_STRAFE_SLOW of a walk and the turn starts fine; with either Shift key, a whole walk and KEY_TURN_BAM_PER_TICK; W, S, Up and Down never change', () => {
     const FINE = keyTurnBam(1, false);
     expect(keyTurnBam(2, false), 'a hold\'s second tick is fine too').toBe(FINE);
     const cases: [string, Partial<typeof IDLE_INTENT>, Partial<typeof IDLE_INTENT>][] = [
@@ -311,7 +311,7 @@ describe('keyboard', () => {
     releaseControls(c);
     expect([c.shift, c.pending.held], 'Shift released with the keys').toEqual([false, 0]);
     const [first, second] = intentsForFrame(c.pending, 2);
-    // D's latched press, taken without Shift: half a walk.
+    // D's latched press, taken without Shift: the slow strafe, KEY_STRAFE_SLOW of a walk.
     expect(first).toEqual({ ...IDLE_INTENT, move: 1, strafe: KEY_STRAFE_SLOW, fire: 1, toggleImmortal: 1 });
     expect(second).toEqual(IDLE_INTENT);
     // The keys are no longer held by the game: a repeat is ignored, a keyup is harmless.
@@ -372,7 +372,7 @@ describe('keyboard', () => {
     };
     for (const bit of Object.values(Pause)) {
       expect(firstTickAfter(bit, true), `bit ${bit}`).toEqual(IDLE_INTENT);
-      // The control: the release alone leaves the latched presses (D, half a walk without Shift; Space), the weapon and the toggle for that tick.
+      // The control: the release alone leaves the latched presses (D, the slow strafe without Shift; Space), the weapon and the toggle for that tick.
       expect(firstTickAfter(bit, false), `bit ${bit}`).toEqual({ ...IDLE_INTENT, strafe: KEY_STRAFE_SLOW, fire: 1, weapon: 1, toggleImmortal: 1 });
     }
   });
