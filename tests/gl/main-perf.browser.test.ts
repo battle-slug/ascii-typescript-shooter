@@ -22,7 +22,8 @@
 //   the first one the run has no voiding event (the control), and a reason
 //   already set logs nothing more (a pagehide while hidden).
 // - The recorder's bar, fixed at the top right from Start, never meets the
-//   kill counter or the out-of-ammo signal in the view's bottom corners.
+//   kill counter or the out-of-ammo signal stacked over it at the view's
+//   bottom left.
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';

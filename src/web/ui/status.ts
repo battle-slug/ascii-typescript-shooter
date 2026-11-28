@@ -1,9 +1,10 @@
 // The kill counter and the out-of-ammo signal (origin R24, at the user's
 // request: "Add a counter of monsters killed", and a clear "out of ammo"
-// signal): two labels over the 3D view's bottom corners, and a status line
-// that tells a screen reader the signal's changes. Thin DOM glue: the text,
-// the state and the status line's rule are core/input/status.ts, tested in
-// Node; this module places them (tests/gl/status.browser.test.ts).
+// signal): two labels at the 3D view's bottom left, the signal stacked over
+// the counter, and a status line that tells a screen reader the signal's
+// changes. Thin DOM glue: the text, the state and the status line's rule are
+// core/input/status.ts, tested in Node; this module places them
+// (tests/gl/status.browser.test.ts).
 //
 // - main.ts mounts it into #view at boot, after IMMORTAL, and calls show()
 //   with the Session's kills and ammoState on every frame it uploads, so the
