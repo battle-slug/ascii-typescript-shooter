@@ -6,16 +6,21 @@
 // control:
 // - a 1-cell door in a flat wall, shut, at 4 and 9 cells: the leaf is its sign; `[` and `]` one column each on the
 //   wall either side; the lintel `_` over the leaf's columns only; every other cell, the header's other rows
-//   included, the wall's tone (the control: the tag cleared draws no door role);
+//   included, the wall's tone; every cell of the plain door in wood, role door (the control: the tag cleared draws no
+//   door role);
 // - the leaf and the header split at the door's open height, the pristine level's ceilH: a top of 2 cells in a room
 //   of 3.5 has a header and a lintel, a top of 3.5 none (the control: the live grid's ceilH, a shut door's floor,
 //   makes the whole face header, so no sign);
 // - opening, from the cast alone: the leaf shrinks from below, the posts and the lintel stay put, open shows no leaf;
 // - the posts on all four faces: `[` left of the door as seen and `]` right, one column each from 2 to 12 cells, none
 //   at 13 cells (under 4 columns: the sign alone) or at grazing incidence;
-// - where a post may stand: only beside a door whose own face on that side is exposed (a nook beside a door that
-//   opens the other way gets none); a door that fills a passage gets none, and open is a plain gap; a door in a
-//   room's corner or at the end of its wall gets one, each with a planted wall as its control;
+// - the class rule at its bounds, each cell's samples recounted from the cast over head-on views near and far: 4 or
+//   more of a cell's 8 samples on the door (its leaf's at least its header's) make the door's sign, 3 or fewer leave
+//   the wall's tone, and 2 or more of its post ray's samples on the wall below the door's open height make the post;
+// - where a post may stand: only on a solid plain wall beside a door whose own face on that side is exposed (a nook
+//   beside a door that opens the other way gets none, on each of the four faces); a door that fills a passage gets
+//   none, and open is a plain gap; a door in a room's corner or at the end of its wall gets one, each with a planted
+//   wall as its control; a ledge's riser beside a door takes none, nor does a switch's face (below);
 // - the hit along a wall's face from the face's grid line: at a cell's far corner (the keys room on
 //   iphonese2-landscape, where the span's Float32 depth carries the hit across the corner) no stray post; at the
 //   grid's edge no neighbour wrapped to the previous row's last cell;
@@ -30,9 +35,10 @@
 // - switches and lifts (origin R7's other two): a switch's face a field of `^` in tech, from both sides; a lift's
 //   riser and its top `~` in metal; roles switch and lift, following the light, with no frame; the riser shrinks as
 //   the lift lowers through lift-ride's phases and is gone at the bottom, where the top shows; the top drawn on the
-//   lift's own floor alone, beside the ledge of its height too; a switch linked to a key door keeps a switch's look;
-//   span overflow near a lift; R12 (the controls: the floor merged as before the caster's lift rule draws no flush
-//   top, the tags without the switch and lift bits draw nothing, `~` in a key family fails the family rule);
+//   lift's own floor alone, beside the ledge of its height too; a switch linked to a key door keeps a switch's look,
+//   and one beside a door in its plane its field of `^`, never the door's post; span overflow near a lift; R12 (the
+//   controls: the floor merged as before the caster's lift rule draws no flush top, the tags without the switch and
+//   lift bits draw nothing, `~` in a key family fails the family rule);
 // - 10,000 calls allocate nothing (in a process of their own, tests/render/door-look-calls.ts, against a control
 //   that does; a switch and a lift among its frames), drawDoors calls nothing but Math.floor, so no double crosses a
 //   call, and it takes no held keys and no phase;
@@ -109,6 +115,14 @@ function build(map: readonly string[], o: BuildOptions = {}): Built {
 /** The map turned a quarter clockwise on the map (x east, y south): cell (x, y) goes to (h − 1 − y, x). */
 const quarter = (m: readonly string[]): string[] => [...(m[0] ?? '')].map((_, x) => m.map((row) => row[x] ?? '#').reverse().join(''));
 const turned = (m: readonly string[], k: number): string[] => (k === 0 ? [...m] : turned(quarter(m), k - 1));
+/** A point (x, y) of map `m` in turned(m, k): each quarter turn takes it to (h − y, x), h the height of the map it turns. */
+function turnedPoint(m: readonly string[], k: number, x: number, y: number): [number, number] {
+  let [px, py, h, w] = [x, y, m.length, (m[0] ?? '').length];
+  for (let i = 0; i < k; i++) [px, py, h, w] = [h - py, px, w, h];
+  return [px, py];
+}
+/** A cell (x, y) of map `m` in turned(m, k). */
+const turnedCell = (m: readonly string[], k: number, x: number, y: number): [number, number] => turnedPoint(m, k, x + 0.5, y + 0.5).map(Math.floor) as [number, number];
 
 /** A room 9 wide and 14 deep, ceiling 3.5 cells, with a 1-cell door in its flat south wall and a closet behind it. */
 const ROOM: readonly string[] = [
@@ -359,10 +373,11 @@ function faceHits(s: Shot, g: WorldGrid, b: number, face: number): FaceHit[] {
 describe('a 1-cell door in a flat wall, shut', () => {
   const room = build(ROOM);
   for (const d of [4, 9]) {
-    it(`at ${d} cells: the leaf is its sign; [ and ] one column each on the wall either side; the lintel over the leaf's columns only; every other cell the wall's tone`, () => {
+    it(`at ${d} cells: the leaf is its sign; [ and ] one column each on the wall either side; the lintel over the leaf's columns only; every other cell the wall's tone; each of the door's cells in wood, role door`, () => {
       const s = shoot(rig(PORTRAIT), { live: room.live, open: room.open, ...before(room.door, 90, d), deg: 90 });
       expect(framedFaults(s, { sign: '=', header: true })).toEqual([]);
-      for (const k of cells(s, true).filter(isDoorRole)) expect(k.fg >> 2, `(${k.c},${k.r})`).toBe(Family.wood);
+      // A plain door's sign is role door, as its frame is: keyDoor is for a locked door's sign alone.
+      for (const k of cells(s, true).filter(isDoorRole)) expect([k.fg >> 2, k.role], `${k.ch} at (${k.c},${k.r})`).toEqual([Family.wood, Role.door]);
     });
   }
 
@@ -501,21 +516,146 @@ describe('the posts on all four faces', () => {
   });
 });
 
-describe('where a post may stand', () => {
-  it('a nook beside a door that opens the other way: from the nook no post (the door’s own face there is not exposed); from the door’s open side [ and ]', () => {
-    // The door (3,4) opens south into the room; the wall west of it, (2,4), shows its north face through the nook
-    // (2,3), and the cell across the door's own north face, (3,3), is rock.
-    const map = ['#######', '#.....#', '#.....#', '##n####', '###D###', ...Array.from({ length: 6 }, () => '#.....#'), '#######'];
-    const perp = build(map, { room: '8', top: '8' });
-    const g = perp.live;
-    const fromNook = shoot(rig(PORTRAIT), { live: g, open: perp.open, x: 2.5, y: 1.5, deg: 90 });
-    // The premise: a ray hits the wall's north face within a ray step of the edge it shares with the door.
-    const near = faceHits(fromNook, g, 4 * g.w + 2, Face.north).filter((h) => h.u >= 1 - h.step && h.step <= POST_STEP);
-    expect(near.length).toBe(1);
-    expect(cells(fromNook, true).filter(isDoorRole)).toEqual([]);
-    const fromRoom = shoot(rig(PORTRAIT), { live: g, open: perp.open, ...before(perp.door, 270, 4), deg: 270 });
-    expect(framedFaults(fromRoom, { sign: '=', header: false })).toEqual([]);
+// ---------------------------------------------------------------------------
+// The class rule at its bounds, recounted from the cast: a cell is a door's where 4 or more of its 8 samples lie on
+// the door's face, and a post where 2 or more of its post ray's samples lie on the wall beside the door below the
+// door's open height.
+
+interface Count {
+  readonly c: number;
+  readonly r: number;
+  /** Its samples on a door's face, and of them those below that door's open height (the leaf's). */
+  readonly door: number;
+  readonly leaf: number;
+  /** Its samples on a post ray's wall face below the open height of the door beside it. */
+  readonly post: number;
+}
+
+/** A ray a post may stand on: 2·(col + 1) + sub, the wall face it hits (its surf) and the door cell beside it. */
+interface PostRay {
+  readonly ray: number;
+  readonly surf: number;
+  readonly door: number;
+}
+
+/**
+ * Each cell of `s` (the spares included), its samples recounted from the cast: on a door cell's face, below that
+ * door's open height or not, and on the post rays given, below their door's open height. It reads the shot's rig's
+ * caster: call it before that rig casts again.
+ */
+function counts(s: Shot, g: WorldGrid, open: Int16Array, posts: readonly PostRay[]): Count[] {
+  const { c, proj } = s.rig;
+  const t = c.spans;
+  const height16 = (k: number, sr: number): number => (c.eyeZ + ((proj.horizon - sr - 0.5) * (t.depth[k] ?? 0)) / proj.Fs) * 16;
+  const out: Count[] = [];
+  for (let col = -1; col <= s.cols; col++) {
+    for (let row = 0; row < s.rows; row++) {
+      let door = 0;
+      let leaf = 0;
+      let post = 0;
+      for (let q = 0; q < 8; q++) {
+        const ray = 2 * (col + 1) + (q >> 2);
+        const sr = 4 * row + (q & 3);
+        const si = c.samples.spanIdx[ray * proj.SR + sr] ?? BEYOND;
+        if (si === BEYOND) continue;
+        const k = ray * t.maxSpans + si;
+        if (t.kind[k] !== SpanKind.wall) continue;
+        const surf = t.surf[k] ?? 0;
+        const b = surf >>> 3;
+        if (((g.tags[b] ?? 0) & Tag.door) !== 0) {
+          door++;
+          if (height16(k, sr) < (open[b] ?? 0)) leaf++;
+        }
+        for (const p of posts) if (p.ray === ray && p.surf === surf && height16(k, sr) < (open[p.door] ?? 0)) post++;
+      }
+      out.push({ c: col, r: row, door, leaf, post });
+    }
+  }
+  return out;
+}
+
+/** The post rays of ROOM's door seen from its north: the one ray on each wall beside it within a ray step of the edge it shares with the door, while that step is at most POST_STEP. */
+function roomPostRays(s: Shot, b: Built): PostRay[] {
+  const g = b.live;
+  const [dx, dy] = b.door;
+  const door = dy * g.w + dx;
+  const west = faceHits(s, g, door - 1, Face.north).filter((h) => h.u >= 1 - h.step && h.step <= POST_STEP);
+  const east = faceHits(s, g, door + 1, Face.north).filter((h) => h.u < h.step && h.step <= POST_STEP);
+  return [...west.map((h) => ({ ray: 2 * (h.col + 1) + h.s, surf: (door - 1) * 8 + Face.north, door })), ...east.map((h) => ({ ray: 2 * (h.col + 1) + h.s, surf: (door + 1) * 8 + Face.north, door }))];
+}
+
+describe('the class rule at its bounds, recounted from the cast', () => {
+  // ROOM's door head-on from its north, near (framed) and far (its sign alone), and along the wall, by fractions of a
+  // cell, so the door's edges and its foot cross the cells' sub-rows and sub-columns in many ways.
+  const room = build(ROOM);
+  const VIEWS: { x: number; y: number; deg: number }[] = [];
+  for (const d of [2, 2.6, 3.3, 4, 4.2, 5, 5.7, 6.5, 8, 9.5, 11, 12, 13, 14.5, 16, 18, 20]) {
+    for (const along of [0, 0.13, 0.29, 0.41]) {
+      const p = before(room.door, 90, d);
+      VIEWS.push({ x: p.x + along, y: p.y, deg: 90 });
+    }
+  }
+
+  it('a cell with 4 or more of its 8 samples on the door, its leaf’s at least its header’s, is the door’s sign (outside a post’s column); one with 3 or fewer keeps the wall’s tone; one whose post ray has 2 or more samples on the wall below the door’s open height is the post', () => {
+    const faults: string[] = [];
+    const seen = { three: 0, four: 0, twoPost: 0 };
+    for (const v of VIEWS) {
+      const s = shoot(rig(PORTRAIT), { live: room.live, open: room.open, ...v });
+      const n = counts(s, room.live, room.open, roomPostRays(s, room));
+      const postCols = new Set(n.filter((k) => k.post >= 2).map((k) => k.c));
+      const why = (k: Count): string => `(${v.x.toFixed(2)}, ${v.y}) cell (${k.c},${k.r}), ${k.door} door samples (${k.leaf} leaf), ${k.post} post`;
+      for (const k of n) {
+        const got = at(s, k.c, k.r);
+        const tw = was(s, k.c, k.r);
+        const drawable = tw.role === Role.architecture && tw.ch !== ' ';
+        if (!drawable) continue;
+        if (k.post >= 2) {
+          if (k.post === 2) seen.twoPost++;
+          if (!isPost(got)) faults.push(`${why(k)}: ${got.ch} role ${got.role}, not a post`);
+        } else if (k.door <= 3) {
+          if (k.door === 3) seen.three++;
+          if (!same(got, tw)) faults.push(`${why(k)}: ${tw.ch} → ${got.ch}, not the wall's tone`);
+        } else if (k.leaf >= k.door - k.leaf && !postCols.has(k.c)) {
+          if (k.door === 4) seen.four++;
+          if (got.ch !== '=' || got.role !== Role.door) faults.push(`${why(k)}: ${got.ch} role ${got.role}, not the sign`);
+        }
+      }
+    }
+    expect(faults.slice(0, 8)).toEqual([]);
+    // The premises: drawable cells at each bound in these views (24, 109 and 46 of them).
+    expect(seen.three, 'cells with exactly 3 door samples').toBeGreaterThan(0);
+    expect(seen.four, 'cells with exactly 4 door samples, outside a post’s column').toBeGreaterThan(0);
+    expect(seen.twoPost, 'cells whose post ray has exactly 2 samples on the wall below the door’s open height').toBeGreaterThan(0);
   });
+});
+
+describe('where a post may stand', () => {
+  // The door (3,4) opens south into the room; the wall west of it, (2,4), shows its north face through the nook (2,3),
+  // and the cell across the door's own north face, (3,3), is rock. Turned through the four faces, as the posts are.
+  const NOOK = ['#######', '#.....#', '#.....#', '##n####', '###D###', ...Array.from({ length: 6 }, () => '#.....#'), '#######'];
+  const FACES = [Face.north, Face.east, Face.south, Face.west] as const;
+  const NAMES = ['north', 'east', 'south', 'west'] as const;
+  for (let k = 0; k < 4; k++) {
+    it(`a nook beside a door that opens the other way, the wall’s ${NAMES[k]} face: from the nook no post (the door’s own face there is not exposed); from the door’s open side [ and ]`, () => {
+      const perp = build(turned(NOOK, k), { room: '8', top: '8' });
+      const g = perp.live;
+      const [wx, wy] = turnedCell(NOOK, k, 2, 4);
+      const [nx, ny] = turnedPoint(NOOK, k, 2.5, 1.5);
+      const deg = (90 + 90 * k) % 360;
+      expect(turnedCell(NOOK, k, 3, 4)).toEqual(perp.door);
+      const fromNook = shoot(rig(PORTRAIT), { live: g, open: perp.open, x: nx, y: ny, deg });
+      // The premise: a ray hits the wall's face within a ray step of the edge it shares with the door (its end nearer
+      // the door: u from the face's low corner, along x on a north or south face, along y on a west or east one).
+      const face = FACES[k]!;
+      const we = face === Face.west || face === Face.east;
+      const toward = we ? perp.door[1] - wy : perp.door[0] - wx;
+      const near = faceHits(fromNook, g, wy * g.w + wx, face).filter((h) => (toward > 0 ? h.u >= 1 - h.step : h.u < h.step) && h.step <= POST_STEP);
+      expect(near.length).toBe(1);
+      expect(cells(fromNook, true).filter(isDoorRole)).toEqual([]);
+      const fromRoom = shoot(rig(PORTRAIT), { live: g, open: perp.open, ...before(perp.door, (270 + 90 * k) % 360, 4), deg: (270 + 90 * k) % 360 });
+      expect(framedFaults(fromRoom, { sign: '=', header: false })).toEqual([]);
+    });
+  }
 
   describe('a door that fills a passage, no wall beside it in its plane', () => {
     // A 2-wide passage between two rooms, the door across it: only the passage's side walls stand beside the door,
@@ -585,6 +725,23 @@ describe('where a post may stand', () => {
     const planted = build(MAP.map((r, y) => (y === 7 ? '#####D#..#' : r)), { room: 'c' });
     const both = shoot(rig(PORTRAIT), { live: planted.live, open: planted.open, x: 5.5, y: 3, deg: 90 });
     expect(framedFaults(both, { sign: '=', header: true })).toEqual([]);
+  });
+
+  it('a door beside a ledge in its plane (an open cell whose raised floor shows a riser where the wall would stand): no post on the riser, a solid wall’s alone takes one; the wall on the other side its post', () => {
+    // ROOM with the cell east of the door, (6,15), open and its floor raised a cell: its north face is a riser, wholly
+    // below the door's open height (2 cells), its own face exposed to the room as a wall's would be.
+    const ledge = build(ROOM.map((r, y) => (y === 15 ? '#####D.####' : r)));
+    const g = ledge.live;
+    const [dx, dy] = ledge.door;
+    const cell = dy * g.w + dx + 1;
+    g.floorH[cell] = HEIGHT_UNITS;
+    const s = shoot(rig(PORTRAIT), { live: g, open: ledge.open, ...before(ledge.door, 90, 4), deg: 90 });
+    // The premise: one ray hits the riser within a ray step of the edge it shares with the door, the step at most POST_STEP.
+    expect(faceHits(s, g, cell, Face.north).filter((h) => h.u < h.step && h.step <= POST_STEP).length).toBe(1);
+    // Facing south the ledge is on the left: no `[`; the solid wall's `]` right of the sign, one column.
+    expect(cells(s, true).filter((k) => isPost(k, '['))).toEqual([]);
+    const sign = boxOf(cells(s).filter(isSign));
+    expect(new Set(cells(s, true).filter((k) => isPost(k, ']')).map((k) => k.c))).toEqual(new Set([sign.c1 + 1]));
   });
 });
 
@@ -1153,6 +1310,27 @@ describe('switches and lifts', () => {
     const sign = cells(both, true).filter((k) => k.role === Role.keyDoor);
     expect(sign.length).toBeGreaterThan(8);
     expect(new Set(sign.map((k) => `${k.ch} ${k.fg}`))).toEqual(new Set([`? ${Family.keyB * 4}`]));
+  });
+
+  it('a switch beside a door in its plane: the switch’s face its field of `^`, never the door’s post; the wall on the door’s other side its post', () => {
+    // ROOM's door (5,15) with a switch east of it, (6,15), a solid cell whose north face is exposed to the room as a
+    // wall's would be.
+    const door: readonly [number, number] = [5, 15];
+    const b = buildParts(ROOM.map((r, y) => (y === 15 ? '#####DS####' : r)));
+    const g = b.live;
+    const sw = 15 * g.w + 6;
+    expect([g.tags[sw], g.tags[15 * g.w + 5]]).toEqual([Tag.switch, Tag.door]);
+    const s = shoot(rig(PORTRAIT), { live: g, open: b.open, ...before(door, 90, 4), deg: 90 });
+    // The premise: one ray hits the switch's face within a ray step of the edge it shares with the door, the step at most POST_STEP.
+    expect(faceHits(s, g, sw, Face.north).filter((h) => h.u < h.step && h.step <= POST_STEP).length).toBe(1);
+    // Facing south the switch is on the left: no `[`; the solid wall's `]` right of the sign, one column.
+    expect(cells(s, true).filter((k) => isPost(k, '['))).toEqual([]);
+    const sign = boxOf(cells(s).filter((k) => isSign(k) && k.ch === '='));
+    expect(new Set(cells(s, true).filter((k) => isPost(k, ']')).map((k) => k.c))).toEqual(new Set([sign.c1 + 1]));
+    const field = cells(s, true).filter((k) => k.role === Role.switch);
+    expect(field.length).toBeGreaterThan(20);
+    expect(new Set(field.map((k) => k.ch))).toEqual(new Set(['^']));
+    expect(Math.max(...field.map((k) => k.c))).toBeLessThan(sign.c0);
   });
 
   it('the level’s lift at rest, from the mech room’s floor on its three open sides: its riser a field of `~` in metal at its tone’s shade, role lift, beside the ledge’s plain riser; its top above the eye, unseen', () => {
