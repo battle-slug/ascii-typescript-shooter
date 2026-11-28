@@ -465,7 +465,7 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
   {
     id: 'door-off',
     file: SESSION,
-    find: 'if (cfg.doors !== false) drawDoors(doors, caster, sim.world.grid, sim.level.grid.ceilH, pose, buf);',
+    find: 'if (drawsDoors) drawDoors(doors, caster, sim.world.grid, sim.level.grid.ceilH, pose, buf);',
     replace: '',
     breaks: 'the Session never draws the doors: every door, switch and lift the plain wall beside it',
     test: T.doorsKeys,

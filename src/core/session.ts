@@ -146,7 +146,8 @@ export interface SessionConfig {
   readonly governor?: boolean;
   /**
    * false runs without the door look (render/door-look.ts): the re-bless check's reproduction run and the tests'
-   * twins only. Not a render option: no URL, key or setOptions call can reach it.
+   * twins only. Not a render option: no URL, key or setOptions call can reach it. Read once, when the Session is
+   * made.
    */
   readonly doors?: boolean;
   /**
@@ -528,6 +529,8 @@ export function createSession(cfg: SessionConfig): Session {
   const map: MapView = { plate: createMapPlate(parsed.level.grid.w * parsed.level.grid.h), rect: createMapRect(), kinds: roomKinds(parsed.level.grid) };
   // The flash governor is render state that survives layout changes; it scales the sim's lights before the light pass.
   const governor: FlashGovernor | null = cfg.governor === false ? null : createFlashGovernor(sim.lights.sources.length);
+  /** Whether every typeset draws the doors (render/door-look.ts): read here, once, as every config field is. */
+  const drawsDoors = cfg.doors !== false;
   /** The player's last shots (render state like the governor: recorded after every sim tick, in the snapshot). */
   const shots = createShotRecord();
   /** Each creature's and the player's last hit (render state like the shot record: taken around every sim tick, in the snapshot). */
@@ -614,7 +617,7 @@ export function createSession(cfg: SessionConfig): Session {
     typesetFrame(typesetter, caster, sim.world.grid, pose, ry, events, count, sim.tick, layoutId, buf, optionBits(options), degradeStep, sim.actors, sim.projectiles, sim.pickups, probe, overlay, view, hurt);
     // The doors, switches and lifts over the typeset frame, from its cast: each door's open height is the pristine
     // level's ceilH (doors are stored open, and the live grid's ceilH moves with them).
-    if (cfg.doors !== false) drawDoors(doors, caster, sim.world.grid, sim.level.grid.ceilH, pose, buf);
+    if (drawsDoors) drawDoors(doors, caster, sim.world.grid, sim.level.grid.ceilH, pose, buf);
     // The map: its square right of the widest weapon at its size (none with a probe view, which hides the weapon), a
     // map row a cell high.
     const size = probe === undefined ? weaponSize(layout.cols, layout.rows) : -1;

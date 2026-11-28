@@ -267,7 +267,7 @@ describe('the e2e mutants', () => {
     const byId = (id: string): Mutant | undefined => ours.find((m) => m.id === id);
     // The pass (session.ts render): the call with its test-only guard, so the build is still valid with it gone; and
     // its open heights from the live grid, where a shut door's ceiling is its floor, so the whole face is header.
-    expect(byId('door-off')).toMatchObject({ file: 'src/core/session.ts', find: 'if (cfg.doors !== false) drawDoors(doors, caster, sim.world.grid, sim.level.grid.ceilH, pose, buf);', replace: '' });
+    expect(byId('door-off')).toMatchObject({ file: 'src/core/session.ts', find: 'if (drawsDoors) drawDoors(doors, caster, sim.world.grid, sim.level.grid.ceilH, pose, buf);', replace: '' });
     expect(byId('door-top')).toMatchObject({ file: 'src/core/session.ts', find: 'sim.level.grid.ceilH', replace: 'sim.world.grid.ceilH' });
     // The look (render/door-look.ts): key 2's sign in door brown, and no ray step small enough for a post.
     expect(byId('door-key-colour')).toMatchObject({ file: 'src/core/render/door-look.ts', find: 'Family.keyB * 4', replace: 'Family.wood * 4' });
