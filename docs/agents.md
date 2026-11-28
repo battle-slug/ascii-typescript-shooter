@@ -301,7 +301,15 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
   at line 1.
 - Committed replays: `turn-sweep` (turning in place), `walk-route` (lit room to
   the corridor), `door-use` (the mech-room door), `lift-ride` (through the door,
-  ride the mech-room lift up, walk off at z 16), `warn-at-tick-100` (the
+  ride the mech-room lift up, walk off at z 16), `key-doors` (revised before
+  Stage 2, on 2026-11-28, at the user's request; `intent=v2`, 1,701 ticks,
+  recorded by `tools/bots/key-doors.ts`: immortal from tick 1, down the
+  corridor into the keys room, key 2 taken on tick 708, a use at the `!` door
+  refused on 853 with key 1 not held, the `?` door opened on 944, into its
+  closet and out, a full turn at the keyboard's Shift rate beside the doors
+  while the `?` door shuts fully, backwards north facing them, and a last
+  sweep: the one committed run with a key door, a key taken and a door shut
+  again), `warn-at-tick-100` (the
   dim-room gunner's warning begins at tick 100, its shot lands at 115),
   `crowd-alert` (fight to the crowd pen, then one shot alerts all 7 penned
   creatures on one tick; 1,080 ticks, recorded by an aim-and-walk script),
@@ -381,9 +389,9 @@ the baseline, one per mutant and a summary (its usage errors are still one
 |---|---|---|
 | `tools/play.ts` | `play` | 0 ok; 1 bad replay or level; 2 usage, or a bad REPL command |
 | `tools/frame-diff.ts a b` | `frame-diff` | 0 equal; 1 different (side by side, `^` under changed cells); 2 |
-| `tools/size.ts` | `size` | 0 within budget; 1 over budget, a node_modules module, or a `src/core/render/map-*` module in the typeset library (the map is the page's; revised before Stage 2, on 2026-11-28, at the user's request); 2 |
+| `tools/size.ts` | `size` | 0 within budget; 1 over budget, a node_modules module, or a `src/core/render/map-*` or `src/core/render/door-look` module in the typeset library (the map and the door look are the page's; revised before Stage 2, on 2026-11-28, at the user's request); 2 |
 | `tools/dist-check.ts` | `dist-check` | 0 clean; 1 a dev-only string (the Session's dev formats among them, `DEV_FORMAT_MARKS`, and the snapshot codec's refusals, `SNAPSHOT_CODEC_MARKS`), a string no page may ship (pointer lock, `movementX`, a hidden cursor, or "doom" in any case), a missing font notice or label (`REQUIRED`: the kill counter's and the out-of-ammo signal's ids and words, immortal mode's stats and the start dialog's Shift sentence), or a CSP mismatch (the sha256 of every inline script and style, recomputed from the page, must be exactly its policy's, one policy meta before them, no `'unsafe-*'`); 2 |
-| `tools/bots/crowd-alert.ts`, `tools/bots/stress-arena.ts`, `tools/bots/dry-run.ts` `[--out f] [--check]` | | 0 written, or identical to the committed replay; 1 `--check` and different; 2 |
+| `tools/bots/crowd-alert.ts`, `tools/bots/stress-arena.ts`, `tools/bots/dry-run.ts`, `tools/bots/key-doors.ts` `[--out f] [--check]` | | 0 written, or identical to the committed replay; 1 `--check` and different; 2 |
 | `tools/alloc-check.ts [--replay f] [--layout id] [--tier 60\|120\|30] [--warmup N] [--frames N]` | `alloc-check` (no `--replay`, `--tier` or `--layout`: the CI matrix) | 0 every case passes; 1 a minor GC or heap growth over 64 KB in a case; 2 (needs `--expose-gc`) |
 | `tools/alloc-typeset.ts [--warmup N] [--typesets N] [--inject-bytes N]` | none: `tests/tools/bench-alloc.test.ts` runs it with `--expose-gc` | 0 the case passes; 1 a minor GC or heap growth over 64 KB; 2 (needs `--expose-gc`) |
 | `tools/bench.ts` | `bench` | 0 (advisory); 1 only with `--strict` and a regression; 2 |
@@ -398,7 +406,7 @@ the baseline, one per mutant and a summary (its usage errors are still one
 
 ## The replay-recording bots (tools/bots/)
 
-Three committed replays were recorded by scripts, not by hand; each bot prints
+Four committed replays were recorded by scripts, not by hand; each bot prints
 its replay (or writes it with `--out`), and `--check` compares it byte for byte
 with the committed file (`tests/tools/bots.test.ts` does both, with negative
 controls). To change one of these replays, change its bot and re-record.
@@ -423,6 +431,15 @@ controls). To change one of these replays, change its bot and re-record.
   rifle rounds at creatures at least `POINT_BLANK` (2) cells off, the refill
   and five rounds more; it turns immortal mode off on its last ticks, so the
   stream looped (`tools/alloc-check.ts`) turns it on again. 1,061 ticks.
+- `key-doors.ts` (revised before Stage 2, on 2026-11-28, at the user's
+  request): the bare sim on the test level, seed 42, immortal from the first
+  tick: out of the lit room, down the corridor into the keys room, onto key
+  2, facing the three locked doors, a use at the `!` door (refused, key 1 not
+  held), a use at the `?` door, which opens, into its closet (its ammo taken)
+  and out, a full turn at `KEY_TURN_BAM_PER_TICK` beside the doors while the
+  `?` door shuts fully, backwards north, and a last sweep. Each walk is a
+  snap turn to the next point and up to 10 ticks straight at it, planned from
+  the sim's own state. 1,701 ticks.
 
 ## Input and pause (the page)
 
@@ -1023,6 +1040,19 @@ runs them). They are Node tests that drive the built page through the
   on the frame it is taken), and in mono (F6); `prod` holds the production
   build's square to the mirror of a Node twin's frame at the canvas's
   backing-store size, while the page's own pumped loop turns it.
+- **The doors on screen** (revised before Stage 2, on 2026-11-28, at the
+  user's request): `doors` holds the twin's frame on key-doors' path to tick
+  680 (every locked door's sign its key's at its key's map entry, the `?`
+  door 12 cells or more framed by `[` `]` with its lintel) and on door-use's
+  to tick 100 (the mech-room door from the corridor, 40 `=` cells or more,
+  two post columns, no lintel), each against a twin with `doors: false` that
+  draws no door cell; E at the mech-room door with real keys, the leaf rising
+  out of the view while both posts keep their cells (with KeyQ and under a
+  key-eater the door stays shut); and the doors' region and the map's square
+  on screen equal to the CPU mirror in colour, mono and `?cvd=p`. `prod`
+  walks the production build's pumped loop to the mech-room door by real
+  keys: the door framed, its region and the map's square the mirror of a
+  Node twin's frame, and E opening it, every frame the twin's.
 - **At every step** the aim mark is checked (in `start`, `paused` and after
   every advance: both cells hold it, and the text shows it where it wins the
   composite), and after every keyboard tick that fires, the next frame holds
@@ -1038,7 +1068,7 @@ runs them). They are Node tests that drive the built page through the
   (`render/frag-mirror.ts`), ink against black; under the Digit2 key-eater the
   launcher's do not.
 - **The mutants** (`npm run e2e:mutants`, `tools/e2e-mutants.ts`; `-- --only
-  id,id`, `-- --engine webkit`, `-- --json`): 63 source mutants, each one
+  id,id`, `-- --engine webkit`, `-- --json`): 74 source mutants, each one
   exact string replaced in one module (a binding swapped, the Shift+I rule,
   the immortal guard, main.ts's resume drop, its shared keyboard tick and
   frame()'s own first-tick flag, the pause gate, the pause key, the dialog's click and its
@@ -1059,16 +1089,21 @@ runs them). They are Node tests that drive the built page through the
   slow, no fine start, a hold that never ends, a whole strafe without Shift,
   no keydown or no keyup setting Shift's level, the legend without Shift or
   with both Shift keys, the dialog without its sentence, Shift+Esc not
-  pausing, Shift's level behind `__DEV_TOOLS__`). Each is
-  built into a preview of its own, or a production page for the three
+  pausing, Shift's level behind `__DEV_TOOLS__`); and, revised before Stage
+  2, on 2026-11-28, at the user's request, the map (the Session never drawing
+  it, the page never uploading it, the rooms two away cut short, the yaw's
+  sine negated, the shut test inverted, a 20% share, the upload behind
+  `__DEV_TOOLS__`) and the doors (the door look never run, key 2's sign in
+  door brown, no posts, the open height from the live grid). Each is
+  built into a preview of its own, or a production page for the four
   behind `__DEV_TOOLS__`, by a transform plugin that fails the build
   unless the string occurs exactly once in its module, served, and the one e2e
   test named for it (its file and exact title) must fail; the unmutated
   baseline must first pass all of them. Exit 0 when every mutant is killed, 1
   when one survives or the baseline fails, 2 for a build error or a test that
   did not run as named. `tests/tools/e2e-mutants.test.ts` checks the strings
-  without building. About four minutes in Chromium and two and a half in
-  WebKit (`docs/testing/e2e.md`).
+  without building. About five and a half minutes in Chromium and three in
+  WebKit, with other work running (2026-11-28; `docs/testing/e2e.md`).
 - **CI**: the chromium job runs `test:e2e:chromium` right after its browser
   tests, then `e2e:mutants -- --json`; the webkit job runs `test:e2e:webkit`
   after its own (`tests/build/ci-workflow.test.ts` requires the three steps).
@@ -1094,8 +1129,12 @@ the refill's rounds as they land; `walk-route-mixed` at 30
 (`tests/fixtures/alloc/walk-route-mixed.replay.txt`, `intent=v4`; revised
 before Stage 2, on 2026-11-26, at the user's request), walk-route with every
 other strafe tick half a walk, so the step's intent check reads whole and
-half strafes in one stream; and `stress-arena` with a layout
-change to the tallest preset during the warm-up. The refill puts rifle shots
+half strafes in one stream; `key-doors` at 60 (revised before Stage 2, on
+2026-11-28, at the user's request), whose first pass, in the warm-up, draws
+the doors and the map through a key, a refused use and the `?` door opening
+and shutting, and whose looped second pass turns immortal mode off, so its
+player dies before the window, which then shows no door; and `stress-arena`
+with a layout change to the tallest preset during the warm-up. The refill puts rifle shots
 into stress-arena's windows too (dry from tick 1,004 of the looped stream).
 Per typeset the tool reads what main.ts reads, `hurtBorder`, `immortal`,
 `kills`, `ammoState`, `immortalHits` and `wouldHealth` among them, and the map
@@ -1352,6 +1391,76 @@ bit, health) and the shot record (in the snapshot), so a re-render,
   already WARN or FAIL. A change that brightens surfaces re-checks them there
   (below, Flash safety).
 
+## The doors, switches and lifts (revised before Stage 2)
+
+Revised before Stage 2, on 2026-11-28, at the user's request (origin R7, with
+R1's door frames): every door, locked door, switch and lift is told from the
+plain wall beside it, and a locked door shows which key opens it.
+
+- **Session.render's order:** the cast, `typesetFrame` (the light pass, the
+  dense pass, the actor pass, then the overlay passes), then the door look,
+  `render/door-look.ts drawDoors`, over the scene buffer the typesetter wrote,
+  from the same cast, the live grid's tags and the pristine level's ceilings
+  (each door's open height; doors are stored open), then the map
+  (`drawMap`, below). Its scratch is made per layout with the caster. It is
+  page-only: the size-gated typeset library bundles none of it
+  (`tools/size.ts`).
+- **What it draws** (only over cells still drawn as architecture with ink,
+  so every actor, outline and pickup keeps its cells, and the overlay
+  composites over a door as over a wall):
+  - a door's leaf, below its open height, a field of its sign: `=` in wood on
+    a plain door (role `door`, 2); on a locked door its key's sign, `!` in
+    keyA 3, `?` in keyB 0 or `&` in keyC 0 (role `keyDoor`, 5), the symbol
+    its key pickup shows in braces, at `MAP_KEY`'s entries;
+  - the frame (role `door`, wood): `[` and `]` on a plain wall face beside a
+    door, in the door's plane, on the one ray whose hit lies within a ray step
+    of the edge it shares with the door, where the door's own face on that
+    side is exposed, while the step is at most `POST_STEP` (1/8 cell: the door
+    spans 4 columns or more), only below the door's open height; and `_`, the
+    lintel, on the lowest header cell of each of the door's columns. A post's
+    column draws no sign and no lintel; under 4 columns a door is its sign
+    with its lintel; a door with no wall beside it in its plane has no post;
+  - a switch's face a field of `^` (role `switch`, 3, tech), a lift's riser and
+    top `~` (role `lift`, 4, metal); a lift's top is a floor span of its own,
+    since the caster never merges a lift's floor with a floor that is not a
+    lift's (`render/caster.ts`);
+  - each in the shade the cell's tone glyph picks (` . :` 0, `;` 1, `+ %` 2,
+    `#` 3), so they dim with their wall, but for the key signs, which keep
+    their entries in every light; a cell the tone left blank stays blank.
+- **So roles 2 to 5 appear in frames** (the semantic plane, `frame('annotated')`,
+  the hash files' glyph, fg and semantic columns), and copy as text includes
+  the doors' glyphs, as it includes every cell of the 3D view.
+- **No state:** the look is a function of the cast, the live grid and the
+  pristine heights, so a door mid-opening leaves no residue and a restore at
+  any tick draws the same doors (`tests/session/doors.test.ts`, every tick
+  of door-use, lift-ride and crowd-alert, and `snapshot-key-doors.test.ts`,
+  every tick of key-doors). `SNAPSHOT_VERSION` stays 7.
+- **The re-bless,** one commit, glyph, fg and semantic only: 1,150 rows of 6
+  hash files (crowd-alert 102, door-use 393, lift-ride 412, turn-sweep 76,
+  walk-route 107, weapon-switch 60), each holding a door cell in its logical
+  window; the tick, sim, entity, depth and map columns byte-identical; the
+  dry run, stress-arena and warn-at-tick-100 show no door and kept every
+  row; run with `doors: false` every file reproduced its rows from before.
+  No golden changed. `key-doors.json` (1,702 rows) came with its replay.
+- **The R7 lint** (`tests/lint/r7.test.ts`, its recount `tests/lint/r7.ts`;
+  plan task 2.3's "plain walls never produce interactive glyphs"): on every
+  tick of every committed replay at its header's layout, and at every preset
+  in a gate run (`GLYPH_GATE=1`, the gate's `r7-lint` check), a recount of
+  each cell from its column's two rays, R7's rule written out rather than
+  imported, must equal the frame: door, switch and lift cells exactly where
+  the cast puts them, each as its class, every other cell the typesetter's;
+  and every key door's sign in its key's family, no door, switch or lift cell
+  in a key's.
+- **The tests:** `tests/render/door-look.test.ts`, `tests/font/door-glyphs.test.ts`
+  (each door glyph's distance from its look-alikes, pinned),
+  `tests/palette/palette.test.ts` (every door cell under `FLASH_DELTA` in all
+  8 rows), `tests/render/caster.test.ts` (the lift's top),
+  `tests/session/doors.test.ts`, `tests/lint/r7.test.ts`,
+  `tests/replay/flash-check.test.ts` (the DPR-1 runs),
+  `tests/render/map-plate.test.ts` (the wall's key entries are the map's),
+  and `tests/e2e/doors.e2e.test.ts` and `prod.e2e.test.ts` (below,
+  End-to-end tests).
+
 ## The map (revised before Stage 2)
 
 Revised before Stage 2, on 2026-11-28, at the user's request (origin R25): a
@@ -1529,7 +1638,8 @@ copy, the frame goldens, the plane hashes and the R3 lint never see it.
   in mono and at most 0.0313 in any row (under `?cvd=d`; revised before Stage 2, on 2026-11-26, at the user's request). So
   all are below `FLASH_DELTA`, and so is every cell they cover or reveal: the
   brightest surface cell is 0.0552 in colour, 0.0560 in mono, and at most
-  0.0571 in any row (under `?cvd=d`). No cell they touch can make a gain-1
+  0.0571 in any row (under `?cvd=d`), and a door cell at most 0.0980 (revised
+  before Stage 2, on 2026-11-28, at the user's request; below). No cell they touch can make a gain-1
   transition on any display (`tests/typeset/weapon.test.ts`, `aim.test.ts`
   and `shots.test.ts` pin it below `FLASH_DELTA`).
   The weapon's footprint is fixed through a kick and through the fist's
@@ -1608,8 +1718,24 @@ copy, the frame goldens, the plane hashes and the R3 lint never see it.
   `FLASH_DELTA`, with a red ratio of at most 0.728, under the palette lint's
   0.75 for splatter and hurt. It never changes an ink pixel, so it can only
   shrink a swing. The checker judges cells and never sees it.
+- **The doors' cells are flash-safe as drawn** (revised before Stage 2, on
+  2026-11-28, at the user's request; below, The doors): in all 8 palette rows
+  (`tests/palette/palette.test.ts`'s row model) the brightest is a locked
+  door's `&` at keyC 0, 0.0980 in mono, `?` at keyB 0 at most 0.0935, the
+  posts 0.0418 and every other door glyph under 0.03. That is over
+  `IN_PLACE_MAX` (0.095), the creature cells' in-place margin, and under
+  `FLASH_DELTA`, which the door cells are held to: a door changes in place
+  once per opening. On the DPR-1 monitors at gain 1
+  (`tests/replay/flash-check.test.ts`) door-use, lift-ride and key-doors
+  PASS at N_thr 9, 3 and 1 with 0, 0 and 26, 11 and 64 transitions, the map
+  adding none and no door cell moving by `FLASH_DELTA` in place: the same
+  frames with the doors off but for door-use's at N_thr 1, 26 against 25,
+  where on tick 238 the lift's top `~`, darker than the wall's `%` it
+  replaces, completes a fall from the extreme a warning's edge mark left in
+  that cell from tick 58. Their control, each door cell a reverse-video `#`,
+  FAILs key-doors at all three monitors (12 a second).
 - **The gate** (`npm run flash`): every committed replay (the dry run among
-  them since 2026-11-25: 459 runs) on every preset in
+  them since 2026-11-25, key-doors since 2026-11-28: 510 runs) on every preset in
   colour, mono and reduced-flash, every cell (scene and overlay) against the
   layout's own threshold, at gain 1, and the stress replay at the headroom gain
   too; and the negative control, the stress replay with no governor, which must
@@ -1626,7 +1752,11 @@ copy, the frame goldens, the plane hashes and the R3 lint never see it.
   sustained fire is a held firing glow; a
   re-render after `setLayout` or `setOptions` advances nothing. Its state is in
   the snapshot. `createSession({ governor: false })` turns it off for the
-  negative control only; no option, key or URL can.
+  negative control only; no option, key or URL can. Beside it,
+  `createSession({ doors: false })` (and `runReplay`'s `doors: false`; revised
+  before Stage 2, on 2026-11-28, at the user's request) leaves the door look
+  out, for the doors' re-bless check and the tests' twins only, read once when
+  the Session is made; the page never passes it.
 - **Spawners** (`sim/actors.ts stepSpawners`): each `spawner` thing throws a
   creature-side projectile along its facing every `SPAWNER_PERIOD_TICKS` while
   it sees the live player within `SPAWNER_RANGE`. They hold no state.
@@ -1688,7 +1818,9 @@ subset (with what it depends on: `size` brings `build`).
   product of `OPTION_DEFS`, 128): `turn-shift` (`tests/render/turn.property.test.ts`:
   the caster and Session turn property, a rotation into every preset, and
   layout-independent `simHash`), `r2-r3-lints` (the R3 lint on every tick of
-  every replay at every preset, every golden plane; the R2 guard),
+  every replay at every preset, every golden plane; the R2 guard), `r7-lint`
+  (revised before Stage 2, on 2026-11-28, at the user's request: the R7 lint
+  of the doors on every tick of every replay at every preset, above),
   `actors-never-vanish` (below; with the actor-pass, claim and visibility
   tests), `unwarned-hits` (sim-level, so layout-independent; with the warning
   lifecycle and presented-frames tests), `copy-equals-frame` and
