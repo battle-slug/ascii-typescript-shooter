@@ -46,8 +46,9 @@
 // - It reads only through read(), frameText(), layout() and the Session's
 //   getters (overlay, frame('cells'), hurtBorder, map, simHash(),
 //   planeHashes()), and the DOM (a Look carries the labels' text over the
-//   view), never the Session's mutators; it steps only through the agent's
-//   clock.
+//   view, and the debug readout's line: web/debug-hud.ts, which a dev or
+//   preview page shows over the stage), never the Session's mutators; it
+//   steps only through the agent's clock.
 // - Screenshots (rgbAt, and inkAt over it, on either page): a region of the
 //   composited page, the canvas with whatever the page's UI paints over it,
 //   decoded in the page to R, G and B per pixel.
@@ -113,6 +114,7 @@ import { cvdRow, paletteTexture } from '../../src/core/typeset/palette.ts';
 import { SHOT_TRACE_GLYPH } from '../../src/core/typeset/shots.ts';
 import { muzzleRow } from '../../src/core/typeset/weapon.ts';
 import type { AgentRead } from '../../src/web/agent-hook.ts';
+import { DEBUG_HUD_ID } from '../../src/web/debug-hud.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { AMMO_ID, AMMO_STATUS_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 
@@ -294,7 +296,7 @@ export interface Labels {
 /** The labels' ids, handed to the page. */
 const LABEL_IDS = Object.freeze({ kills: KILLS_ID, ammo: AMMO_ID, status: AMMO_STATUS_ID });
 
-/** One look at the page's current frame, in one round trip: read(), the overlay and scene texels, the copy text and the labels. */
+/** One look at the page's current frame, in one round trip: read(), the overlay and scene texels, the copy text, the labels and the debug line. */
 export interface Look {
   readonly read: AgentRead;
   readonly cols: number;
@@ -311,6 +313,12 @@ export interface Look {
   readonly hurtBorder: boolean;
   /** The labels over the view, as this frame's upload left them. */
   readonly labels: Labels;
+  /**
+   * The debug readout's line (web/debug-hud.ts hudText: HP n AR n AM n Wn K123, DEAD n once dead, each key's number
+   * while it is held, else `-`), as this frame's upload left it: it refreshes once every few ticks. Null when the page
+   * mounts none.
+   */
+  readonly hud: string | null;
 }
 
 /** A Look as the page hands it over: its planes' bytes in base64 (an array of numbers crosses the protocol about ten times slower). */
@@ -322,7 +330,7 @@ interface LookData {
 }
 
 /** In the page: optionally advances the clock, then takes a Look. Self-contained (it is serialized into the page). */
-function lookInPage(step: { readonly ticks: number; readonly intent: TickIntent | 'keys' | null; readonly ids: typeof LABEL_IDS }): LookData {
+function lookInPage(step: { readonly ticks: number; readonly intent: TickIntent | 'keys' | null; readonly ids: typeof LABEL_IDS; readonly hud: string }): LookData {
   const g = window.__glyph;
   if (g === undefined) throw new Error('no window.__glyph');
   const ran = step.intent === null ? 0 : g.clock.advance(step.ticks, step.intent);
@@ -355,6 +363,7 @@ function lookInPage(step: { readonly ticks: number; readonly intent: TickIntent 
       text: g.frameText(),
       hurtBorder: s.hurtBorder,
       labels: { kills: label(step.ids.kills).textContent ?? '', ammo: signal.hidden ? null : (signal.textContent ?? ''), status: label(step.ids.status).textContent ?? '' },
+      hud: document.getElementById(step.hud)?.textContent ?? null,
     },
   };
 }
@@ -1086,7 +1095,7 @@ class GamePage extends OpenedPage implements Game {
   }
 
   private async step(ticks: number, intent: TickIntent | 'keys' | null): Promise<{ readonly ran: number; readonly look: Look }> {
-    const { ran, look } = await this.page.evaluate(lookInPage, { ticks, intent, ids: LABEL_IDS });
+    const { ran, look } = await this.page.evaluate(lookInPage, { ticks, intent, ids: LABEL_IDS, hud: DEBUG_HUD_ID });
     return { ran, look: unwire(look) };
   }
 
