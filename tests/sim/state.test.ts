@@ -159,6 +159,16 @@ describe('stepSim: the use that opens a locked door takes its key', () => {
     expect([s.keys, door(s).phase, door(s).travel]).toEqual([0, MoverPhase.active, DOOR_SPEED]);
   });
 
+  it('two key 1 pickups under the player: step 9 takes one and leaves the other on the floor (a key of a kind already held); the press uses the held key in step 2, so step 9 of the same tick takes the other', () => {
+    const two = parseLevel(KEY_DOOR.replace('key1 2.5 1.5\n', 'key1 2.5 1.5\nkey1 2.5 1.5\n'));
+    if (!two.ok) throw new Error(two.reason);
+    const s = createSim(two.level, 1);
+    stepSim(s, IDLE_INTENT);
+    expect([s.keys, [...s.act.kTaken], door(s).phase], 'one taken, one on the floor').toEqual([Tag.key1, [1, 0], MoverPhase.rest]);
+    stepSim(s, USE);
+    expect([s.keys, [...s.act.kTaken], door(s).phase, door(s).travel], 'the held key used at the door, then the other taken').toEqual([Tag.key1, [1, 1], MoverPhase.active, DOOR_SPEED]);
+  });
+
   it('a state from the tick of the press restores with the key gone, re-encodes byte for byte, and runs on as its twin', () => {
     const s = createSim(KEY_LV, 1);
     stepSim(s, IDLE_INTENT);
