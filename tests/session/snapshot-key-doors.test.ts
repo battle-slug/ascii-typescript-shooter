@@ -1,14 +1,14 @@
 // The key-doors run's snapshots (tools/bots/key-doors.ts; origin R7, at the user's request: a locked door shows which
-// key opens it), as tests/session/snapshot.test.ts checks the other replays' (a file of its own, as the dry run's,
-// so vitest runs it beside that one): at every tick a twin restored from its snapshot draws the source's frame,
-// the doors' cells among it (the three locked doors framed, the `?` door opening, open and shutting), reads its
-// hurtBorder and the page's getters, and, run on a tick, is in the source's state, byte for byte, the held key among
-// the bytes. The door look is a pure function of the encoded sim and the pristine level (render/door-look.ts), so
-// the snapshot carries nothing of its own for it. Its controls edit the snapshot's sim bytes: with the `?` door's
-// travel dropped (its mover at rest, its cell shut, as the level loads it), the twin draws another frame on ticks
-// that door is away from rest, and on no tick where it rests; with the held keys zeroed, it draws the source's frame
-// on every tick, for a locked door looks the same whether its key is held or not. The records' controls as there;
-// the run fires no shot, so the shot record's is not among them.
+// key opens it), as tests/session/snapshot.test.ts checks the other replays' (a file of its own, as the dry run's, so
+// vitest runs it beside that one): at every tick a twin restored from its snapshot draws the source's frame, the doors'
+// cells among it (the three locked doors framed, the `?` door opening, then open to the end: a door, once opened, stays
+// open), reads its hurtBorder and the page's getters, and, run on a tick, is in the source's state, byte for byte, the
+// held key among the bytes. The door look is a pure function of the encoded sim and the pristine level
+// (render/door-look.ts), so the snapshot carries nothing of its own for it. Its controls edit the snapshot's sim bytes:
+// with the `?` door's travel dropped (its mover at rest, its cell shut, as the level loads it), the twin draws another
+// frame on ticks that door is away from rest, and on no tick where it rests; with the held keys zeroed, it draws the
+// source's frame on every tick, for a locked door looks the same whether its key is held or not. The records' controls
+// as there; the run fires no shot, so the shot record's is not among them.
 
 import { describe, expect, it } from 'vitest';
 import { ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
@@ -85,7 +85,7 @@ function keyEdits(): KeyEdits {
   return out;
 }
 
-describe('key-doors: restore re-renders the uninterrupted frames, the doors among them, and the page’s getters, through the key, the refused use and the `?` door opening and shutting', () => {
+describe('key-doors: restore re-renders the uninterrupted frames, the doors among them, and the page’s getters, through the key, the refused use and the `?` door opening to stay open', () => {
   let cached: ReturnType<typeof everyTick> | undefined;
   const every = (): ReturnType<typeof everyTick> => (cached ??= everyTick(KEYS));
   let editsCached: KeyEdits | undefined;
@@ -104,16 +104,19 @@ describe('key-doors: restore re-renders the uninterrupted frames, the doors amon
     expect(every().ranOn, 'ticks whose twin, restored a tick before, differed').toEqual([]);
   }, 300_000);
 
-  it('the restored frames draw the doors: a door cell on 933 ticks at the header’s layout, a key door’s on 816 (the spare columns included), and the `?` door away from rest on 944-1124', () => {
+  it('the restored frames draw the doors: a door cell on 933 ticks at the header’s layout, a key door’s on 739 (the spare columns included), and the `?` door away from rest from 944 to the end', () => {
     const { doors, keyDoors, away } = edits();
-    expect([doors.length, keyDoors.length]).toEqual([933, 816]);
-    expect([away[0], away.at(-1), away.length]).toEqual([944, 1124, 181]);
+    // A key door's sign is drawn on 739 ticks: the `?` door's never comes back once it has opened (it came back on 77
+    // ticks more, 816, when that door shut again after its wait).
+    expect([doors.length, keyDoors.length]).toEqual([933, 739]);
+    expect([away[0], away.at(-1), away.length]).toEqual([944, 1701, 758]);
   }, 300_000);
 
-  it('negative control: the snapshot carries the `?` door’s state: restored with its travel dropped, a twin draws another frame on 81 of the 181 ticks that door is away from rest, and on no tick where it rests', () => {
+  it('negative control: the snapshot carries the `?` door’s state: restored with its travel dropped, a twin draws another frame on 460 of the 758 ticks that door is away from rest, and on no tick where it rests', () => {
     const { dropped, away } = edits();
     expect(dropped.filter((t) => !away.includes(t)), 'resting ticks that differed').toEqual([]);
-    expect(dropped.length, 'ticks away from rest that differed').toBe(81);
+    // Open to the end, its doorway is in view on more of them (81 of 181 when the door shut again after its wait).
+    expect(dropped.length, 'ticks away from rest that differed').toBe(460);
   }, 300_000);
 
   it('the look holds no held key: restored with the held keys zeroed, a twin draws the source’s frame on every tick, key 2 held from 708', () => {

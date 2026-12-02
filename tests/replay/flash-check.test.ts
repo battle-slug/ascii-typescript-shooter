@@ -535,15 +535,18 @@ describe('the map on DPR-1 monitors', () => {
 
 // The doors on the same monitors (origin R7 and R1's door frames, at the user's request, before Stage 2;
 // render/door-look.ts): door-use's plain door, its switch and the lift, lift-ride's lift, and the key-doors run
-// (tools/bots/key-doors.ts) with the three locked doors, a key taken, a refused use and the `?` door opening and
-// shutting fully, at gain 1, the gain the gate judges them at. Every door cell is under FLASH_DELTA as drawn
-// (tests/palette/palette.test.ts), so each run PASSes at N_thr 9, 3 and 1, the map adding none, and no door cell
-// changes by FLASH_DELTA in place. The counts are the same frames' with the doors off (`doors: false`, the typeset
-// frame) but door-use's at N_thr 1, 26 against 25: on tick 238 at cell (0, 12) the lift's top `~` (metal), darker
-// than the wall's `%` it replaces there, completes a fall from the extreme a warning's edge mark `<` left on that cell
-// (typeset/edge-mark.ts, from tick 58), which the wall alone never completes; the verdict and the maximum are the
-// doors-off run's. The control, as the shot trace's: with each door cell a reverse-video `#`, the key-doors run FAILs
-// at all three monitors (door-use's only WARNs at N_thr 3 and 1, so the control runs on key-doors).
+// (tools/bots/key-doors.ts) with the three locked doors, a key taken, a refused use and the `?` door opening, open from
+// then on (a door, once opened, stays open: origin R24, at the user's request), at gain 1, the gain the gate judges
+// them at. Every door cell is under FLASH_DELTA as drawn (tests/palette/palette.test.ts), so each run PASSes at N_thr
+// 9, 3 and 1, the map adding none, and no door cell changes by FLASH_DELTA in place. The counts are the same frames'
+// with the doors off (`doors: false`, the typeset frame) but door-use's at N_thr 1, 26 against 25: on tick 238 at cell
+// (0, 12) the lift's top `~` (metal), darker than the wall's `%` it replaces there, completes a fall from the extreme a
+// warning's edge mark `<` left on that cell (typeset/edge-mark.ts, from tick 58), which the wall alone never completes;
+// the verdict and the maximum are the doors-off run's. The control, as the shot trace's: with each door cell a
+// reverse-video `#`, the key-doors run FAILs at all three monitors (door-use's only WARNs at N_thr 3 and 1, so the
+// control runs on key-doors); at N_thr 1 at 14 a second, on tick 1635 of the last sweep, where the `?` doorway, open
+// for good, crosses the view as its posts and lintel (12 a second, on tick 1545, when that door shut again after its
+// wait).
 
 const DOOR_ROLES: ReadonlySet<number> = new Set([Role.door, Role.switch, Role.lift, Role.keyDoor]);
 
@@ -628,7 +631,7 @@ describe('the doors on DPR-1 monitors', () => {
     ['lift-ride', 15360, 8640, 1, 2, 11, 11, 'FAIL', 8],
     ['key-doors', 3840, 2160, 9, 0, 0, 0, 'FAIL', 12],
     ['key-doors', 7680, 4320, 3, 0, 0, 0, 'FAIL', 12],
-    ['key-doors', 15360, 8640, 1, 2, 64, 64, 'FAIL', 12],
+    ['key-doors', 15360, 8640, 1, 2, 64, 64, 'FAIL', 14],
   ] as const)('%s at %i×%i at DPR 1 (N_thr %i): PASS at gain 1 (%i/s, %i transitions; %i with the doors off), the map adding none and no door cell moving by FLASH_DELTA in place; with each door cell a reverse-video `#` it is a %s (%i/s)', (name, devW, devH, nThr, perSecond, transitions, offTransitions, brightVerdict, brightPerSecond) => {
     const m = doorMonitorRun(name, devW, devH);
     expect(m.nThr).toBe(nThr);

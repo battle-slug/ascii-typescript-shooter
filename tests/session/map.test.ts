@@ -16,7 +16,7 @@
 //   run's ticks at 108 px, in the keys room, where a plate cell holds the `?` or the `&` door's bright sign, its bars
 //   and its closet's pickup, and there it takes walls and door bars only, never a mark's pixel; elsewhere the plate
 //   equals the one drawn with no cap (the heaviest cell two drops' `=` at 108 px, 0.0939, the keys room's 0.0985 on
-//   the key-doors run, and at 36 px 0.0721, the key-doors run's 0.0805); and at 108 px, every second tick the cap
+//   the key-doors run, and at 36 px 0.0721, the key-doors run's 0.0820); and at 108 px, every second tick the cap
 //   leaves the plate as drawn, marks that meet clip in the stamp order: no locked door loses a pixel, a key only
 //   under a creature's dot, and every pixel another mark takes lies under a mark stamped later (a later drop's `=`
 //   or a creature's dot over a drop, a dot over a dot or a key);
@@ -432,9 +432,10 @@ describe('every committed replay, every tick', () => {
       expect(lost.slice(0, 10)).toEqual([]);
       // The shut locked doors keep every pixel. A key loses one only under a creature's dot, stamped after it (the
       // key-doors run's chasers on the keys row: 4 frames, 1 px at most); the drops' `=` and the dots pay where they
-      // meet.
+      // meet. A locked door's mark is on 1,507 of the frames: the `?` door's, opened, never comes back (1,793 when
+      // that door shut again after its wait).
       expect(Object.fromEntries(tally)).toEqual({
-        'locked door': { frames: 1793, hit: 0, worst: 0 },
+        'locked door': { frames: 1507, hit: 0, worst: 0 },
         key: { frames: 2170, hit: 4, worst: 1 },
         pickup: { frames: 5692, hit: 668, worst: 5 },
         creature: { frames: 8298, hit: 225, worst: 4 },
@@ -444,7 +445,7 @@ describe('every committed replay, every tick', () => {
   );
 
   it(
-    'on the 1366×216 stage (9 rows, 36 px at 2 px a cell): the plate lint holds, the cap never acts and the heaviest plate cell is under BUDGET (0.0721; on the key-doors run, in the `?` closet, 0.0805)',
+    'on the 1366×216 stage (9 rows, 36 px at 2 px a cell): the plate lint holds, the cap never acts and the heaviest plate cell is under BUDGET (0.0721; on the key-doors run, beside the doors as the player turns, 0.0820)',
     () => {
       const lint: string[] = [];
       const capped: string[] = [];
@@ -467,7 +468,10 @@ describe('every committed replay, every tick', () => {
       expect(capped.slice(0, 10)).toEqual([]);
       const others = Object.entries(heaviest).filter(([name]) => name !== 'key-doors');
       expect(Math.max(...others.map(([, [h]]) => h))).toBeCloseTo(5192 / 72000, 6);
-      expect(heaviest['key-doors']).toEqual([expect.closeTo(5793 / 72000, 6), 999]);
+      // On the key-doors run, a plate cell beside the doors during the full turn: the `&` door's sign and bars, a
+      // closet's pickup and the walls by the open `?` doorway (0.0805 in the `?` closet, on tick 999, when that door
+      // shut again after its wait).
+      expect(heaviest['key-doors']).toEqual([expect.closeTo(5903 / 72000, 6), 1156]);
       expect(heaviest['key-doors']![0]).toBeLessThan(BUDGET / 72000);
     },
     4 * REPLAY_TIMEOUT_MS,
