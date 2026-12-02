@@ -50,11 +50,15 @@
 //      along its facing every SPAWNER_PERIOD_TICKS (staggered), while it sees
 //      the live player within SPAWNER_RANGE. Spawners hold no state.
 //   7. takePickups: health, ammo and armor when the player can use them (up to
-//      their caps; never health or armor in immortal mode), keys always; a key
-//      sets its Tag bit in sim.keys. Then the dead creatures' drops, each
-//      AMMO_DROP rounds taken as an ammo pickup is, and held while a shut door
-//      is over one (which only a restored state can hold: an opened door never
-//      shuts again, and a drop lies where its creature fell, in an open cell).
+//      their caps; never health or armor in immortal mode), and a key when no
+//      key of its kind is held: it sets its Tag bit in sim.keys, and a second
+//      key of the kind stays on the floor, as health does at full health,
+//      until the use that opens a locked door (sim/world.ts useCell) has taken
+//      the one held, so each key opens a door. Then the dead creatures' drops,
+//      each AMMO_DROP rounds taken as an ammo pickup is, and held while a shut
+//      door is over one (which only a restored state can hold: an opened door
+//      never shuts again, and a drop lies where its creature fell, in an open
+//      cell).
 //   8. stepRefill: a live player out of ammo counts the ticks, and
 //      REFILL_TICKS after ammo first read 0 gets REFILL_AMMO rounds, again
 //      while it stays dry. Any ammo ends the count; a dead player's stops.
@@ -876,7 +880,7 @@ export function stepCreatures(a: ActorState, world: World, p: Body): void {
  * it, which only a restored state can hold, since an opened door never shuts again; the take radius reaches a point
  * just inside one). In immortal mode no health or armor pickup is taken, so nothing changes health or armor: it stays
  * on the floor, as at full health or full armor, for the player to take once mortal again; ammo, keys and drops as in
- * normal mode. Returns the key bits after.
+ * normal mode. A key is taken only while no key of its kind is held. Returns the key bits after.
  */
 export function takePickups(a: ActorState, g: WorldGrid, p: Body, keys: number): number {
   if (a.health <= 0) return keys;
@@ -899,8 +903,11 @@ export function takePickups(a: ActorState, g: WorldGrid, p: Body, keys: number):
         if (a.armor >= ARMOR_MAX || a.immortal === 1) continue;
         a.armor = Math.min(ARMOR_MAX, a.armor + ARMOR_PICKUP);
         break;
-      default:
-        keys |= KEY_BIT[a.kKind[k] ?? 0] ?? 0;
+      default: {
+        const bit = KEY_BIT[a.kKind[k] ?? 0] ?? 0;
+        if ((keys & bit) !== 0) continue;
+        keys |= bit;
+      }
     }
     a.kTaken[k] = 1;
   }
