@@ -111,13 +111,26 @@
 // tick at the full range. No agent hook, no page error, and no CSP violation
 // but WebKit's screenshot allowance. Its control: a production build without
 // the Session's drawDoors call fails the compare.
+//
+// An opened door never closes (origin R24, at the user's request: "The door
+// once opened by a player should never close"), in production, on the pumped
+// frame loop too: the same route to the mech-room door by real keys, where the
+// door's region on screen is the twin's mirror on the frame before E (its
+// shut look); then E and 200 frames from it, its own the first (404 frames in
+// all, still under the pacing's measuring period plus the degrade window):
+// the door's region still differs from its shut look and is the CPU mirror of
+// the Node twin's frame, whose door is open at its full travel, its leaf out
+// of the view. No agent hook, no page error, and no CSP violation but WebKit's
+// screenshot allowance. This is production evidence: the rule's own checks
+// are on the preview page (tests/e2e/fire-use.e2e.test.ts), where the agent's
+// clock reads the sim.
 
 import { describe, expect, it } from 'vitest';
 import { createSession } from '../../src/core/dev-formats.ts';
 import { IMMORTAL_LABEL, immortalMessage } from '../../src/core/input/immortal.ts';
 import { PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { MAP_ROWS_MIN } from '../../src/core/render/map-plate.ts';
-import type { SimSummary } from '../../src/core/session.ts';
+import type { Session, SimSummary } from '../../src/core/session.ts';
 import { keyTurnBam, type TickIntent } from '../../src/core/sim/input.ts';
 import { DEGRADE_WINDOW_MS, DOOR_SPEED, DT_MS, GUNNER_DAMAGE, KEY_STRAFE_SLOW, LAUNCHER_AMMO, PACE_MEASURE_MS, PLAYER_MAX_HEALTH, REFILL_AMMO, REFILL_TICKS, SPAWNER_DAMAGE, SPIT_DAMAGE, TICK_HZ } from '../../src/core/tuning.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
@@ -359,6 +372,43 @@ const mechDoor = (s: SimSummary): { phase: string; travel: number } => {
   const m = s.movers.find((x) => x.kind === 'door' && x.at[0] === 7 && x.at[1] === 16);
   return { phase: m?.phase ?? '-', travel: m?.travel ?? NaN };
 };
+/** The mech-room door's full travel (its mover's span). */
+const mechSpan = (s: SimSummary): number => s.movers.find((x) => x.kind === 'door' && x.at[0] === 7 && x.at[1] === 16)?.span ?? NaN;
+
+/** The pumped frames from E at the mech-room door, its own first, after which the door is still open (origin R24: an opened door never closes). */
+const STAYS_OPEN_FRAMES = 200;
+
+/**
+ * Plays a pumped production page from its start dialog to the mech-room door by real keys: Enter, Start's primed
+ * frame, then DOOR_ROUTE's holds, one tick a frame. Node twin `t` steps through every tick the keys give; those ticks,
+ * in order.
+ */
+async function toMechDoor(p: ProductionGame, t: Session): Promise<TickIntent[]> {
+  await p.press('Enter');
+  await p.page.waitForFunction(
+    (id) => {
+      const d = document.getElementById(id);
+      return d !== null && getComputedStyle(d).display === 'none';
+    },
+    DIALOG_ID,
+    PUMP_WAIT,
+  );
+  expect(await p.pump(1), "Start's primed frame").toEqual({ ran: 1, frames: 1 });
+  const route: TickIntent[] = [];
+  /** Holds `keys` (pressed in order, released in reverse) through `n` pumped frames, one tick each; the twin steps `at(i)` for the ith. */
+  const hold = async (keys: readonly string[], n: number, at: (i: number) => TickIntent): Promise<void> => {
+    for (const k of keys) await p.down(k);
+    expect((await p.pump(n)).ran, `${keys.join('+')} held ${n} frames`).toBe(n);
+    for (const k of [...keys].reverse()) await p.up(k);
+    const ticks = Array.from({ length: n }, (_, i) => at(i + 1));
+    t.step(ticks, { render: 'every' });
+    route.push(...ticks);
+  };
+  await hold(['KeyW'], DOOR_ROUTE.east, () => WALK);
+  await hold(['ShiftLeft', 'ArrowRight'], DOOR_ROUTE.turn, (n) => intent({ turnBam: keyTurnBam(n, true) }));
+  await hold(['KeyW'], DOOR_ROUTE.south, () => WALK);
+  return route;
+}
 
 describe('the production build: no dev tools, its own rAF loop', () => {
   const browser = useBrowser();
@@ -624,30 +674,8 @@ describe('the production build: no dev tools, its own rAF loop', () => {
       return { devW: canvas.width, devH: canvas.height };
     });
     const t = createSession({ level: LEVEL, seed: 0, layout: size });
-    await p.press('Enter');
-    await p.page.waitForFunction(
-      (id) => {
-        const d = document.getElementById(id);
-        return d !== null && getComputedStyle(d).display === 'none';
-      },
-      DIALOG_ID,
-      PUMP_WAIT,
-    );
-    expect(await p.pump(1), "Start's primed frame").toEqual({ ran: 1, frames: 1 });
     // Every tick the keys give, in order, for the twin and the control's twin.
-    const route: TickIntent[] = [];
-    /** Holds `keys` (pressed in order, released in reverse) through `n` pumped frames, one tick each; the twin steps `at(i)` for the ith. */
-    const hold = async (keys: readonly string[], n: number, at: (i: number) => TickIntent): Promise<void> => {
-      for (const k of keys) await p.down(k);
-      expect((await p.pump(n)).ran, `${keys.join('+')} held ${n} frames`).toBe(n);
-      for (const k of [...keys].reverse()) await p.up(k);
-      const ticks = Array.from({ length: n }, (_, i) => at(i + 1));
-      t.step(ticks, { render: 'every' });
-      route.push(...ticks);
-    };
-    await hold(['KeyW'], DOOR_ROUTE.east, () => WALK);
-    await hold(['ShiftLeft', 'ArrowRight'], DOOR_ROUTE.turn, (n) => intent({ turnBam: keyTurnBam(n, true) }));
-    await hold(['KeyW'], DOOR_ROUTE.south, () => WALK);
+    const route = await toMechDoor(p, t);
 
     // At the door, shut and framed in the twin's frame: its sign and a post either side.
     expect(mechDoor(t.state()), 'at the door: shut').toEqual({ phase: 'rest', travel: 0 });
@@ -692,5 +720,35 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     expect(frames, "fewer frames than the pacing's measuring period and the degrade window take, so the latch never judges one").toBeLessThan((PACE_MEASURE_MS + DEGRADE_WINDOW_MS) / DT_MS);
     expect(p.pageErrors(), 'no page error').toEqual([]);
     expect(await p.csp(), "no CSP violation but WebKit's screenshot allowance, one a screenshot (page.ts rgbAt)").toEqual(ENGINE === 'webkit' ? Array.from({ length: shots }, () => ({ directive: 'style-src-elem', blocked: 'inline', sample: '' })) : []);
+  }, 120_000);
+
+  it("the production build keeps an opened door open: the route to the mech-room door by real keys on the pumped frame loop, then E; 200 frames from E the door's region on screen still differs from its shut look, the frame before E, and is the CPU mirror of a Node twin's frame, its door open; no agent hook, no page error, no CSP violation but WebKit's screenshot allowance", async () => {
+    const p = await browser.openProduction({ pump: true });
+    expect(await p.page.evaluate(() => window.__glyph === undefined), 'no agent hook, though the URL asks for one').toBe(true);
+    // The stage the page solved its layout for: the canvas's backing store (CSS px are device px at dpr 1).
+    const size = await p.page.evaluate(() => {
+      const canvas = document.querySelector('#stage canvas');
+      if (!(canvas instanceof HTMLCanvasElement)) throw new Error('no canvas');
+      return { devW: canvas.width, devH: canvas.height };
+    });
+    const t = createSession({ level: LEVEL, seed: 0, layout: size });
+    await toMechDoor(p, t);
+    expect(mechDoor(t.state()), 'at the door: shut').toEqual({ phase: 'rest', travel: 0 });
+    const region = cellsRect(t.layout, sessionDoorCells(t));
+    // Its shut look: the frame before E, on screen the twin's.
+    const shut = await expectMirrored(p, t, region, "the frame before E: the door's region");
+
+    // E, its own frame first, then the rest of the frames, one tick each.
+    await p.press('KeyE');
+    expect((await p.pump(STAYS_OPEN_FRAMES)).ran, `E's frame and ${STAYS_OPEN_FRAMES - 1} more`).toBe(STAYS_OPEN_FRAMES);
+    t.step([intent({ use: 1 }), ...idle(STAYS_OPEN_FRAMES - 1)], { render: 'every' });
+    expect(mechDoor(t.state()), `${STAYS_OPEN_FRAMES} frames from E: the twin's door open at its full travel`).toEqual({ phase: 'open', travel: mechSpan(t.state()) });
+    const open = await expectMirrored(p, t, region, `${STAYS_OPEN_FRAMES} frames from E: the door's region`);
+    expect(lowestRow(sessionDoorCells(t), '='), `${STAYS_OPEN_FRAMES} frames from E: in the twin's frame, which the screen shows, the door's leaf out of the view`).toBe(-1);
+    expect(rgbDiff(open, shut, region).differ, `${STAYS_OPEN_FRAMES} frames from E: the door's region still differs from its shut look`).toBeGreaterThan(0);
+    const frames = 1 + DOOR_ROUTE.east + DOOR_ROUTE.turn + DOOR_ROUTE.south + STAYS_OPEN_FRAMES;
+    expect(frames, "fewer frames than the pacing's measuring period and the degrade window take, so the latch never judges one").toBeLessThan((PACE_MEASURE_MS + DEGRADE_WINDOW_MS) / DT_MS);
+    expect(p.pageErrors(), 'no page error').toEqual([]);
+    expect(await p.csp(), "no CSP violation but WebKit's screenshot allowance, one a screenshot (page.ts rgbAt)").toEqual(ENGINE === 'webkit' ? Array.from({ length: 2 }, () => ({ directive: 'style-src-elem', blocked: 'inline', sample: '' })) : []);
   }, 120_000);
 });
