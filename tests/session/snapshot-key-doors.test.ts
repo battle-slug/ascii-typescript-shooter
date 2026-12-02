@@ -119,9 +119,11 @@ describe('key-doors: restore re-renders the uninterrupted frames, the doors amon
     expect(dropped.length, 'ticks away from rest that differed').toBe(460);
   }, 300_000);
 
-  it('the look holds no held key: restored with the held keys zeroed, a twin draws the source’s frame on every tick, key 2 held from 708', () => {
+  it('the look holds no held key: restored with the held keys zeroed, a twin draws the source’s frame on every tick, key 2 held from 708 to 943, until the `?` door’s use takes it', () => {
     const { keysZeroed, held } = edits();
-    expect([held[0], held.length]).toEqual([708, intents(KEYS).length - 707]);
+    // Opening a locked door uses up its key (origin R24, at the user's request): key 2 is held from its take to the
+    // `?` door's use on 944 (it was held to the end, 994 ticks, when the use kept it).
+    expect([held[0], held.at(-1), held.length]).toEqual([708, 943, 943 - 707]);
     expect(keysZeroed).toEqual([]);
   }, 300_000);
 
