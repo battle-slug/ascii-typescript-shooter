@@ -237,7 +237,8 @@ export interface StepOptions {
 
 export interface MoverSummary {
   readonly kind: 'door' | 'lift';
-  readonly phase: 'rest' | 'active' | 'wait' | 'returning';
+  /** A door's phases: rest, active, then open for good. A lift's: rest, active, wait, returning. */
+  readonly phase: 'rest' | 'active' | 'wait' | 'returning' | 'open';
   readonly travel: number;
   readonly span: number;
   /** The mover's first cell, as [x, y]. */

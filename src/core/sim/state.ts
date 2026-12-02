@@ -21,8 +21,9 @@
 //      first switch, door or lift within USE_REACH along the new yaw;
 //   3. the player's weapon fires, or the fist strikes (damage and deaths
 //      resolve here);
-//   4. tickWorld: doors and lifts advance, never closing on a body; a lift
-//      carries the bodies standing on it;
+//   4. tickWorld: doors and lifts advance, a door to its full travel, where
+//      it stays open, and a lift never rising into a body; a lift carries the
+//      bodies standing on it;
 //   5. projectiles move and hit;
 //   6. on ticks that are a multiple of FLOW_REFRESH_TICKS, the flow field is
 //      rebuilt from the player's cells;
@@ -34,7 +35,8 @@
 //   9. pickups, no health or armor pickup while immortal mode is on (nothing
 //      changes health or armor then), then the drops killed creatures leave
 //      (a kill in step 3 or 5 can be taken here, on its own tick; a shut door
-//      holds one in its cell);
+//      holds one in its cell, which only a restored state can hold, an opened
+//      door never shutting);
 //  9b. the slow refill (sim/actors.ts stepRefill): a live player out of ammo
 //      counts the ticks, and REFILL_TICKS after ammo first read 0 gets
 //      REFILL_AMMO rounds; any ammo, step 9's included, ends the count, and a
@@ -86,14 +88,14 @@ import type { TickIntent } from './input.ts';
 import { createLights, emitLights, stepMuzzle, type Lights } from './lights.ts';
 import { createPlayer, stepPlayer, type Player } from './player.ts';
 import { warnStateBytes } from './warn.ts';
-import { createWorld, tickWorld, useCell, useTarget, type Body, type World } from './world.ts';
+import { createWorld, MoverPhase, tickWorld, useCell, useTarget, type Body, type Mover, type World } from './world.ts';
 
 export interface Sim {
   /** The parsed level, kept pristine (createWorld copies its grid). */
   readonly level: Level;
   readonly world: World;
   readonly player: Player;
-  /** The bodies doors and lifts must not close on: the player, then the live creatures. */
+  /** The bodies a returning lift must not crush and a moving one carries: the player, then the live creatures. */
   readonly bodies: Body[];
   readonly seed: number;
   /** fnv1a32 of the pristine level, so a snapshot cannot restore into another level. */
@@ -294,9 +296,32 @@ export function decodeSimInto(sim: Sim, bytes: Uint8Array): SimDecode {
   if (![x, y, z].every(Number.isFinite)) return fail('bad player position');
   if (useHeld > 1 || immortalHeld > 1 || keys > 0xff) return fail('bad flags');
   if (muzzle > MUZZLE_TICKS) return fail('bad muzzle light');
+  // Each mover's record must hold a state some tick can reach (sim/world.ts), or the state is refused: its travel and
+  // timer finite and the travel within 0..span; a phase its kind runs through (a door: rest, active and open, never
+  // waiting or returning, its timer never set; a lift: rest, active, wait and returning), open only at the full travel
+  // and rest only at travel 0; and each of its cells' restored height the one its travel gives (applyMover: a door's
+  // ceiling, a lift's floor, as the Int16Array stores it), read from the bytes before anything is written. An open
+  // door never writes its cells again, so one restored shut would stay shut for the session.
   let o = HEADER_BYTES;
+  const floorAt = HEADER_BYTES + sim.world.movers.length * MOVER_BYTES;
+  const ceilAt = floorAt + 2 * sim.world.grid.w * sim.world.grid.h;
   for (let k = 0; k < sim.world.movers.length; k++, o += MOVER_BYTES) {
-    if (!Number.isFinite(v.getFloat64(o, true)) || !Number.isFinite(v.getFloat64(o + 8, true)) || v.getUint8(o + 16) > 3) return fail(`bad mover ${k}`);
+    const m = sim.world.movers[k] as Mover;
+    const travel = v.getFloat64(o, true);
+    const timer = v.getFloat64(o + 8, true);
+    const phase = v.getUint8(o + 16);
+    const door = m.kind === 'door';
+    let bad = !Number.isFinite(travel) || !Number.isFinite(timer) || travel < 0 || travel > m.span || phase > MoverPhase.open;
+    bad ||= door ? phase === MoverPhase.wait || phase === MoverPhase.returning || timer !== 0 || (phase === MoverPhase.open && travel !== m.span) : phase === MoverPhase.open;
+    bad ||= phase === MoverPhase.rest && travel !== 0;
+    for (let c = 0; c < m.cells.length && !bad; c++) {
+      const i = m.cells[c] ?? 0;
+      const rest = m.rest[c] ?? 0;
+      const away = m.away[c] ?? 0;
+      const h = door ? rest + Math.min(travel, away - rest) : rest - Math.min(travel, rest - away);
+      bad = v.getInt16((door ? ceilAt : floorAt) + 2 * i, true) !== (h << 16) >> 16;
+    }
+    if (bad) return fail(`bad mover ${k}`);
   }
   const actorsBad = checkActors(sim.act, v, actorsOffset(sim));
   if (actorsBad !== null) return fail(actorsBad);

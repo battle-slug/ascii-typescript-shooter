@@ -72,7 +72,7 @@ import { SPECIES_LETTERS } from './typeset/classes.ts';
 import { paletteTexture } from './typeset/palette.ts';
 import { GEN_HASH as RAMP_HASH } from './typeset/tone-ramp.gen.ts';
 
-const PHASES = ['rest', 'active', 'wait', 'returning'] as const;
+const PHASES = ['rest', 'active', 'wait', 'returning', 'open'] as const;
 const CREATURE_STATES = ['unaware', 'alerted', 'attacking', 'dead'] as const;
 
 /**

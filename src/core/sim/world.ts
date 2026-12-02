@@ -6,10 +6,13 @@
 //   mover, and closes every door.
 // - A door moves its ceiling between its floor (closed, the rest state) and its
 //   authored ceiling. A lift moves its floor between its authored floor (the
-//   top, the rest state) and the lowest neighbouring floor. Both run
-//   rest → active → wait → returning → rest; a door reopens rather than close on
-//   a body, and a lift lowers again rather than rise into one. A moving lift
-//   carries the bodies over it: their z follows the highest floor under them.
+//   top, the rest state) and the lowest neighbouring floor. A door runs
+//   rest → active → open and stays open for the rest of the session, whether a
+//   use or a switch opened it (origin R24, at the user's request: "The door
+//   once opened by a player should never close"), so it never closes on a
+//   body. A lift runs rest → active → wait → returning → rest, and lowers
+//   again rather than rise into a body. A moving lift carries the bodies over
+//   it: their z follows the highest floor under them.
 //   The rise check scans every cell a body overlaps (the lift's neighbours
 //   too) at the z the body would have after the step, so a lift never lifts a
 //   body into a lower ceiling beside it.
@@ -26,7 +29,7 @@
 
 import type { Level, Link } from '../level/format.ts';
 import { isClosed, KEY_MASK, Tag, type WorldGrid } from '../render/contracts.ts';
-import { DOOR_SPEED, DOOR_WAIT_TICKS, LIFT_SPEED, LIFT_WAIT_TICKS, STEP_HEIGHT, USE_REACH } from '../tuning.ts';
+import { DOOR_SPEED, LIFT_SPEED, LIFT_WAIT_TICKS, STEP_HEIGHT, USE_REACH } from '../tuning.ts';
 
 /** A moving circle. x and y in cells; z, the standing height, and height in 1/16 cell. */
 export interface Body {
@@ -37,11 +40,13 @@ export interface Body {
   readonly height: number;
 }
 
+/** A door: rest → active → open, for good. A lift: rest → active → wait → returning → rest. */
 export const MoverPhase = Object.freeze({
   rest: 0,
   active: 1,
   wait: 2,
   returning: 3,
+  open: 4,
 } as const);
 export type MoverPhaseId = (typeof MoverPhase)[keyof typeof MoverPhase];
 
@@ -166,9 +171,10 @@ export function createWorld(level: Level): World {
   return { grid, movers, moverOf, links: level.links };
 }
 
+/** Starts a mover at rest or returning; re-arms a waiting one, which only a lift is. An active or open mover is left as it is. */
 function activate(m: Mover): void {
   if (m.phase === MoverPhase.rest || m.phase === MoverPhase.returning) m.phase = MoverPhase.active;
-  else if (m.phase === MoverPhase.wait) m.timer = m.kind === 'door' ? DOOR_WAIT_TICKS : LIFT_WAIT_TICKS;
+  else if (m.phase === MoverPhase.wait) m.timer = LIFT_WAIT_TICKS;
 }
 
 /**
@@ -247,14 +253,14 @@ function riseCrushes(world: World, mi: number, m: Mover, b: Body, travel: number
   return false;
 }
 
-/** Whether a returning mover's next step would close on, or crush, a body (allocation-free). */
+/** Whether a returning lift's next step would crush a body over it (allocation-free). No door returns: an opened door stays open. */
 function returnBlocked(world: World, mi: number, m: Mover, bodies: readonly Body[], nextTravel: number): boolean {
   const g = world.grid;
   for (let bi = 0; bi < bodies.length; bi++) {
     const b = bodies[bi] as Body;
     for (let k = 0; k < m.cells.length; k++) {
       if (!bodyOverlapsCell(b, g.w, m.cells[k] ?? 0)) continue;
-      if (m.kind === 'door' || riseCrushes(world, mi, m, b, nextTravel)) return true;
+      if (riseCrushes(world, mi, m, b, nextTravel)) return true;
       break;
     }
   }
@@ -275,9 +281,11 @@ function carryBodies(world: World, m: Mover, bodies: readonly Body[]): void {
 }
 
 /**
- * Advances every door and lift by one tick. `bodies` are the circles they must
- * not close on; a moving lift also carries the bodies over it (their z follows
- * its floor).
+ * Advances every door and lift by one tick: a door rises to its full travel and
+ * is open there for good (an open door does nothing on any later tick); a lift
+ * lowers, waits and rises back. `bodies` are the circles a returning lift must
+ * not crush; a moving lift also carries the bodies over it (their z follows its
+ * floor).
  */
 export function tickWorld(world: World, bodies: readonly Body[]): void {
   const g = world.grid;
@@ -293,8 +301,11 @@ export function tickWorld(world: World, bodies: readonly Body[]): void {
         applyMover(g, m);
         if (m.kind === 'lift') carryBodies(world, m, bodies);
         if (m.travel === m.span) {
-          m.phase = MoverPhase.wait;
-          m.timer = m.kind === 'door' ? DOOR_WAIT_TICKS : LIFT_WAIT_TICKS;
+          if (m.kind === 'door') m.phase = MoverPhase.open; // for good: the switch has no case for open, so it does nothing on any later tick
+          else {
+            m.phase = MoverPhase.wait;
+            m.timer = LIFT_WAIT_TICKS;
+          }
         }
         break;
       case MoverPhase.wait:

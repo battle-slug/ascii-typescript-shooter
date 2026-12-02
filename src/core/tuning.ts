@@ -94,10 +94,8 @@ export const PLAYER_HEIGHT = 14;
 export const STEP_HEIGHT = 6;
 /** How far ahead `use` reaches, in cells. */
 export const USE_REACH = 1;
-/** Door travel per tick. */
+/** Door travel per tick. A door, once opened, stays open (sim/world.ts). */
 export const DOOR_SPEED = 2;
-/** Ticks a door stays open before it closes (2.5 s). */
-export const DOOR_WAIT_TICKS = 150;
 /** Lift travel per tick. */
 export const LIFT_SPEED = 1;
 /** Ticks a lift waits at the bottom before it rises (1.5 s). */
@@ -360,7 +358,6 @@ export const TUNING = Object.freeze({
   STEP_HEIGHT,
   USE_REACH,
   DOOR_SPEED,
-  DOOR_WAIT_TICKS,
   LIFT_SPEED,
   LIFT_WAIT_TICKS,
   PLAYER_MAX_HEALTH,

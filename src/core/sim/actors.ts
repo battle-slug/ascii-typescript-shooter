@@ -53,7 +53,8 @@
 //      their caps; never health or armor in immortal mode), keys always; a key
 //      sets its Tag bit in sim.keys. Then the dead creatures' drops, each
 //      AMMO_DROP rounds taken as an ammo pickup is, and held while a shut door
-//      is over one.
+//      is over one (which only a restored state can hold: an opened door never
+//      shuts again, and a drop lies where its creature fell, in an open cell).
 //   8. stepRefill: a live player out of ammo counts the ticks, and
 //      REFILL_TICKS after ammo first read 0 gets REFILL_AMMO rounds, again
 //      while it stays dry. Any ammo ends the count; a dead player's stops.
@@ -872,10 +873,10 @@ export function stepCreatures(a: ActorState, world: World, p: Body): void {
 /**
  * Takes the pickups the player touches and can use, then the dead creatures' drops (index order), each as an ammo
  * pickup: AMMO_DROP rounds, left on the floor at AMMO_MAX, and left too while its cell is closed (a shut door over
- * it: a dead body does not hold a door, and the take radius reaches a point just inside one). In immortal mode no
- * health or armor pickup is taken, so nothing changes health or armor: it stays on the floor, as at full health or
- * full armor, for the player to take once mortal again; ammo, keys and drops as in normal mode. Returns the key bits
- * after.
+ * it, which only a restored state can hold, since an opened door never shuts again; the take radius reaches a point
+ * just inside one). In immortal mode no health or armor pickup is taken, so nothing changes health or armor: it stays
+ * on the floor, as at full health or full armor, for the player to take once mortal again; ammo, keys and drops as in
+ * normal mode. Returns the key bits after.
  */
 export function takePickups(a: ActorState, g: WorldGrid, p: Body, keys: number): number {
   if (a.health <= 0) return keys;
@@ -1000,8 +1001,8 @@ export function fillProjectileView(a: ActorState, v: ProjectileView): void {
  * drops not yet taken (creature order), each an ammo row at the point its creature fell (dX, dY) whose entity
  * continues the pickup range (pickupId(nPickups + i)), so the actor pass draws it as level ammo. Every row stands on
  * the live floor under it (a lift's as it moves), its height through floorUnderIn's slot (a.floorAt), so no double
- * crosses a call. A drop under a shut door stays in the view; the depth clip hides it. sim/state.ts sizes the view
- * for every level pickup and every creature's drop at once.
+ * crosses a call. A drop under a shut door (only a restored state holds one) stays in the view; the depth clip hides
+ * it. sim/state.ts sizes the view for every level pickup and every creature's drop at once.
  */
 export function fillPickupView(a: ActorState, world: World, v: PickupView): void {
   const f = a.floorAt;
