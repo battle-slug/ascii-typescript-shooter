@@ -9,9 +9,9 @@ import { BAM_QUARTER, BAM_TURN, simYaw } from '../../src/core/math/angle.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createPlayer, stepPlayer } from '../../src/core/sim/player.ts';
 import { createSim, decodeSimInto, encodeSim, simHash, stepSim, type Sim } from '../../src/core/sim/state.ts';
-import { createWorld, floorUnder, MoverPhase, tickWorld, useCell } from '../../src/core/sim/world.ts';
+import { createWorld, floorUnder, isSolid, MoverPhase, tickWorld, useCell } from '../../src/core/sim/world.ts';
 import { level } from '../render/scene.ts';
-import { DOOR_SPEED, DOOR_WAIT_TICKS, KEY_TURN_BAM_PER_TICK, LIFT_SPEED, LIFT_WAIT_TICKS } from '../../src/core/tuning.ts';
+import { DOOR_SPEED, KEY_TURN_BAM_PER_TICK, LIFT_SPEED, LIFT_WAIT_TICKS } from '../../src/core/tuning.ts';
 
 const PATH = fileURLToPath(new URL('../../levels/typesetter-test.txt', import.meta.url));
 function load(): Level {
@@ -25,6 +25,16 @@ const start = LV.things.find((t) => t.kind === 'player')!;
 const intent = (o: Partial<TickIntent>): TickIntent => ({ ...IDLE_INTENT, ...o });
 const USE = intent({ use: 1 });
 const WALK = intent({ move: 1, turnBam: KEY_TURN_BAM_PER_TICK });
+
+// A platform (floor digit 2) east of a lift cell (3, 1), both under ceiling 8+; the player west of the lift, facing it (east).
+const LIFT = {
+  plan: ['#######', '#.....#', '#.....#', '#######'],
+  floor: ['0000000', '0002220', '0000000', '0000000'],
+  ceil: ['0000000', '0888cc0', '0888880', '0000000'],
+  tags: ['.......', '...~...', '.......', '.......'],
+  things: ['player 2.5 1.5'],
+};
+const LIFT_CELL = 1 * 7 + 3;
 
 /** The mech-room door (scene `door`): the mover holding cell (7, 16). */
 const doorOf = (s: Sim) => s.world.movers[s.world.moverOf[16 * s.world.grid.w + 7]!]!;
@@ -77,24 +87,25 @@ describe('stepSim', () => {
     expect(doorOf(s).travel).toBe(DOOR_SPEED);
   });
 
-  it('use is edge-triggered: holding it does not re-trigger the door', () => {
-    const s = atDoor();
-    const door = doorOf(s);
+  it('use is edge-triggered: holding it does not re-trigger the lift; a fresh press while it waits re-arms LIFT_WAIT_TICKS', () => {
+    // The player at (2.5, 1.5) facing east, the lift cell (3, 1) half a cell ahead (the lifts' level below).
+    const s = createSim(level(LIFT), 1);
+    const lift = s.world.movers[s.world.moverOf[LIFT_CELL]!]!;
     let waited = 0;
     let lastTimer = Infinity;
-    for (let t = 0; t < door.span / DOOR_SPEED + DOOR_WAIT_TICKS / 2; t++) {
+    for (let t = 0; t < lift.span / LIFT_SPEED + LIFT_WAIT_TICKS / 2; t++) {
       stepSim(s, USE);
-      if (door.phase === MoverPhase.wait) {
-        expect(door.timer).toBeLessThan(lastTimer);
-        lastTimer = door.timer;
+      if (lift.phase === MoverPhase.wait) {
+        expect(lift.timer).toBeLessThan(lastTimer);
+        lastTimer = lift.timer;
         waited++;
       }
     }
     expect(waited).toBeGreaterThan(0);
-    // A fresh press while waiting re-arms the wait (world.ts activate).
+    // A fresh press while it waits re-arms the wait (world.ts activate).
     stepSim(s, IDLE_INTENT);
     stepSim(s, USE);
-    expect(door.timer).toBe(DOOR_WAIT_TICKS - 1); // re-armed, then this tick's countdown
+    expect(lift.timer).toBe(LIFT_WAIT_TICKS - 1); // re-armed, then this tick's countdown
   });
 
   it('use facing away from anything usable changes nothing', () => {
@@ -111,15 +122,7 @@ describe('stepSim', () => {
 });
 
 describe('stepSim: lifts carry the player', () => {
-  // A platform (floor digit 2) east of a lift cell (3, 1), both under ceiling 8+.
-  const LIFT = {
-    plan: ['#######', '#.....#', '#.....#', '#######'],
-    floor: ['0000000', '0002220', '0000000', '0000000'],
-    ceil: ['0000000', '0888cc0', '0888880', '0000000'],
-    tags: ['.......', '...~...', '.......', '.......'],
-    things: ['player 2.5 1.5'],
-  };
-  const lift = 1 * 7 + 3;
+  const lift = LIFT_CELL;
   const travel = Math.ceil(8 / LIFT_SPEED);
 
   it('rides a rising lift up and can then walk onto the platform', () => {
@@ -199,5 +202,106 @@ describe('snapshot bytes and simHash', () => {
     const other = level({ plan: ['###', '#.#', '###'] });
     expect(decodeSimInto(createSim(other, 1), good)).toMatchObject({ ok: false });
     expect(simHash(b)).toBe(h);
+  });
+});
+
+// The movers' records in a restored state (sim/state.ts decodeSimInto): a door, once opened, stays open (origin R24, at
+// the user's request), so a door's phases are rest, active and open, never wait or returning, and its timer is never
+// set; a lift's are rest, active, wait and returning. A record holding what no tick can give is refused as `bad mover
+// k`, the sim untouched: a travel outside 0..span, a phase over open, a lift open, a door waiting or returning, open
+// short of its span, at rest with travel, a door's timer, or a cell whose restored height is not the one its travel
+// gives (world.ts applyMover: a door's ceiling, a lift's floor). Each planted record below breaks one rule alone.
+describe('restoring the movers', () => {
+  /** encodeSim's layout: a 60-byte header, 24 bytes a mover (travel, timer, then the phase at 16), then the grid's floorH and ceilH, an int16 a cell. */
+  const HEADER = 60;
+  const MOVER = 24;
+  /** The level's movers: the mech-room door (2 cells) and the lift beside the mech room (2 cells). */
+  const DOOR = 0;
+  const LIFT_MOVER = 1;
+  /** A door's countdown in a state from before doors stayed open (2.5 s). */
+  const PRE_LATCH_WAIT = 150;
+  /** A cell's height for a travel: a door's ceiling, a lift's floor (world.ts applyMover). */
+  const heightAt = (kind: 'door' | 'lift', travel: number) => (rest: number, away: number): number => (kind === 'door' ? rest + Math.min(travel, away - rest) : rest - Math.min(travel, rest - away));
+  /** `bytes` (encodeSim of `s`) with mover k's record set, and its cells at the heights `height` gives. */
+  function planted(s: Sim, bytes: Uint8Array, k: number, rec: { travel: number; timer: number; phase: number }, height: (rest: number, away: number) => number): Uint8Array {
+    const out = bytes.slice();
+    const v = new DataView(out.buffer);
+    const m = s.world.movers[k]!;
+    const o = HEADER + MOVER * k;
+    // The layout, read back against the sim the bytes hold.
+    expect([v.getFloat64(o, true), v.getFloat64(o + 8, true), v.getUint8(o + 16)]).toEqual([m.travel, m.timer, m.phase]);
+    v.setFloat64(o, rec.travel, true);
+    v.setFloat64(o + 8, rec.timer, true);
+    v.setUint8(o + 16, rec.phase);
+    const g = s.world.grid;
+    const floorAt = HEADER + MOVER * s.world.movers.length;
+    const at = m.kind === 'door' ? floorAt + 2 * g.w * g.h : floorAt;
+    m.cells.forEach((i, c) => {
+      expect(v.getInt16(at + 2 * i, true)).toBe(m.kind === 'door' ? g.ceilH[i] : g.floorH[i]);
+      v.setInt16(at + 2 * i, height(m.rest[c] ?? 0, m.away[c] ?? 0), true);
+    });
+    return out;
+  }
+  const kindOf = (k: number): 'door' | 'lift' => createSim(LV, 42).world.movers[k]!.kind;
+  const spanOf = (k: number): number => createSim(LV, 42).world.movers[k]!.span;
+
+  it('the level holds the door and the lift these cases plant', () => {
+    const s = createSim(LV, 42);
+    expect([kindOf(DOOR), kindOf(LIFT_MOVER)]).toEqual(['door', 'lift']);
+    expect(doorOf(s)).toBe(s.world.movers[DOOR]);
+    expect([s.world.movers[DOOR]!.cells.length, s.world.movers[LIFT_MOVER]!.cells.length]).toEqual([2, 2]);
+  });
+
+  it('an open door round-trips, and stays open as its twin runs on; so does a door set back to rest by hand (travel 0, timer 0, its cells at their floor), shut', () => {
+    const a = atDoor();
+    stepSim(a, USE);
+    for (let t = 0; t < 40; t++) stepSim(a, IDLE_INTENT);
+    const door = doorOf(a);
+    expect([door.phase, door.travel, door.timer]).toEqual([MoverPhase.open, door.span, 0]);
+    const bytes = encodeSim(a);
+    const b = createSim(LV, 42);
+    expect(decodeSimInto(b, bytes)).toEqual({ ok: true });
+    expect(encodeSim(b)).toEqual(bytes);
+    for (let t = 0; t < 400; t++) {
+      stepSim(a, IDLE_INTENT);
+      stepSim(b, IDLE_INTENT);
+    }
+    expect(simHash(b)).toBe(simHash(a));
+    expect([doorOf(b).phase, doorOf(b).travel]).toEqual([MoverPhase.open, door.span]);
+    // Set back to rest by hand: the record of a door that was never opened, its cells shut (applyMover at travel 0).
+    const rest = planted(a, encodeSim(a), DOOR, { travel: 0, timer: 0, phase: MoverPhase.rest }, heightAt('door', 0));
+    const c = createSim(LV, 42);
+    expect(decodeSimInto(c, rest)).toEqual({ ok: true });
+    expect(encodeSim(c)).toEqual(rest);
+    expect([doorOf(c).phase, doorOf(c).travel, isSolid(c.world.grid, 16 * c.world.grid.w + 7)]).toEqual([MoverPhase.rest, 0, true]);
+  });
+
+  const REFUSED: readonly [string, number, (span: number) => { travel: number; timer: number; phase: number }, (span: number) => number][] = [
+    ['a phase over open (5)', DOOR, () => ({ travel: 0, timer: 0, phase: 5 }), () => 0],
+    ['a lift open (4: a door’s phase alone)', LIFT_MOVER, (span) => ({ travel: span, timer: 0, phase: MoverPhase.open }), (span) => span],
+    ['an open door short of its span', DOOR, (span) => ({ travel: span - DOOR_SPEED, timer: 0, phase: MoverPhase.open }), (span) => span - DOOR_SPEED],
+    ['a door waiting (2)', DOOR, (span) => ({ travel: span, timer: 0, phase: MoverPhase.wait }), (span) => span],
+    ['a door returning (3)', DOOR, (span) => ({ travel: span - DOOR_SPEED, timer: 0, phase: MoverPhase.returning }), (span) => span - DOOR_SPEED],
+    ['a door waiting as it did before doors stayed open: at its full travel, its countdown running', DOOR, (span) => ({ travel: span, timer: PRE_LATCH_WAIT, phase: MoverPhase.wait }), (span) => span],
+    ['a travel past the span', DOOR, (span) => ({ travel: span + DOOR_SPEED, timer: 0, phase: MoverPhase.active }), (span) => span + DOOR_SPEED],
+    ['a travel under 0', DOOR, () => ({ travel: -DOOR_SPEED, timer: 0, phase: MoverPhase.active }), () => -DOOR_SPEED],
+    ['a door at rest with travel', DOOR, () => ({ travel: DOOR_SPEED, timer: 0, phase: MoverPhase.rest }), () => DOOR_SPEED],
+    ['a lift at rest with travel', LIFT_MOVER, () => ({ travel: LIFT_SPEED, timer: 0, phase: MoverPhase.rest }), () => LIFT_SPEED],
+    ['a door at rest with a timer', DOOR, () => ({ travel: 0, timer: PRE_LATCH_WAIT, phase: MoverPhase.rest }), () => 0],
+    ['an open door with a timer', DOOR, (span) => ({ travel: span, timer: PRE_LATCH_WAIT, phase: MoverPhase.open }), (span) => span],
+    ['a door at rest with its cells open', DOOR, () => ({ travel: 0, timer: 0, phase: MoverPhase.rest }), (span) => span],
+    ['an open door with its cells shut', DOOR, (span) => ({ travel: span, timer: 0, phase: MoverPhase.open }), () => 0],
+    ['a lift at rest with its cells lowered by LIFT_SPEED, off its travel’s floor', LIFT_MOVER, () => ({ travel: 0, timer: 0, phase: MoverPhase.rest }), () => LIFT_SPEED],
+  ];
+
+  it.each(REFUSED)('refused as `bad mover k`, the sim untouched: %s', (_, k, rec, cells) => {
+    const a = createSim(LV, 42);
+    const span = spanOf(k);
+    const bytes = planted(a, encodeSim(a), k, rec(span), heightAt(kindOf(k), cells(span)));
+    const b = atDoor();
+    stepSim(b, USE);
+    const before = encodeSim(b);
+    expect(decodeSimInto(b, bytes)).toEqual({ ok: false, reason: `bad mover ${k}` });
+    expect(encodeSim(b)).toEqual(before);
   });
 });

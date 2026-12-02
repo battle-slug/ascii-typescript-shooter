@@ -4,7 +4,9 @@
 // Shared: Node and the browser projects (Chromium, WebKit) run this file.
 // Since task 1.6 the test level's creatures are live: the lit-room pair sees
 // the player at the start and chases, so frames compare scenery with the
-// creature cells masked, and a door may stay open on a creature in it.
+// creature cells masked. A door, once opened, stays open for the rest of the
+// session (origin R24, at the user's request): no committed replay sees one
+// close.
 // Task 1.5 added warn-at-tick-100 (a natural warning that begins at tick 100
 // and fires at 115) and crowd-alert (the penned crowd alerted by one shot);
 // the stress replay comes with task 1.8, and weapon-switch (both weapons fired
@@ -23,17 +25,14 @@ import { runReplay } from '../../src/core/replay/run.ts';
 import type { Session } from '../../src/core/session.ts';
 import type { TickIntent } from '../../src/core/sim/input.ts';
 import { createSim, stepSim } from '../../src/core/sim/state.ts';
-import { useTarget } from '../../src/core/sim/world.ts';
+import { MoverPhase, useTarget } from '../../src/core/sim/world.ts';
 import {
   AMMO_DROP,
-  CREATURE_RADIUS,
   DOOR_SPEED,
-  DOOR_WAIT_TICKS,
   FIST_DAMAGE,
   FIST_PERIOD_TICKS,
   GUNNER_DAMAGE,
   GUNNER_HEALTH,
-  GUNNER_SPEED,
   KEY_TURN_BAM_PER_TICK,
   LAUNCHER_AMMO,
   LIFT_SPEED,
@@ -46,7 +45,6 @@ import {
   RIFLE_DAMAGE,
   RIFLE_PERIOD_TICKS,
   SPITTER_HEALTH,
-  SPITTER_SPEED,
   WARN_MAX,
   WARN_TICKS,
 } from '../../src/core/tuning.ts';
@@ -206,34 +204,28 @@ describe('walk-route', () => {
 });
 
 describe('door-use', () => {
-  it('the closed door stops the player; use opens it; the player walks through; it starts to close and reopens only on a body', () => {
-    const phases: string[] = [];
+  it('the closed door stops the player; use opens it; the player walks through; it is open from its full travel to the end, as a door once opened stays', () => {
+    const phases: [number, string][] = [];
     const ys: number[] = [];
-    let reopenedOnBody = 0;
-    let prev = 'rest';
-    // A body that stopped the door this tick may have moved on by up to its speed since.
-    const slack = Math.max(GUNNER_SPEED, SPITTER_SPEED);
     run('door-use', (s) => {
       const st = s.state();
       const door = st.movers.find((m) => m.kind === 'door' && m.at[0] === 7 && m.at[1] === 16)!;
-      if (phases.at(-1) !== door.phase) phases.push(door.phase);
+      if (phases.at(-1)?.[1] !== door.phase) phases.push([s.tick, door.phase]);
+      if (door.phase === 'open') expect(door.travel, `tick ${s.tick}`).toBe(door.span);
       ys[s.tick] = st.player.y;
-      if (prev === 'returning' && door.phase === 'active') {
-        const bodies = [{ x: st.player.x, y: st.player.y, r: PLAYER_RADIUS }, ...st.actors.filter((a) => a.state !== 'dead').map((a) => ({ x: a.x, y: a.y, r: CREATURE_RADIUS + slack }))];
-        const inDoor = bodies.some((b) => overlapsCell(b.x, b.y, b.r, 7, 16) || overlapsCell(b.x, b.y, b.r, 7, 17));
-        expect(inDoor, `tick ${s.tick}: the door reopened with no body in it`).toBe(true);
-        reopenedOnBody++;
-      }
-      prev = door.phase;
     });
     // Ticks 57..186 walk south into the closed door at y = 16.
     expect(Math.max(...ys.slice(57, 187))).toBeLessThanOrEqual(16 - PLAYER_RADIUS);
     expect(ys[186]).toBeCloseTo(16 - PLAYER_RADIUS, 2);
     // Use at tick 187, walk through from tick 208.
     expect(Math.max(...ys.slice(1))).toBeGreaterThan(18 + PLAYER_RADIUS);
-    expect(phases.slice(0, 4)).toEqual(['rest', 'active', 'wait', 'returning']);
-    // The lit-room creatures follow the player into the doorway: the door never closes on them.
-    expect(reopenedOnBody).toBeGreaterThan(0);
+    // Open at its full travel 16 ticks after the use (its 32 at DOOR_SPEED), and open on every tick after, to the run's last (469).
+    expect(phases).toEqual([
+      [1, 'rest'],
+      [187, 'active'],
+      [202, 'open'],
+    ]);
+    expect(ys).toHaveLength(470);
   });
 
   it('the open door shows in the frame: the start frame differs from the frame at the door with it open', () => {
@@ -277,6 +269,44 @@ describe('lift-ride', () => {
     expect(p.z).toBe(LIFT_TOP);
     expect(p.y + PLAYER_RADIUS).toBeLessThan(21); // off the lift, on the platform (rows 18..20)
   });
+});
+
+// A door, once opened, stays open for the rest of the session (origin R24, at the user's request: "The door once
+// opened by a player should never close"): on every tick of every committed replay, through the bare sim, no door's
+// travel falls, no door waits or returns, and a door that has risen is open at its full travel from span / DOOR_SPEED
+// ticks after its first rise to the run's end. The replays that open a door: door-use and lift-ride the mech-room
+// door, key-doors the `?` door.
+describe('every committed replay: a door, once opened, stays open', () => {
+  /** The doors each replay opens, by their first cell. */
+  const OPENS: Readonly<Record<string, readonly string[]>> = { 'door-use': ['7,16'], 'lift-ride': ['7,16'], 'key-doors': ['41,28'] };
+  it.each(NAMES)('%s: no door’s travel falls, none waits or returns, and a door that has risen is open at its full travel within span / DOOR_SPEED ticks, to the end', (name) => {
+    const rp = readReplay(name);
+    const lv = parseLevel(level(rp.header.level));
+    if (!lv.ok) throw new Error(lv.reason);
+    const sim = createSim(lv.level, rp.header.seed);
+    const w = sim.world.grid.w;
+    const doors = sim.world.movers.filter((m) => m.kind === 'door');
+    const last = doors.map(() => 0);
+    const rose: (number | undefined)[] = doors.map(() => undefined);
+    const faults: string[] = [];
+    let tick = 0;
+    for (const x of expandReplay(rp)) {
+      stepSim(sim, x);
+      tick++;
+      doors.forEach((m, k) => {
+        const at = `tick ${tick}, the door at ${(m.cells[0] ?? 0) % w},${Math.floor((m.cells[0] ?? 0) / w)}`;
+        if (m.phase === MoverPhase.wait || m.phase === MoverPhase.returning) faults.push(`${at}: phase ${m.phase}`);
+        if (m.travel < (last[k] ?? 0)) faults.push(`${at}: travel ${last[k]} to ${m.travel}`);
+        last[k] = m.travel;
+        if (m.travel > 0 && rose[k] === undefined) rose[k] = tick;
+        const r = rose[k];
+        if (r !== undefined && tick >= r + m.span / DOOR_SPEED - 1 && (m.phase !== MoverPhase.open || m.travel !== m.span)) faults.push(`${at}: phase ${m.phase}, travel ${m.travel} of ${m.span}, ${tick - r} ticks after it rose`);
+      });
+    }
+    expect(faults.slice(0, 5)).toEqual([]);
+    const opened = doors.flatMap((m, k) => (rose[k] === undefined ? [] : [`${(m.cells[0] ?? 0) % w},${Math.floor((m.cells[0] ?? 0) / w)}`]));
+    expect(opened, 'the doors it opens').toEqual(OPENS[name] ?? []);
+  }, REPLAY_TIMEOUT_MS);
 });
 
 interface LetterCell {
@@ -740,9 +770,10 @@ describe('dry-run', () => {
 
 // The key-doors run (tools/bots/key-doors.ts; origin R7, at the user's request: a locked door shows which key opens
 // it, and every door can be told from the wall): the one committed stream that takes a key, is refused at a locked
-// door, opens another and sees it shut fully again. The keys room's three locked doors are single cells in its south
-// wall, `!` (37, 28), `?` (41, 28) and `&` (45, 28), each with a 3-cell closet behind it (scene pickups); their keys
-// lie on the keys row, key 2's at (39.5, 20.5). Immortal mode is on from tick 1, so no hit ends the walk.
+// door and opens another, which then stays open to the end (origin R24, at the user's request: a door, once opened,
+// stays open). The keys room's three locked doors are single cells in its south wall, `!` (37, 28), `?` (41, 28) and
+// `&` (45, 28), each with a 3-cell closet behind it (scene pickups); their keys lie on the keys row, key 2's at (39.5,
+// 20.5). Immortal mode is on from tick 1, so no hit ends the walk.
 describe('key-doors', () => {
   const DOORS = { '!': [37, 28], '?': [41, 28], '&': [45, 28] } as const;
   /** What a bare sim stepping `intents` on the test level at seed 42 does, tick by tick. */
@@ -759,15 +790,16 @@ describe('key-doors', () => {
     readonly inCloset: number[];
     /** Each use's tick and the cell it targets (sim/world.ts useTarget from the player's place and yaw). */
     readonly uses: [number, number][];
-    /** Each door's phase changes, [tick, phase], from rest at tick 0; and its travel when it waits. */
+    /** Each door's phase changes, [tick, phase], from rest at tick 0; and its travel on every tick it is open. */
     readonly phases: Record<keyof typeof DOORS, [number, string][]>;
-    readonly waitTravel: Record<keyof typeof DOORS, number[]>;
-    /** Every mover's phase and travel at the end. */
+    readonly openTravel: Record<keyof typeof DOORS, number[]>;
+    /** Every mover's phase and travel at the end, and the `?` door's index among them. */
     readonly end: [string, number][];
+    q: number;
     /** The `?` closet's ammo pickup taken. */
     ammoTaken: boolean;
   }
-  const PHASE = ['rest', 'active', 'wait', 'returning'];
+  const PHASE = ['rest', 'active', 'wait', 'returning', 'open'];
   function route(intents: readonly TickIntent[]): Route {
     const lv = parseLevel(LEVEL);
     if (!lv.ok) throw new Error(lv.reason);
@@ -777,7 +809,7 @@ describe('key-doors', () => {
     const cellOf = ([x, y]: readonly [number, number]): number => y * g.w + x;
     const moverAt = (k: keyof typeof DOORS) => sim.world.movers[sim.world.moverOf[cellOf(DOORS[k])] ?? -1]!;
     const ammo = [...Array(sim.act.nPickups).keys()].find((k) => sim.act.kX[k] === 41.5 && sim.act.kY[k] === 30.5)!;
-    const out: Route = { keys: [], immortal: [], health: [], x: [], y: [], inSolid: [], inCloset: [], uses: [], phases: { '!': [[0, 'rest']], '?': [[0, 'rest']], '&': [[0, 'rest']] }, waitTravel: { '!': [], '?': [], '&': [] }, end: [], ammoTaken: false };
+    const out: Route = { keys: [], immortal: [], health: [], x: [], y: [], inSolid: [], inCloset: [], uses: [], phases: { '!': [[0, 'rest']], '?': [[0, 'rest']], '&': [[0, 'rest']] }, openTravel: { '!': [], '?': [], '&': [] }, end: [], q: sim.world.moverOf[cellOf(DOORS['?'])] ?? -1, ammoTaken: false };
     const sc = new Float64Array(2);
     const note = (t: number): void => {
       out.keys.push(sim.keys);
@@ -795,7 +827,7 @@ describe('key-doors', () => {
         const m = moverAt(k);
         const ph = PHASE[m.phase]!;
         if (out.phases[k].at(-1)![1] !== ph) out.phases[k].push([t, ph]);
-        if (ph === 'wait') out.waitTravel[k].push(m.travel);
+        if (ph === 'open') out.openTravel[k].push(m.travel);
       }
     };
     note(0);
@@ -858,22 +890,20 @@ describe('key-doors', () => {
     expect(r.phases['?'][1]).toEqual([944, 'active']);
   }, REPLAY_TIMEOUT_MS);
 
-  it('the `?` door opens to its open height (DOOR_SPEED a tick: ticks 944-958), waits there DOOR_WAIT_TICKS (959-1108), returns (1109-1124) and rests, shut fully, from 1125 to the end, during the full turn', () => {
+  it('the `?` door opens to its open height (DOOR_SPEED a tick: ticks 944-958) and is open there from 959 to the end, through the full turn and the walk back: a door, once opened, stays open', () => {
     const { r } = KD();
     expect(r.phases['?']).toEqual([
       [0, 'rest'],
       [944, 'active'],
-      [959, 'wait'],
-      [1109, 'returning'],
-      [1125, 'rest'],
+      [959, 'open'],
     ]);
-    // Its open height: the pristine level's ceiling over its floor, 32 (2 cells).
-    expect(new Set(r.waitTravel['?'])).toEqual(new Set([32]));
-    expect(r.waitTravel['?']).toHaveLength(DOOR_WAIT_TICKS);
+    // Its open height: the pristine level's ceiling over its floor, 32 (2 cells), on every tick from 959 to 1701.
+    expect(new Set(r.openTravel['?'])).toEqual(new Set([32]));
+    expect(r.openTravel['?']).toHaveLength(1701 - 959 + 1);
     expect(959 - 944).toBe(32 / DOOR_SPEED - 1);
   }, REPLAY_TIMEOUT_MS);
 
-  it('the shut `?` door holds the player out of its closet until its use opens it; the player walks into the closet (its ammo taken) and out; then a full turn at KEY_TURN_BAM_PER_TICK beside the doors, still, as the `?` door shuts; then 80 ticks backwards, north, facing the doors (south); every mover at rest at the end; the player never inside a solid cell', () => {
+  it('the shut `?` door holds the player out of its closet until its use opens it; the player walks into the closet (its ammo taken) and out; then a full turn at KEY_TURN_BAM_PER_TICK beside the doors, still, the `?` door open; then 80 ticks backwards, north, facing the doors (south); every mover at rest at the end but the `?` door, open at its full travel; the player never inside a solid cell', () => {
     const { intents, r } = KD();
     expect(r.inCloset.length).toBeGreaterThan(0);
     expect(r.inCloset[0]).toBeGreaterThan(962);
@@ -881,7 +911,7 @@ describe('key-doors', () => {
     expect(r.ammoTaken).toBe(true);
     // The player stays north of the door row until the door is open.
     for (let t = 0; t < 959; t++) expect(r.y[t]! + PLAYER_RADIUS, `tick ${t}`).toBeLessThanOrEqual(28);
-    // Ticks 1050-1230: the full turn in place, 181 ticks (a whole turn and a little), the `?` door returning on 1109-1124.
+    // Ticks 1050-1230: the full turn in place, 181 ticks (a whole turn and a little), the `?` door open throughout.
     const turn = intents.slice(1049, 1230);
     expect(turn.every((x) => x.turnBam === KEY_TURN_BAM_PER_TICK && x.move === 0 && x.strafe === 0)).toBe(true);
     expect(turn).toHaveLength(Math.ceil(BAM_TURN / KEY_TURN_BAM_PER_TICK));
@@ -891,7 +921,7 @@ describe('key-doors', () => {
     // Then south (bearing 90°, a quarter turn of BAM), and 80 ticks of walking backwards.
     expect(intents.slice(1231, 1311).every((x) => x.move === -1 && x.turnBam === 0)).toBe(true);
     expect(r.y[1310]!).toBeLessThan(r.y[1230]! - 5);
-    expect(r.end).toEqual(r.end.map(() => ['rest', 0]));
+    expect(r.end).toEqual(r.end.map((_, k) => (k === r.q ? ['open', 32] : ['rest', 0])));
     expect(r.inSolid).toEqual([]);
   }, REPLAY_TIMEOUT_MS);
 
@@ -906,28 +936,35 @@ describe('key-doors', () => {
     expect(without.inSolid).toEqual([]);
   }, REPLAY_TIMEOUT_MS);
 
-  it('the frame at its layout sees the `?` door shut: its sign’s cells, role keyDoor, rise tick by tick from its first in view on 1113, as the door returns, to its whole field at rest on 1125 and on', () => {
+  it('the frame at its layout draws the `?` door’s sign, role keyDoor, as the door rises, falling tick by tick from its use on 944 to its last cells on 954, and never again: not on one tick from 955 to the end, though the turn and the walk back bring its doorway into view (door cells drawn on 1113-1166, 1231-1529 and 1613-1650)', () => {
     const rp = readReplay('key-doors');
     const signs: number[] = [];
+    const doors: number[] = [];
     const q = '?'.charCodeAt(0) - 0x20;
     runReplay(rp, LEVEL, {
-      to: 1130,
       onTick: (s) => {
-        if (s.tick < 1105) return;
+        if (s.tick < 940) return;
         const cv = s.frame('cells');
         let n = 0;
+        let d = 0;
         for (let r = 0; r < cv.meta.rows; r++) {
           for (let c = 0; c < cv.meta.cols; c++) {
             const o = cellIndex(cv.meta.stride, c, r) * TEXEL_BYTES;
             if (cv.gpu[o + ROLE] === Role.keyDoor && cv.gpu[o + GLYPH] === q) n++;
+            if (cv.gpu[o + ROLE] === Role.door) d++;
           }
         }
         signs[s.tick] = n;
+        doors[s.tick] = d;
       },
     });
-    const first = signs.findIndex((n) => n !== undefined && n > 0);
-    expect(first).toBe(1113);
-    for (let t = first + 1; t <= 1130; t++) expect(signs[t]!, `tick ${t}`).toBeGreaterThan(signs[t - 1]!);
+    expect(signs).toHaveLength(1702);
+    expect(signs[943]).toBeGreaterThan(0);
+    for (let t = 944; t <= 954; t++) expect(signs[t]!, `tick ${t}`).toBeLessThan(signs[t - 1]!);
+    expect(signs[954]).toBeGreaterThan(0);
+    const after = signs.flatMap((n, t) => (t >= 955 && n > 0 ? [t] : []));
+    expect(after, 'ticks from 955 that draw the `?` sign').toEqual([]);
+    for (const [a, b] of [[1113, 1166], [1231, 1529], [1613, 1650]] as const) for (let t = a; t <= b; t++) expect(doors[t]!, `tick ${t}: door cells`).toBeGreaterThan(0);
   }, REPLAY_TIMEOUT_MS);
 });
 

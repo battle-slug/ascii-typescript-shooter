@@ -2,7 +2,7 @@
 # move strafe turnBam fire use weapon [toggleImmortal]  [xN repeats]
 # Recorded by tools/bots/key-doors.ts: immortal mode on, out of the lit room and down the corridor to the
 # keys room, key 2 (?) taken, a use at the ! door refused (key 1 not held), the ? door opened, into its
-# closet and out, a full turn at the keyboard rate beside the doors while the ? door shuts, a walk
+# closet and out, a full turn at the keyboard rate beside the doors, the ? door open for good, a walk
 # backwards north facing them, and a last sweep.
 # mark immortal mode on for the walk
 0 0 0 0 0 0 1
@@ -206,9 +206,9 @@
 1 0 0 0 0 0 x10
 0 0 -2 0 0 0
 1 0 0 0 0 0 x4
-# mark a full turn at the keyboard rate beside the doors, the ? door shutting
+# mark a full turn at the keyboard rate beside the doors, the ? door open
 0 0 23860929 0 0 0 x181
-# mark facing the doors, backwards north up the keys room, the doors shut
+# mark facing the doors, backwards north up the keys room, the ? door open and the others shut
 0 0 2123311924 0 0 0
 -1 0 0 0 0 0 x80
 0 0 0 0 0 0 x200

@@ -1,8 +1,10 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { HEIGHT_PER_DIGIT, parseLevel, type Level } from '../../src/core/level/format.ts';
 import { Tag } from '../../src/core/render/contracts.ts';
-import { createWorld, floorUnder, isSolid, moveBody, tickWorld, useCell, useTarget, type Body, type World } from '../../src/core/sim/world.ts';
-import { DOOR_SPEED, DOOR_WAIT_TICKS, LIFT_SPEED, LIFT_WAIT_TICKS, PLAYER_HEIGHT, PLAYER_RADIUS, STEP_HEIGHT, USE_REACH } from '../../src/core/tuning.ts';
+import { createWorld, floorUnder, isSolid, moveBody, MoverPhase, tickWorld, useCell, useTarget, type Body, type World } from '../../src/core/sim/world.ts';
+import { DOOR_SPEED, LIFT_SPEED, LIFT_WAIT_TICKS, PLAYER_HEIGHT, PLAYER_RADIUS, STEP_HEIGHT, USE_REACH } from '../../src/core/tuning.ts';
 
 interface Spec {
   plan: string[];
@@ -117,40 +119,84 @@ describe('doors', () => {
     expect(b.x).toBeLessThanOrEqual(3 - PLAYER_RADIUS);
   });
 
-  it('open at DOOR_SPEED per tick, wait DOOR_WAIT_TICKS, then close', () => {
+  // A door, once opened, stays open for the rest of the session (origin R24, at the user's request: "The door once
+  // opened by a player should never close"): it rises DOOR_SPEED a tick, and at its full travel it is open for good.
+  it('open at DOOR_SPEED per tick, open for good at the full travel: 10,000 ticks on, with nobody in it, its ceiling has not moved', () => {
     const w = createWorld(level(DOORWAY));
     const d = cellAt(w, 3, 1);
+    const m = w.movers[w.moverOf[d]!]!;
     const open = 8 * HEIGHT_PER_DIGIT;
     const travel = Math.ceil(open / DOOR_SPEED);
     expect(useCell(w, d, 0)).toBe('door');
     ticks(w, 1);
-    expect(w.grid.ceilH[d]).toBe(DOOR_SPEED);
-    ticks(w, travel - 1);
+    expect([w.grid.ceilH[d], m.phase]).toEqual([DOOR_SPEED, MoverPhase.active]);
+    ticks(w, travel - 2);
+    expect([w.grid.ceilH[d], m.phase]).toEqual([open - DOOR_SPEED, MoverPhase.active]);
+    ticks(w, 1);
     expect(w.grid.ceilH[d]).toBe(open);
     expect(isSolid(w.grid, d)).toBe(false);
-    ticks(w, DOOR_WAIT_TICKS);
-    expect(w.grid.ceilH[d]).toBe(open);
-    ticks(w, 1);
-    expect(w.grid.ceilH[d]).toBe(open - DOOR_SPEED);
-    ticks(w, travel);
-    expect(w.grid.ceilH[d]).toBe(0);
-    expect(isSolid(w.grid, d)).toBe(true);
+    // Nobody in it: the ticks on which its ceiling left the open height.
+    const fell: number[] = [];
+    for (let t = 1; t <= 10_000; t++) {
+      tickWorld(w, []);
+      if (w.grid.ceilH[d] !== open && fell.length < 3) fell.push(t);
+    }
+    expect(fell, 'ticks its ceiling left the open height').toEqual([]);
+    expect([m.travel, m.phase, m.timer]).toEqual([m.span, MoverPhase.open, 0]);
   });
 
-  it('let a body through once open, and reopen instead of closing on it', () => {
+  it('let a body through once open, and stay open once it has walked through and left', () => {
     const w = createWorld(level(DOORWAY));
     const d = cellAt(w, 3, 1);
+    const m = w.movers[w.moverOf[d]!]!;
     useCell(w, d, 0);
     ticks(w, 40);
     const b = body(1.5, 1.5);
     moveBody(w, b, 2, 0);
     expect(b.x).toBeCloseTo(3.5, 9);
-    ticks(w, DOOR_WAIT_TICKS + 200, [b]);
-    expect(w.grid.ceilH[d]! - w.grid.floorH[d]!).toBeGreaterThanOrEqual(PLAYER_HEIGHT);
+    ticks(w, 200, [b]);
     moveBody(w, b, 2, 0);
     expect(b.x).toBeCloseTo(5.5, 9);
     ticks(w, 400, [b]);
-    expect(isSolid(w.grid, d)).toBe(true);
+    expect(isSolid(w.grid, d)).toBe(false);
+    expect([w.grid.ceilH[d]! - w.grid.floorH[d]!, m.phase]).toEqual([8 * HEIGHT_PER_DIGIT, MoverPhase.open]);
+    // And back through it.
+    moveBody(w, b, -4, 0);
+    expect(b.x).toBeCloseTo(1.5, 9);
+  });
+
+  it('a use on an open door changes nothing, from in front of it or from inside one of a 2-cell door’s cells', () => {
+    // A 2-cell door across the corridor, (3, 1) and (4, 1): one mover.
+    const w = createWorld(level({ plan: ['#######', '#.....#', '#######'], tags: ['.......', '...==..', '.......'] }));
+    const [a, b] = [cellAt(w, 3, 1), cellAt(w, 4, 1)];
+    const m = w.movers[w.moverOf[a]!]!;
+    expect(w.moverOf[b]).toBe(w.moverOf[a]);
+    useCell(w, a, 0);
+    ticks(w, m.span / DOOR_SPEED);
+    const open = [m.travel, m.phase, m.timer, w.grid.ceilH[a], w.grid.ceilH[b]];
+    expect(open).toEqual([m.span, MoverPhase.open, 0, 8 * HEIGHT_PER_DIGIT, 8 * HEIGHT_PER_DIGIT]);
+    // From in front of it, facing it; then from inside its first cell, the use ray finds its second (useTarget skips the start cell).
+    for (const [x, y] of [[2.5, 1.5], [3.5, 1.5]] as const) {
+      const at = useTarget(w, x, y, 1, 0);
+      expect(at, `from (${x}, ${y})`).toBe(x < 3 ? a : b);
+      expect(useCell(w, at, 0)).toBe('door');
+      ticks(w, 1_000);
+      expect([m.travel, m.phase, m.timer, w.grid.ceilH[a], w.grid.ceilH[b]], `from (${x}, ${y})`).toEqual(open);
+    }
+  });
+
+  it('a door a switch opens is open for good too: the press drives it, as the use key does', () => {
+    // A switch on the corridor's south wall at (2, 2), linked to the door at (3, 1).
+    const w = createWorld(level({ ...DOORWAY, tags: ['.......', '...=...', '..^....'], links: ['2 2 3 1'] }));
+    const d = cellAt(w, 3, 1);
+    const m = w.movers[w.moverOf[d]!]!;
+    expect(useCell(w, cellAt(w, 2, 2), 0)).toBe('switch');
+    ticks(w, m.span / DOOR_SPEED);
+    expect([m.travel, m.phase, w.grid.ceilH[d]]).toEqual([m.span, MoverPhase.open, 8 * HEIGHT_PER_DIGIT]);
+    ticks(w, 10_000);
+    expect(useCell(w, cellAt(w, 2, 2), 0)).toBe('switch');
+    ticks(w, 1_000);
+    expect([m.travel, m.phase, m.timer, w.grid.ceilH[d]]).toEqual([m.span, MoverPhase.open, 0, 8 * HEIGHT_PER_DIGIT]);
   });
 
   it('a multi-cell door opens as one', () => {
@@ -205,6 +251,46 @@ describe('switches and lifts', () => {
     expect(w.grid.floorH[lift]).toBe(top);
   });
 
+  // Lifts are as they were: a door stays open once opened, a lift still lowers, waits and rises back.
+  it('a lift still runs its whole cycle, rest → active → wait → returning → rest; a use while it waits re-arms LIFT_WAIT_TICKS; and it lowers again rather than rise into a body', () => {
+    const w = createWorld(level(LIFT));
+    const lift = cellAt(w, 3, 1);
+    const m = w.movers[w.moverOf[lift]!]!;
+    const phases: number[] = [m.phase];
+    const run = (n: number, bodies: Body[] = []): void => {
+      for (let t = 0; t < n; t++) {
+        tickWorld(w, bodies);
+        if (phases.at(-1) !== m.phase) phases.push(m.phase);
+      }
+    };
+    const down = Math.ceil(top / LIFT_SPEED);
+    expect(useCell(w, lift, 0)).toBe('lift');
+    run(down);
+    expect([m.travel, m.phase, m.timer, w.grid.floorH[lift]]).toEqual([m.span, MoverPhase.wait, LIFT_WAIT_TICKS, 0]);
+    run(LIFT_WAIT_TICKS / 2);
+    expect(m.timer).toBe(LIFT_WAIT_TICKS / 2);
+    expect(useCell(w, lift, 0)).toBe('lift');
+    expect([m.phase, m.timer], 're-armed').toEqual([MoverPhase.wait, LIFT_WAIT_TICKS]);
+    run(LIFT_WAIT_TICKS);
+    expect(m.phase).toBe(MoverPhase.returning);
+    run(down);
+    expect([m.travel, m.phase, w.grid.floorH[lift]]).toEqual([0, MoverPhase.rest, top]);
+    expect(phases).toEqual([MoverPhase.rest, MoverPhase.active, MoverPhase.wait, MoverPhase.returning, MoverPhase.rest]);
+    // Under a ceiling 4 digits up, a body on the lowered lift does not fit at the top: the lift lowers again (returning,
+    // then active) instead of rising, and waits at the bottom again.
+    const low = createWorld(level({ ...LIFT, ceil: ['0000000', '0884cc0', '0888880', '0000000'] }));
+    const n = low.movers[low.moverOf[lift]!]!;
+    const seen: number[] = [n.phase];
+    useCell(low, lift, 0);
+    const b = body(3.5, 1.5);
+    for (let t = 0; t < down + LIFT_WAIT_TICKS + 10; t++) {
+      tickWorld(low, [b]);
+      if (seen.at(-1) !== n.phase) seen.push(n.phase);
+    }
+    expect(seen).toEqual([MoverPhase.rest, MoverPhase.active, MoverPhase.wait, MoverPhase.returning, MoverPhase.active, MoverPhase.wait]);
+    expect([n.travel, low.grid.floorH[lift]]).toEqual([n.span, 0]);
+  });
+
   it('carries a body up to the platform', () => {
     const w = createWorld(level(LIFT));
     useCell(w, cellAt(w, 3, 1), 0);
@@ -257,4 +343,34 @@ describe('useTarget', () => {
     expect(useTarget(w, 2.5, 1.5, -1, 0)).toBe(-1);
     expect(useTarget(w, 3 - USE_REACH - 0.1, 1.5, 1, 0)).toBe(-1);
   });
+});
+
+describe('opening a door allocates nothing', () => {
+  const CALLS = fileURLToPath(new URL('./door-open-calls.ts', import.meta.url));
+  type Run = { minorGc: number; otherGc: number; heapGrowth: number };
+  type Result = { doors: number; opened: number; latched: number; runs: Run[]; baseline: number };
+  const measure = (control: boolean): Result => JSON.parse(execFileSync(process.execPath, ['--expose-gc', CALLS, ...(control ? ['--control'] : [])], { encoding: 'utf8' }));
+  /** The least growth of the measured runs over the measurement's own cost. */
+  const least = (r: Result): number => Math.min(...r.runs.map((x) => x.heapGrowth)) - r.baseline;
+  let cached: Result | undefined;
+  const result = (): Result => (cached ??= measure(false));
+
+  it('1,000 openings in their own process, three times over after 1,000 in the warm-up, each door to its full travel: no minor GC, and the heap flat (under 1 KB over the measurement’s own cost)', () => {
+    const r = result();
+    expect(r.doors).toBeGreaterThanOrEqual(4_000);
+    expect(r.opened).toBe(4_000);
+    expect(r.runs.map((x) => x.minorGc)).toEqual([0, 0, 0]);
+    expect(least(r)).toBeLessThan(1024);
+  }, 120_000);
+
+  it('and every door they opened is open for good at the end, at its full travel', () => {
+    expect(result().latched).toBe(4_000);
+  }, 120_000);
+
+  it('the control: a fresh object kept per opening is caught in every run (a minor GC, or 1 KB or more over the measurement’s own cost)', () => {
+    const r = measure(true);
+    expect(r.opened).toBe(4_000);
+    expect(r.runs.every((x) => x.minorGc > 0 || x.heapGrowth - r.baseline >= 1024)).toBe(true);
+    expect(least(r)).toBeGreaterThanOrEqual(1024);
+  }, 120_000);
 });

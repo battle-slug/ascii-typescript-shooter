@@ -36,7 +36,7 @@
 // is an amount; its player dies in the warm-up, as walk-route's does); the
 // key-doors replay at 60, whose first pass, in the warm-up, draws the doors
 // (origin R7: the three locked doors framed, key 2 taken, the `?` door opening
-// and shutting), and whose second pass starts by turning immortal mode off (the
+// to stay open), and whose second pass starts by turning immortal mode off (the
 // stream toggles it once, on its first tick), so its player dies before the
 // window, which then shows no door; plus a layout change (LAYOUT_CHANGE) during
 // the warm-up: portrait to landscape to the tallest preset, whose view outgrows

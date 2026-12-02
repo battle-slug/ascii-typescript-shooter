@@ -12,9 +12,11 @@
 // skipped at AMMO_MAX, so it stays on the floor; below it, clamped to
 // AMMO_MAX; then cDrop is 1. It can be taken from the kill's own tick (step
 // 9, after a kill in step 3 or 5), and it never expires. A drop in a shut
-// door's cell waits for the door: a dead body does not hold a door open, and
-// the take radius reaches a point just inside one. state().pickups lists the
-// drops not yet taken, after the level pickups, so agents can find ammo.
+// door's cell waits for the door, and the take radius reaches a point just
+// inside one. Only a restored state can hold one there: a door, once opened,
+// stays open, and a drop lies where its creature fell, in an open cell.
+// state().pickups lists the drops not yet taken, after the level pickups, so
+// agents can find ammo.
 //
 // Some cases place a creature or the player by hand, and set a creature's
 // health, the player's health or ammo, to script a kill or a take at a chosen
@@ -27,7 +29,7 @@ import { expandReplay } from '../../src/core/replay/format.ts';
 import { CreatureState } from '../../src/core/sim/actors.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createSim, decodeSimInto, encodeSim, simHash, stepSim, type Sim } from '../../src/core/sim/state.ts';
-import { isSolid, useCell } from '../../src/core/sim/world.ts';
+import { isSolid, MoverPhase, useCell } from '../../src/core/sim/world.ts';
 import {
   AMMO_DROP,
   AMMO_MAX,
@@ -284,12 +286,12 @@ describe('the take', () => {
   });
 });
 
-describe('a shut door holds a drop in its cell', () => {
+describe('a shut door holds a drop in its cell (a state only a restore can hold: a door, once opened, stays open)', () => {
   /** A corridor 13 cells long (x 1-13 on y = 1), its cell x = 7 a door; the player at x 2.5 facing east, an unaware gunner beyond the door. */
   const corridor = (): Level =>
     parse(text(['#'.repeat(15), `#${'.'.repeat(13)}#`, '#'.repeat(15)], ['player 2.5 1.5 0', 'gunner 11.5 1.5 0'], ['.'.repeat(15), `${'.'.repeat(7)}=${'.'.repeat(7)}`, '.'.repeat(15)]));
 
-  it('a gunner killed just inside an open door: shut, the door keeps its drop from the player pressed against it; opened, the player takes it', () => {
+  it('a gunner killed just inside an open door, the door then set back to rest by hand, as a restored state can hold it: shut, the door keeps its drop from the player pressed against it; opened, the player takes it', () => {
     const s = createSim(corridor(), 1);
     const g = s.world.grid;
     const door = g.w + 7;
@@ -304,9 +306,17 @@ describe('a shut door holds a drop in its cell', () => {
     stepSim(s, FIRE);
     expect(s.act.cState[0]).toBe(CreatureState.dead);
     expect(dropAt(s, 0)).toEqual([7.1, 1.5]);
-    // A dead body does not hold the door: it shuts over the drop.
-    for (let t = 0; t < 400 && !isSolid(g, door); t++) stepSim(s, IDLE_INTENT);
-    expect(isSolid(g, door)).toBe(true);
+    // Shut over the drop by hand, through a restore: the door's record at rest (travel 0, timer 0) and its cell's
+    // ceiling at its floor, as sim/world.ts applyMover leaves a door at travel 0 (encodeSim's layout: a 60-byte header,
+    // 24 bytes a mover, then the grid's floorH and ceilH, an int16 a cell). The restore check takes it.
+    const bytes = encodeSim(s);
+    const v = new DataView(bytes.buffer);
+    v.setFloat64(60, 0, true);
+    v.setFloat64(60 + 8, 0, true);
+    v.setUint8(60 + 16, MoverPhase.rest);
+    v.setInt16(60 + 24 + 2 * g.w * g.h + 2 * door, g.floorH[door]!, true);
+    expect(decodeSimInto(s, bytes)).toEqual({ ok: true });
+    expect([s.world.movers[0]!.phase, isSolid(g, door), drops(s)]).toEqual([MoverPhase.rest, true, [0]]);
     // Pressed against the shut door, the player is within the take radius of the drop, and does not take it.
     const ammo = s.act.ammo;
     run(s, 80, WALK);

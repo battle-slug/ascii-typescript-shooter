@@ -367,7 +367,7 @@ describe('tools/alloc-check.ts', () => {
 
   // The key-doors case (origin R7, at the user's request: the doors drawn; tools/bots/key-doors.ts): the committed
   // replay at 60, looped as runCase loops it (one sim, intents[i % length]). Its first pass, immortal, draws the doors
-  // (the three locked doors framed, key 2 taken, the `?` door opening and shutting fully), all in the warm-up. The
+  // (the three locked doors framed, key 2 taken, the `?` door opening to stay open), all in the warm-up. The
   // stream toggles immortal mode once, on its first tick, so its second pass's first tick turns the mode off, and its
   // player dies in that pass, before the window, whose dead player's view shows no door, as no case's window does.
   // So the case holds the door pass on every typeset of the window with nothing to draw, and its warm-up the frames

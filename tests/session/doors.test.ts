@@ -47,6 +47,7 @@ import { createSession, SessionError, type DevFormats, type LayoutInput, type Se
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { poseInto } from '../../src/core/sim/player.ts';
 import type { Sim } from '../../src/core/sim/state.ts';
+import { MoverPhase } from '../../src/core/sim/world.ts';
 import { MAX_RANGE, MAX_RANGE_CUT } from '../../src/core/tuning.ts';
 import { Family } from '../../src/core/typeset/palette.gen.ts';
 import { parseUrlParams } from '../../src/core/url-params.ts';
@@ -349,12 +350,17 @@ describe('the doors hold nothing a snapshot needs', () => {
 
   /**
    * sim/state.ts encodeSim's layout, after the snapshot's 12-byte head (core/dev-formats.ts): a 60-byte header, 24
-   * bytes per mover (its travel a float64 first), then the grid's floorH and ceilH, an int16 a cell each.
+   * bytes per mover (its travel a float64 first, then its timer, then its phase at 16), then the grid's floorH and
+   * ceilH, an int16 a cell each.
    */
   const SIM_AT = 12;
   const SIM_HEADER = 60;
   const MOVER_BYTES = 24;
-  /** The snapshot with every mover's travel dropped: each at rest, its cells as the level loads them (a door shut, a lift at its top). */
+  /**
+   * The snapshot with every mover's travel dropped: each at rest (its travel and its timer 0), its cells as the level
+   * loads them (a door shut, a lift at its top), a record the restore check takes (a mover at rest holds no travel,
+   * and an open door its full travel).
+   */
   function travelDropped(snap: Uint8Array, sim: Sim): Uint8Array {
     const out = snap.slice();
     const v = new DataView(out.buffer);
@@ -365,8 +371,10 @@ describe('the doors hold nothing a snapshot needs', () => {
     movers.forEach((m, k) => {
       const o = SIM_AT + SIM_HEADER + MOVER_BYTES * k;
       // The layout, read back against the sim the snapshot holds.
-      expect(v.getFloat64(o, true)).toBe(m.travel);
+      expect([v.getFloat64(o, true), v.getFloat64(o + 8, true), v.getUint8(o + 16)]).toEqual([m.travel, m.timer, m.phase]);
       v.setFloat64(o, 0, true);
+      v.setFloat64(o + 8, 0, true);
+      v.setUint8(o + 16, MoverPhase.rest);
       m.cells.forEach((i, j) => {
         const at = m.kind === 'door' ? ceilAt + 2 * i : floorAt + 2 * i;
         expect(v.getInt16(at, true)).toBe(m.kind === 'door' ? g.ceilH[i] : g.floorH[i]);

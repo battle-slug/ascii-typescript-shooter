@@ -24,7 +24,7 @@ import { parseLevel, type Level, type Scene } from '../../src/core/level/format.
 import { Tag } from '../../src/core/render/contracts.ts';
 import { createSession } from '../../src/core/session.ts';
 import type { TickIntent } from '../../src/core/sim/input.ts';
-import { DOOR_SPEED, DOOR_WAIT_TICKS } from '../../src/core/tuning.ts';
+import { DOOR_SPEED } from '../../src/core/tuning.ts';
 import { AMMO_MID } from '../../src/core/typeset/actor-pass.ts';
 
 const read = (path: string): string => readFileSync(fileURLToPath(new URL(`../../${path}`, import.meta.url)), 'utf8');
@@ -92,7 +92,7 @@ function spots(text: string): Spot[] {
 const yaws = (text: string): number[] => [...text.matchAll(/\bfacing \w+ \(yaw (\d+)\)/g)].map((m) => Number(m[1]));
 
 const IDLE: TickIntent = { move: 0, strafe: 0, turnBam: 0, fire: 0, use: 0, weapon: 0 };
-/** Ticks from E to the look: the door has risen (its 2-cell travel at DOOR_SPEED) and has not begun to shut. */
+/** Ticks from E to the look: the door has risen (its 2-cell travel at DOOR_SPEED). */
 const LOOK_TICKS = 30;
 /** The longest door travel on the level, in 1/16 cell: a parsed level stores its doors open. */
 function doorTravel(lv: Level): number {
@@ -169,7 +169,6 @@ describe('docs/playtests/typesetter-protocol.md: where the pickups are shown', (
 
   it.each(PORTRAIT)('%s: from each spot, E opens the door ahead and the view shows that pickup on its centre column, below the aim mark', (layout) => {
     expect(LOOK_TICKS * DOOR_SPEED, 'the door has risen by the look').toBeGreaterThanOrEqual(doorTravel(LV));
-    expect(LOOK_TICKS, 'and has not begun to shut').toBeLessThan(DOOR_WAIT_TICKS);
     const at = spots(AMMO_ITEMS);
     const yaw = yaws(AMMO_ITEMS)[0] ?? 0;
     expect(at.length, 'the protocol names the spots').toBeGreaterThan(0);

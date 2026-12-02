@@ -2,9 +2,10 @@
 // through a key and the doors it opens and does not open (origin R7, at the
 // user's request: a locked door shows which key opens it, and every door can be
 // told from the wall), so the determinism suite and every check that runs the
-// committed replays see a key door, a key taken, a refused use and a door that
-// shuts fully again, which no other committed replay holds. The bare sim on the
-// test level, seed 42. Immortal mode goes on with the first tick
+// committed replays see a key door, a key taken, a refused use and a locked
+// door opened, which then stays open for good (origin R24, at the user's
+// request: a door, once opened, stays open), which no other committed replay
+// holds. The bare sim on the test level, seed 42. Immortal mode goes on with the first tick
 // (sim/state.ts), so no hit can end the walk. Then:
 //   1. out of the lit room by its south exit, down to the corridor, east, and
 //      north into the keys room (scene keys);
@@ -13,14 +14,14 @@
 //   4. to the `!` door, key 1's, which the player does not hold: a use, which
 //      sim/world.ts useCell refuses ('locked'), and a wait;
 //   5. to the `?` door: a use opens it (DOOR_SPEED: 16 ticks to its open
-//      height, then DOOR_WAIT_TICKS open);
+//      height, where it stays);
 //   6. into its closet (the ammo pickup there is taken) and back out, facing
 //      north, to stand beside the doors;
 //   7. a full turn at KEY_TURN_BAM_PER_TICK, the keyboard's rate with Shift,
-//      so the doors, their frames and the keys room enter and leave the view;
-//      the `?` door shuts fully while it turns;
+//      so the doors, their frames and the keys room enter and leave the view,
+//      the `?` door open among them;
 //   8. facing the doors again, a walk backwards north up the keys room, and a
-//      wait, the doors shut and far;
+//      wait, the doors far, the `?` door open and the others shut;
 //   9. a last sweep at the keyboard rate, left then right, and a few idle ticks.
 // Walks are snap turns (any Int32 turnBam, as a mouse gives) to face the next
 // point, then up to 10 ticks of walking straight at it; the route plans every
@@ -101,7 +102,7 @@ export const KEY_BOT: KeyBotOptions = Object.freeze<KeyBotOptions>({
 const COMMENT = [
   '# Recorded by tools/bots/key-doors.ts: immortal mode on, out of the lit room and down the corridor to the',
   '# keys room, key 2 (?) taken, a use at the ! door refused (key 1 not held), the ? door opened, into its',
-  '# closet and out, a full turn at the keyboard rate beside the doors while the ? door shuts, a walk',
+  '# closet and out, a full turn at the keyboard rate beside the doors, the ? door open for good, a walk',
   '# backwards north facing them, and a last sweep.',
 ];
 
@@ -179,9 +180,9 @@ export function recordKeyDoors(o: KeyBotOptions = KEY_BOT): string {
   go(o.closet);
   faceDeg(270);
   go(o.beside);
-  mark('a full turn at the keyboard rate beside the doors, the ? door shutting');
+  mark('a full turn at the keyboard rate beside the doors, the ? door open');
   turn(KEY_TURN_BAM_PER_TICK, Math.ceil(TURN / KEY_TURN_BAM_PER_TICK));
-  mark('facing the doors, backwards north up the keys room, the doors shut');
+  mark('facing the doors, backwards north up the keys room, the ? door open and the others shut');
   faceDeg(90);
   step({ ...IDLE_INTENT, move: -1 }, o.back);
   idle(o.rest);

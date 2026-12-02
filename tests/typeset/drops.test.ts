@@ -15,7 +15,9 @@
 // whole, its cells unchanged while the camera holds still. In place a drop's cells change only on the kill's typeset,
 // on a size epoch inside the hold (the held figure re-sized), at M and on the take (R14), so a kill with no epoch in
 // its hold leaves each cell one rise. A shut door hides one in its cell (the depth clip) while the view still lists
-// it; the door opened, it is drawn again. Its latch entry is render state in the snapshot: a twin restored at every
+// it; the door opened, it is drawn again (only a restored state holds a drop under a shut door: a door, once opened,
+// stays open, and a drop lies where its creature fell, in an open cell). Its latch entry is render state in the
+// snapshot: a twin restored at every
 // tick of a drop stream draws the same frame, and with the latch emptied it draws `$` where the band kept `{=}`.
 //
 // Some cases script a kill on a bare sim (a creature's health set to one shot's damage, or a creature placed by hand),
@@ -291,7 +293,7 @@ describe('drawn as ammo', () => {
     const s = sessionWith(t, (b) => {
       const door = b.world.grid.w + 7;
       useCell(b.world, door, 0);
-      for (let k = 0; k < 60 && b.world.movers[0]!.phase !== MoverPhase.wait; k++) stepSim(b, IDLE_INTENT);
+      for (let k = 0; k < 60 && b.world.movers[0]!.phase !== MoverPhase.open; k++) stepSim(b, IDLE_INTENT);
       const g = b.act.cBody[0]!;
       g.x = 7.1;
       g.y = 1.5;
@@ -307,16 +309,30 @@ describe('drawn as ammo', () => {
     while (s.tick < holdEnd(kill)) s.step(IDLE_INTENT, { render: 'every' });
     expect(open()).toBe(true);
     expect(textOf(cellsOf(s.frame('cells'), id))).toBe(NEAR_FORM);
-    // A dead body does not hold the door: shut, it hides the drop, which the view still lists.
+    // Shut over the drop by hand, as a restored state can hold it: the snapshot's sim (after its 12-byte head; encodeSim's
+    // layout, a 60-byte header, 24 bytes a mover, then the grid's floorH and ceilH, an int16 a cell) with the door's
+    // record at rest (travel 0, timer 0) and its cell's ceiling at its floor, as sim/world.ts applyMover leaves a door
+    // at travel 0. The restore check takes it, and the restore draws it.
+    const snap = s.snapshot();
+    const v = new DataView(snap.buffer, snap.byteOffset, snap.byteLength);
+    const lv = parsed(t);
+    const cell = lv.grid.w + 7;
+    v.setFloat64(12 + 60, 0, true);
+    v.setFloat64(12 + 60 + 8, 0, true);
+    v.setUint8(12 + 60 + 16, MoverPhase.rest);
+    v.setInt16(12 + 60 + 24 + 2 * lv.grid.w * lv.grid.h + 2 * cell, lv.grid.floorH[cell]!, true);
+    s.restore(snap);
+    expect([s.state().movers[0]!.phase, s.state().movers[0]!.travel]).toEqual(['rest', 0]);
+    // Shut, it hides the drop, which the view still lists; nothing opens it but a use.
     let shut = 0;
-    for (let k = 0; k < 400; k++) {
-      s.step(IDLE_INTENT, { render: 'every' });
+    for (let k = 0; k < 200; k++) {
+      if (k > 0) s.step(IDLE_INTENT, { render: 'every' });
       if (s.state().movers[0]!.travel !== 0) continue;
       shut++;
       expect(cellsOf(s.frame('cells'), id).size, `tick ${s.tick}: shut`).toBe(0);
       expect(listed(), `tick ${s.tick}`).toBe(true);
     }
-    expect(shut, 'ticks shut').toBeGreaterThan(100);
+    expect(shut, 'ticks shut').toBe(200);
     // The player walks to within USE_REACH of the door, outside the take radius, and opens it.
     while (s.state().player.x < 6.1) s.step(WALK, { render: 'every' });
     expect(7 - s.state().player.x).toBeLessThanOrEqual(USE_REACH);

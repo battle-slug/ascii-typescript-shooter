@@ -5,8 +5,8 @@
 // only damageCreature (sim/actors.ts) does, and its callers are the rifle, the
 // player's shells, a shell landing after the player died included, and the
 // fist. Creature and spawner projectiles test only the player; there is no
-// splash; doors reopen rather than close on a body, lifts rise only where a
-// body fits, and nothing falls. A future cause of a creature's death would
+// splash; a door, once opened, stays open, so it never closes on a body,
+// lifts rise only where a body fits, and nothing falls. A future cause of a creature's death would
 // have to tell the count apart before it lands, and these tests fail until it
 // does:
 // - behavioural: on every tick of the committed replays, and of scripted
@@ -21,7 +21,7 @@
 // - a source scan: in src/, only damageCreature sets a creature dead or writes
 //   its health, besides its creation and a restore.
 //
-// Some cases place a creature by hand, to stand it where a door shuts.
+// Some cases place a creature by hand, to stand it in a doorway.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -32,6 +32,7 @@ import { expandReplay } from '../../src/core/replay/format.ts';
 import { CreatureState } from '../../src/core/sim/actors.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createSim, stepSim, type Sim } from '../../src/core/sim/state.ts';
+import { MoverPhase } from '../../src/core/sim/world.ts';
 import { CREATURE_RADIUS, FIST_DAMAGE, FIST_PERIOD_TICKS, FIST_REACH, GUNNER_HEALTH, LAUNCHER_DAMAGE, PROJECTILE_RADIUS, RIFLE_DAMAGE, RIFLE_PERIOD_TICKS, SPITTER_HEALTH } from '../../src/core/tuning.ts';
 import { level as levelText, replay, REPLAY_NAMES, REPLAY_TIMEOUT_MS } from '../determinism/shared.ts';
 import { level } from '../render/scene.ts';
@@ -224,7 +225,7 @@ describe('behavioural: a creature’s health falls only by the player’s shots 
     expect([...s.act.cHealth]).toEqual([GUNNER_HEALTH, SPITTER_HEALTH, GUNNER_HEALTH]);
   });
 
-  it('a door shuts with a creature in it: it opens again instead, and the creature is unhurt', () => {
+  it('an opened door with a creature standing in it stays open, and the creature is unhurt', () => {
     // A door at x = 6 in a 1-row corridor; the player beside it opens it, and a gunner stands in it, facing away.
     const s = createSim(
       level({ plan: ['############', '#..........#', '############'], tags: ['............', '......=.....', '............'], things: ['player 5.5 1.5 0', 'gunner 9.5 1.5 0'] }),
@@ -244,7 +245,8 @@ describe('behavioural: a creature’s health falls only by the player’s shots 
       }
     };
     expect(playerFalls(s, watch())).toEqual(NONE());
-    expect(phases.size, 'the door went on cycling: it opened again for the body').toBeGreaterThan(1);
+    expect([...phases], 'the phases seen: open on every tick, a door once opened staying open').toEqual([MoverPhase.open]);
+    expect(door.travel).toBe(door.span);
     expect([g.x, s.act.cHealth[0], s.act.cState[0]]).toEqual([6.5, GUNNER_HEALTH, CreatureState.unaware]);
   });
 
