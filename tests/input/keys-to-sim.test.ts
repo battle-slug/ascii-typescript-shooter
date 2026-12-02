@@ -254,7 +254,7 @@ const CASES: readonly Case[] = [
     },
   },
   {
-    name: "W+D without Shift: W's forward step is a walk's on the diagonal, as with Shift, and the strafe half of it: 0.79 of a walk in all",
+    name: "W+D without Shift: W's forward step is a walk's on the diagonal, as with Shift, and the strafe KEY_STRAFE_SLOW of it: hypot(1, KEY_STRAFE_SLOW) / √2 of a walk in all",
     script: hold(['KeyW', 'KeyD'], 1),
     want: [intent({ move: 1, strafe: KEY_STRAFE_SLOW })],
     effect(r, s0) {
@@ -593,7 +593,7 @@ describe("a scripted session's intents, tick by tick: with Shift held today's ke
     expect(got).toEqual(want);
   });
 
-  it.each([1, 2, 3, 42, 2026])('seed %i, the same events without Shift: move, fire, use, the weapon and the toggle are today\'s; the strafe is half; the turn follows the hold, counted here on its own', (seed) => {
+  it.each([1, 2, 3, 42, 2026])('seed %i, the same events without Shift: move, fire, use, the weapon and the toggle are today\'s; the strafe is KEY_STRAFE_SLOW of today\'s, the slow strafe; the turn follows the hold, counted here on its own', (seed) => {
     const { got, want } = intents(session(seed, 2000));
     let hold = 0;
     for (let t = 0; t < got.length; t++) {
