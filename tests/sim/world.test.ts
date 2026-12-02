@@ -127,7 +127,7 @@ describe('doors', () => {
     const m = w.movers[w.moverOf[d]!]!;
     const open = 8 * HEIGHT_PER_DIGIT;
     const travel = Math.ceil(open / DOOR_SPEED);
-    expect(useCell(w, d, 0)).toBe('door');
+    expect(useCell(w, d, 0)).toBe(0);
     ticks(w, 1);
     expect([w.grid.ceilH[d], m.phase]).toEqual([DOOR_SPEED, MoverPhase.active]);
     ticks(w, travel - 2);
@@ -179,7 +179,7 @@ describe('doors', () => {
     for (const [x, y] of [[2.5, 1.5], [3.5, 1.5]] as const) {
       const at = useTarget(w, x, y, 1, 0);
       expect(at, `from (${x}, ${y})`).toBe(x < 3 ? a : b);
-      expect(useCell(w, at, 0)).toBe('door');
+      expect(useCell(w, at, 0)).toBe(0);
       ticks(w, 1_000);
       expect([m.travel, m.phase, m.timer, w.grid.ceilH[a], w.grid.ceilH[b]], `from (${x}, ${y})`).toEqual(open);
     }
@@ -190,11 +190,11 @@ describe('doors', () => {
     const w = createWorld(level({ ...DOORWAY, tags: ['.......', '...=...', '..^....'], links: ['2 2 3 1'] }));
     const d = cellAt(w, 3, 1);
     const m = w.movers[w.moverOf[d]!]!;
-    expect(useCell(w, cellAt(w, 2, 2), 0)).toBe('switch');
+    expect(useCell(w, cellAt(w, 2, 2), 0)).toBe(0);
     ticks(w, m.span / DOOR_SPEED);
     expect([m.travel, m.phase, w.grid.ceilH[d]]).toEqual([m.span, MoverPhase.open, 8 * HEIGHT_PER_DIGIT]);
     ticks(w, 10_000);
-    expect(useCell(w, cellAt(w, 2, 2), 0)).toBe('switch');
+    expect(useCell(w, cellAt(w, 2, 2), 0)).toBe(0);
     ticks(w, 1_000);
     expect([m.travel, m.phase, m.timer, w.grid.ceilH[d]]).toEqual([m.span, MoverPhase.open, 0, 8 * HEIGHT_PER_DIGIT]);
   });
@@ -207,20 +207,66 @@ describe('doors', () => {
     expect(w.grid.ceilH[cellAt(w, 2, 2)]).toBe(5 * DOOR_SPEED);
   });
 
-  it('key doors open only with their key', () => {
-    const w = createWorld(level({ plan: ['#######', '#.....#', '#######'], tags: ['.......', '..!?&..', '.......'], things: ['player 1.5 1.5'] }));
-    const [k1, k2, k3] = [cellAt(w, 2, 1), cellAt(w, 3, 1), cellAt(w, 4, 1)];
-    expect(useCell(w, k1, Tag.key2 | Tag.key3)).toBe('locked');
-    expect(useCell(w, k2, Tag.key1)).toBe('locked');
+  // Opening a locked door uses up its key (origin R24, at the user's request: "After opening the door the key should
+  // not be with the player anymore"): useCell returns the key bits held after the use, and only the press that starts
+  // a locked door from rest takes its key.
+  it('key doors open only with their key, and the press that starts one returns the keys held without its key; a refused press returns them as they were and leaves the door at rest; a plain door takes no key', () => {
+    const w = createWorld(level({ plan: ['#######', '#.....#', '#######'], tags: ['.......', '..!?&=.', '.......'], things: ['player 1.5 1.5'] }));
+    const [k1, k2, k3, plain] = [cellAt(w, 2, 1), cellAt(w, 3, 1), cellAt(w, 4, 1), cellAt(w, 5, 1)];
+    const phase = (c: number): number => w.movers[w.moverOf[c]!]!.phase;
+    expect(useCell(w, k1, Tag.key2 | Tag.key3), 'refused: no key 1').toBe(Tag.key2 | Tag.key3);
+    expect(useCell(w, k2, Tag.key1), 'refused: no key 2').toBe(Tag.key1);
     ticks(w, 10);
-    expect(isSolid(w.grid, k1)).toBe(true);
-    expect(isSolid(w.grid, k2)).toBe(true);
-    expect(useCell(w, k1, Tag.key1)).toBe('door');
-    expect(useCell(w, k3, Tag.key1 | Tag.key2 | Tag.key3)).toBe('door');
+    expect([phase(k1), phase(k2), isSolid(w.grid, k1), isSolid(w.grid, k2)]).toEqual([MoverPhase.rest, MoverPhase.rest, true, true]);
+    expect(useCell(w, k1, Tag.key1), "key 1's door takes key 1").toBe(0);
+    expect(useCell(w, k3, Tag.key1 | Tag.key2 | Tag.key3), "key 3's door takes key 3 and no other").toBe(Tag.key1 | Tag.key2);
+    expect(useCell(w, plain, Tag.key1 | Tag.key2 | Tag.key3), 'a plain door takes no key').toBe(Tag.key1 | Tag.key2 | Tag.key3);
+    expect([phase(k1), phase(k2), phase(k3), phase(plain)]).toEqual([MoverPhase.active, MoverPhase.rest, MoverPhase.active, MoverPhase.active]);
     ticks(w, 10);
-    expect(isSolid(w.grid, k1)).toBe(false);
-    expect(isSolid(w.grid, k2)).toBe(true);
-    expect(isSolid(w.grid, k3)).toBe(false);
+    expect([isSolid(w.grid, k1), isSolid(w.grid, k2), isSolid(w.grid, k3), isSolid(w.grid, plain)]).toEqual([false, true, false, false]);
+  });
+
+  it('a press on a rising or open locked door takes nothing, even with a second key of its kind held; once its key is gone a press on the open door is refused, which changes nothing', () => {
+    const w = createWorld(level({ ...DOORWAY, tags: ['.......', '...!...', '.......'] }));
+    const d = cellAt(w, 3, 1);
+    const m = w.movers[w.moverOf[d]!]!;
+    expect(useCell(w, d, Tag.key1 | Tag.key2)).toBe(Tag.key2);
+    ticks(w, 1);
+    expect([m.phase, m.travel]).toEqual([MoverPhase.active, DOOR_SPEED]);
+    // A second key 1, held as a key taken after the first was used would be.
+    expect(useCell(w, d, Tag.key1 | Tag.key2), 'rising').toBe(Tag.key1 | Tag.key2);
+    ticks(w, m.span / DOOR_SPEED);
+    expect([m.phase, m.travel]).toEqual([MoverPhase.open, m.span]);
+    expect(useCell(w, d, Tag.key1), 'open').toBe(Tag.key1);
+    expect(useCell(w, d, 0), 'open, no key held').toBe(0);
+    ticks(w, 1_000);
+    expect([m.phase, m.travel, m.timer, w.grid.ceilH[d]]).toEqual([MoverPhase.open, m.span, 0, 8 * HEIGHT_PER_DIGIT]);
+  });
+
+  it('a switch opens a key door linked to it and takes no key: it needs none', () => {
+    // A switch on the corridor's south wall at (2, 2), linked to a `!` door (key 1's) at (3, 1).
+    const spec = { ...DOORWAY, tags: ['.......', '...!...', '..^....'], links: ['2 2 3 1'] };
+    for (const held of [Tag.key1, Tag.key1 | Tag.key3, 0]) {
+      const w = createWorld(level(spec));
+      const d = cellAt(w, 3, 1);
+      const m = w.movers[w.moverOf[d]!]!;
+      expect(useCell(w, cellAt(w, 2, 2), held), `keys ${held}: the switch returns them as they were`).toBe(held);
+      expect(m.phase, `keys ${held}`).toBe(MoverPhase.active);
+      ticks(w, m.span / DOOR_SPEED);
+      expect([m.phase, w.grid.ceilH[d]], `keys ${held}`).toEqual([MoverPhase.open, 8 * HEIGHT_PER_DIGIT]);
+    }
+  });
+
+  it('two `!` doors and one key 1: the first door opened takes it, and the second, refused, stays shut', () => {
+    const w = createWorld(level({ ...DOORWAY, tags: ['.......', '..!.!..', '.......'] }));
+    const [a, b] = [cellAt(w, 2, 1), cellAt(w, 4, 1)];
+    expect(w.moverOf[a]).not.toBe(w.moverOf[b]);
+    const left = useCell(w, a, Tag.key1);
+    expect(left, 'the first takes key 1').toBe(0);
+    expect(useCell(w, b, left), 'the second is refused').toBe(0);
+    ticks(w, 1_000);
+    expect([w.movers[w.moverOf[a]!]!.phase, w.movers[w.moverOf[b]!]!.phase]).toEqual([MoverPhase.open, MoverPhase.rest]);
+    expect([isSolid(w.grid, a), isSolid(w.grid, b)]).toEqual([false, true]);
   });
 });
 
@@ -240,7 +286,7 @@ describe('switches and lifts', () => {
     const w = createWorld(level(LIFT));
     const lift = cellAt(w, 3, 1);
     expect(w.grid.floorH[lift]).toBe(top);
-    expect(useCell(w, cellAt(w, 2, 3), 0)).toBe('switch');
+    expect(useCell(w, cellAt(w, 2, 3), 0)).toBe(0);
     ticks(w, 1);
     expect(w.grid.floorH[lift]).toBe(top - LIFT_SPEED);
     ticks(w, Math.ceil(top / LIFT_SPEED) - 1);
@@ -264,12 +310,13 @@ describe('switches and lifts', () => {
       }
     };
     const down = Math.ceil(top / LIFT_SPEED);
-    expect(useCell(w, lift, 0)).toBe('lift');
+    expect(useCell(w, lift, 0)).toBe(0);
+    expect(m.phase).toBe(MoverPhase.active);
     run(down);
     expect([m.travel, m.phase, m.timer, w.grid.floorH[lift]]).toEqual([m.span, MoverPhase.wait, LIFT_WAIT_TICKS, 0]);
     run(LIFT_WAIT_TICKS / 2);
     expect(m.timer).toBe(LIFT_WAIT_TICKS / 2);
-    expect(useCell(w, lift, 0)).toBe('lift');
+    expect(useCell(w, lift, Tag.key1), 'a lift takes no key').toBe(Tag.key1);
     expect([m.phase, m.timer], 're-armed').toEqual([MoverPhase.wait, LIFT_WAIT_TICKS]);
     run(LIFT_WAIT_TICKS);
     expect(m.phase).toBe(MoverPhase.returning);
@@ -348,14 +395,14 @@ describe('useTarget', () => {
 describe('opening a door allocates nothing', () => {
   const CALLS = fileURLToPath(new URL('./door-open-calls.ts', import.meta.url));
   type Run = { minorGc: number; otherGc: number; heapGrowth: number };
-  type Result = { doors: number; opened: number; latched: number; runs: Run[]; baseline: number };
+  type Result = { doors: number; opened: number; latched: number; keyDoors: number; keysLeft: number; runs: Run[]; baseline: number };
   const measure = (control: boolean): Result => JSON.parse(execFileSync(process.execPath, ['--expose-gc', CALLS, ...(control ? ['--control'] : [])], { encoding: 'utf8' }));
   /** The least growth of the measured runs over the measurement's own cost. */
   const least = (r: Result): number => Math.min(...r.runs.map((x) => x.heapGrowth)) - r.baseline;
   let cached: Result | undefined;
   const result = (): Result => (cached ??= measure(false));
 
-  it('1,000 openings in their own process, three times over after 1,000 in the warm-up, each door to its full travel: no minor GC, and the heap flat (under 1 KB over the measurement’s own cost)', () => {
+  it('1,000 openings in their own process, three times over after 1,000 in the warm-up, each door to its full travel, three in four of them locked doors opened with their keys: no minor GC, and the heap flat (under 1 KB over the measurement’s own cost)', () => {
     const r = result();
     expect(r.doors).toBeGreaterThanOrEqual(4_000);
     expect(r.opened).toBe(4_000);
@@ -365,6 +412,12 @@ describe('opening a door allocates nothing', () => {
 
   it('and every door they opened is open for good at the end, at its full travel', () => {
     expect(result().latched).toBe(4_000);
+  }, 120_000);
+
+  it('and each opening of a locked door took its own key and no other, of the three held; a plain door’s took none', () => {
+    const r = result();
+    expect(r.keyDoors).toBe(3_000);
+    expect(r.keysLeft).toBe(4_000);
   }, 120_000);
 
   it('the control: a fresh object kept per opening is caught in every run (a minor GC, or 1 KB or more over the measurement’s own cost)', () => {

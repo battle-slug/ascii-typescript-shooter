@@ -7,7 +7,7 @@ import { simYaw, BAM_TURN } from '../../src/core/math/angle.ts';
 import { castFrame, createCaster, type Pose } from '../../src/core/render/caster.ts';
 import { Tag } from '../../src/core/render/contracts.ts';
 import { createProjection, renderYawFor } from '../../src/core/render/projection.ts';
-import { createWorld, tickWorld, useCell } from '../../src/core/sim/world.ts';
+import { createWorld, MoverPhase, tickWorld, useCell } from '../../src/core/sim/world.ts';
 import { LIFT_SPEED, MAX_RANGE } from '../../src/core/tuning.ts';
 import type { WorldGrid } from '../../src/core/render/contracts.ts';
 import { dumpFrame } from './dump.ts';
@@ -66,7 +66,8 @@ const CASES: Case[] = [
       const world = createWorld(level(spec));
       const cell = 2 * world.grid.w + 4;
       expect(world.grid.tags[cell]! & Tag.lift).toBe(Tag.lift);
-      expect(useCell(world, cell, 0)).toBe('lift');
+      useCell(world, cell, 0);
+      expect(world.movers[0]!.phase, 'the use starts the lift').toBe(MoverPhase.active);
       const half = world.movers[0]!.span / 2;
       for (let i = 0; i < half / LIFT_SPEED; i++) tickWorld(world, []);
       expect(world.grid.floorH[cell]).toBe(16 - half);

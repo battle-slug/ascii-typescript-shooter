@@ -430,7 +430,8 @@ describe('opening and open, from the cast alone', () => {
     const frame = (s: Shot): string[] => cells(s, true).filter((k) => isPost(k) || isLintel(k)).map((k) => `${k.c},${k.r}${k.ch}${k.fg}`);
     const leaf0 = boxOf(cells(shut).filter(isSign));
     const cell = room.door[1] * room.live.w + room.door[0];
-    expect(useCell(room.world, cell, 0)).toBe('door');
+    useCell(room.world, cell, 0);
+    expect(room.world.movers[room.world.moverOf[cell]!]!.phase, 'the use starts the door').toBe(MoverPhase.active);
     let bottom = leaf0.r1;
     for (const ticks of [4, 8, 12, 16]) {
       while (room.world.grid.ceilH[cell]! < Math.min(DOOR_SPEED * ticks, room.open[cell]!)) tickWorld(room.world, []);
@@ -1248,7 +1249,8 @@ const LIFT_CELLS = [21 * LIVE.w + 10, 21 * LIVE.w + 11] as const;
 /** A fresh sim of the level with its lift lowered to the mech room's floor. */
 function lowered(): Sim {
   const sim = createSim(LEVEL, 0);
-  expect(useCell(sim.world, LIFT_CELLS[0], 0)).toBe('lift');
+  useCell(sim.world, LIFT_CELLS[0], 0);
+  expect(sim.world.movers[sim.world.moverOf[LIFT_CELLS[0]]!]!.phase, 'the use starts the lift').toBe(MoverPhase.active);
   while ((sim.world.grid.floorH[LIFT_CELLS[0]] ?? 0) > 0) tickWorld(sim.world, []);
   return sim;
 }
@@ -1386,7 +1388,8 @@ describe('switches and lifts', () => {
     };
     expect(m.phase).toBe(MoverPhase.rest);
     const down = new Map([[0, look()]]);
-    expect(useCell(world, LIFT_CELLS[0], 0)).toBe('lift');
+    useCell(world, LIFT_CELLS[0], 0);
+    expect(m.phase, 'the use starts the lift').toBe(MoverPhase.active);
     for (const travel of [4, 8, 12, 16]) {
       while (m.travel < travel) tickWorld(world, []);
       expect(m.phase, `travel ${travel}`).toBe(travel < m.span ? MoverPhase.active : MoverPhase.wait);

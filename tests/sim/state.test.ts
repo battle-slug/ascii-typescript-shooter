@@ -4,8 +4,10 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { parseLevel, type Level } from '../../src/core/level/format.ts';
 import { BAM_QUARTER, BAM_TURN, simYaw } from '../../src/core/math/angle.ts';
+import { Tag } from '../../src/core/render/contracts.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createPlayer, stepPlayer } from '../../src/core/sim/player.ts';
 import { createSim, decodeSimInto, encodeSim, simHash, stepSim, type Sim } from '../../src/core/sim/state.ts';
@@ -118,6 +120,60 @@ describe('stepSim', () => {
     stepSim(s, IDLE_INTENT); // release use: only useHeld differed
     stepSim(s2, IDLE_INTENT);
     expect(simHash(s)).toBe(simHash(s2));
+  });
+});
+
+// Opening a locked door uses up its key (origin R24, at the user's request: "After opening the door the key should
+// not be with the player anymore"): the use that starts it takes the key in step 2, before step 4's first rise.
+describe('stepSim: the use that opens a locked door takes its key', () => {
+  /** A corridor with a `!` door (key 1's) at (3, 1), the player at (2.5, 1.5) facing it (east), and key 1 under the player. */
+  const KEY_DOOR = ['#level format=v1 id=t', '[plan]', '#######', '#.....#', '#######', '[floor]', '0000000', '0000000', '0000000', '[ceil]', '0000000', '0888880', '0000000', '[tags]', '.......', '...!...', '.......', '[things]', 'player 2.5 1.5 0', 'key1 2.5 1.5', ''].join('\n');
+  const parsed = parseLevel(KEY_DOOR);
+  if (!parsed.ok) throw new Error(parsed.reason);
+  const KEY_LV = parsed.level;
+  const DOOR = 1 * 7 + 3;
+  const door = (s: Sim) => s.world.movers[s.world.moverOf[DOOR]!]!;
+
+  it('on the tick of the press the key’s bit is gone, in sim.keys and in state().player.keys, and the door is active at DOOR_SPEED', () => {
+    const s = createSim(KEY_LV, 1);
+    stepSim(s, IDLE_INTENT); // step 9 takes key 1
+    expect([s.keys, door(s).phase, door(s).travel]).toEqual([Tag.key1, MoverPhase.rest, 0]);
+    stepSim(s, USE);
+    expect([s.keys, door(s).phase, door(s).travel]).toEqual([0, MoverPhase.active, DOOR_SPEED]);
+    // The Session's dev summary reads the same state.
+    const session = createSession({ level: KEY_DOOR, seed: 1, layout: 'pixel4a-portrait' });
+    session.step(IDLE_INTENT);
+    expect(session.state().player.keys).toBe(Tag.key1);
+    expect(session.state().movers).toEqual([{ kind: 'door', phase: 'rest', travel: 0, span: 32, at: [3, 1] }]);
+    session.step(USE);
+    expect(session.state().player.keys).toBe(0);
+    expect(session.state().movers).toEqual([{ kind: 'door', phase: 'active', travel: DOOR_SPEED, span: 32, at: [3, 1] }]);
+  });
+
+  it('a key taken on the tick of its door’s press comes after the press (step 9), which is refused as before; the next press opens the door and takes it', () => {
+    const s = createSim(KEY_LV, 1);
+    stepSim(s, USE);
+    expect([s.keys, door(s).phase], 'refused, then key 1 taken').toEqual([Tag.key1, MoverPhase.rest]);
+    stepSim(s, IDLE_INTENT);
+    stepSim(s, USE);
+    expect([s.keys, door(s).phase, door(s).travel]).toEqual([0, MoverPhase.active, DOOR_SPEED]);
+  });
+
+  it('a state from the tick of the press restores with the key gone, re-encodes byte for byte, and runs on as its twin', () => {
+    const s = createSim(KEY_LV, 1);
+    stepSim(s, IDLE_INTENT);
+    stepSim(s, USE);
+    const bytes = encodeSim(s);
+    const t = createSim(KEY_LV, 1);
+    expect(decodeSimInto(t, bytes)).toEqual({ ok: true });
+    expect([t.keys, door(t).phase, door(t).travel]).toEqual([0, MoverPhase.active, DOOR_SPEED]);
+    expect(encodeSim(t)).toEqual(bytes);
+    for (let k = 0; k < 40; k++) {
+      stepSim(s, k % 2 === 0 ? USE : IDLE_INTENT);
+      stepSim(t, k % 2 === 0 ? USE : IDLE_INTENT);
+    }
+    expect(simHash(t)).toBe(simHash(s));
+    expect([t.keys, door(t).phase]).toEqual([0, MoverPhase.open]);
   });
 });
 

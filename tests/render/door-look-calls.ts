@@ -32,7 +32,7 @@ import { createActorView, type Pose, type WorldGrid } from '../../src/core/rende
 import { createDoorLook, drawDoors } from '../../src/core/render/door-look.ts';
 import { createProjection, renderYawFor } from '../../src/core/render/projection.ts';
 import { createSim } from '../../src/core/sim/state.ts';
-import { tickWorld, useCell } from '../../src/core/sim/world.ts';
+import { MoverPhase, tickWorld, useCell } from '../../src/core/sim/world.ts';
 import { MAX_RANGE } from '../../src/core/tuning.ts';
 import { createTypesetter, typesetFrame } from '../../src/core/typeset/typesetter.ts';
 import { V8_FLAGS } from '../../tools/alloc-check.ts';
@@ -58,7 +58,8 @@ const open = sim.level.grid.ceilH;
 /** The level with its lift, (10,21)-(11,21), lowered to the mech room's floor. */
 const low = createSim(parsed.level, 0);
 const liftCell = 21 * low.world.grid.w + 10;
-if (useCell(low.world, liftCell, 0) !== 'lift') throw new Error('no lift at (10,21)');
+useCell(low.world, liftCell, 0);
+if (low.world.movers[low.world.moverOf[liftCell] ?? -1]?.phase !== MoverPhase.active) throw new Error('no lift at (10,21)');
 while ((low.world.grid.floorH[liftCell] ?? 0) > 0) tickWorld(low.world, []);
 const L = presetLayout('pixel4a-portrait');
 if (L === undefined) throw new Error('no pixel4a-portrait');

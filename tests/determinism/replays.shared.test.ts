@@ -871,11 +871,15 @@ describe('key-doors', () => {
     expect(r.health.every((h) => h === PLAYER_MAX_HEALTH)).toBe(true);
   }, REPLAY_TIMEOUT_MS);
 
-  it('key 2 is taken in the take’s mark (688-714): keys 0 to tick 707, Tag.key2 (16) from 708 to the end, and no other key', () => {
+  // Opening a locked door uses up its key (origin R24, at the user's request: "After opening the door the key should
+  // not be with the player anymore").
+  it('key 2 is taken in the take’s mark (688-714) and used up by the `?` door’s use on 944: keys 0 to tick 707, Tag.key2 (16) from 708 to 943, and 0 from 944 to the end; no other key', () => {
     const { r } = KD();
+    expect(r.keys).toHaveLength(1702);
     expect(r.keys.indexOf(Tag.key2)).toBe(708);
     expect(r.keys.slice(0, 708).every((k) => k === 0)).toBe(true);
-    expect(r.keys.slice(708).every((k) => k === Tag.key2)).toBe(true);
+    expect(r.keys.slice(708, 944).every((k) => k === Tag.key2)).toBe(true);
+    expect(r.keys.slice(944).every((k) => k === 0)).toBe(true);
   }, REPLAY_TIMEOUT_MS);
 
   it('two uses: at 853 on the `!` door, key 1’s, which the player does not hold, refused, so its mover stays at rest; at 944 on the `?` door, which opens; the `&` door and every other mover never move', () => {
@@ -925,11 +929,12 @@ describe('key-doors', () => {
     expect(r.inSolid).toEqual([]);
   }, REPLAY_TIMEOUT_MS);
 
-  it('negative control: the stream with its `?` use left out leaves the `?` door at rest and the player out of the closet, held at the door row', () => {
+  it('negative control: the stream with its `?` use left out leaves the `?` door at rest, key 2 held to the end, and the player out of the closet, held at the door row', () => {
     const { intents } = KD();
     const without = route(intents.map((x, t) => (t + 1 === 944 ? { ...x, use: 0 as const } : x)));
     expect(without.uses).toEqual([[853, cell('!')]]);
     expect(without.phases['?']).toEqual([[0, 'rest']]);
+    expect(without.keys.slice(708).every((k) => k === Tag.key2)).toBe(true);
     expect(without.inCloset).toEqual([]);
     expect(Math.max(...without.y) + PLAYER_RADIUS).toBeLessThanOrEqual(28);
     expect(without.ammoTaken).toBe(false);

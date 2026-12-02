@@ -9,7 +9,7 @@ import { castFrame, castRay, createCaster, depthAt, rasterRay, type Caster, type
 import { bearingOf, createProjection, rayDir, renderYawFor } from '../../src/core/render/projection.ts';
 import { BAM_TURN, simYaw, type RenderYaw } from '../../src/core/math/angle.ts';
 import { BEYOND, Face, MAX_SPANS, SpanKind, Tag, type WorldGrid } from '../../src/core/render/contracts.ts';
-import { createWorld, tickWorld, useCell } from '../../src/core/sim/world.ts';
+import { createWorld, MoverPhase, tickWorld, useCell } from '../../src/core/sim/world.ts';
 import { MAX_RANGE, MAX_RANGE_CUT, NEAR } from '../../src/core/tuning.ts';
 import { readLevel } from '../../tools/lib/files.ts';
 import { corridor, grid, spansOf, walls } from './scene.ts';
@@ -445,7 +445,8 @@ describe('a lift’s top: a floor span of its own', () => {
 
   it('the level’s lift lowered to the room’s floor: from the room on every side its top is a span of its own', () => {
     const world = createWorld(LEVEL);
-    expect(useCell(world, LIFT[0], 0)).toBe('lift');
+    useCell(world, LIFT[0], 0);
+    expect(world.movers[world.moverOf[LIFT[0]]!]!.phase, 'the use starts the lift').toBe(MoverPhase.active);
     while ((world.grid.floorH[LIFT[0]] ?? 0) > 0) tickWorld(world, []);
     const g = world.grid;
     expect([g.floorH[LIFT[0]], g.floorH[LIFT[1]], g.floorH[22 * g.w + 10]]).toEqual([0, 0, 0]);
@@ -488,7 +489,8 @@ describe('a lift’s top: a floor span of its own', () => {
 
   it('near the level’s lift, at rest and lowered, on every preset: no ray runs out of span slots (the most a ray holds stays under half of MAX_SPANS)', () => {
     const world = createWorld(LEVEL);
-    expect(useCell(world, LIFT[0], 0)).toBe('lift');
+    useCell(world, LIFT[0], 0);
+    expect(world.movers[world.moverOf[LIFT[0]]!]!.phase, 'the use starts the lift').toBe(MoverPhase.active);
     while ((world.grid.floorH[LIFT[0]] ?? 0) > 0) tickWorld(world, []);
     let most = 0;
     let overflow = 0;

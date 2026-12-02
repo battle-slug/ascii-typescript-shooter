@@ -373,7 +373,7 @@ describe('pickups and keys', () => {
     expect(t.act.health).toBe(Math.min(PLAYER_MAX_HEALTH, PLAYER_MAX_HEALTH - 1 + HEALTH_PICKUP));
   });
 
-  it('a key opens its key door; without it the door stays locked', () => {
+  it('a key opens its key door, and the use that opens it takes the key; without it the door stays locked', () => {
     const spec = (things: string[]) => level({ plan: ['########', '#......#', '########'], tags: ['........', '....!...', '........'], things });
     const doorCell = 8 + 4;
     for (const withKey of [false, true]) {
@@ -381,6 +381,7 @@ describe('pickups and keys', () => {
       run(s, 30, intent({ move: 1 }));
       expect(s.keys & Tag.key1).toBe(withKey ? Tag.key1 : 0);
       stepSim(s, intent({ use: 1 }));
+      expect(s.keys, `withKey ${withKey}: no key held after the use`).toBe(0);
       run(s, 20);
       expect(isSolid(s.world.grid, doorCell), `withKey ${withKey}`).toBe(!withKey);
     }
@@ -390,6 +391,30 @@ describe('pickups and keys', () => {
     const s = createSim(room(3, ['player 1.5 2.5 0', 'key1 2.5 2.5', 'key2 3.5 2.5', 'key3 4.5 2.5']), 1);
     run(s, 50, intent({ move: 1 }));
     expect(s.keys).toBe(Tag.key1 | Tag.key2 | Tag.key3);
+  });
+
+  // A key of a kind already held stays on the floor until the held one is used, as health stays at full health
+  // (origin R24, at the user's request: the use that opens a locked door takes its key, so a second key of the kind
+  // waits for a door of its own instead of being lost). Immortal mode takes keys as normal mode does.
+  it.each([
+    ['normal mode', false],
+    ['immortal mode', true],
+  ] as const)('%s: a key walked over while one of its kind is held stays on the floor, and is taken once the held one is used', (_, immortal) => {
+    // A corridor east to a `!` door at (8, 1), key 1 at (2.5, 1.5) and a second key 1 at (5.5, 1.5) on the way.
+    const s = createSim(level({ plan: ['##########', '#........#', '##########'], tags: ['..........', '........!.', '..........'], things: ['player 1.5 1.5 0', 'key1 2.5 1.5', 'key1 5.5 1.5'] }), 1);
+    const doorCell = 10 + 8;
+    if (immortal) stepSim(s, intent({ toggleImmortal: 1 }));
+    expect(s.act.immortal).toBe(immortal ? 1 : 0);
+    run(s, 90, intent({ move: 1 }));
+    expect(s.player.body.x, "at the door's face").toBeCloseTo(8 - PLAYER_RADIUS, 2);
+    expect([s.keys, s.act.kTaken[0], s.act.kTaken[1]], 'the first taken, the second left on the floor').toEqual([Tag.key1, 1, 0]);
+    stepSim(s, intent({ use: 1 }));
+    expect([s.keys, s.act.kTaken[1]], 'the use takes key 1; the second still on the floor').toEqual([0, 0]);
+    run(s, 50, intent({ move: -1 }));
+    expect(s.player.body.x, 'walked back past the second').toBeLessThan(5);
+    expect([s.keys, s.act.kTaken[1]], 'the second taken').toEqual([Tag.key1, 1]);
+    expect(isSolid(s.world.grid, doorCell)).toBe(false);
+    expect(s.act.immortal).toBe(immortal ? 1 : 0);
   });
 });
 
