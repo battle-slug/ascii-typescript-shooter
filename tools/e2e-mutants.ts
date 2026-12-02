@@ -60,6 +60,7 @@ const LEGEND = 'src/core/input/legend.ts';
 const MAIN = 'src/web/main.ts';
 const MAP_PLATE = 'src/core/render/map-plate.ts';
 const DOOR_LOOK = 'src/core/render/door-look.ts';
+const WORLD = 'src/core/sim/world.ts';
 
 /** The tests the mutants run (their exact titles in tests/e2e/). */
 const T = Object.freeze({
@@ -72,6 +73,16 @@ const T = Object.freeze({
     title: "Shift+ArrowLeft for 7 ticks and W for 20, then a tap of Space: gunner 1, 6 cells off, is hit, and the hit's impact sits below the eye (at its mid-height); the frames of the hit and its impact are the twin frames",
   },
   door: { file: 'fire-use.e2e.test.ts', title: "E at the mech-room door (door-use's first 186 ticks): the door opens on that tick, by DOOR_SPEED" },
+  doorStays: {
+    file: 'fire-use.e2e.test.ts',
+    title:
+      "E at the mech-room door (door-use's first 186 ticks), then 200 idle ticks: it rises by DOOR_SPEED a tick, is open at its full travel from its 16th tick to the last, and its leaf, in the view while it was shut, never comes back into it; the frames the twin's",
+  },
+  keyUsed: {
+    file: 'fire-use.e2e.test.ts',
+    title:
+      "E at the ? door holding key 2 (key-doors' first 943 ticks): on that tick state().player.keys goes from 16 to 0 and the door rises by DOOR_SPEED; the debug line reads K-2- before and K--- within 6 ticks; E again at the open door changes nothing; the frames the twin's",
+  },
   launcher: { file: 'weapon.e2e.test.ts', title: 'the rifle at Start, then 2: the launcher at rest at the bottom centre, the twin frame, the same on screen; Space fires it' },
   lowered: { file: 'weapon.e2e.test.ts', title: 'after a launcher shot, 1 with Space held: the rifle lowered by the cooldown left, rising a row a tick to rest, its first shot 40 ticks after the launcher (the shared cooldown)' },
   immortal: {
@@ -480,6 +491,16 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
     breaks: "the open height from the live grid, where a shut door's ceiling is its floor: the whole face header, no sign and no post",
     test: T.doorsCorridor,
   },
+  // The doors' rule (origin R24, at the user's request: an opened door never closes, and the use that opens a locked door takes its key): the latch at a door's full travel, and the key the use takes.
+  {
+    id: 'door-closes',
+    file: WORLD,
+    find: 'm.phase = MoverPhase.open',
+    replace: 'm.phase = MoverPhase.returning',
+    breaks: 'an opened door turns back at its full travel instead of staying open: it closes, unless a body over it sends it up again',
+    test: T.doorStays,
+  },
+  { id: 'key-kept', file: WORLD, find: 'keys & ~m.key', replace: 'keys', breaks: 'the use that opens a locked door keeps its key', test: T.keyUsed },
 ].map((m) => Object.freeze(m)));
 
 /** A mutant's build mode: Mutant.build, the preview by default. */

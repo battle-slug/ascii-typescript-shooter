@@ -32,6 +32,12 @@
 //   the posts' ray step, the open height taken from the live grid): the doors
 //   e2e file catches each in the preview, on the test of the step it breaks
 //   (the key doors, the plain door from the corridor's side, its opening);
+// - the doors' rule's mutants (origin R24, at the user's request: an opened
+//   door never closes, and the use that opens a locked door takes its key):
+//   the latch at a door's full travel turned back into a return, and the key
+//   kept; both in sim/world.ts, each caught in the preview by the fire-use e2e
+//   file's case for it (the mech-room door watched 200 ticks after E, and the
+//   ? door used with key 2), which no other mutant names;
 // - a mutant's build reaches its test: the run gives the e2e globalSetup that
 //   build's URL, '' for the other, which it takes as given, building nothing;
 // - the transform plugin replaces the one occurrence in its module only, and
@@ -58,6 +64,8 @@ const RATES = ['dialog-hint', 'fast-prod', 'fast-rate', 'fine-phase', 'hold-rese
 const MAP = ['map-depth', 'map-door', 'map-heading', 'map-off', 'map-prod', 'map-share', 'map-upload'];
 /** The doors' mutants, by id: a key's entry, the Session's door pass, the posts' step, the open height. */
 const DOORS = ['door-key-colour', 'door-off', 'door-posts', 'door-top'];
+/** The doors' rule's mutants, by id: an opened door's latch, and the key a locked door's use takes. */
+const LATCH = ['door-closes', 'key-kept'];
 
 /** The plugin hooks with a context whose error() throws, as the bundler's does. */
 function hooks(m: Mutant): { transform: (code: string, id: string) => { code: string } | null; buildStart: () => void; buildEnd: (err?: Error) => void } {
@@ -93,6 +101,7 @@ describe('the e2e mutants', () => {
       actors: count('src/core/sim/actors.ts'),
       hitRecord: count('src/core/render/hit-record.ts'),
       simState: count('src/core/sim/state.ts'),
+      world: count('src/core/sim/world.ts'),
       main: count('src/web/main.ts'),
       devices: count('src/web/input/devices.ts'),
       dialogRules: count('src/core/input/dialog.ts'),
@@ -116,6 +125,7 @@ describe('the e2e mutants', () => {
       actors: 8,
       hitRecord: 2,
       simState: 1,
+      world: 2,
       main: 8,
       devices: 4,
       dialogRules: 2,
@@ -135,7 +145,7 @@ describe('the e2e mutants', () => {
       mapPlate: 3,
       doorLook: 2,
     });
-    expect(MUTANTS).toHaveLength(74);
+    expect(MUTANTS).toHaveLength(76);
     // frame()'s own first-tick flag, apart from the keyboard tick it shares with the agent's 'keys' (the rAF-loop test).
     expect(MUTANTS.find((m) => m.find === 'keyboardTick(i === 0)')).toMatchObject({ file: 'src/web/main.ts', replace: 'keyboardTick(false)', test: { file: 'frame-loop.e2e.test.ts' } });
   });
@@ -278,6 +288,26 @@ describe('the e2e mutants', () => {
     expect(title('door-key-colour'), "the key's entry and the whole pass: the key doors' test").toBe(title('door-off'));
     expect(new Set(ours.map((m) => m.test.title)).size, 'the key doors, the plain door and its opening: a test each').toBe(3);
     expect(MUTANTS.filter((m) => m.test.file === 'doors.e2e.test.ts').map((m) => m.id).sort(), 'no other mutant names the doors e2e file').toEqual(DOORS);
+  });
+
+  it("the doors' rule's mutants: an opened door's latch turned back into a return, and the key a locked door's use takes kept, both in sim/world.ts, each caught in the preview by the fire-use e2e file's case for it, which no other mutant names", () => {
+    const ours = MUTANTS.filter((m) => LATCH.includes(m.id));
+    expect(ours.map((m) => m.id).sort()).toEqual(LATCH);
+    const byId = (id: string): Mutant | undefined => ours.find((m) => m.id === id);
+    // tickWorld at a door's full travel: it turns back, where it latches open.
+    expect(byId('door-closes')).toMatchObject({ file: 'src/core/sim/world.ts', find: 'm.phase = MoverPhase.open', replace: 'm.phase = MoverPhase.returning' });
+    // useCell's take: the press that starts a locked door from rest keeps its key.
+    expect(byId('key-kept')).toMatchObject({ file: 'src/core/sim/world.ts', find: 'keys & ~m.key', replace: 'keys' });
+    expect(MUTANTS.filter((m) => m.file === 'src/core/sim/world.ts').map((m) => m.id).sort(), 'no other mutant in sim/world.ts').toEqual(LATCH);
+    // Each by its case in the fire-use e2e file, in the preview: the rule runs in every build alike, and the agent's clock reads it there.
+    expect(ours.map((m) => [m.test.file, buildOf(m)]), 'the fire-use e2e file, in the preview').toEqual(ours.map(() => ['fire-use.e2e.test.ts', 'preview']));
+    expect(byId('door-closes')?.test.title, "the latch: the mech-room door watched 200 ticks after E").toMatch(/^E at the mech-room door \(door-use's first 186 ticks\), then 200 idle ticks: /);
+    expect(byId('key-kept')?.test.title, 'the key: the ? door used with key 2').toMatch(/^E at the \? door holding key 2 \(key-doors' first 943 ticks\): /);
+    const source = readFileSync(join(ROOT, 'tests/e2e/fire-use.e2e.test.ts'), 'utf8');
+    for (const m of ours) expect(source.includes(m.test.title), `${m.id}: its case's title, as written in the file`).toBe(true);
+    const titles = new Set(ours.map((m) => m.test.title));
+    expect(titles.size, 'a case each').toBe(2);
+    expect(MUTANTS.filter((m) => titles.has(m.test.title)).map((m) => m.id).sort(), 'no other mutant names either case').toEqual(LATCH);
   });
 
   it("a mutant's build reaches its test: the run gives the e2e globalSetup that build's URL, '' for the other, which it takes as given (preview-server.ts givenPages), building nothing", () => {
