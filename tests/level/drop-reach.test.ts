@@ -10,7 +10,8 @@
 //   with the real moveBody (sim/world.ts), cell centre to cell centre in
 //   PLAYER_WALK_PER_TICK steps, with every door open and every lift at both
 //   heights (a lift carries what stands on it up or down, and a switch can
-//   move it while the player is elsewhere);
+//   move it while the player is elsewhere): tests/level/reach.ts, which
+//   tests/level/keys.test.ts shares;
 // - the cells a creature can stand in: the same flood from each creature
 //   thing's cell, with a creature's body;
 // - each cell a creature can stand in but the player cannot reach must be out
@@ -38,9 +39,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parseLevel, type Level, type ThingKind } from '../../src/core/level/format.ts';
 import { lineOfSight, LOS_SLOTS, LOS_X0, LOS_X1, LOS_Y0, LOS_Y1, LOS_Z0, LOS_Z1 } from '../../src/core/sim/los.ts';
-import { createWorld, moveBody, type Body, type World } from '../../src/core/sim/world.ts';
-import { CREATURE_HEIGHT, CREATURE_RADIUS, EYE_HEIGHT, PICKUP_RADIUS, PLAYER_HEIGHT, PLAYER_RADIUS, PLAYER_WALK_PER_TICK, STEP_HEIGHT } from '../../src/core/tuning.ts';
+import type { World } from '../../src/core/sim/world.ts';
+import { CREATURE_HEIGHT, CREATURE_RADIUS, EYE_HEIGHT, PICKUP_RADIUS, PLAYER_HEIGHT, PLAYER_RADIUS, STEP_HEIGHT } from '../../src/core/tuning.ts';
 import { level, type Spec } from '../render/scene.ts';
+import { fits, flood, worldsOf } from './reach.ts';
 
 const DIR = fileURLToPath(new URL('../../levels/', import.meta.url));
 const LEVEL_FILES = readdirSync(DIR)
@@ -54,75 +56,6 @@ function load(file: string): Level {
 }
 
 const CREATURES: readonly ThingKind[] = ['gunner', 'spitter'];
-
-/** The level's world with every door open, and every lift at its rest (up) or, with `down`, lowered. */
-function worldWith(lv: Level, down: boolean): World {
-  const w = createWorld(lv);
-  for (const m of w.movers) {
-    for (let k = 0; k < m.cells.length; k++) {
-      const i = m.cells[k]!;
-      if (m.kind === 'door') w.grid.ceilH[i] = m.away[k]!;
-      else if (down) w.grid.floorH[i] = m.away[k]!;
-    }
-  }
-  return w;
-}
-
-/** The worlds a body can meet: doors open with the lifts up, and with them down when the level has a lift. */
-function worldsOf(lv: Level): World[] {
-  const up = worldWith(lv, false);
-  return up.movers.some((m) => m.kind === 'lift') ? [up, worldWith(lv, true)] : [up];
-}
-
-/** Whether a body `height` tall fits at cell i's centre, where it overlaps that cell alone. */
-const fits = (w: World, i: number, height: number): boolean => w.grid.ceilH[i]! - w.grid.floorH[i]! >= height;
-
-const STEPS = [
-  [1, 0],
-  [-1, 0],
-  [0, 1],
-  [0, -1],
-] as const;
-const WALK_STEPS = Math.ceil(1 / PLAYER_WALK_PER_TICK);
-
-/** Walks `body` from cell c's centre towards its neighbour (dx, dy) with moveBody; whether it arrives at that cell's centre. */
-function walks(w: World, body: Body, c: number, dx: number, dy: number): boolean {
-  const W = w.grid.w;
-  const cx = c % W;
-  const cy = (c - cx) / W;
-  body.x = cx + 0.5;
-  body.y = cy + 0.5;
-  body.z = w.grid.floorH[c]!;
-  for (let s = 0; s < WALK_STEPS; s++) moveBody(w, body, dx / WALK_STEPS, dy / WALK_STEPS);
-  return Math.abs(body.x - (cx + dx + 0.5)) < 1e-9 && Math.abs(body.y - (cy + dy + 0.5)) < 1e-9;
-}
-
-/**
- * Floods the cells a body (radius, height) can stand in from `start` into `reach`, and returns the cells it adds: a
- * reached cell counts in every world the body fits it in (a lift rides with the body, or moves while it is away), and
- * a walk from its centre that arrives at a neighbour's reaches that one. Cells already in `reach` are not walked
- * again, nor is anything they reach.
- */
-function flood(worlds: readonly World[], start: number, radius: number, height: number, reach: Uint8Array): number[] {
-  if (reach[start] === 1) return [];
-  const W = worlds[0]!.grid.w;
-  const body: Body = { x: 0, y: 0, z: 0, radius, height };
-  const found = [start];
-  reach[start] = 1;
-  for (let q = 0; q < found.length; q++) {
-    const c = found[q]!;
-    for (const w of worlds) {
-      if (!fits(w, c, height)) continue;
-      for (const [dx, dy] of STEPS) {
-        const n = c + dy * W + dx;
-        if (reach[n] === 1 || !walks(w, body, c, dx, dy)) continue;
-        reach[n] = 1;
-        found.push(n);
-      }
-    }
-  }
-  return found;
-}
 
 /** Where a body's centre can be in a cell, from its corner: the centre, and the four corners a radius in from its edges. */
 const spots = (r: number): readonly (readonly [number, number])[] => [
