@@ -12,9 +12,10 @@
 //   2. onto key 2's pickup, `{?}`: the sim takes it on touch (keys 16, Tag.key2);
 //   3. facing the three locked doors (south) from the keys row, a wait;
 //   4. to the `!` door, key 1's, which the player does not hold: a use, which
-//      sim/world.ts useCell refuses ('locked'), and a wait;
-//   5. to the `?` door: a use opens it (DOOR_SPEED: 16 ticks to its open
-//      height, where it stays);
+//      sim/world.ts useCell refuses (the keys held stay as they were), and a
+//      wait;
+//   5. to the `?` door: a use opens it and takes key 2 (keys 0 from then on;
+//      DOOR_SPEED: 16 ticks to its open height, where it stays);
 //   6. into its closet (the ammo pickup there is taken) and back out, facing
 //      north, to stand beside the doors;
 //   7. a full turn at KEY_TURN_BAM_PER_TICK, the keyboard's rate with Shift,

@@ -18,7 +18,10 @@
 //      left under LAUNCHER_AMMO rounds, which cannot fire, and intent.weapon
 //      selects one, the launcher only from LAUNCHER_AMMO rounds;
 //   2. use, edge-triggered (a tick with use = 1 after one with use = 0): the
-//      first switch, door or lift within USE_REACH along the new yaw;
+//      first switch, door or lift within USE_REACH along the new yaw; a
+//      locked door started from rest takes its key here (sim/world.ts
+//      useCell), so the state after the tick holds the key gone and the door
+//      rising;
 //   3. the player's weapon fires, or the fist strikes (damage and deaths
 //      resolve here);
 //   4. tickWorld: doors and lifts advance, a door to its full travel, where
@@ -106,7 +109,7 @@ export interface Sim {
   useHeld: 0 | 1;
   /** The previous tick's immortal toggle (toggleImmortal is edge-triggered, as use is). */
   immortalHeld: 0 | 1;
-  /** The Tag.key1..3 bits the player holds (key pickups set them). */
+  /** The Tag.key1..3 bits the player holds: key pickups set them (step 9), and the use that opens a locked door clears its key's (step 2). */
   keys: number;
   /** Lamps, point lights and the muzzle light; events holds this tick's LightEvents. */
   readonly lights: Lights;
@@ -197,7 +200,7 @@ export function stepSim(sim: Sim, intent: TickIntent): void {
       sim.sc[0] = pl.yaw;
       detSinCosIn(sim.sc, BAM_TURN);
       const cell = useTarget(sim.world, pl.body.x, pl.body.y, sim.sc[1] ?? 0, sim.sc[0] ?? 0);
-      if (cell >= 0) useCell(sim.world, cell, sim.keys);
+      if (cell >= 0) sim.keys = useCell(sim.world, cell, sim.keys);
     }
     fired = playerFire(act, sim.world, pl.body, pl, intent.fire, sim.bodies);
   }

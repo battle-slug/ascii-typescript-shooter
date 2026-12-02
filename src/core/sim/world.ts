@@ -75,8 +75,6 @@ export interface World {
   readonly links: readonly Link[];
 }
 
-export type UseResult = 'none' | 'door' | 'lift' | 'switch' | 'locked';
-
 /** A cell is solid when its ceiling is at or below its floor (walls, closed doors). */
 export const isSolid = isClosed;
 
@@ -178,10 +176,15 @@ function activate(m: Mover): void {
 }
 
 /**
- * Uses a cell: a switch drives every door or lift it links to; a door or lift
- * starts moving. `keys` is the OR of the Tag.key1..3 bits the user holds.
+ * Uses a cell: a switch drives every door or lift it links to, and needs no
+ * key and takes none; a door or lift starts moving, a locked door only with
+ * its key. `keys` is the OR of the Tag.key1..3 bits the user holds. Returns
+ * the bits held after the use: the press that starts a locked door from rest
+ * takes its key (origin R24, at the user's request: "After opening the door
+ * the key should not be with the player anymore"); a refused press, and a
+ * press on a door already rising or open, take nothing.
  */
-export function useCell(world: World, cell: number, keys: number): UseResult {
+export function useCell(world: World, cell: number, keys: number): number {
   const tag = world.grid.tags[cell] ?? 0;
   if ((tag & Tag.switch) !== 0) {
     for (const l of world.links) {
@@ -189,13 +192,13 @@ export function useCell(world: World, cell: number, keys: number): UseResult {
       const m = world.movers[world.moverOf[l.to] ?? -1];
       if (m !== undefined) activate(m);
     }
-    return 'switch';
+    return keys;
   }
   const m = world.movers[world.moverOf[cell] ?? -1];
-  if (m === undefined) return 'none';
-  if (m.key !== 0 && (keys & m.key) === 0) return 'locked';
+  if (m === undefined || (m.key !== 0 && (keys & m.key) === 0)) return keys;
+  const starts = m.phase === MoverPhase.rest;
   activate(m);
-  return m.kind;
+  return starts ? keys & ~m.key : keys; // m.key is 0 on a plain door and on a lift
 }
 
 /** True when the circle overlaps cell (cx, cy) by more than touching. */
