@@ -1,12 +1,15 @@
 // The start and pause dialog: the page opens on it, so the game never starts
 // before the player is ready, and Esc, a blur or a hidden page brings it back.
+// When the player dies it opens as the card that says so (R22, at the user's
+// request), and its button plays again.
 // Thin DOM glue: its text and key rules are core/input/dialog.ts. Built with
 // createElement and textContent and styled through the CSSOM, as the CSP
 // requires (no style attributes, no HTML strings).
 //
 // - It owns Pause.user (main.ts): deps.opened sets it, deps.closed clears it.
-//   No tick runs while it is up, and the frame behind it (tick 0 before Start)
-//   stays on screen; Start is a resume like any other.
+//   No tick runs while it is up, and the frame behind it (tick 0 before Start,
+//   the frame of the death in 'dead') stays on screen; Start is a resume like
+//   any other.
 // - An overlay in its host (main.ts: #view, over the 3D view only, never the
 //   key legend; under the copy fallback and its status line), translucent, with
 //   a centred box. Not a native <dialog>: Chromium's close watcher lets Esc, or
@@ -17,12 +20,16 @@
 //   closes it when paused, and Tab keeps focus on its button; it consumes those
 //   four (preventDefault and stopImmediatePropagation), so the keyboard's
 //   listener never latches them and the key that starts the game never reaches
-//   the sim. Other keys pass. While playing, the pause key opens it in
-//   'paused', consumed the same way, with Shift held or not
-//   (core/input/dialog.ts isPauseKey): Ctrl, Meta and Alt chords and repeats
-//   pass, their defaults left to the browser.
+//   the sim; in 'dead' only Enter closes it, and Space (the fire key) and
+//   Escape do nothing (core/input/dialog.ts). Other keys pass. While playing,
+//   the pause key opens it in 'paused', consumed the same way, with Shift held
+//   or not (core/input/dialog.ts isPauseKey): Ctrl, Meta and Alt chords and
+//   repeats pass, their defaults left to the browser.
 //   While the copy fallback is open (deps.modalOpen) it leaves every key to the
 //   fallback: the fallback's Escape closes the fallback only.
+// - die() (main.ts, on the frame of the death) opens it in 'dead', only while
+//   playing: never over the start or pause dialog, and never after dispose().
+//   pause() and die() share show(): a blur or a hide leaves the dead card up.
 // - A window blur, or the page being hidden (visibilitychange, pagehide), while
 //   playing opens it in 'paused' too; it stays up when the page is back. Not
 //   with deps.pauseOnLeave false (lockstep, where the agent owns the clock).
@@ -37,11 +44,11 @@
 //   button the focus back, which the fallback kept (main.ts calls it from the
 //   copy UI's modal hook), so the focus and a screen reader are back on the
 //   dialog rather than on the page's body.
-// - The box lists the player's keys in both states, between the intro and the
-//   prompt: title, intro (start only), keys, prompt, button. deps.keys is the
-//   key legend strip's player entries (main.ts), rendered by the strip's own
-//   function (ui/legend.ts renderLegend), so the two never disagree; never the
-//   dev keys. Built once at mount: kbd keys, user-select: none (the text
+// - The box lists the player's keys in every state, between the intro and the
+//   prompt: title, intro (start and dead), keys, prompt, button. deps.keys is
+//   the key legend strip's player entries (main.ts), rendered by the strip's
+//   own function (ui/legend.ts renderLegend), so the two never disagree; never
+//   the dev keys. Built once at mount: kbd keys, user-select: none (the text
 //   lines stay selectable), nothing focusable, so Tab stays on the button.
 //   aria-describedby names the intro, the list, then the prompt.
 // - The start's intro says to hold Shift for the full turn and strafe rates
@@ -66,9 +73,9 @@ const PROMPT_ID = 'glyph-dialog-prompt';
 const DIALOG_Z = '20';
 
 export interface DialogDeps {
-  /** It opened: 'start' at mount, 'paused' after a pause. Set Pause.user. */
+  /** It opened: 'start' at mount, 'paused' after a pause, 'dead' at a death. Set Pause.user. */
   readonly opened: (state: DialogState) => void;
-  /** It closed: 'start' is the Start (the run begins), 'paused' a Resume. Clear Pause.user. */
+  /** It closed: 'start' is the Start (the run begins), 'paused' a Resume, 'dead' Play again (a new game). Clear Pause.user. */
   readonly closed: (state: DialogState) => void;
   /** The copy fallback is open (Pause.modal): it keeps every key and the focus; a blur or a hide still opens the dialog, under it. */
   readonly modalOpen: () => boolean;
@@ -79,11 +86,13 @@ export interface DialogDeps {
 }
 
 export interface DialogUi {
-  /** 'start' or 'paused' while it is open; null while playing. */
+  /** 'start', 'paused' or 'dead' while it is open; null while playing. */
   readonly state: DialogState | null;
   /** The pause (Esc, a blur, a hidden page): opens it in 'paused', only while playing. With the copy fallback open (a blur or a hide), under the fallback. */
   pause(): void;
-  /** The button: Start, or Resume. Closes it; nothing while it is closed. */
+  /** The player died (main.ts): opens it in 'dead', only while playing; its button is Play again. */
+  die(): void;
+  /** The button: Start, Resume or Play again. Closes it; nothing while it is closed. */
   resume(): void;
   /** While it is open and the copy fallback is not, focuses its button (main.ts: when the fallback closes over it); otherwise nothing. */
   focus(): void;
@@ -165,11 +174,12 @@ export function mountDialog(host: HTMLElement, deps: DialogDeps): DialogUi {
     if (!deps.modalOpen()) button.focus();
   }
 
-  /** Esc never gets here while the copy fallback is open (the key listener leaves it every key); a blur or a hide does. */
-  function pause(): void {
+  /** Opens it in `s` while playing: 'paused' (Esc never gets here while the copy fallback is open; a blur or a hide does), or 'dead'. */
+  function show(s: DialogState): void {
     if (disposed || state !== null) return;
-    open('paused');
+    open(s);
   }
+  const pause = (): void => show('paused');
 
   function resume(): void {
     if (disposed || state === null) return;
@@ -225,6 +235,7 @@ export function mountDialog(host: HTMLElement, deps: DialogDeps): DialogUi {
       return state;
     },
     pause,
+    die: () => show('dead'),
     resume,
     focus() {
       if (disposed || state === null || deps.modalOpen()) return;
