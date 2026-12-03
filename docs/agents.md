@@ -402,7 +402,7 @@ request).
 | `tools/flash-check.ts [--replay f]... [--layout id] [--mode color\|mono\|reduced] [--cells all\|surfaces] [--headroom] [--no-governor]` | `flash` (no `--replay`: the gate, below) | 0 PASS; 1 FAIL, or a negative control that passed; 3 WARN; 2 |
 | `tools/letter-screen.ts [--letters set \| --chosen]` | `letter-screen`, `letter-screen:gate` (`--chosen`: the shipped identity letters, `typeset/classes.ts`) | 0 report (and the chosen set passes the provisional gates); 1 the chosen set fails a gate; 2 usage or a non-candidate letter |
 | `tools/gate.ts <stage> [--only id,id] [--negative-control]` | `gate:stage1` (below) | 0 every scriptable check passes (the gate itself still waits on `pending_human`); 1 a check failed; 2 usage (no or unknown stage, unknown check or flag); 3 a stage not built yet |
-| `tools/vitest-ci.ts [vitest run arguments]` | `test`, `test:browser`, `test:e2e`, `test:e2e:chromium`, `test:e2e:webkit` (below, Browser tests) | Vitest's; 1 a signal ended Vitest; 2 Vitest cannot start |
+| `tools/vitest-ci.ts [vitest run arguments]` | `test`, `test:browser`, `test:e2e`, `test:e2e:chromium`, `test:e2e:webkit` (below, Browser tests) | Vitest's, 130 and 143 among them: its own after a SIGINT or a SIGTERM (Ctrl+C reaches Vitest itself; on POSIX the tool passes on a signal sent to it alone, as npm passes its own); 1 a signal ended Vitest; 2 Vitest cannot start |
 | `tools/e2e-mutants.ts [--only id,id] [--engine chromium\|webkit]` | `e2e:mutants` (below, End-to-end tests; `--json` gives JSON lines) | 0 the baseline passed and every mutant was killed; 1 a mutant survived or the baseline failed; 2 usage, a failed build, or a test that did not run as named |
 
 `gate:stage2` and `gate:stage3` still print "not yet implemented" (exit 3).

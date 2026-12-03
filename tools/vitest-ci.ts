@@ -19,7 +19,20 @@
 // Usage: node tools/vitest-ci.ts [vitest run arguments]...
 // It runs Vitest's own bin (node_modules/vitest/package.json "bin") with this
 // Node, `run` and the arguments, with the terminal inherited.
-// Exit codes: Vitest's; 1 when a signal ended it; 2 when Vitest cannot start.
+// Exit codes: Vitest's, among them 130 and 143, which its own handlers give
+// when a SIGINT or a SIGTERM stops it; 1 when a signal ended Vitest (one it
+// has no handler for, such as SIGHUP); 2 when Vitest cannot start.
+//
+// Signals: the terminal's Ctrl+C reaches Vitest itself, as it reaches every
+// process of the command (POSIX: the process group; Windows: the console), and
+// this process waits for Vitest to stop. On POSIX a signal sent to this process
+// alone reaches Vitest too: npm passes its own SIGINT and SIGTERM on to the
+// script, which sh runs as this process. SIGTERM and SIGHUP are passed on at
+// once; a SIGINT one second later if Vitest still runs, so that Ctrl+C, whose
+// own SIGINT stops Vitest sooner, does not send it a second one. Windows sends
+// nothing on: ChildProcess.kill ends a process there (TerminateProcess) and
+// throws for SIGHUP, which Node emits when the console closes, and a closing
+// console ends every process in it.
 
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -45,12 +58,22 @@ const fail = (message: string): void => {
   process.exitCode = 2;
 };
 
+/** How long a SIGINT waits before it is passed on to a Vitest that still runs (above, Signals). */
+const SIGINT_GRACE_MS = 1000;
+
 try {
   const child = spawn(process.execPath, [vitestBin(), 'run', ...process.argv.slice(2)], { env: { ...process.env, CI: '1' }, stdio: 'inherit' });
-  // The terminal's Ctrl+C reaches Vitest as well: wait for it to stop. A signal
-  // sent to this process alone is passed on.
-  process.on('SIGINT', () => {});
-  for (const signal of ['SIGTERM', 'SIGHUP'] as const) process.on(signal, () => child.kill(signal));
+  const running = (): boolean => child.exitCode === null && child.signalCode === null;
+  // A listener keeps this process alive on SIGINT, to wait for Vitest's code.
+  if (process.platform === 'win32') process.on('SIGINT', () => {});
+  else {
+    process.on('SIGINT', () => {
+      setTimeout(() => {
+        if (running()) child.kill('SIGINT');
+      }, SIGINT_GRACE_MS).unref();
+    });
+    for (const signal of ['SIGTERM', 'SIGHUP'] as const) process.on(signal, () => child.kill(signal));
+  }
   child.on('error', (err) => fail(err.message));
   child.on('exit', (code) => {
     process.exitCode = code ?? 1;
