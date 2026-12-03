@@ -26,7 +26,8 @@
 // Lines end with LF or CRLF, mixed or not: a CRLF reads as LF, so a checkout
 // with CRLF line ends (Git for Windows' default) parses the same, and a bad
 // level is refused at the same line and column. A lone CR is a non-printable
-// character.
+// character. A level is saved without a byte-order mark: the U+FEFF that an
+// editor's "UTF-8 with BOM" puts first is non-ASCII, refused at 1:1.
 // Limits: LEVEL_MAX_CHARS of printable ASCII text with its line ends as LF,
 // LEVEL_MAX_LINE characters per line, a LEVEL_MAX_DIM square grid,
 // LEVEL_MAX_THINGS things, LEVEL_MAX_LINKS links and LEVEL_MAX_SCENES scenes;

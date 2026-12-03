@@ -235,6 +235,8 @@ describe('parseLevel', () => {
   it('rejects non-ASCII and control characters', () => {
     expect(fails(TINY.replace('; a comment', '; café'))).toMatchObject({ line: 2, reason: 'non-printable or non-ASCII character' });
     expect(fails(TINY.replace('#...#', '#.\t.#')).line).toBe(6);
+    // A byte-order mark, as an editor's "UTF-8 with BOM" saves one: a level is saved without one (the format's comment).
+    expect(fails(`\uFEFF${TINY}`)).toEqual({ line: 1, col: 1, reason: 'non-printable or non-ASCII character' });
   });
 
   it('parses every committed level with CRLF line ends exactly as with LF, and with the two mixed', () => {
