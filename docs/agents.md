@@ -941,6 +941,10 @@ one; `npx playwright install chromium webkit` once):
   main.ts's own wiring. `tests/gl/main-perf.browser.test.ts` boots it with
   `?perf=1` at a portrait phone preset's CSS size: the strip is production's,
   so its first layout is the grid production's strip leaves.
+  `tests/gl/main-start-failure.browser.test.ts` boots it on a level the parser
+  refuses (the test mocks `createSession` to pass it on with a lone CR): the
+  text screen reads `glyph could not start.` and the error, the shell hidden
+  and the dialog gone.
 - **End-to-end tests** (`npm run test:e2e`; `test:e2e:chromium` or
   `test:e2e:webkit` for one engine): see the next section.
 - **The iOS Safari replay-hash spot check** (a stage-gate sign-off,

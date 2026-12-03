@@ -1,9 +1,17 @@
-// Boot, the single rAF owner, the pause mask and the no-WebGL2 screen
+// Boot, the single rAF owner, the pause mask and the text screen
 // (plan: "Browser lifecycle and input", "Render cadence").
 //
 // - The game runs through core/session.ts, like the goldens and the tools:
 //   each tick takes one TickIntent and steps the Session; a typeset frame is
 //   uploaded to the GPU sink. The Session is created at the first layout.
+// - The text screen (#app) says why the game cannot run instead of leaving a
+//   blank canvas: 'glyph needs WebGL2.' and the reason when the renderer fails
+//   (at boot, after a restore, or with a replaced canvas), and 'glyph could
+//   not start.' and the error's message when createSession throws at the
+//   first layout (a level the parser refuses, say; plan: "Error & Failure
+//   Propagation"), which also stops measuring the stage. It hides #shell,
+//   which would cover it, the dialog with it, disposed without resuming, so
+//   no tick runs.
 // - The Session's dev formats (core/dev-formats.ts: the golden and annotated
 //   frames, the plane hashes, state()'s summary and the snapshot codec behind
 //   snapshot(), restore() and simHash()) are passed only behind __DEV_TOOLS__.
@@ -150,6 +158,11 @@ import { watchVisibility } from './visibility.ts';
 /** The ?record=1 header's layout when the grid was measured, not a preset. */
 const RECORD_LAYOUT = 'pixel4a-portrait';
 
+/** The text screen's first sentence when the renderer fails. */
+const NO_WEBGL2 = 'glyph needs WebGL2.';
+/** The text screen's first sentence when the Session cannot be made. */
+const NO_START = 'glyph could not start.';
+
 /** If the context stays lost this long while visible, replace the canvas. */
 const RESTORE_WATCHDOG_MS = 5000;
 /** The per-tick step options, made once (the frame path allocates nothing per tick; tools/alloc-check.ts). */
@@ -190,11 +203,11 @@ function boot(): void {
   let trialKeys: ((code: string) => boolean) | null = null;
   /** The start and pause dialog, mounted before the first kick. */
   let dialog: DialogUi | null = null;
-  /** The text screen: names the requirement instead of showing a blank canvas. It hides the whole shell, the dialog included. */
-  function textScreen(message: string): void {
+  /** The text screen: `why` (NO_WEBGL2 or NO_START), then `message`, instead of a blank canvas. It hides the whole shell, the dialog included. */
+  function textScreen(why: string, message: string): void {
     dialog?.dispose();
     shell?.setAttribute('hidden', '');
-    if (app !== null) app.textContent = `glyph needs WebGL2. ${message}`;
+    if (app !== null) app.textContent = `${why} ${message}`;
   }
   stage.removeAttribute('hidden');
   // The key legend, for the whole session: before the stage is first measured, so its height is in the first layout and never resizes the stage later.
@@ -262,7 +275,7 @@ function boot(): void {
     },
     failed: (reason: string): void => {
       cancelWatchdog();
-      textScreen(reason);
+      textScreen(NO_WEBGL2, reason);
     },
   };
   /** Draws the last uploaded frame (after a restore or a replaced canvas). */
@@ -277,7 +290,7 @@ function boot(): void {
     stage.replaceChildren(fresh);
     const r = createRenderer(fresh, paletteFor(session?.options ?? options), events, fontRows);
     if (!r.ok) {
-      textScreen(r.reason);
+      textScreen(NO_WEBGL2, r.reason);
       return;
     }
     renderer = r.renderer;
@@ -293,7 +306,7 @@ function boot(): void {
   }
   const created = createRenderer(canvas0, paletteFor(options), events, fontRows);
   if (!created.ok) {
-    textScreen(created.reason);
+    textScreen(NO_WEBGL2, created.reason);
     return;
   }
   renderer = created.renderer;
@@ -309,7 +322,10 @@ function boot(): void {
       try {
         session = createSession({ level, seed: 0, layout: next, options, ...(url.perf ? { now: () => performance.now() } : {}), ...(bakeoff !== null ? { probe: bakeoff.probe } : {}), ...(__DEV_TOOLS__ ? { devFormats: DEV_FORMATS } : {}) });
       } catch (err) {
-        if (app !== null) app.textContent = err instanceof SessionError ? err.message : String(err);
+        // Nothing is left to lay out: stop measuring the stage first, so hiding it from inside the measurer's callback leaves
+        // no resize undelivered (a "ResizeObserver loop" error). Then the text screen, not #app alone: #shell covers it.
+        measurer.dispose();
+        textScreen(NO_START, err instanceof SessionError ? err.message : String(err));
         return;
       }
       if (__DEV_TOOLS__ && debugHudWanted(url)) hud = mountDebugHud(document);
