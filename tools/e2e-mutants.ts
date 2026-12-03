@@ -28,7 +28,7 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, sep, type PlatformPath } from 'node:path';
 import type { Plugin } from 'vite';
 import { emit, parseArgs, runTool, ToolError } from './lib/cli.ts';
 import { ROOT } from './lib/files.ts';
@@ -495,12 +495,12 @@ export function pageEnv(urls: Partial<Record<BuildMode, string>>): Record<string
 
 /**
  * A Vite plugin that applies `m` to its module (before the TypeScript transform), failing the build unless the string
- * occurs once there and the module is bundled. Vite's ids use '/' on Windows too, where node:path writes '\': the
- * module is matched with '/' on both sides.
+ * occurs once there and the module is bundled. A module is `m`'s when its path under `root`, with '/', is `m.file`
+ * (`paths.relative`, as tools/vite-modules.ts names the bundle's modules): on Windows Vite's ids use '/' and the case
+ * on disk (realpathSync.native), the root '\' and the case the shell was given, and node:path's relative ignores case
+ * there. `paths` is node:path for this platform; the tests pass path.win32.
  */
-export function mutantPlugin(m: Mutant): Plugin {
-  const slashed = (path: string): string => path.replaceAll('\\', '/');
-  const target = slashed(resolve(ROOT, m.file));
+export function mutantPlugin(m: Mutant, root: string = ROOT, paths: Pick<PlatformPath, 'relative' | 'sep'> = { relative, sep }): Plugin {
   let applied = 0;
   return {
     name: `glyph:e2e-mutant:${m.id}`,
@@ -509,7 +509,7 @@ export function mutantPlugin(m: Mutant): Plugin {
       applied = 0;
     },
     transform(code, id) {
-      if (slashed(id.split('?')[0] ?? '') !== target) return null;
+      if (paths.relative(root, id.split('?')[0] ?? '').split(paths.sep).join('/') !== m.file) return null;
       const n = code.split(m.find).length - 1;
       if (n !== 1) this.error(`mutant ${m.id}: ${JSON.stringify(m.find)} occurs ${n} times in ${m.file}, not once`);
       applied++;
