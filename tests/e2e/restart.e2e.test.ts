@@ -22,6 +22,10 @@
 //   step 2 (the snapshot's is 0); resumed, the card opens with KILLS 1, and a
 //   click on Play again starts a new game: KILLS 0, HP 100 AR 0, step 2 kept,
 //   the fresh twin's sim hash.
+// - In lockstep (an agent's clock) the death opens no card: after the idle
+//   death on tick 683 the page's own frames run on (three animation frames,
+//   waited for in the page, so the check is not left to timing), the dialog
+//   stays closed, and Escape pauses as before.
 // The controls are tools/e2e-mutants.ts's death-card mutants.
 
 import { readFileSync } from 'node:fs';
@@ -36,7 +40,11 @@ import { Pause } from '../../src/core/sim/pause.ts';
 import { MAX_TICKS_PER_FRAME } from '../../src/core/tuning.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { HEALTH_ID, KILLS_ID } from '../../src/web/ui/status.ts';
+import { startAndSetup } from './keys.ts';
 import { LEVEL, useBrowser, type Game } from './page.ts';
+
+/** The tick an idle player dies on from the start, on typesetter-test at seed 0. */
+const IDLE_DEATH = 683;
 
 /** How long the page's own loop may take to show a change in read(), given 15 s on a loaded machine. */
 const WAIT = Object.freeze({ timeout: 15_000, interval: 20 });
@@ -217,5 +225,26 @@ describe('the dead card on the built page, its own loop and real keys', () => {
     expect(third, 'alive, KILLS 0 and HP 100 AR 0, degrade step 2 kept').toMatchObject({ alive: true, step: 2, hp: healthText(100, 0), kills: killsText(0), mask: 0 });
     expect(third.tick).toBeLessThan(120);
     expect(third.sim, "the fresh twin's sim hash at its tick").toBe(freshHash(g, third.tick));
+  });
+  it("in lockstep the death opens no card: the page's frames run on after it, the dialog stays closed, and Escape pauses as before", async () => {
+    const g = await browser.open();
+    await startAndSetup(g);
+    expect(await g.advance(IDLE_DEATH)).toBe(IDLE_DEATH);
+    expect((await g.read()).state?.player.alive, 'dead').toBe(false);
+    await g.page.evaluate(
+      () =>
+        new Promise<void>((done) => {
+          let n = 0;
+          const f = (): void => {
+            n += 1;
+            if (n >= 3) done();
+            else requestAnimationFrame(f);
+          };
+          requestAnimationFrame(f);
+        }),
+    );
+    expect(await g.read(), 'no card in lockstep').toMatchObject({ dialog: null, mask: 0, tick: IDLE_DEATH });
+    await g.press('Escape');
+    await g.expectDialog('paused');
   });
 });

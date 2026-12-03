@@ -42,9 +42,8 @@
 //   the card says so): the death's check removed, the check also run in
 //   lockstep, Space closing the card, Play again not starting a new game,
 //   the degrade step not carried, and the HP counter never written; in the
-//   preview, each caught by the restart e2e file's case for it, but the
-//   lockstep one, which death.e2e catches (its first Escape after the death
-//   would be swallowed by the card);
+//   preview, each caught by the restart e2e file's case for it, the lockstep
+//   one by its lockstep case, which waits for the page's frames;
 // - a mutant's build reaches its test: the run gives the e2e globalSetup that
 //   build's URL, '' for the other, which it takes as given, building nothing;
 // - the transform plugin replaces the one occurrence in its module only, and
@@ -327,7 +326,7 @@ describe('the e2e mutants', () => {
     const byId = (id: string): Mutant | undefined => ours.find((m) => m.id === id);
     // The check at the end of frame(), after lockstep's return: removed, and run before that return as well.
     expect(byId('death-check')).toMatchObject({ file: 'src/web/main.ts', find: 'if (s.ammoState === AMMO_DEAD) dialog?.die();', replace: '' });
-    expect(byId('death-lockstep')).toMatchObject({ file: 'src/web/main.ts', find: 'if (lockstep || session === null) {', test: { file: 'death.e2e.test.ts' } });
+    expect(byId('death-lockstep')).toMatchObject({ file: 'src/web/main.ts', find: 'if (lockstep || session === null) {', test: { file: 'restart.e2e.test.ts' } });
     expect(byId('death-lockstep')?.replace).toMatch(/^if \(session\?\.ammoState === AMMO_DEAD\) dialog\?\.die\(\);\s+if \(lockstep \|\| session === null\) \{$/);
     // Space swallowed in 'dead' (core/input/dialog.ts dialogKeyAction), Play again's restart and its step, and the counter's write.
     expect(byId('dead-space')).toMatchObject({ file: 'src/core/input/dialog.ts', replace: '' });
@@ -336,7 +335,7 @@ describe('the e2e mutants', () => {
     expect(byId('step-dropped')).toMatchObject({ file: 'src/web/main.ts', find: 'newGame(layout, o, degradeStep)', replace: 'newGame(layout, o, 0)' });
     expect(byId('hp-unwritten')).toMatchObject({ file: 'src/web/ui/status.ts', find: 'hp.textContent = healthText(h, a);', replace: '' });
     expect(ours.map((m) => buildOf(m)), 'all in the preview').toEqual(ours.map(() => 'preview'));
-    const restart = ours.filter((m) => m.id !== 'death-lockstep');
+    const restart = ours;
     expect(restart.map((m) => m.test.file), 'the restart e2e file').toEqual(restart.map(() => 'restart.e2e.test.ts'));
     const source = readFileSync(join(ROOT, 'tests/e2e/restart.e2e.test.ts'), 'utf8');
     for (const m of restart) expect(source.includes(m.test.title), `${m.id}: its case's title, as written in the file`).toBe(true);
@@ -345,7 +344,8 @@ describe('the e2e mutants', () => {
     const again = new Set(['no-restart', 'step-dropped'].map((id) => byId(id)?.test.title));
     expect([card.size, again.size], 'a case for each group').toEqual([1, 1]);
     expect([...card][0]).not.toBe([...again][0]);
-    expect(byId('death-lockstep')?.test, "death.e2e's test, which the dead-weapon mutant names").toEqual(MUTANTS.find((m) => m.id === 'dead-weapon')?.test);
+    // In lockstep, the frames waited for in the page: death.e2e's Escape, which met the card only when a frame ran first, let it survive in WebKit.
+    expect(byId('death-lockstep')?.test.title).toMatch(/^in lockstep the death opens no card: /);
     expect(MUTANTS.filter((m) => m.test.file === 'restart.e2e.test.ts').map((m) => m.id).sort(), 'no other mutant names the restart e2e file').toEqual(restart.map((m) => m.id).sort());
   });
 
