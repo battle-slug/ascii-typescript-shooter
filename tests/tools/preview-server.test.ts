@@ -86,8 +86,8 @@ describe('serveDir', () => {
     expect([js.status, js.headers['content-type']]).toEqual([200, 'text/javascript; charset=utf-8']);
   });
 
-  it('negative controls: _headers itself, a missing file, a directory and a path outside it are 404', async () => {
-    for (const path of ['/_headers', '/missing.html', '/sub', '/../secret.txt', '/sub/../../secret.txt', '/%2e%2e/secret.txt']) {
+  it('negative controls: _headers itself (by any name the file system takes for it), a missing file, a directory and a path outside it are 404', async () => {
+    for (const path of ['/_headers', '/_headers/', '/_HEADERS', '/_Headers', '/missing.html', '/sub', '/../secret.txt', '/sub/../../secret.txt', '/%2e%2e/secret.txt']) {
       const r = await get(served.url, path);
       expect(r.status, path).toBe(404);
       expect(r.body, path).not.toContain('outside');

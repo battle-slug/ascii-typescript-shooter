@@ -302,6 +302,16 @@ describe('the e2e mutants', () => {
     expect(() => h.buildEnd()).not.toThrow();
   });
 
+  it("the plugin finds its module whichever separator the id uses: Vite's ids use '/' on Windows too, node:path's '\\'", () => {
+    const m = MUTANTS[0] as Mutant;
+    for (const id of [join(ROOT, m.file).replaceAll('\\', '/'), join(ROOT, m.file).replaceAll('/', '\\')]) {
+      const h = hooks(m);
+      h.buildStart();
+      expect(h.transform(`a;${m.find}b;`, `${id}?v=1`)?.code, id).toBe(`a;${m.replace}b;`);
+      expect(() => h.buildEnd()).not.toThrow();
+    }
+  });
+
   it('negative controls: the build fails when the string occurs 0 or 2 times, or when its module was never transformed', () => {
     const m = MUTANTS[0] as Mutant;
     const id = join(ROOT, m.file);
