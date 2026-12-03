@@ -9,9 +9,10 @@
 //   (at boot, after a restore, or with a replaced canvas), and 'glyph could
 //   not start.' and the error's message when createSession throws at the
 //   first layout (a level the parser refuses, say; plan: "Error & Failure
-//   Propagation"), which also stops measuring the stage. It hides #shell,
-//   which would cover it, the dialog with it, disposed without resuming, so
-//   no tick runs.
+//   Propagation"), which also stops measuring the stage, or when ?bakeoff=1's
+//   createBakeoff refuses its scene at boot, before the renderer exists. It
+//   hides #shell, which would cover it, the dialog with it, disposed without
+//   resuming, so no tick runs.
 // - The Session's dev formats (core/dev-formats.ts: the golden and annotated
 //   frames, the plane hashes, state()'s summary and the snapshot codec behind
 //   snapshot(), restore() and simHash()) are passed only behind __DEV_TOOLS__.
@@ -152,7 +153,7 @@ import { mountDialog, type DialogUi } from './ui/dialog.ts';
 import { mountImmortal } from './ui/immortal.ts';
 import { legendGroups, mountLegend, playerEntries } from './ui/legend.ts';
 import { mountStatus } from './ui/status.ts';
-import { readUrlOptions } from './url.ts';
+import { readUrlOptions, type UrlParams } from './url.ts';
 import { watchVisibility } from './visibility.ts';
 
 /** The ?record=1 header's layout when the grid was measured, not a preset. */
@@ -178,6 +179,15 @@ const legend = document.getElementById('legend');
 
 const tierNumber = (t: PacingTier): number => (t === 'acc' ? 0 : t);
 
+/** ?bakeoff=1's harness over levels/bakeoff.txt, or the message of the RangeError createBakeoff throws for a scene it refuses (a level the parser refuses, say). */
+function bakeoffOrReason(url: UrlParams): Bakeoff | string {
+  try {
+    return createBakeoff(bakeoffText, { seed: url.trialSeed ?? DEFAULT_TRIAL_SEED, font: fontFor(url.font).id, layout: url.layout ?? 'measured' });
+  } catch (err) {
+    return err instanceof RangeError ? err.message : String(err);
+  }
+}
+
 function boot(): void {
   mountCredits(document);
   const canvas0 = stage?.querySelector('canvas');
@@ -194,11 +204,6 @@ function boot(): void {
   let recOptions = options;
   /** ?font=<id>: a registered font's rows for the atlas (undefined: the shipped font). */
   const fontRows = __DEV_TOOLS__ && url.font !== null ? fontFor(url.font).rows : undefined;
-  /** ?bakeoff=1: the font-trial harness over the bakeoff scene. */
-  const bakeoff: Bakeoff | null =
-    __DEV_TOOLS__ && url.bakeoff ? createBakeoff(bakeoffText, { seed: url.trialSeed ?? DEFAULT_TRIAL_SEED, font: fontFor(url.font).id, layout: url.layout ?? 'measured' }) : null;
-  bakeoff?.select(0);
-  const level = bakeoff !== null ? bakeoffText : levelText;
   /** The font-trial keys (R, T), from Start. */
   let trialKeys: ((code: string) => boolean) | null = null;
   /** The start and pause dialog, mounted before the first kick. */
@@ -209,6 +214,15 @@ function boot(): void {
     shell?.setAttribute('hidden', '');
     if (app !== null) app.textContent = `${why} ${message}`;
   }
+  /** ?bakeoff=1: the font-trial harness over the bakeoff scene, or why createBakeoff refused the scene: then the text screen says so. */
+  const trial = __DEV_TOOLS__ && url.bakeoff ? bakeoffOrReason(url) : null;
+  if (typeof trial === 'string') {
+    textScreen(NO_START, trial);
+    return;
+  }
+  const bakeoff: Bakeoff | null = trial;
+  bakeoff?.select(0);
+  const level = bakeoff !== null ? bakeoffText : levelText;
   stage.removeAttribute('hidden');
   // The key legend, for the whole session: before the stage is first measured, so its height is in the first layout and never resizes the stage later.
   // The dialog lists the same groups' player entries. A ?perf=1 run's is production's, so the grid it measures is too.

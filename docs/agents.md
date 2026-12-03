@@ -944,7 +944,10 @@ one; `npx playwright install chromium webkit` once):
   `tests/gl/main-start-failure.browser.test.ts` boots it on a level the parser
   refuses (the test mocks `createSession` to pass it on with a lone CR): the
   text screen reads `glyph could not start.` and the error, the shell hidden
-  and the dialog gone.
+  and the dialog gone. `tests/gl/main-bakeoff-failure.browser.test.ts` boots
+  it with `?bakeoff=1` on a bakeoff level the parser refuses (the test mocks
+  `createBakeoff` the same way): the same text screen, at boot, before any
+  dialog is mounted.
 - **End-to-end tests** (`npm run test:e2e`; `test:e2e:chromium` or
   `test:e2e:webkit` for one engine): see the next section.
 - **The iOS Safari replay-hash spot check** (a stage-gate sign-off,
