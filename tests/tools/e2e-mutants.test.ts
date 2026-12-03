@@ -42,7 +42,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, win32, type PlatformPath } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildOf, MUTANTS, mutantPlugin, pageEnv, testPattern, type Mutant } from '../../tools/e2e-mutants.ts';
 import { ROOT } from '../../tools/lib/files.ts';
@@ -59,9 +59,9 @@ const MAP = ['map-depth', 'map-door', 'map-heading', 'map-off', 'map-prod', 'map
 /** The doors' mutants, by id: a key's entry, the Session's door pass, the posts' step, the open height. */
 const DOORS = ['door-key-colour', 'door-off', 'door-posts', 'door-top'];
 
-/** The plugin hooks with a context whose error() throws, as the bundler's does. */
-function hooks(m: Mutant): { transform: (code: string, id: string) => { code: string } | null; buildStart: () => void; buildEnd: (err?: Error) => void } {
-  const p = mutantPlugin(m) as unknown as {
+/** The plugin hooks with a context whose error() throws, as the bundler's does (`root` and `paths`: the plugin's, ROOT and node:path by default). */
+function hooks(m: Mutant, root?: string, paths?: Pick<PlatformPath, 'relative' | 'sep'>): { transform: (code: string, id: string) => { code: string } | null; buildStart: () => void; buildEnd: (err?: Error) => void } {
+  const p = mutantPlugin(m, root, paths) as unknown as {
     transform: (this: unknown, code: string, id: string) => { code: string } | null;
     buildStart: (this: unknown) => void;
     buildEnd: (this: unknown, err?: Error) => void;
@@ -302,14 +302,28 @@ describe('the e2e mutants', () => {
     expect(() => h.buildEnd()).not.toThrow();
   });
 
-  it("the plugin finds its module whichever separator the id uses: Vite's ids use '/' on Windows too, node:path's '\\'", () => {
+  it("on Windows, the plugin finds its module whatever the separators and the case: Vite names it with '/' and the case on disk, the root has node:path's '\\' and the case the shell was given", () => {
     const m = MUTANTS[0] as Mutant;
-    for (const id of [join(ROOT, m.file).replaceAll('\\', '/'), join(ROOT, m.file).replaceAll('/', '\\')]) {
-      const h = hooks(m);
+    const cases: readonly (readonly [root: string, id: string])[] = [
+      ['C:\\w\\glyph\\', `C:/w/glyph/${m.file}`],
+      // A drive and folders typed in another case (`cd c:\w\glyph` in PowerShell); Vite's id has the case on disk (realpathSync.native).
+      ['c:\\w\\glyph', `C:/W/Glyph/${m.file}`],
+      ['C:\\W\\GLYPH\\', `C:/w/glyph/${m.file}`],
+      // node:path's separators in the id too.
+      ['C:\\w\\glyph', `C:\\w\\glyph\\${m.file.replaceAll('/', '\\')}`],
+    ];
+    for (const [root, id] of cases) {
+      const h = hooks(m, root, win32);
       h.buildStart();
-      expect(h.transform(`a;${m.find}b;`, `${id}?v=1`)?.code, id).toBe(`a;${m.replace}b;`);
+      expect(h.transform(`a;${m.find}b;`, `${id}?v=1`)?.code, `${root} ${id}`).toBe(`a;${m.replace}b;`);
       expect(() => h.buildEnd()).not.toThrow();
     }
+    // The controls: the same path on another drive, and another module, are left alone.
+    const h = hooks(m, 'C:\\w\\glyph', win32);
+    h.buildStart();
+    expect(h.transform(`a;${m.find}b;`, `D:/w/glyph/${m.file}`), 'another drive').toBeNull();
+    expect(h.transform(`a;${m.find}b;`, `C:/w/glyph/${m.file}.other.ts`), 'another module').toBeNull();
+    expect(() => h.buildEnd()).toThrow(/not in the bundle/);
   });
 
   it('negative controls: the build fails when the string occurs 0 or 2 times, or when its module was never transformed', () => {
