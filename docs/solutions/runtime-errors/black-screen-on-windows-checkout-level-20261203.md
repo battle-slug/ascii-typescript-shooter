@@ -20,11 +20,11 @@ tags: [crlf, line-endings, gitattributes, git-for-windows, level-parser, vite-ra
 
 ## Problem
 
-A friend checked the repo out on Windows and saw only a black screen with the start dialog on it: the game never started. Git for Windows had checked every text file out with CRLF line ends. The level parser refused the levels because of the CRs, and the page had nowhere visible to say so.
+A friend checked the repo out on Windows and saw only a black screen: the game never started. A clone made with `core.autocrlf=true` shows it as the start dialog over a black stage. Git for Windows had checked every text file out with CRLF line ends. The level parser refused the levels because of the CRs, and the page had nowhere visible to say so.
 
 ## Environment
 
-- **Project:** glyph, an original Doom-style ASCII shooter for the browser. TypeScript 7.0.2, Vite 8.3.8, Vitest 5.1.0, Node 22.21.1.
+- **Project:** glyph, an original first-person shooter for the browser, drawn in text characters. TypeScript 7.0.2, Vite 8.3.8, Vitest 5.1.0, Node 22.21.1.
 - **Checkout:** Git for Windows, whose default is `core.autocrlf=true`. `.gitattributes` had one rule, `vendor/** -text`.
 - **Reproduced** without Windows: a clone of `9dd5ddd` made with `git clone -c core.autocrlf=true`, its dev server loaded in headless Chromium.
 - **Fixed in** `4513e7b` (tests), `ca6437c` (parser), `e83a5b0` (`.gitattributes`) and `f49b223` (text screen). After review: `e35ca64` and `86de2b4` (the size limit before the line ends are read), `9e808ce` (no byte-order mark), and `0c67036` and `4509017` (the bakeoff harness's text screen).
