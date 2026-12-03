@@ -50,10 +50,16 @@
 //   or IMMORTAL; the signal, in every state it shows, sits above the counter,
 //   at least 2 px from it and left-aligned with it; under 300 px tall each is
 //   one line, and from there the signal shows its three. One measured
-//   exception: on the 9-row grid at scale 1 (106x9, 640x150) the two labels
-//   take 44 px from the view's bottom (40 with no gap between them) and the
-//   rows under the edge marks' rows hold 39, so the signal's top reaches 5 px
-//   into slot 2's mark cell in column 0, and only there (pinned). Negative
+//   exception, on every 9-row grid at scale 1 (stages 108 to 119 px tall):
+//   the two labels take 44 px from the view's bottom at 12 px (40 with no gap
+//   between them) and the rows under the edge marks' rows hold 39 to 50, so
+//   the signal's top reaches into slot 2's mark cell in column 0, and only
+//   there: at most 8 px with 12 px text, on a stage 108 px tall (640x144), 5 px
+//   at 640x150, and at most 3 px with 10 px text (pinned at ten widths from 360
+//   to 1199 px wide, every height). Out of scope there: views narrower than the
+//   device matrix (under 360 px), grids under 9 rows, and the 9-row grids under
+//   452 px wide, where the one-line signal meets the weapons' footprints (as
+//   it did at the bottom right below 438 px, before the map). Negative
 //   controls: the signal put back at the bottom right (right 4 px, its bottom
 //   the counter's) meets the map's square on the 393x851 phone; the folded Fold
 //   at 12 px meets the launcher; the signal at the top centre meets the centre
@@ -824,6 +830,45 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
       });
     });
   }
+
+  // The one measured exception, on every 9-row grid at scale 1: at ten widths across both font steps, from the device
+  // matrix's narrowest (360 px) to the widest at scale 1 (1199 px; from 1200 the grid takes scale 2), and at every
+  // height that gives the 9-row grid there (stages 108 to 119 px tall, whatever the strip takes), the signal meets no
+  // edge-mark cell but slot 2's in column 0, and reaches into it at most 8 px with 12 px text (on a stage 108 px tall,
+  // its margin 0, as at 640x144) and 3 px with 10 px. From 452 px wide it meets nothing else either; under 452 px, on
+  // these grids, it meets the weapons' footprints, which is out of scope here.
+  it('every 9-row grid at scale 1 from 360 to 1199 px wide, at every height: the signal meets only slot 2’s edge-mark cell in column 0, reaching at most 8 px into it with 12 px text (640x144, the worst) and 3 px with 10 px; from 452 px wide nothing else', async () => {
+    const most = new Map<string, number>();
+    const seen: string[] = [];
+    for (const w of [360, 400, 452, 520, 599, 600, 640, 800, 1000, 1199]) {
+      const { page } = await mount(w, 150);
+      await frames();
+      const strip = rect(page.legend).height;
+      for (const f of cleanups.splice(0).reverse()) f();
+      for (let h = 100; h <= 200; h++) {
+        const L = solveLayout({ devW: w, devH: Math.round(h - strip) });
+        if (L.rows !== 9 || L.s !== 1) continue;
+        const c: Case = { id: `${w}x${h}`, w, h, dpr: 1 };
+        const { sc, kills, ammo, imm, hint } = await measure(c);
+        const what = `${c.id} (${sc.L.cols}x${sc.L.rows}, scale ${sc.L.s}): the signal ${JSON.stringify(round(ammo))}`;
+        expect([sc.L.rows, sc.L.s], `${what}: the grid`).toEqual([9, 1]);
+        const font = getComputedStyle(byId(AMMO_ID)).fontSize;
+        const pinned = markName(sc, 2, 0);
+        const met = clashes(sc, ammo, kills, imm, hint);
+        expect(met.filter((x) => x.includes('edge mark') && x !== pinned), `${what}: another edge mark`).toEqual([]);
+        if (w >= 452) expect(met.filter((x) => x !== pinned), `${what}: anything but slot 2's mark`).toEqual([]);
+        const reach = markReach(sc, ammo);
+        expect(reach, `${what}: into ${pinned}`).toBeLessThanOrEqual(font === '12px' ? 8.05 : 3.05);
+        if (c.id === '640x144') expect(reach, '640x144: the worst').toBeCloseTo(8, 1);
+        most.set(font, Math.max(most.get(font) ?? 0, reach));
+        expectStacked(ammo, kills, what);
+        seen.push(`${sc.L.cols}x${sc.L.rows} on ${Math.round(sc.st.height)}`);
+        for (const f of cleanups.splice(0).reverse()) f();
+      }
+    }
+    expect([most.get('10px'), most.get('12px')], 'the most, with 10 px text and 12 px').toEqual([expect.closeTo(3, 1), expect.closeTo(8, 1)]);
+    expect(seen.length, `every height at each width: ${seen.join(', ')}`).toBe(10 * 12);
+  }, 120_000);
 
   for (const c of FLASH_VIEWS) {
     it(`the flash bound at ${c.id}: no 341x256 CSS px window holds 21,824 CSS px² of the three labels, and none holds IMMORTAL's box and the signal together`, async () => {
