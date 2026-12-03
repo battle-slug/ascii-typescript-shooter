@@ -18,9 +18,12 @@
 // out-of-ammo signal, which are production UI; the legend's dev group is
 // compiled out.
 // dist-check requires the counter's and the signal's ids and words, the
-// stats' id and word, and the start dialog's sentence on Shift (REQUIRED), so
-// a production page built without them fails it, as it fails one without the
-// font notice.
+// stats' id and word, the start dialog's sentence on Shift, and the dead
+// card's title and the HP counter's id (R22's stand-ins, at the user's
+// request: the player dies and the card says so) (REQUIRED), so a production
+// page built without them fails it, as it fails one without the font notice.
+// It forbids location.reload: Play again reloads the page only under
+// ?record=1, in dev and preview builds (the preview carries it, the control).
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -38,7 +41,7 @@ import { AMMO_BACK_MESSAGE, AMMO_LOW, AMMO_OUT, ammoText, killsText } from '../.
 import { SessionError, SNAPSHOT_VERSION } from '../../src/core/session.ts';
 import { CVD_RGB, ENTRIES } from '../../src/core/typeset/palette.gen.ts';
 import { stampCsp } from '../../tools/csp.ts';
-import { BANNED, checkCsp, checkDist, DEV_FORMAT_MARKS, FAST_HINT_MARKS, FORBIDDEN, IMMORTAL_STATS_MARKS, NOTICE, REQUIRED, SNAPSHOT_CODEC_MARKS, STATUS_MARKS } from '../../tools/dist-check.ts';
+import { BANNED, checkCsp, checkDist, DEATH_MARKS, DEV_FORMAT_MARKS, FAST_HINT_MARKS, FORBIDDEN, IMMORTAL_STATS_MARKS, NOTICE, REQUIRED, SNAPSHOT_CODEC_MARKS, STATUS_MARKS } from '../../tools/dist-check.ts';
 
 /** The ?cvd= rows' creature entries under each simulation, as the minifier prints them (dev and preview only). */
 const CVD_MARKS = [0, 1, 2].map((k) => [...CVD_RGB.subarray((k * ENTRIES + 28) * 3, (k * ENTRIES + 40) * 3)].join(','));
@@ -51,6 +54,10 @@ const REPLAY_UI_ID = 'glyph-replay-ui';
 const TRIAL_MARKS = ['glyph-trial-ui', 'font-trial-v1', 'id=bakeoff'];
 /** src/web/ui/dialog.ts DIALOG_ID: the start and pause dialog's element id (production UI). */
 const DIALOG_ID = 'glyph-dialog';
+/** src/web/ui/status.ts HEALTH_ID: the HP counter's element id (production UI). */
+const HEALTH_ID = 'glyph-health';
+/** src/web/main.ts restart(): Play again reloads the page under ?record=1 (dev and preview only). */
+const RELOAD_MARK = 'location.reload';
 /** src/web/ui/legend.ts: the key legend's dev group (Shift+L's action), dev and preview only. */
 const DEV_LEGEND_MARK = 'context loss';
 /** src/web/ui/immortal.ts IMMORTAL_ID and IMMORTAL_STATUS_ID: immortal mode's label and status line (production UI). */
@@ -140,9 +147,9 @@ describe('checkDist', () => {
 
   it("requires the kill counter's and the out-of-ammo signal's ids and words too, which production UI ships in every build (none a dev-only string): a page without them fails", () => {
     expect(STATUS_MARKS).toEqual([...STATUS_IDS, killsText(0).split(' ')[0], ammoText(AMMO_OUT + 5).split('\n')[0], ammoText(AMMO_LOW).split('\n')[0]]);
-    expect(REQUIRED).toEqual([...NOTICE, ...STATUS_MARKS, ...IMMORTAL_STATS_MARKS, ...FAST_HINT_MARKS]);
+    expect(REQUIRED).toEqual([...NOTICE, ...STATUS_MARKS, ...IMMORTAL_STATS_MARKS, ...FAST_HINT_MARKS, ...DEATH_MARKS]);
     expect(FORBIDDEN.filter((f) => STATUS_MARKS.some((m: string) => m.includes(f)))).toEqual([]);
-    const rest = [...NOTICE, ...IMMORTAL_STATS_MARKS, ...FAST_HINT_MARKS].join(' ');
+    const rest = [...NOTICE, ...IMMORTAL_STATS_MARKS, ...FAST_HINT_MARKS, ...DEATH_MARKS].join(' ');
     expect(checkDist(`<script>${rest}</script>`)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...STATUS_MARKS] });
     expect(checkDist(`<script>${rest} ${STATUS_MARKS.join(' ')}</script>`).ok).toBe(true);
   });
@@ -151,7 +158,7 @@ describe('checkDist', () => {
     expect(IMMORTAL_STATS_MARKS).toEqual([IMMORTAL_STATS_ID, STATS_WORDS[0]]);
     expect(STATS_WORDS).toEqual(['HITS ', 'HP ']);
     expect(FORBIDDEN.filter((f) => IMMORTAL_STATS_MARKS.some((m: string) => m.includes(f)))).toEqual([]);
-    const rest = [...NOTICE, ...STATUS_MARKS, ...FAST_HINT_MARKS].join(' ');
+    const rest = [...NOTICE, ...STATUS_MARKS, ...FAST_HINT_MARKS, ...DEATH_MARKS].join(' ');
     expect(checkDist(`<script>${rest}</script>`)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...IMMORTAL_STATS_MARKS] });
     expect(checkDist(`<script>${rest} ${IMMORTAL_STATS_MARKS.join(' ')}</script>`).ok).toBe(true);
   });
@@ -159,9 +166,19 @@ describe('checkDist', () => {
   it("requires the start dialog's sentence on Shift too (core/input/legend.ts FAST_HINT), which production UI ships in every build (no dev-only string): a page without it fails", () => {
     expect(FAST_HINT_MARKS).toEqual([FAST_HINT]);
     expect(FORBIDDEN.filter((f) => FAST_HINT_MARKS.some((m: string) => m.includes(f)))).toEqual([]);
-    const rest = [...NOTICE, ...STATUS_MARKS, ...IMMORTAL_STATS_MARKS].join(' ');
+    const rest = [...NOTICE, ...STATUS_MARKS, ...IMMORTAL_STATS_MARKS, ...DEATH_MARKS].join(' ');
     expect(checkDist(`<script>${rest}</script>`)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...FAST_HINT_MARKS] });
     expect(checkDist(`<script>${rest} ${FAST_HINT_MARKS.join(' ')}</script>`).ok).toBe(true);
+  });
+
+  it("requires the dead card's title and the HP counter's id too (R22's stand-ins), which production UI ships in every build (none a dev-only string): a page without them fails; it forbids location.reload, Play again's ?record=1 reload", () => {
+    expect(DEATH_MARKS).toEqual([DIALOG_TEXT.dead.title, HEALTH_ID]);
+    expect(FORBIDDEN.filter((f) => DEATH_MARKS.some((m: string) => m.includes(f)))).toEqual([]);
+    const rest = [...NOTICE, ...STATUS_MARKS, ...IMMORTAL_STATS_MARKS, ...FAST_HINT_MARKS].join(' ');
+    expect(checkDist(`<script>${rest}</script>`)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...DEATH_MARKS] });
+    expect(checkDist(`<script>${rest} ${DEATH_MARKS.join(' ')}</script>`).ok).toBe(true);
+    expect(FORBIDDEN).toContain(RELOAD_MARK);
+    expect(checkDist(`<script>${REQUIRED.join(' ')} ${RELOAD_MARK}()</script>`)).toEqual({ ok: false, forbidden: [RELOAD_MARK], banned: [], missing: [] });
   });
 
   it("the dev formats' marks are their own output: the golden frame's first header key, the annotated frame's format and a field of the sim summary", () => {
@@ -334,6 +351,13 @@ describe('the built page', () => {
     expect(checkDist(stripped)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...IMMORTAL_STATS_MARKS] });
   });
 
+  it("dist-check fails a production page without the dead card's title and the HP counter's id (as the counter mounted behind __DEV_TOOLS__, or the dead state left out, would build): both are reported missing, and nothing else", () => {
+    let stripped = production;
+    for (const m of DEATH_MARKS) stripped = stripped.replaceAll(m, '');
+    expect(stripped.includes('glyph-kills'), "the kill counter's id stays").toBe(true);
+    expect(checkDist(stripped)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...DEATH_MARKS] });
+  });
+
   it("dist-check fails a production page without the start dialog's sentence on Shift (as the hint left behind __DEV_TOOLS__ would build): it is reported missing, and nothing else", () => {
     let stripped = production;
     for (const m of FAST_HINT_MARKS) stripped = stripped.replaceAll(m, '');
@@ -379,7 +403,7 @@ describe('the built page', () => {
 
   it('preview (the control): the dev tools are in the bundle, and still nothing banned', () => {
     const r = checkDist(preview);
-    expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK, ...DEV_FORMAT_MARKS, ...SNAPSHOT_CODEC_MARKS]));
+    expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK, ...DEV_FORMAT_MARKS, ...SNAPSHOT_CODEC_MARKS, RELOAD_MARK]));
     expect(r.banned).toEqual([]);
     expect(r.missing).toEqual([]);
   });
