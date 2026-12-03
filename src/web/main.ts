@@ -1,9 +1,18 @@
-// Boot, the single rAF owner, the pause mask and the no-WebGL2 screen
+// Boot, the single rAF owner, the pause mask and the text screen
 // (plan: "Browser lifecycle and input", "Render cadence").
 //
 // - The game runs through core/session.ts, like the goldens and the tools:
 //   each tick takes one TickIntent and steps the Session; a typeset frame is
 //   uploaded to the GPU sink. The Session is created at the first layout.
+// - The text screen (#app) says why the game cannot run instead of leaving a
+//   blank canvas: 'glyph needs WebGL2.' and the reason when the renderer fails
+//   (at boot, after a restore, or with a replaced canvas), and 'glyph could
+//   not start.' and the error's message when createSession throws at the
+//   first layout (a level the parser refuses, say; plan: "Error & Failure
+//   Propagation"), which also stops measuring the stage, or when ?bakeoff=1's
+//   createBakeoff refuses its scene at boot, before the renderer exists. It
+//   hides #shell, which would cover it, the dialog with it, disposed without
+//   resuming, so no tick runs.
 // - The Session's dev formats (core/dev-formats.ts: the golden and annotated
 //   frames, the plane hashes, state()'s summary and the snapshot codec behind
 //   snapshot(), restore() and simHash()) are passed only behind __DEV_TOOLS__.
@@ -144,11 +153,16 @@ import { mountDialog, type DialogUi } from './ui/dialog.ts';
 import { mountImmortal } from './ui/immortal.ts';
 import { legendGroups, mountLegend, playerEntries } from './ui/legend.ts';
 import { mountStatus } from './ui/status.ts';
-import { readUrlOptions } from './url.ts';
+import { readUrlOptions, type UrlParams } from './url.ts';
 import { watchVisibility } from './visibility.ts';
 
 /** The ?record=1 header's layout when the grid was measured, not a preset. */
 const RECORD_LAYOUT = 'pixel4a-portrait';
+
+/** The text screen's first sentence when the renderer fails. */
+const NO_WEBGL2 = 'glyph needs WebGL2.';
+/** The text screen's first sentence when the Session cannot be made. */
+const NO_START = 'glyph could not start.';
 
 /** If the context stays lost this long while visible, replace the canvas. */
 const RESTORE_WATCHDOG_MS = 5000;
@@ -164,6 +178,15 @@ const hint = document.getElementById('hint');
 const legend = document.getElementById('legend');
 
 const tierNumber = (t: PacingTier): number => (t === 'acc' ? 0 : t);
+
+/** ?bakeoff=1's harness over levels/bakeoff.txt, or the message of the RangeError createBakeoff throws for a scene it refuses (a level the parser refuses, say). */
+function bakeoffOrReason(url: UrlParams): Bakeoff | string {
+  try {
+    return createBakeoff(bakeoffText, { seed: url.trialSeed ?? DEFAULT_TRIAL_SEED, font: fontFor(url.font).id, layout: url.layout ?? 'measured' });
+  } catch (err) {
+    return err instanceof RangeError ? err.message : String(err);
+  }
+}
 
 function boot(): void {
   mountCredits(document);
@@ -181,21 +204,25 @@ function boot(): void {
   let recOptions = options;
   /** ?font=<id>: a registered font's rows for the atlas (undefined: the shipped font). */
   const fontRows = __DEV_TOOLS__ && url.font !== null ? fontFor(url.font).rows : undefined;
-  /** ?bakeoff=1: the font-trial harness over the bakeoff scene. */
-  const bakeoff: Bakeoff | null =
-    __DEV_TOOLS__ && url.bakeoff ? createBakeoff(bakeoffText, { seed: url.trialSeed ?? DEFAULT_TRIAL_SEED, font: fontFor(url.font).id, layout: url.layout ?? 'measured' }) : null;
-  bakeoff?.select(0);
-  const level = bakeoff !== null ? bakeoffText : levelText;
   /** The font-trial keys (R, T), from Start. */
   let trialKeys: ((code: string) => boolean) | null = null;
   /** The start and pause dialog, mounted before the first kick. */
   let dialog: DialogUi | null = null;
-  /** The text screen: names the requirement instead of showing a blank canvas. It hides the whole shell, the dialog included. */
-  function textScreen(message: string): void {
+  /** The text screen: `why` (NO_WEBGL2 or NO_START), then `message`, instead of a blank canvas. It hides the whole shell, the dialog included. */
+  function textScreen(why: string, message: string): void {
     dialog?.dispose();
     shell?.setAttribute('hidden', '');
-    if (app !== null) app.textContent = `glyph needs WebGL2. ${message}`;
+    if (app !== null) app.textContent = `${why} ${message}`;
   }
+  /** ?bakeoff=1: the font-trial harness over the bakeoff scene, or why createBakeoff refused the scene: then the text screen says so. */
+  const trial = __DEV_TOOLS__ && url.bakeoff ? bakeoffOrReason(url) : null;
+  if (typeof trial === 'string') {
+    textScreen(NO_START, trial);
+    return;
+  }
+  const bakeoff: Bakeoff | null = trial;
+  bakeoff?.select(0);
+  const level = bakeoff !== null ? bakeoffText : levelText;
   stage.removeAttribute('hidden');
   // The key legend, for the whole session: before the stage is first measured, so its height is in the first layout and never resizes the stage later.
   // The dialog lists the same groups' player entries. A ?perf=1 run's is production's, so the grid it measures is too.
@@ -262,7 +289,7 @@ function boot(): void {
     },
     failed: (reason: string): void => {
       cancelWatchdog();
-      textScreen(reason);
+      textScreen(NO_WEBGL2, reason);
     },
   };
   /** Draws the last uploaded frame (after a restore or a replaced canvas). */
@@ -277,7 +304,7 @@ function boot(): void {
     stage.replaceChildren(fresh);
     const r = createRenderer(fresh, paletteFor(session?.options ?? options), events, fontRows);
     if (!r.ok) {
-      textScreen(r.reason);
+      textScreen(NO_WEBGL2, r.reason);
       return;
     }
     renderer = r.renderer;
@@ -293,7 +320,7 @@ function boot(): void {
   }
   const created = createRenderer(canvas0, paletteFor(options), events, fontRows);
   if (!created.ok) {
-    textScreen(created.reason);
+    textScreen(NO_WEBGL2, created.reason);
     return;
   }
   renderer = created.renderer;
@@ -309,7 +336,10 @@ function boot(): void {
       try {
         session = createSession({ level, seed: 0, layout: next, options, ...(url.perf ? { now: () => performance.now() } : {}), ...(bakeoff !== null ? { probe: bakeoff.probe } : {}), ...(__DEV_TOOLS__ ? { devFormats: DEV_FORMATS } : {}) });
       } catch (err) {
-        if (app !== null) app.textContent = err instanceof SessionError ? err.message : String(err);
+        // Nothing is left to lay out: stop measuring the stage first, so hiding it from inside the measurer's callback leaves
+        // no resize undelivered (a "ResizeObserver loop" error). Then the text screen, not #app alone: #shell covers it.
+        measurer.dispose();
+        textScreen(NO_START, err instanceof SessionError ? err.message : String(err));
         return;
       }
       if (__DEV_TOOLS__ && debugHudWanted(url)) hud = mountDebugHud(document);

@@ -1,2 +1,5 @@
+# The game reads text files raw (the levels through Vite's ?raw), and Git for
+# Windows would check them out with CRLF line ends: every text file is LF.
+* text=auto eol=lf
 # Vendored inputs are hashed byte for byte: never convert their line endings.
 vendor/** -text
