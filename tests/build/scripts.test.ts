@@ -12,12 +12,16 @@
 //
 // The test scripts run Vitest through tools/vitest-ci.ts, which gives it CI=1:
 // a missing golden fails instead of being written (plan: "Writing goldens").
-// golden:accept runs Vitest without it, to write them.
+// golden:accept runs Vitest without it, to write them. On POSIX the tool passes
+// on a signal sent to it alone, as npm passes its own SIGINT and SIGTERM on to
+// the script, and Vitest stops with its own code; the terminal's Ctrl+C, which
+// reaches the tool and Vitest at once, still stops Vitest with its own 130.
 //
 // The controls: the check flags each of the old test scripts and each kind of
-// script it guards against; Vitest run without the tool fails the fixture.
+// script it guards against; Vitest run without the tool fails the fixture; the
+// signal fixture's test waits a minute, so only a signal stops it in seconds.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -109,5 +113,62 @@ describe('tools/vitest-ci.ts', () => {
     const r = run(['node_modules/vitest/vitest.mjs', 'run', ...FIXTURE]);
     expect(r.status, r.out).toBe(1);
     expect(r.out).toMatch(/Tests {2}1 failed \(1\)/);
+  });
+
+  // POSIX only: Windows signals a process only by ending it (ChildProcess.kill calls TerminateProcess), and its
+  // console's Ctrl+C reaches every process in the console, Vitest too.
+  const STOP_MS = 10_000;
+  /**
+   * Runs the tool on the signal fixture, whose test waits a minute, sends `signal` to the tool alone or to its whole
+   * process group once Vitest has started, and gives the tool's exit code: null when it was killed, because Vitest
+   * had not started 40 s on or had not stopped STOP_MS after the signal.
+   */
+  const signalled = (signal: NodeJS.Signals, to: 'tool' | 'group'): Promise<{ code: number | null; out: string }> =>
+    new Promise((done) => {
+      // Detached: its own process group, as a terminal gives a command, which the test can end whole.
+      const tool = spawn(process.execPath, ['tools/vitest-ci.ts', '--root', 'tests/fixtures/vitest-ci-signal', '--no-cache'], { cwd: ROOT, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      // Never a pid of 0 or below: -0 would be this test's own process group.
+      const send = (sig: NodeJS.Signals, whole: boolean): void => {
+        if (tool.pid === undefined || tool.pid <= 0) return;
+        try {
+          process.kill(whole ? -tool.pid : tool.pid, sig);
+        } catch {
+          // It has ended.
+        }
+      };
+      let out = '';
+      let sent = false;
+      let timer = setTimeout(() => send('SIGKILL', true), 40_000);
+      const read = (chunk: Buffer): void => {
+        out += chunk.toString('utf8');
+        // Vitest prints RUN once its own signal handlers are in place.
+        if (sent || !out.includes(' RUN ')) return;
+        sent = true;
+        send(signal, to === 'group');
+        clearTimeout(timer);
+        timer = setTimeout(() => send('SIGKILL', true), STOP_MS);
+      };
+      tool.stdout.on('data', read);
+      tool.stderr.on('data', read);
+      tool.on('error', (err) => {
+        clearTimeout(timer);
+        done({ code: null, out: err.message });
+      });
+      tool.on('close', (code) => {
+        clearTimeout(timer);
+        done({ code, out: out.replace(/\u001b\[[0-9;]*m/g, '') });
+      });
+    });
+
+  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]] as const) {
+    it.skipIf(process.platform === 'win32')(`passes a ${signal} sent to it alone on to Vitest, as npm passes its own on: Vitest stops with its ${code} within ${STOP_MS / 1000} s`, async () => {
+      const r = await signalled(signal, 'tool');
+      expect(r.code, r.out).toBe(code);
+    });
+  }
+
+  it.skipIf(process.platform === 'win32')("the terminal's Ctrl+C, a SIGINT to the whole process group, reaches Vitest itself: it stops with its 130", async () => {
+    const r = await signalled('SIGINT', 'group');
+    expect(r.code, r.out).toBe(130);
   });
 });
