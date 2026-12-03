@@ -225,6 +225,10 @@ const T = Object.freeze({
     file: 'restart.e2e.test.ts',
     title: "the death opens the card on its frame: You died, the line, the prompt and Play again, focused; HP 0 AR 0; the frame the twin's, which Shift+C copies; Space and Escape do nothing",
   },
+  deadLockstep: {
+    file: 'restart.e2e.test.ts',
+    title: "in lockstep the death opens no card: the page's frames run on after it, the dialog stays closed, and Escape pauses as before",
+  },
   playAgain: {
     file: 'restart.e2e.test.ts',
     title: "Play again: Enter starts a new game at once, the fresh twin's at its tick, every door shut, KILLS 0 and HP 100 AR 0, the degrade step kept; idle, the player dies again, and a click on Play again does the same",
@@ -518,7 +522,7 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
     find: 'if (lockstep || session === null) {',
     replace: 'if (session?.ammoState === AMMO_DEAD) dialog?.die();\n    if (lockstep || session === null) {',
     breaks: "the death's check runs in lockstep too: an agent's clock meets the card",
-    test: T.death,
+    test: T.deadLockstep,
   },
   { id: 'dead-space', file: 'src/core/input/dialog.ts', find: " || (state === 'dead' && k.code === 'Space')", replace: '', breaks: 'Space closes the dead card: a player firing as they die skips it', test: T.deadCard },
   { id: 'hp-unwritten', file: 'src/web/ui/status.ts', find: 'hp.textContent = healthText(h, a);', replace: '', breaks: 'the HP counter is never written', test: T.deadCard },
