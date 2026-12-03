@@ -378,12 +378,14 @@ unknown intents before it).
 
 ## The --json tools
 
-Every tool but one prints one JSON object with `--json`
+Every tool but two prints one JSON object with `--json`
 (`{"ok":false,"reason":...}` on a usage or input error) and has distinct exit
-codes. 2 always means usage or unreadable input. The exception is
+codes. 2 always means usage or unreadable input. The exceptions are
 `tools/e2e-mutants.ts`, whose `--json` output is JSON lines: one object for
 the baseline, one per mutant and a summary (its usage errors are still one
-`{"ok":false,...}` object).
+`{"ok":false,...}` object), and `tools/vitest-ci.ts`, which hands all its
+arguments to Vitest (revised before Stage 2, on 2026-12-03, at the user's
+request).
 
 | tool | npm script | exit codes |
 |---|---|---|
@@ -400,6 +402,7 @@ the baseline, one per mutant and a summary (its usage errors are still one
 | `tools/flash-check.ts [--replay f]... [--layout id] [--mode color\|mono\|reduced] [--cells all\|surfaces] [--headroom] [--no-governor]` | `flash` (no `--replay`: the gate, below) | 0 PASS; 1 FAIL, or a negative control that passed; 3 WARN; 2 |
 | `tools/letter-screen.ts [--letters set \| --chosen]` | `letter-screen`, `letter-screen:gate` (`--chosen`: the shipped identity letters, `typeset/classes.ts`) | 0 report (and the chosen set passes the provisional gates); 1 the chosen set fails a gate; 2 usage or a non-candidate letter |
 | `tools/gate.ts <stage> [--only id,id] [--negative-control]` | `gate:stage1` (below) | 0 every scriptable check passes (the gate itself still waits on `pending_human`); 1 a check failed; 2 usage (no or unknown stage, unknown check or flag); 3 a stage not built yet |
+| `tools/vitest-ci.ts [vitest run arguments]` | `test`, `test:browser`, `test:e2e`, `test:e2e:chromium`, `test:e2e:webkit` (below, Browser tests) | Vitest's; 1 a signal ended Vitest; 2 Vitest cannot start |
 | `tools/e2e-mutants.ts [--only id,id] [--engine chromium\|webkit]` | `e2e:mutants` (below, End-to-end tests; `--json` gives JSON lines) | 0 the baseline passed and every mutant was killed; 1 a mutant survived or the baseline failed; 2 usage, a failed build, or a test that did not run as named |
 
 `gate:stage2` and `gate:stage3` still print "not yet implemented" (exit 3).
@@ -860,6 +863,13 @@ and draws its glyph in `fg`.
 ## Browser tests
 
 `npm test` is Node only (the `unit` and `determinism-node` Vitest projects).
+The test scripts run `vitest run` through `tools/vitest-ci.ts`, which sets
+CI=1: a missing golden or snapshot fails instead of being written, `test.only`
+fails the run, and the browsers run headless. A script never starts with
+`CI=1` or quotes an argument in single quotes: npm runs it through cmd.exe on
+Windows, which takes `CI=1` for a command and keeps single quotes
+(`tests/build/scripts.test.ts`; revised before Stage 2, on 2026-12-03, at the
+user's request).
 `npm run test:browser` runs the `browser` project headless in Chromium and
 WebKit through Playwright (`-- --browser=chromium` or `-- --browser=webkit` for
 one; `npx playwright install chromium webkit` once):
