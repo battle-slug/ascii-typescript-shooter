@@ -11,7 +11,7 @@ export const Pause = Object.freeze({
   hidden: 0b00001,
   /** The WebGL context is lost, until the restore presents. */
   ctxLost: 0b00010,
-  /** The start and pause dialog is up (web/ui/dialog.ts): from load until Start, and after Esc, a blur or a hide. */
+  /** The start and pause dialog is up (web/ui/dialog.ts): from load until Start, and after Esc, a blur, a hide or a death. */
   user: 0b00100,
   /** The copy fallback is open (web/ui/copy.ts). */
   modal: 0b10000,

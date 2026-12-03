@@ -3,8 +3,11 @@
 // behind __DEV_TOOLS__, and tests/build/dist.test.ts checks the built page).
 //
 //   session              the live Session (core/session.ts)
-//   start()              the start and pause dialog's button (ui/dialog.ts): Start, or
-//                        Resume after a pause. Until then clock.paused is true and
+//   start()              the start and pause dialog's button (ui/dialog.ts): Start,
+//                        Resume after a pause, or Play again after a death (the
+//                        dead card opens on the page's own loop only, never in
+//                        lockstep; Play again makes a new Session, which session
+//                        then reads). Until then clock.paused is true and
 //                        advance() returns 0, as while the page is hidden
 //   clock                pause(), resume(), advance(ticks, intent?): in lockstep
 //                        (`&lockstep=1`) the only thing that runs ticks, one typeset each.
@@ -13,9 +16,9 @@
 //                        whose first tick in a call takes the latched presses, so
 //                        advance(1, 'keys') is one 60 Hz frame
 //   read()               the page's state: the tick, the pause mask and its reasons,
-//                        the dialog's state, the keyboard's queued input and
-//                        session.state(); a fresh JSON-safe object on each call,
-//                        which never steps or renders
+//                        the dialog's state ('dead' while the dead card is up), the
+//                        keyboard's queued input and session.state(); a fresh
+//                        JSON-safe object on each call, which never steps or renders
 //   frameText()          the current frame as copy text
 //   copy()               copies the frame text through ui/copy.ts (Shift+C's path);
 //                        resolves with the text, or rejects when the fallback opened
@@ -50,7 +53,7 @@ export interface AgentRead {
   readonly mask: number;
   /** The mask's reasons, one flag each: the dialog, the copy fallback, a hidden page, a lost WebGL context. */
   readonly pause: { readonly user: boolean; readonly modal: boolean; readonly hidden: boolean; readonly ctxLost: boolean };
-  /** The start and pause dialog: 'start' or 'paused' while it is up, null while playing. */
+  /** The start and pause dialog: 'start', 'paused' or 'dead' while it is up, null while playing. */
   readonly dialog: DialogState | null;
   /**
    * The keyboard's input queued for the next tick (core/input/controls.ts): the game keys held, in press order, the
