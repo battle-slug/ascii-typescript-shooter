@@ -190,13 +190,46 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
 | `strafe` | a multiple of 1/8 from −1 to 1 | the step screen-right this tick (negative: left), as a fraction of `PLAYER_WALK_PER_TICK`: −1 and 1 a walk left or right, 0 none, 0.5 half a walk. The keyboard strafes half a walk (`KEY_STRAFE_SLOW`) without Shift and a whole walk with either Shift key held; `Session.step` rejects anything else (a string, NaN, 0.3, 1/16, 2). A replay with a fractional strafe is written `intent=v4` |
 | `turnBam` | Int32 | turn this tick in BAM, 2^32 per full turn; positive turns right (screen-right). The keyboard turns `KEY_TURN_BAM_PER_TICK` = 23,860,929 a tick (120°/s) with either Shift key held (revised before Stage 2, on 2026-11-26, at the user's request). Without Shift a held turn key starts fine and speeds up, by the ticks it has been held (`src/core/sim/input.ts keyTurnBam`): `KEY_FINE_TURN_BAM_PER_TICK` = 795,364 a tick (4°/s) for its first `KEY_FINE_TURN_TICKS` (8) ticks, then a straight ramp over `KEY_TURN_RAMP_TICKS` (24) ticks to `KEY_SLOW_TURN_BAM_PER_TICK` = 7,953,643 (40°/s), which it keeps: 90° in 2.55 s. A quarter turn is 1,073,741,824 |
 | `fire` | 0, 1 | fire the selected weapon while held (weapon 1 every `RIFLE_PERIOD_TICKS`, 6, for 1 ammo; weapon 2 every `LAUNCHER_PERIOD_TICKS`, 40, for 5), if there is ammo; with weapon 3 strike with the fist every `FIST_PERIOD_TICKS` (20) at any ammo (revised before Stage 2, on 2026-11-26, at the user's request): the blow lands at once on the creature the rifle would hit (`aimTarget`: the nearest live one in front whose centre lies within its radius of the aim ray) when it stands within `FIST_REACH` (1 cell) along the aim, for `FIST_DAMAGE` (10), so 2 blows kill a gunner and 3 a spitter. A strike spends no ammo and is no shot: no shot report, trace, muzzle light or noise (a creature it hurts is alerted). The player walks and turns through it, as through any shot. One cooldown serves every weapon, so a switch never skips the recovery of the shot just fired: after a launcher shot the rifle first fires 40 ticks later (the weapon view draws it lowered meanwhile). A launcher shot that finds all `MAX_PROJECTILES` (64) projectile slots in use is not fired: no ammo is spent, no cooldown starts, and there is no muzzle light, kick or shot report; a held fire tries again on the next tick |
-| `use` | 0, 1 | use, edge-triggered: a tick with 1 after a tick with 0 uses the first door, lift or switch within `USE_REACH` ahead |
+| `use` | 0, 1 | use, edge-triggered: a tick with 1 after a tick with 0 uses the first door, lift or switch within `USE_REACH` ahead. A locked door opens only while its key is held, and the use that opens it takes that key, on the use's own tick; a door, once opened, stays open for the rest of the session, so a use at an open door, like a refused one, does nothing and takes nothing; a switch drives every door or lift linked to it and takes no key (revised before Stage 2, on 2026-12-03, at the user's request; below, Doors and keys) |
 | `weapon` | 0, 1, 2, 3 | weapon select (0 = no change): 1 the rapid-fire hitscan, 2 the projectile launcher, 3 the fist (revised before Stage 2, on 2026-11-26, at the user's request). 2 under `LAUNCHER_AMMO` (5) rounds is refused, and the weapon in hand stays; a launcher left under 5 rounds by its shot becomes the rifle on the next live tick (`sim/actors.ts selectWeapon`), lowered and rising as after any swap. Nothing switches back, and nothing selects the fist but 3 |
 | `toggleImmortal` | 0, 1, or absent (0) | immortal mode's toggle, edge-triggered like `use`: a tick with 1 after a tick with 0 turns the mode on or off, first in its tick, so a hit or a pickup later in the same tick already sees it. While on, nothing changes health or armor (revised before Stage 2, on 2026-11-26, at the user's request), so the player cannot die and leaves the mode with the health and armor it entered with. No hit lowers them, but every shot still lands (a projectile is consumed, a gunner's hit is in `state().hits`). No health or armor pickup is taken: it stays on the floor, as a health pickup does at full health and an armor pickup at full armor (`state().pickups` lists it as not taken), and the switch-off tick, mortal from its start, takes one the player stands on. Ammo pickups, keys and drops are taken as usual. Turning it off leaves health and armor as they are. Off at every session start; a dead player's toggle does nothing. Each switch-on starts the hit count and the would-be health of the label's stats again, from the health at that switch-on (the hit record's ledger). A batch that repeats one intent (`step` with a list, `advance(n)`, a replay's `xN`) toggles once: two toggles need a tick with 0 between them |
 
 The sim runs at 60 ticks a second. Yaw 0 faces east (+x); y grows south.
 `toggleImmortal` is optional, so an intent written before it is still valid;
 `Session.step` rejects any value but 0, 1 or absent.
+
+**Doors and keys** (revised before Stage 2, on 2026-12-03, at the user's
+request; origin R24; `sim/world.ts`, step 2 of `sim/state.ts`'s tick,
+`sim/actors.ts takePickups`):
+- **A door, once opened, stays open** for the rest of the session, until the
+  page reloads or closes, whether a use or a switch opened it and whether or
+  not anyone went through it. In `state().movers` a door's phases are
+  `rest`, `active` (rising `DOOR_SPEED` a tick) and `open`, which it enters at
+  its full travel and never leaves: an open door does nothing on any later
+  tick, and a use or a switch leaves it as it is. A lift's are `rest`,
+  `active`, `wait` and `returning`, as before: it waits `LIFT_WAIT_TICKS` at
+  its bottom, a use re-arms the wait, and it lowers again rather than rise
+  into a body. Only the player opens a door (creatures, projectiles and the
+  map never do), and nothing restarts a session.
+- **The use that opens a locked door takes its key**: `useCell` returns the
+  key bits held after the use and `stepSim` stores them in `sim.keys`, in
+  step 2 of the tick of the press, before step 4 raises the door and step 9
+  takes the pickups. So the state after that tick holds the key gone from
+  `state().player.keys` (`Tag.key1` 8, `key2` 16, `key3` 32) and the door
+  `active` at `DOOR_SPEED`. A refused press, a press at a door already rising
+  or open, a plain door, a lift and a switch take no key. Production shows no
+  held key; dev and preview builds show a used key in the debug line
+  (`web/debug-hud.ts`: `K-2-` becomes `K---`, refreshed every 6 ticks).
+- **A key of a kind already held stays on the floor** (`takePickups`), in
+  normal and in immortal mode, until the held one has been used; it is taken
+  then, so no key is lost and each key pickup opens one door. Every committed
+  level has a key of its own, within reach, for each locked door
+  (`tests/level/keys.test.ts`).
+- **1,000 openings a run allocate nothing** (`tests/sim/door-open-calls.ts`,
+  three in four of them locked doors opened with their keys, run by
+  `tests/sim/world.test.ts` in a process of its own with its control): no
+  alloc-check case presses use in its measured window, so this is the
+  openings' allocation check.
 
 **Drops, the refill and the kill count** (revised before Stage 2, on 2026-11-26, at the user's request;
 `sim/actors.ts`, steps 9 and 9b of `sim/state.ts`'s tick; the switch is the
@@ -208,8 +241,11 @@ The sim runs at 60 ticks a second. Yaw 0 faces east (+x); y grows south.
   from the kill's own tick, never expires and is taken as an ammo pickup is:
   within 0.5 cells of the player's centre (its radius plus `PICKUP_RADIUS`),
   in 2D, after the level's pickups and in creature order, left on the floor
-  at `AMMO_MAX` (200) and clamped to it below; a shut door over its cell holds
-  it until the door opens. The drop is the dead creature's own slot: it
+  at `AMMO_MAX` (200) and clamped to it below. No door shuts over a drop,
+  since an opened door stays open (revised before Stage 2, on 2026-12-03, at
+  the user's request; above, Doors and keys): only a restored state can hold
+  one under a shut door, which keeps it until the door opens. The drop is the
+  dead creature's own slot: it
   exists while the creature is dead and its taken byte is 0, at the death
   point (`ActorState.dX`, `dY`, derived from the body and never encoded). It
   joins `state().pickups` and the `PickupView` (entity `pickupId(a, nPickups +
@@ -248,6 +284,23 @@ restore) refuses: no tick can reach one (revised before Stage 2, on 2026-11-26, 
 before it (version 4) is refused all the same, since the shot record, the hit
 record and then immortal mode's ledger moved snapshots on (The Session,
 above).
+
+The doors' rule (revised before Stage 2, on 2026-12-03, at the user's
+request; above, Doors and keys) adds no byte either. `open` is the value 4
+in a mover record's phase byte (byte 16 of its 24), and a used key clears
+its bit in the header's byte 53, the keys held. `decodeSimInto` (so every
+restore) refuses, as `bad mover k` with the sim untouched, a mover record no
+tick can give: a phase over 4, a lift at 4, a door waiting or returning (2
+or 3), a door with a timer, a door open short of its full travel, a mover at
+rest with travel, a travel outside 0 to its span, or a cell whose restored
+height is not the one its travel gives. An open door never writes its cells
+again, so one restored shut would stay shut. A snapshot from before doors
+stayed open that holds a waiting or closing door is refused for it. A sim
+state from before doors stayed open whose doors are at rest or rising
+restores, and a rising door latches open; a build from before refuses a
+state with an open door. So `SIM_STATE_VERSION` stays 3 and
+`SNAPSHOT_VERSION` 7, but the sim column of door-use, lift-ride and
+key-doors moved (below, Replays).
 
 ## Replays
 
@@ -300,16 +353,20 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
   stream stays as it was; a build that reads only v1 to v3 rejects such a file
   at line 1.
 - Committed replays: `turn-sweep` (turning in place), `walk-route` (lit room to
-  the corridor), `door-use` (the mech-room door), `lift-ride` (through the door,
-  ride the mech-room lift up, walk off at z 16), `key-doors` (revised before
-  Stage 2, on 2026-11-28, at the user's request; `intent=v2`, 1,701 ticks,
-  recorded by `tools/bots/key-doors.ts`: immortal from tick 1, down the
-  corridor into the keys room, key 2 taken on tick 708, a use at the `!` door
-  refused on 853 with key 1 not held, the `?` door opened on 944, into its
-  closet and out, a full turn at the keyboard's Shift rate beside the doors
-  while the `?` door shuts fully, backwards north facing them, and a last
-  sweep: the one committed run with a key door, a key taken and a door shut
-  again), `warn-at-tick-100` (the
+  the corridor), `door-use` (the mech-room door, open from tick 202 to the
+  end: revised before Stage 2, on 2026-12-03, at the user's request),
+  `lift-ride` (through the door, ride the mech-room lift up, walk off at z
+  16), `key-doors` (revised before Stage 2, on 2026-11-28, at the user's
+  request; `intent=v2`, 1,701 ticks, recorded by `tools/bots/key-doors.ts`:
+  immortal from tick 1, down the corridor into the keys room, key 2 taken on
+  tick 708, a use at the `!` door refused on 853 with key 1 not held, the `?`
+  door opened on 944 by a use that takes key 2, into its closet and out, a
+  full turn at the keyboard's Shift rate beside the doors, backwards north
+  facing them, and a last sweep: the one committed run with a key door, a
+  key taken, and a key used up at its door, which then stays open, open
+  from 959 to the end; revised before Stage 2, on 2026-12-03, at the user's
+  request: until doors stayed open the `?` door shut fully during the turn),
+  `warn-at-tick-100` (the
   dim-room gunner's warning begins at tick 100, its shot lands at 115),
   `crowd-alert` (fight to the crowd pen, then one shot alerts all 7 penned
   creatures on one tick; 1,080 ticks, recorded by an aim-and-walk script),
@@ -339,6 +396,18 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
   message naming v2, and `npm run golden:accept` rewrites one). On a mismatch
   the test names the first divergence (tick and layer, `map` after the planes)
   and writes the frames there to `tests/.out/`.
+- **Where doors stay open** (revised before Stage 2, on 2026-12-03, at the
+  user's request; above, Doors and keys), three hash files moved, in two
+  re-blesses, each with a scripted check that printed nothing (the latch's,
+  then the key's): door-use's and lift-ride's sim column alone, 268 rows
+  (ticks 202-469) and 314 (202-515), since their door, open from 202, never
+  moved after 202 before either (a body reopened it on the tick it turned
+  to close); and key-doors', its sim column from 944, where key 2 is used up
+  (758 rows), its glyph, fg and semantic columns on 391 rows (1113-1166,
+  1231-1529 and 1613-1650), where its open `?` doorway is in view, and its
+  map column from 1125 (577 rows), where that door used to rest shut. The
+  four session goldens' `tuning=` line moved once, since `DOOR_WAIT_TICKS`
+  left `TUNING`; the rule moved no other hash file, replay intent or golden.
 - `src/core/replay/run.ts` runs a replay: `runReplay(replay, levelText, { to, onTick })`.
 
 ## tools/play.ts
@@ -435,9 +504,12 @@ controls). To change one of these replays, change its bot and re-record.
   request): the bare sim on the test level, seed 42, immortal from the first
   tick: out of the lit room, down the corridor into the keys room, onto key
   2, facing the three locked doors, a use at the `!` door (refused, key 1 not
-  held), a use at the `?` door, which opens, into its closet (its ammo taken)
-  and out, a full turn at `KEY_TURN_BAM_PER_TICK` beside the doors while the
-  `?` door shuts fully, backwards north, and a last sweep. Each walk is a
+  held), a use at the `?` door, which opens and takes key 2, into its closet
+  (its ammo taken) and out, a full turn at `KEY_TURN_BAM_PER_TICK` beside the
+  doors, the `?` door open, backwards north, and a last sweep (revised before
+  Stage 2, on 2026-12-03, at the user's request: the `?` door, open from 959,
+  stays open to the end, where it shut fully during the turn before). Its
+  intents are the same under both rules. Each walk is a
   snap turn to the next point and up to 10 ticks straight at it, planned from
   the sim's own state. 1,701 ticks.
 
@@ -547,11 +619,17 @@ controls). To change one of these replays, change its bot and re-record.
     pins and on 9- and 10-row grids, they never meet the centre, the aim
     mark, the weapon, the map's square or each other, the signal stays above
     the counter and left-aligned with it, and on grids of 9 rows or more they
-    meet no edge mark but on 106x9 at scale 1, where the signal's top reaches
-    5 px into the last warn slot's mark cell in column 0
-    (`tests/gl/status.browser.test.ts`). They can sit over a few cells of the
-    view's bottom left: measured over every tick of the 10 committed replays
-    on the 29 measured pages' grids, under the counter creature bodies (feet),
+    meet no edge mark but on the 9-row grids at scale 1 (stages 108 to 119 px
+    tall), where the signal's top reaches into the last warn slot's mark cell
+    in column 0, at most 8 px with 12 px text (640x144, the worst; 5 px at
+    640x150) and 3 px with 10 px (`tests/gl/status.browser.test.ts`, at ten
+    widths from 360 to 1199 px, every such height; revised before Stage 2, on
+    2026-12-03, at the user's request: this named 106x9 alone). Out of that
+    sweep's scope: views under 360 px, and the 9-row grids under 452 px wide,
+    where the one-line signal meets the weapons' footprints. They can sit
+    over a few cells of the view's bottom left: measured over every tick of
+    the 10 committed replays on the 29 measured pages' grids, under the
+    counter creature bodies (feet),
     a pickup, a projectile or a trace, a creature's letter in 14 cells (14
     frames, Chromium's geometry; 15 in WebKit's), and door, lift and key-door
     cells; the signal shows only in the dry run, over bodies and in 10 cells
@@ -1006,7 +1084,13 @@ runs them). They are Node tests that drive the built page through the
   button; the resume drops it all; Space, Enter and NumpadEnter resume;
   a repeat does not pause; Shift+Esc does), `move` (WASD and the arrows),
   `fire-use` (Space's shots, the hit on gunner 1 and a wall shot frame by
-  frame, E at the mech-room door), `chords`, `weapon` (1 and 2; the rifle
+  frame, E at the mech-room door; and, revised before Stage 2, on 2026-12-03,
+  at the user's request, the doors' rule: E at the mech-room door and 200
+  idle ticks, the door open at its full travel from its 16th tick to the
+  last and its leaf never back in the view; E at the `?` door holding key 2,
+  `state().player.keys` from 16 to 0 on that tick, the debug line `K-2-`
+  before and `K---` within 6 ticks, and E again at the open door changing
+  nothing), `chords`, `weapon` (1 and 2; the rifle
   lowered after a launcher shot, rising to rest, firing 40 ticks after it: the
   shared cooldown), `immortal` (Shift+I, its label and status line, one DOM
   write a toggle, and its stats: `HITS 1` / `HP 94` at gunner 1's hit,
@@ -1059,7 +1143,10 @@ runs them). They are Node tests that drive the built page through the
   on screen equal to the CPU mirror in colour, mono and `?cvd=p`. `prod`
   walks the production build's pumped loop to the mech-room door by real
   keys: the door framed, its region and the map's square the mirror of a
-  Node twin's frame, and E opening it, every frame the twin's.
+  Node twin's frame, and E opening it, every frame the twin's; and (revised
+  before Stage 2, on 2026-12-03, at the user's request) 200 frames from E
+  the door's region still differs from its shut look and is the twin's,
+  its door open.
 - **At every step** the aim mark is checked (in `start`, `paused` and after
   every advance: both cells hold it, and the text shows it where it wins the
   composite), and after every keyboard tick that fires, the next frame holds
@@ -1075,7 +1162,7 @@ runs them). They are Node tests that drive the built page through the
   (`render/frag-mirror.ts`), ink against black; under the Digit2 key-eater the
   launcher's do not.
 - **The mutants** (`npm run e2e:mutants`, `tools/e2e-mutants.ts`; `-- --only
-  id,id`, `-- --engine webkit`, `-- --json`): 74 source mutants, each one
+  id,id`, `-- --engine webkit`, `-- --json`): 76 source mutants, each one
   exact string replaced in one module (a binding swapped, the Shift+I rule,
   the immortal guard, main.ts's resume drop, its shared keyboard tick and
   frame()'s own first-tick flag, the pause gate, the pause key, the dialog's click and its
@@ -1101,7 +1188,10 @@ runs them). They are Node tests that drive the built page through the
   it, the page never uploading it, the rooms two away cut short, the yaw's
   sine negated, the shut test inverted, a 20% share, the upload behind
   `__DEV_TOOLS__`) and the doors (the door look never run, key 2's sign in
-  door brown, no posts, the open height from the live grid). Each is
+  door brown, no posts, the open height from the live grid); and, revised
+  before Stage 2, on 2026-12-03, at the user's request, the doors' rule (an
+  opened door turning back at its full travel, and the use that opens a
+  locked door keeping its key, both in `sim/world.ts`). Each is
   built into a preview of its own, or a production page for the four
   behind `__DEV_TOOLS__`, by a transform plugin that fails the build
   unless the string occurs exactly once in its module, served, and the one e2e
@@ -1110,7 +1200,8 @@ runs them). They are Node tests that drive the built page through the
   when one survives or the baseline fails, 2 for a build error or a test that
   did not run as named. `tests/tools/e2e-mutants.test.ts` checks the strings
   without building. About five and a half minutes in Chromium and three in
-  WebKit, with other work running (2026-11-28; `docs/testing/e2e.md`).
+  WebKit, with other work running (340 s and 192 s for the 76: revised
+  before Stage 2, on 2026-12-03, at the user's request; `docs/testing/e2e.md`).
 - **CI**: the chromium job runs `test:e2e:chromium` right after its browser
   tests, then `e2e:mutants -- --json`; the webkit job runs `test:e2e:webkit`
   after its own (`tests/build/ci-workflow.test.ts` requires the three steps).
@@ -1138,9 +1229,13 @@ before Stage 2, on 2026-11-26, at the user's request), walk-route with every
 other strafe tick half a walk, so the step's intent check reads whole and
 half strafes in one stream; `key-doors` at 60 (revised before Stage 2, on
 2026-11-28, at the user's request), whose first pass, in the warm-up, draws
-the doors and the map through a key, a refused use and the `?` door opening
-and shutting, and whose looped second pass turns immortal mode off, so its
-player dies before the window, which then shows no door; and `stress-arena`
+the doors and the map through a key, a refused use and the `?` door opening,
+open from then on (revised before Stage 2, on 2026-12-03, at the user's
+request: it shut again before doors stayed open), and whose looped second
+pass turns immortal mode off, so its player dies before the window, which
+then shows no door (the door pass's allocation check is
+`tests/render/door-look.test.ts`'s 30,000 `drawDoors` calls, and the
+openings' `tests/sim/door-open-calls.ts`, above); and `stress-arena`
 with a layout change to the tallest preset during the warm-up. The refill puts rifle shots
 into stress-arena's windows too (dry from tick 1,004 of the looped stream).
 Per typeset the tool reads what main.ts reads, `hurtBorder`, `immortal`,
@@ -1437,6 +1532,10 @@ plain wall beside it, and a locked door shows which key opens it.
 - **So roles 2 to 5 appear in frames** (the semantic plane, `frame('annotated')`,
   the hash files' glyph, fg and semantic columns), and copy as text includes
   the doors' glyphs, as it includes every cell of the 3D view.
+- **Once opened, open** (revised before Stage 2, on 2026-12-03, at the
+  user's request; above, Doors and keys): a door stays open for the rest of
+  the session, so its leaf, a locked door's sign among them, never comes
+  back, and its frame stands round the gap from then on.
 - **No state:** the look is a function of the cast, the live grid and the
   pristine heights, so a door mid-opening leaves no residue and a restore at
   any tick draws the same doors (`tests/session/doors.test.ts`, every tick
@@ -1526,7 +1625,11 @@ copy, the frame goldens, the plane hashes and the R3 lint never see it.
   - over every cell at depth 3 or less: each side that faces rock in the
     pristine level as a 1-px line in stone shade 2, and a shut door (its
     ceiling at its floor in the live grid) filled in wood shade 2, its sides
-    and lines 1/(2k) of a cell apart; an open door is a gap;
+    and lines 1/(2k) of a cell apart, then every pixel still black whose
+    centre, taken back to the world, lies inside the turned cell (revised
+    before Stage 2, on 2026-12-03, at the user's request: from some spots and
+    headings a pixel between two lines stayed black); an open door is a gap,
+    for good once opened;
   - then, each upright in a 1-px black halo and each later one clipping the
     earlier where they meet: the untaken pickups at depth 2 or less (`+`
     health, `=` ammo, a drop too, a shield armor, in pickup shade 1; keys 1-3
@@ -1575,12 +1678,16 @@ copy, the frame goldens, the plane hashes and the R3 lint never see it.
 - **The map's goldens** (`tests/golden/map/<scene>.map.txt`, written by
   `golden:accept` in Node with `dev-formats.ts mapGolden`, compared in Node
   and both browsers): `map-format=1`, then `replay=<name> tick=<n>
-  layout=<preset> size=<side> k=<font px a world cell, '-' with no map>`,
-  then `size` lines of `size` characters, `.` black and else the base-64
-  digit of the palette entry. Seven scenes: `start.pixel4a-portrait` and
-  `-landscape` (turn-sweep at tick 0), `stress-arena.reduced-flash` and
-  `-motion` (tick 60), `turn-sweep.tick-100`, `crowd-alert.tick-930` and
-  `door-use.tick-205` (the door open). Beside them
+  layout=<preset, or custom for a stage size> size=<side> k=<font px a
+  world cell, '-' with no map>`, then `size` lines of `size` characters, `.`
+  black and else the base-64 digit of the palette entry. Eight scenes:
+  `start.pixel4a-portrait` and `-landscape` (turn-sweep at tick 0),
+  `stress-arena.reduced-flash` and `-motion` (tick 60),
+  `turn-sweep.tick-100`, `crowd-alert.tick-930`, `door-use.tick-205` (the
+  door open) and `door-use.tick-150.1366x216` (revised before Stage 2, on
+  2026-12-03, at the user's request: the 1366x216 stage's 9-row grid, its
+  36-px map at 2 font px a world cell, the mech-room door shut ahead, its
+  header's layout `custom`). Beside them
   `tests/golden/map/rooms-<level>.txt` pictures each committed level's kinds
   (`map-rooms-format=1`), and `tests/golden/render/map.pixels.txt` draws a
   plate of every mark through the mirror at 2× and 3×.
@@ -1747,7 +1854,11 @@ copy, the frame goldens, the plane hashes and the R3 lint never see it.
   where on tick 238 the lift's top `~`, darker than the wall's `%` it
   replaces, completes a fall from the extreme a warning's edge mark left in
   that cell from tick 58. Their control, each door cell a reverse-video `#`,
-  FAILs key-doors at all three monitors (12 a second).
+  FAILs key-doors at 12, 12 and 14 a second (N_thr 9, 3 and 1; revised
+  before Stage 2, on 2026-12-03, at the user's request: at N_thr 1 on tick
+  1635 of the last sweep, where the `?` doorway, open for good, crosses the
+  view as its posts and lintel; 12 a second, on tick 1545, when that door
+  shut again).
 - **The gate** (`npm run flash`): every committed replay (the dry run among
   them since 2026-11-25, key-doors since 2026-11-28: 510 runs) on every preset in
   colour, mono and reduced-flash, every cell (scene and overlay) against the
