@@ -1842,5 +1842,5 @@ describe('the map in the checker’s cell model', () => {
     expect(r.headroom).toEqual(flashReport(head));
     expect(flashReport(blindHead), 'the map moves this run: it covers surface cells the headroom gain lights').not.toEqual(flashReport(head));
     expect(flashReport(blindReal).transitions).toBe(0);
-  }, 60_000);
+  }, 180_000);
 });

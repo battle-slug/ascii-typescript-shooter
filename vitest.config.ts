@@ -61,6 +61,10 @@ export default defineConfig({
   test: {
     exclude: ['tests/fixtures/**', 'node_modules/**'],
     sequence: { sequencer: BackendFirst },
+    // No test gets Vitest's 5 s default: a test that takes 2 or 3 s on a fast
+    // machine can pass it on a slower one (a Windows laptop whose scanner reads
+    // each file a test opens). The browser and e2e projects set their own.
+    testTimeout: 60_000,
     projects: [
       {
         extends: true,
