@@ -36,18 +36,29 @@
 //   changes, never per frame, and so also follows a re-wrap of its text at a
 //   width that keeps the grid. Their places are set once, at mount: no frame
 //   writes a label's style.
+// - The HP counter (#glyph-health; R22's stand-in for #4's HUD, at the user's
+//   request: the player dies and the card says so): HP h AR a, the Session's
+//   health (never below 0) and armor, so the player sees the health fall
+//   before the dead card says it ran out. The kill counter's style, at the
+//   view's top left, 4 px in; in dev and preview builds 24 px down, under the
+//   debug line (debug-hud.ts, fixed at the page's top left), 4 px down in
+//   production. A plain element, never announced, like the kill counter.
+//   showHealth() compares two integers and writes the text only when one
+//   changed; main.ts shows it with the first frame, at the first layout.
 // - z-index 15, IMMORTAL's layer: over the stage and #hint, under the start
 //   and pause dialog (20), the bottom dev bars (25, dev and preview builds) and
-//   the copy UI (30 and 40). The top left stays the dev HUD's.
+//   the copy UI (30 and 40). The dev HUD's line keeps the top left's first
+//   24 px.
 // - Built with createElement and textContent and styled through the CSSOM, as
 //   the CSP requires (no style attributes, no HTML strings).
 
-import { AMMO_OFF, ammoShown, ammoText, killsText, SAID_NONE, statusSaid, statusSays } from '../../core/input/status.ts';
+import { AMMO_OFF, ammoShown, ammoText, healthText, killsText, SAID_NONE, statusSaid, statusSays } from '../../core/input/status.ts';
 import { LABEL_STYLE, STATUS_STYLE } from './immortal.ts';
 
 export const KILLS_ID = 'glyph-kills';
 export const AMMO_ID = 'glyph-ammo';
 export const AMMO_STATUS_ID = 'glyph-ammo-status';
+export const HEALTH_ID = 'glyph-health';
 
 /** The labels' gap from the view's edges, above #hint and from each other, in CSS px. */
 const INSET = 4;
@@ -59,10 +70,12 @@ const BORDER = 1;
 export interface StatusUi {
   /** Shows the kill count and the signal's state (Session.kills, Session.ammoState); writes only what changed. */
   show(kills: number, ammoState: number): void;
+  /** Shows the HP counter (Session.health, Session.armor); writes only when one changed. */
+  showHealth(health: number, armor: number): void;
   dispose(): void;
 }
 
-/** Mounts the counter (KILLS 0), the signal (hidden) and its status line into `host` (main.ts: #view), and lifts the labels above `hint` while it shows. */
+/** Mounts the HP counter, the kill counter (KILLS 0), the signal (hidden) and its status line into `host` (main.ts: #view), and lifts the bottom labels above `hint` while it shows. */
 export function mountStatus(host: HTMLElement, hint: HTMLElement | null): StatusUi {
   const doc = host.ownerDocument;
   const label = (id: string): HTMLElement => {
@@ -71,6 +84,9 @@ export function mountStatus(host: HTMLElement, hint: HTMLElement | null): Status
     Object.assign(el.style, LABEL_STYLE, { bottom: `var(--status-bottom, ${INSET}px)`, fontSize: 'var(--status-font, 12px)', lineHeight: `${LINE}` });
     return el;
   };
+  // The HP counter, top left: under the debug line in dev and preview builds.
+  const hp = label(HEALTH_ID);
+  Object.assign(hp.style, { left: `${INSET}px`, top: __DEV_TOOLS__ ? '24px' : `${INSET}px`, bottom: '' });
   const counter = label(KILLS_ID);
   counter.style.left = `${INSET}px`;
   counter.textContent = killsText(0);
@@ -84,7 +100,7 @@ export function mountStatus(host: HTMLElement, hint: HTMLElement | null): Status
   status.id = AMMO_STATUS_ID;
   status.setAttribute('role', 'status');
   Object.assign(status.style, STATUS_STYLE);
-  host.append(counter, signal, status);
+  host.append(hp, counter, signal, status);
   // A probe over the hint's box, one level below #stage: main.ts shows and hides the hint inside its ResizeObserver on
   // #stage, so an observation of the hint itself (as deep as #stage) would wait a frame, with the browser's "loop
   // completed with undelivered notifications" error; the probe's is delivered in the same loop.
@@ -99,7 +115,15 @@ export function mountStatus(host: HTMLElement, hint: HTMLElement | null): Status
   let kills = 0;
   let state = AMMO_OFF;
   let said = SAID_NONE;
+  let health = -1;
+  let armor = -1;
   return {
+    showHealth(h, a) {
+      if (h === health && a === armor) return;
+      health = h;
+      armor = a;
+      hp.textContent = healthText(h, a);
+    },
     show(k, s) {
       if (k !== kills) {
         kills = k;
@@ -119,6 +143,7 @@ export function mountStatus(host: HTMLElement, hint: HTMLElement | null): Status
       lift?.disconnect();
       probe.remove();
       host.style.removeProperty('--status-bottom');
+      hp.remove();
       counter.remove();
       signal.remove();
       status.remove();

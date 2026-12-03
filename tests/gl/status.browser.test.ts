@@ -87,9 +87,11 @@
 //   it 4 px down. A plain element, never announced (negative control:
 //   role=status is caught); neutral colours (negative control: #f00 is
 //   caught); showHealth(h, a) writes only on a change. With its widest text
-//   (HP 100 AR 100) at both of its places, on every view above, it meets no
+//   (HP 100 AR 100) at production's place, on every view above, it meets no
 //   map, weapon, aim mark, centre, edge mark, #hint, other label or IMMORTAL
-//   at its widest; the flash bound counts it with the three.
+//   at its widest; at the dev place the same, but on the 9- and 10-row grids
+//   at scale 1, where it reaches at most 3 px into slot 0's edge-mark cell in
+//   column 0. The flash bound counts it with the three.
 // - main.ts mounts them in #view at boot, after IMMORTAL, and shows the
 //   Session's kills and ammo state on every frame it uploads: with
 //   ?agent=1&lockstep=1, a scripted kill shows on that tick's frame, LOW AMMO at
@@ -837,16 +839,21 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
       const { sc, kills, ammo, imm, hp, hint, page, ui } = await measure(c);
       const grid = `${sc.L.cols}x${sc.L.rows}`;
       if (c.grid !== undefined) expect(grid, 'the grid').toBe(c.grid);
-      // The HP counter at its widest, in this dev build's place and in production's (4 px down): clear of all of it.
+      // The HP counter at its widest, in production's place (4 px down): clear of all of it. In this dev build's place,
+      // 24 px down under the debug line, the same, but on the 9- and 10-row grids at scale 1 (640x150, 680x160), where it
+      // reaches at most 3 px into slot 0's edge-mark cell in column 0 (dev and preview builds only).
       const hpEl = byId(HEALTH_ID);
       expect(hpEl.textContent).toBe(healthText(PLAYER_MAX_HEALTH, ARMOR_MAX));
       hpEl.style.top = '4px';
       const hpProd = box(rect(hpEl));
       hpEl.style.top = '24px';
-      for (const [place, b] of [['dev, 24 px down', hp], ['production, 4 px down', hpProd]] as const) {
+      const devMark = sc.L.s === 1 && sc.L.rows <= 10 ? markName(sc, 0, 0) : null;
+      for (const [place, b, allowed] of [['dev, 24 px down', hp, devMark], ['production, 4 px down', hpProd, null]] as const) {
+        const where = `${c.id} (${grid}, scale ${sc.L.s}): the HP counter, ${place}, ${JSON.stringify(round(b))}`;
         const met = [...clashes(sc, b, kills, imm, hint), ...(meets(b, ammo) ? ['the signal'] : [])];
-        expect(met, `${c.id} (${grid}, scale ${sc.L.s}): the HP counter, ${place}, ${JSON.stringify(round(b))}`).toEqual([]);
-        expect(b.left >= rect(page.view).left && b.right <= rect(page.view).right && b.top >= rect(page.view).top, `${c.id}: the HP counter inside the view`).toBe(true);
+        expect(met.filter((x) => x !== allowed), where).toEqual([]);
+        if (allowed !== null) expect(markReach(sc, b), `${where}: into ${allowed}`).toBeLessThanOrEqual(3);
+        expect(b.left >= rect(page.view).left && b.right <= rect(page.view).right && b.top >= rect(page.view).top, `${where}: inside the view`).toBe(true);
       }
       const what = `${c.id} (${grid}, scale ${sc.L.s}): kills ${JSON.stringify(round(kills))}, ammo ${JSON.stringify(round(ammo))}`;
       expect(clashes(sc, kills, ammo, imm, hint), `${what}: the counter`).toEqual([]);

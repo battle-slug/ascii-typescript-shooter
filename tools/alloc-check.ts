@@ -226,8 +226,9 @@ async function runCase(file: string, tier: 60 | 120 | 30, layouts: readonly stri
       // The map's plate, as the page uploads it.
       sink[0] = (sink[0] ?? 0) + session.map.plate.size + (session.map.plate.px[0] ?? 0);
       // The page's per-upload getters: the frame border, immortal mode's label and its ledger (the hits taken and the
-      // would-be health), the kill counter and the ammo signal.
+      // would-be health), the kill counter, the ammo signal and the HP counter.
       sink[0] = (sink[0] ?? 0) + (session.hurtBorder ? 1 : 0) + (session.immortal ? 1 : 0) + session.immortalHits + session.wouldHealth + session.kills + session.ammoState;
+      sink[0] = (sink[0] ?? 0) + session.health + session.armor;
       feedWork(latch, t, 1, budget, false, session.activeWarnings > 0);
       if (inject > 0) junk[0] = new Array<number>(inject >> 3).fill(0);
     }

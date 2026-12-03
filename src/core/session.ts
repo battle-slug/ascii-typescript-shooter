@@ -389,6 +389,13 @@ export interface Session {
    */
   readonly ammoState: number;
   /**
+   * The player's health, never below 0 (the killing hit can take it under), and armor: the HP counter's numbers
+   * (ui/status.ts, R22's stand-in). Read from the encoded player, so a restore restores them; frozen while immortal
+   * mode is on, as the sim keeps them. No allocation, so the page can read them on every upload.
+   */
+  readonly health: number;
+  readonly armor: number;
+  /**
    * The frame border shows a player hit: a hit landed within the last BORDER_TICKS ticks (render/hit-record.ts),
    * immortal mode's included. No allocation, so the page can read it on every upload.
    */
@@ -733,6 +740,12 @@ export function createSession(cfg: SessionConfig): Session {
     get ammoState() {
       const a = sim.act;
       return ammoStateOf(a.health > 0, a.ammo, a.weapon, a.refillT);
+    },
+    get health() {
+      return Math.max(0, sim.act.health);
+    },
+    get armor() {
+      return sim.act.armor;
     },
     get hurtBorder() {
       return borderOn(hits, sim.tick);

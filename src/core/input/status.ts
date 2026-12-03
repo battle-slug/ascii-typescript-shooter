@@ -1,9 +1,11 @@
 // The kill counter's and the out-of-ammo signal's text, the signal's state,
 // and the rule its status line speaks by (origin R24, at the user's request:
-// "Add a counter of monsters killed", and a clear "out of ammo" signal).
-// Pure: src/web/ui/status.ts shows the counter at the bottom left of the 3D
-// view and the signal stacked over it, and says the signal's changes to a
-// screen reader.
+// "Add a counter of monsters killed", and a clear "out of ammo" signal), and
+// the HP counter's text (R22's stand-in, at the user's request: the player
+// dies and the card says so). Pure: src/web/ui/status.ts shows the counter at
+// the bottom left of the 3D view and the signal stacked over it, says the
+// signal's changes to a screen reader, and shows the HP counter at the top
+// left.
 //
 // - Page text, never cells: the view's letters belong to creatures and it
 //   shows no digits (requirement R3), and cells would put them into copy as
@@ -106,6 +108,9 @@ export function ammoText(state: number): string {
 
 /** The kill counter's text. */
 export const killsText = (kills: number): string => `KILLS ${kills}`;
+
+/** The HP counter's text, from Session.health and Session.armor. */
+export const healthText = (health: number, armor: number): string => `HP ${health} AR ${armor}`;
 
 /** What the status line says when the signal's state changes to `state`, having said `said` in this dry spell: a message, or '' for nothing. */
 export function statusSays(said: number, state: number): string {
