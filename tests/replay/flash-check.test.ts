@@ -717,7 +717,8 @@ describe('the identity option (test-only)', () => {
     const calls: string[] = [];
     const scan = (dir: string): void => {
       for (const e of readdirSync(join(root, dir), { withFileTypes: true })) {
-        const rel = join(dir, e.name);
+        // With '/', as on Windows too, where node:path writes '\'.
+        const rel = `${dir}/${e.name}`;
         if (e.isDirectory()) scan(rel);
         if (!e.isFile() || !rel.endsWith('.ts')) continue;
         const text = readFileSync(join(root, rel), 'utf8');
