@@ -23,9 +23,14 @@
 // border is solid. Doors and lifts sit on open cells, switches on solid ones.
 // Doors are stored open (their [ceil] is the open height); sim/world.ts closes
 // them at load. Things sit in open, non-door cells; exactly one player.
-// Limits: LEVEL_MAX_CHARS of printable ASCII text, LEVEL_MAX_LINE characters
-// per line, a LEVEL_MAX_DIM square grid, LEVEL_MAX_THINGS things,
-// LEVEL_MAX_LINKS links and LEVEL_MAX_SCENES scenes; heights in [0, 35] digits.
+// Lines end with LF or CRLF, mixed or not: a CRLF reads as LF, so a checkout
+// with CRLF line ends (Git for Windows' default) parses the same, and a bad
+// level is refused at the same line and column. A lone CR is a non-printable
+// character.
+// Limits: LEVEL_MAX_CHARS of printable ASCII text with its line ends as LF,
+// LEVEL_MAX_LINE characters per line, a LEVEL_MAX_DIM square grid,
+// LEVEL_MAX_THINGS things, LEVEL_MAX_LINKS links and LEVEL_MAX_SCENES scenes;
+// heights in [0, 35] digits.
 //
 // The parser is a trust boundary: it returns { ok: false, line, col, reason }
 // and never throws, never evaluates input, and never keys an object by an input string.
@@ -453,7 +458,9 @@ class Parser {
   }
 }
 
-function parseOrReject(text: string): Level {
+function parseOrReject(raw: string): Level {
+  // A CRLF line end reads as LF, before the size limit counts the text; a lone CR is left to the printable check.
+  const text = raw.replaceAll('\r\n', '\n');
   if (text.length > LEVEL_MAX_CHARS) throw new Reject(1, 1, `level larger than ${LEVEL_MAX_CHARS} characters`);
   const lines = text.split('\n');
   if (lines.length > 1 && lines.at(-1) === '') lines.pop();
