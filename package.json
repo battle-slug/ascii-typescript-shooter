@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "An original 1990s-style first-person shooter for the browser, its 3D view drawn live in ASCII characters.",
+  "license": "MIT",
   "engines": {
     "node": ">=22.18"
   },
