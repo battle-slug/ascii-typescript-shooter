@@ -50,6 +50,17 @@
 //   them, where its spacing is tighter (negative controls: the full spacing
 //   scrolls there, and so, in WebKit, does the Shift sentence set as an intro
 //   line of its own rather than in the first paragraph).
+// - The dead state (R22, at the user's request: the player dies and the card
+//   says so): die() (main.ts, on the frame of the death) opens it in 'dead'
+//   only while playing, never over the start or pause dialog and never after
+//   dispose(); Pause.user set, the button focused, the box in its order (You
+//   died, the line, the keys, the prompt, Play again). Real keys: Space (the
+//   fire key), pressed and released on the focused button, never clicks it and
+//   never fires, and Escape and their repeats do nothing; Tab keeps the focus;
+//   Enter, NumpadEnter or a click closes it once ('dead', main.ts's Play
+//   again), the first tick after it idle. A blur or a hidden page leaves it up.
+//   The box fits wherever the start's does (the layout cases, in all three
+//   states).
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { server, userEvent } from 'vitest/browser';
@@ -722,6 +733,75 @@ describe('resume, pause and dispose', () => {
   });
 });
 
+describe('the dead state (main.ts calls die() on the frame of the death)', () => {
+  it("die() opens it in dead only while playing: never over the start or pause dialog, never after dispose(); Pause.user set, the button focused, the box in its order", () => {
+    const r = mount();
+    r.ui.die();
+    expect(r.ui.state, 'over the start dialog: nothing').toBe('start');
+    r.ui.resume();
+    r.ui.pause();
+    r.ui.die();
+    expect(r.ui.state, 'over the pause dialog: nothing').toBe('paused');
+    r.ui.resume();
+    r.ui.die();
+    r.ui.die();
+    expect(r.ui.state).toBe('dead');
+    expect(r.log.filter((x) => x.startsWith('opened') || x.startsWith('closed'))).toEqual(['opened:start', 'closed:start', 'opened:paused', 'closed:paused', 'opened:dead']);
+    expect(r.pm.mask).toBe(Pause.user);
+    expect(shown()).toBe(true);
+    expect(document.activeElement).toBe(button());
+    expect(text()).toEqual(asText('dead'));
+    expect(text()).toMatchObject({ title: 'You died', intro: ['Your health ran out. Play again starts the level over.'], prompt: 'Press Enter, or click Play again.', button: 'Play again' });
+    const box = overlay().firstElementChild;
+    expect([...(box?.children ?? [])].map((el) => el.id || el.tagName), 'title, line, keys, prompt, button').toEqual(['glyph-dialog-title', 'glyph-dialog-text', 'glyph-dialog-keys', 'glyph-dialog-prompt', 'BUTTON']);
+    r.ui.pause();
+    expect(r.ui.state, 'a pause over it: nothing').toBe('dead');
+    r.ui.resume();
+    expect(r.log.filter((x) => x.startsWith('closed')).at(-1)).toBe('closed:dead');
+    r.ui.dispose();
+    r.ui.die();
+    expect(r.log.filter((x) => x.startsWith('opened')), 'after dispose(): nothing').toHaveLength(3);
+  });
+
+  it('real keys: Space pressed and released on the focused button never clicks Play again and never fires, Escape and the repeats do nothing, Tab keeps the focus; Enter plays again once, the first tick idle', async () => {
+    const r = mount();
+    r.ui.resume();
+    r.ui.die();
+    await userEvent.keyboard('[Space]');
+    await userEvent.keyboard('{Escape}');
+    await userEvent.keyboard('{Shift>}[Space]{Escape}{/Shift}');
+    await userEvent.keyboard('[Space>3/]');
+    await userEvent.keyboard('{Escape>3/}');
+    await userEvent.keyboard('{Tab}');
+    expect(r.ui.state).toBe('dead');
+    expect(r.clicks.n, 'no click from Space').toBe(0);
+    expect(document.activeElement).toBe(button());
+    expect(r.controls.keys).toEqual([]);
+    await userEvent.keyboard('{Enter}');
+    expect(r.ui.state).toBeNull();
+    expect(r.clicks.n).toBe(0);
+    expect(r.log.filter((x) => x.startsWith('closed'))).toEqual(['closed:start', 'closed:dead']);
+    expect(firstTick(r)).toEqual(IDLE_INTENT);
+  });
+
+  it('NumpadEnter or a click plays again; a blur or a hidden page leaves it up', async () => {
+    const r = mount();
+    r.ui.resume();
+    r.ui.die();
+    window.dispatchEvent(new FocusEvent('blur'));
+    setHidden(true);
+    showPage();
+    expect(r.ui.state).toBe('dead');
+    await userEvent.keyboard('{NumpadEnter}');
+    expect(r.ui.state).toBeNull();
+    r.ui.die();
+    await userEvent.click(button());
+    expect(r.ui.state).toBeNull();
+    expect(r.clicks.n).toBe(1);
+    expect(r.log.filter((x) => x.startsWith('closed'))).toEqual(['closed:start', 'closed:dead', 'closed:dead']);
+  });
+});
+
 describe('the key list', () => {
   /** The strip and the dialog as main.ts mounts them: one set of groups; the strip takes them all, the dialog its player entries (or `keys`). */
   function withStrip(run: LegendRun, keys?: readonly LegendEntry[]): { rig: Rig; strip: HTMLElement } {
@@ -836,14 +916,15 @@ describe('the key list', () => {
 });
 
 describe('layout', () => {
-  it('it covers its host and nothing else and never moves the stage, in both states', () => {
+  it('it covers its host and nothing else and never moves the stage, in all three states', () => {
     const r = mount();
     const before = r.stage.getBoundingClientRect().toJSON();
     const hostRect = r.host.getBoundingClientRect().toJSON();
-    for (const state of ['start', 'paused'] as const) {
-      if (state === 'paused') {
+    for (const state of ['start', 'paused', 'dead'] as const) {
+      if (state !== 'start') {
         r.ui.resume();
-        r.ui.pause();
+        if (state === 'paused') r.ui.pause();
+        else r.ui.die();
       }
       expect(overlay().getBoundingClientRect().toJSON(), state).toEqual(hostRect);
       expect(r.stage.getBoundingClientRect().toJSON(), state).toEqual(before);
@@ -872,10 +953,11 @@ describe('layout', () => {
     expect(page.legend.getBoundingClientRect().top, 'the strip is below the view').toBe(v.bottom);
     const before = page.stage.getBoundingClientRect().toJSON();
     const out: { state: DialogState; fits: boolean; what: string }[] = [];
-    for (const state of ['start', 'paused'] as const) {
-      if (state === 'paused') {
+    for (const state of ['start', 'paused', 'dead'] as const) {
+      if (state !== 'start') {
         r.ui.resume();
-        r.ui.pause();
+        if (state === 'paused') r.ui.pause();
+        else r.ui.die();
       }
       const el = overlay();
       expect(el.getBoundingClientRect().toJSON(), state).toEqual(v.toJSON());
@@ -907,7 +989,7 @@ describe('layout', () => {
     const w = Math.floor(p.devW / p.dpr);
     const h = Math.floor(p.devH / p.dpr);
     for (const [name, groups] of STRIPS) {
-      it(`${id}, ${w}x${h} CSS px less ${name}: the box, button included, fits in the view without scrolling, in both states`, async () => {
+      it(`${id}, ${w}x${h} CSS px less ${name}: the box, button included, fits in the view without scrolling, in all three states`, async () => {
         for (const f of await fitIn(w, h, groups)) expect(f.fits, f.what).toBe(true);
       });
     }
@@ -920,7 +1002,7 @@ describe('layout', () => {
    * fits (negative control: with the full spacing it is 232 px, and with its 8 px insets it scrolls by 2 px).
    */
   const SHORT = { w: 568, h: 270 };
-  it(`${SHORT.w}x${SHORT.h} CSS px less the production strip, below the presets: the box, button included, still fits without scrolling, in both states`, async () => {
+  it(`${SHORT.w}x${SHORT.h} CSS px less the production strip, below the presets: the box, button included, still fits without scrolling, in all three states`, async () => {
     for (const f of await fitIn(SHORT.w, SHORT.h, PRODUCTION_STRIP)) expect(f.fits, f.what).toBe(true);
   });
 

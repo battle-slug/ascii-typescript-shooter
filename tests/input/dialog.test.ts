@@ -8,6 +8,11 @@
 // (Start or Resume), Escape, Shift or not, closes it only when paused, Tab
 // keeps focus on its button, repeats and chords of those four are swallowed,
 // and every other key passes (Shift+C, the dev keys, the game keys).
+// - The dead state (R22, at the user's request: the player dies and the card
+//   says so): You died, why and what Play again does; Enter or NumpadEnter,
+//   Shift or not, plays again, and Space (the fire key) and Escape, Shift or
+//   not, do nothing there, nor do their repeats and chords (negative control:
+//   Space still closes the start and pause dialogs).
 
 import { describe, expect, it } from 'vitest';
 import { DIALOG_TEXT, dialogKeyAction, isPauseKey, PAUSE_KEY_CODE, startIntro, type DialogKey, type DialogKeyAction, type DialogState } from '../../src/core/input/dialog.ts';
@@ -38,8 +43,17 @@ describe('the dialog text (the key list goes between the intro and the prompt)',
     expect(DIALOG_TEXT.paused).toEqual({ title: 'Paused', intro: [], prompt: 'Press Esc, Enter or Space, or click Resume.', button: 'Resume' });
   });
 
+  it('dead: You died, why and what Play again does, then (after the keys) Enter or a click', () => {
+    expect(DIALOG_TEXT.dead).toEqual({
+      title: 'You died',
+      intro: ['Your health ran out. Play again starts the level over.'],
+      prompt: 'Press Enter, or click Play again.',
+      button: 'Play again',
+    });
+  });
+
   it('every string is printable ASCII (negative control: a dash or an ellipsis is not)', () => {
-    for (const state of ['start', 'paused'] as const) {
+    for (const state of ['start', 'paused', 'dead'] as const) {
       const t = DIALOG_TEXT[state];
       for (const s of [t.title, ...t.intro, t.prompt, t.button]) expect(s, `${state}: ${s}`).toMatch(PRINTABLE);
     }
@@ -54,6 +68,8 @@ describe('the dialog text (the key list goes between the intro and the prompt)',
     expect(Object.isFrozen(DIALOG_TEXT.start.intro)).toBe(true);
     expect(Object.isFrozen(DIALOG_TEXT.paused)).toBe(true);
     expect(Object.isFrozen(DIALOG_TEXT.paused.intro)).toBe(true);
+    expect(Object.isFrozen(DIALOG_TEXT.dead)).toBe(true);
+    expect(Object.isFrozen(DIALOG_TEXT.dead.intro)).toBe(true);
   });
 });
 
@@ -109,6 +125,21 @@ describe('keys while the dialog is open', () => {
       expect(action(key('Tab'), state)).toBe('focus');
       expect(action(key('Tab', { shiftKey: true }), state)).toBe('focus');
     }
+  });
+
+  it('dead: Enter or NumpadEnter, Shift or not, plays again; Space (the fire key) and Escape, Shift or not, do nothing, nor do their repeats and chords; Tab keeps focus; W, E and 1 pass', () => {
+    for (const shiftKey of [false, true]) {
+      for (const code of ['Enter', 'NumpadEnter']) expect(action(key(code, { shiftKey }), 'dead'), `${code}, shiftKey ${shiftKey}`).toBe('close');
+      for (const code of ['Space', 'Escape']) expect(action(key(code, { shiftKey }), 'dead'), `${code}, shiftKey ${shiftKey}`).toBe('swallow');
+      for (const code of ['Enter', 'NumpadEnter', 'Space', 'Escape']) {
+        expect(action(key(code, { repeat: true, shiftKey }), 'dead'), `${code} repeat, shiftKey ${shiftKey}`).toBe('swallow');
+        for (const chord of CHORDS) expect(action(key(code, { ...chord, shiftKey }), 'dead'), `${code} ${JSON.stringify({ ...chord, shiftKey })}`).toBe('swallow');
+      }
+      expect(action(key('Tab', { shiftKey }), 'dead')).toBe('focus');
+      for (const code of ['KeyW', 'KeyE', 'Digit1', 'KeyC', 'KeyI', 'F6']) expect(action(key(code, { shiftKey }), 'dead'), `${code}, shiftKey ${shiftKey}`).toBe('pass');
+    }
+    // Negative control: Space still closes the start and pause dialogs.
+    for (const state of STATES) expect(action(key('Space'), state), state).toBe('close');
   });
 
   it('every other key passes: Shift+C copies, the dev keys work, game keys reach the keyboard (which ignores them while paused)', () => {
