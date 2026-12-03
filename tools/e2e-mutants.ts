@@ -493,9 +493,14 @@ export function pageEnv(urls: Partial<Record<BuildMode, string>>): Record<string
   return Object.fromEntries(MODES.map((mode) => [PAGE_URL_ENV[mode], urls[mode] ?? '']));
 }
 
-/** A Vite plugin that applies `m` to its module (before the TypeScript transform), failing the build unless the string occurs once there and the module is bundled. */
+/**
+ * A Vite plugin that applies `m` to its module (before the TypeScript transform), failing the build unless the string
+ * occurs once there and the module is bundled. Vite's ids use '/' on Windows too, where node:path writes '\': the
+ * module is matched with '/' on both sides.
+ */
 export function mutantPlugin(m: Mutant): Plugin {
-  const target = resolve(ROOT, m.file);
+  const slashed = (path: string): string => path.replaceAll('\\', '/');
+  const target = slashed(resolve(ROOT, m.file));
   let applied = 0;
   return {
     name: `glyph:e2e-mutant:${m.id}`,
@@ -504,7 +509,7 @@ export function mutantPlugin(m: Mutant): Plugin {
       applied = 0;
     },
     transform(code, id) {
-      if (id.split('?')[0] !== target) return null;
+      if (slashed(id.split('?')[0] ?? '') !== target) return null;
       const n = code.split(m.find).length - 1;
       if (n !== 1) this.error(`mutant ${m.id}: ${JSON.stringify(m.find)} occurs ${n} times in ${m.file}, not once`);
       applied++;

@@ -36,7 +36,7 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve, sep, type PlatformPath } from 'node:path';
 import { emit, parseArgs, runTool, ToolError } from './lib/cli.ts';
 import { ROOT } from './lib/files.ts';
 
@@ -152,7 +152,8 @@ export const STAGE1_CHECKS: readonly CheckSpec[] = Object.freeze([
       negativeControlsOk: (j.negativeControls ?? []).every((c) => c.ok),
     }),
   },
-  { id: 'build', title: 'Production build (npm run build), for the size gate', kind: 'command', cmd: 'npm', args: ['run', '--silent', 'build'], pass: [0] },
+  // `node --run`, not npm: on Windows npm is npm.cmd, which a spawn without a shell cannot start.
+  { id: 'build', title: 'Production build (the build script), for the size gate', kind: 'command', cmd: NODE, args: ['--run', 'build'], pass: [0] },
   {
     id: 'size',
     title: 'Size gate (R21): the typeset library and the whole page, no node_modules',
@@ -293,8 +294,12 @@ interface VitestFile {
   readonly assertionResults: readonly { readonly status: string; readonly fullName: string; readonly failureMessages: readonly string[] }[];
 }
 
-/** A Vitest check's outcome from the JSON report (null: no report, the run did not finish). */
-export function vitestOutcome(report: unknown, files: readonly string[], root: string = ROOT): { status: 'pass' | 'fail'; durationMs: number; details: Record<string, unknown> } {
+/**
+ * A Vitest check's outcome from the JSON report (null: no report, the run did not finish). The report names a file
+ * by its whole path with '/', on Windows too, where node:path (`paths`) writes '\': the two meet as the file's path
+ * under `root` with '/', as `files` names it.
+ */
+export function vitestOutcome(report: unknown, files: readonly string[], root: string = ROOT, paths: Pick<PlatformPath, 'relative' | 'sep'> = { relative, sep }): { status: 'pass' | 'fail'; durationMs: number; details: Record<string, unknown> } {
   const results = (report as { testResults?: readonly VitestFile[] } | null)?.testResults;
   if (!Array.isArray(results)) return { status: 'fail', durationMs: 0, details: { error: 'no Vitest report' } };
   let durationMs = 0;
@@ -303,7 +308,7 @@ export function vitestOutcome(report: unknown, files: readonly string[], root: s
   const failures: string[] = [];
   const missing: string[] = [];
   for (const f of files) {
-    const r = (results as readonly VitestFile[]).find((x) => x.name === resolve(root, f));
+    const r = (results as readonly VitestFile[]).find((x) => paths.relative(root, x.name).split(paths.sep).join('/') === f);
     if (r === undefined) {
       missing.push(f);
       continue;
