@@ -27,7 +27,7 @@ After [the black screen](../runtime-errors/black-screen-on-windows-checkout-leve
 - **Project:** glyph. Node 22.21.1 with npm 10.9.4, Vitest 5.1.0, Vite 8.3.8.
 - **Shell:** on Windows npm runs a script as `cmd.exe /d /s /c <script>` (ComSpec), whatever shell npm was started from: PowerShell, Git Bash or cmd.exe.
 - **Reproduced** without Windows: npm with `--script-shell=cmd` and a stand-in for cmd.exe first on the PATH, so npm builds the command line as on Windows.
-- **Fixed in** `fde748d` (the scripts' test) and `2e98e4f` (the tool and the scripts); `f497fdc` (the path tests), `a8e75c0` (the tools' paths, the gate's build, the preview server) and `121730a` (two tests' scans); `a95e3dd` (retried deletes) and `1726dc6` (test budgets).
+- **Fixed in** `fde748d` (the scripts' test) and `2e98e4f` (the tool and the scripts), then `e323d30` (the test reads Vitest's output without colours); `f497fdc` (the path tests), `a8e75c0` (the tools' paths, the gate's build, the preview server) and `121730a` (two tests' scans); `a95e3dd` (retried deletes) and `1726dc6` (test budgets).
 
 ## Symptoms
 
