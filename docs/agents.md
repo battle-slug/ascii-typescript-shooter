@@ -202,7 +202,8 @@ The sim runs at 60 ticks a second. Yaw 0 faces east (+x); y grows south.
 request; origin R24; `sim/world.ts`, step 2 of `sim/state.ts`'s tick,
 `sim/actors.ts takePickups`):
 - **A door, once opened, stays open** for the rest of the session, until the
-  page reloads or closes, whether a use or a switch opened it and whether or
+  page reloads or closes or Play again makes a new Session (revised before Stage 2, on 2026-12-03, at the user's request),
+  whether a use or a switch opened it and whether or
   not anyone went through it. In `state().movers` a door's phases are
   `rest`, `active` (rising `DOOR_SPEED` a tick) and `open`, which it enters at
   its full travel and never leaves: an open door does nothing on any later
@@ -807,9 +808,18 @@ production build compiles it out (`tests/build/dist.test.ts` checks).
   `perf()`.
 - **`__glyph.start()` first.** The page opens on the start dialog, and while
   it is up `clock.paused` is true and `advance()` returns 0. `start()` is the
-  dialog's button, the same path as a click: Start, or Resume after a pause
-  (Esc pauses in every run). It may come before the first layout (wait for
-  `__glyph.session` to read the frame).
+  dialog's button, the same path as a click: Start, Resume after a pause
+  (Esc pauses in every run), or Play again after a death (revised before Stage 2, on 2026-12-03, at the user's request).
+  It may come before the first layout (wait for `__glyph.session` to read the
+  frame).
+- **The dead card** (revised before Stage 2, on 2026-12-03, at the user's request): on the page's own loop
+  (`?agent=1` alone, and production), the frame of a death opens the dialog
+  in `'dead'` (`read().dialog`), `You died` with Play again; Enter or a
+  click plays again, and Space and Esc do nothing there. It never opens in
+  lockstep: an agent's clock sees a dead player as before. Play again makes
+  a new Session at the layout, the options and the degrade step in force, so
+  read `__glyph.session` again after it; the `HP n AR n` counter
+  (`#glyph-health`) reads `Session.health` and `.armor`.
 - `?agent=1&lockstep=1&layout=<preset>`, then `__glyph.start()`: the rAF loop
   runs no ticks; only `__glyph.clock.advance()` does, one typeset per tick,
   and the frames are byte-equal to a Node Session with the same level, seed

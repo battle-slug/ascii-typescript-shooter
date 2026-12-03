@@ -202,7 +202,7 @@ You start in room A, facing the door. Behind it, a gunner faces the door, and ke
 
 | Limit | Why |
 |---|---|
-| **One test level.** No level picker, exit, restart (reload the page) or saving. Its 7 creatures in a pen and 20 hidden turrets cannot be killed, and an idle player dies in about 11 seconds. | Its rooms are fixtures for every case the renderer must handle, and tests cover it end to end. Real levels are planned. |
+| **One test level.** No level picker, exit or saving. After a death, Play again starts the level over. Its 7 creatures in a pen and 20 hidden turrets cannot be killed, and an idle player dies in about 11 seconds. | Its rooms are fixtures for every case the renderer must handle, and tests cover it end to end. Real levels are planned. |
 | **Two kinds of creature, three weapons, one ammo pool.** | Placeholders to build the renderer against, with less art to fit in the size budget. |
 | **A 2.5D grid.** One floor and one ceiling height per cell: no room above a room, no slopes, no diagonal walls. | One grid drives drawing, collision, line of sight, creature paths and the map, and levels stay plain text. |
 | **ASCII and one 6 × 12 font.** It is drawn at whole-number scales, so a bigger screen gets bigger glyphs, not a wider view. | Crisp glyphs on every device, frames cheap enough to build on the CPU, and frames you can copy as text. |
@@ -212,7 +212,7 @@ You start in room A, facing the door. Behind it, a gunner faces the door, and ke
 | **Fixed caps.** You see at most 40 cells away. Only the 8 nearest lights shine, and at most 64 projectiles fly at once. If the game falls behind, a frame runs at most 3 ticks, and a slow device lowers detail. | Buffers have a fixed size, made at load or resize. The 3-tick cap means a gunner's warning always shows on at least 5 frames before its shot. |
 | **Flash limits are always on.** Some lamp flickers and muzzle flashes do not show. | Designed to stay within the web accessibility flash limit (WCAG 2.3.1), as `npm run flash` checks. No external flash test has been done yet. |
 | **A tight size budget.** The gzipped page must fit in 62,976 bytes. | The code, the level and the font all ship inside the page. Every feature must fit or make room. |
-| **Missing pieces.** No health, armor or ammo counters in production, no death message, no sound and no settings screen. Immortal mode shows only its hit count and a would-be health. | Stage 1 scope. |
+| **Missing pieces.** No ammo counter in production, no sound and no settings screen. Immortal mode shows only its hit count and a would-be health. | Stage 1 scope. |
 
 Also planned: a website for the game.
 

@@ -140,6 +140,15 @@ Revised before Stage 2, on 2026-11-28, at the user's request (origin R25). Brows
 - [ ] At arm's length the enemy dots and the pickup marks are seen at all (the playtest protocol's map items judge them).
 - [ ] The out-of-ammo signal, when it shows, sits at the bottom left above `KILLS n`, clear of the map and the gun.
 
+## Firefox by hand: the dead card and Play again
+
+Revised before Stage 2, on 2026-12-03, at the user's request: the friend's report, "My friend says the game freezes at certain point: the enemies don't advance, the player doesn't move.", was a death that nothing on screen showed; the user answered "ok" to the dead card, its keys, the `HP n AR n` counter and Play again in the page. Browser and e2e CI run Chromium and WebKit only (`tests/gl/restart.browser.test.ts`, `tests/e2e/restart.e2e.test.ts`); in Firefox, on the production build, by hand, before each stage gate and after any change to the dialog, the counter or `main.ts`'s restart:
+
+- [ ] Idle from Start, without Shift+I: `HP 100 AR 0` at the view's top left falls with the hits, and the card (`You died`, the line, the keys, `Press Enter, or click Play again.`, the focused `Play again` button) opens about 11 s in, over the frame of the death, with `HP 0 AR 0`.
+- [ ] On the card, Space and Esc do nothing, held or tapped; releasing Space over the focused button does not play again (Firefox may activate a focused button on Space's keyup).
+- [ ] Enter plays again at once, with no start dialog: `HP 100 AR 0`, `KILLS 0`, the creatures at their spawn points, the mech-room door shut again after it was opened.
+- [ ] After a second death, a click on Play again does the same.
+
 ## Every browser and device: the two keyboard rates and Shift
 
 Revised before Stage 2, on 2026-11-26, at the user's request: the keyboard turns and strafes slower without Shift, and Shift held gives the full rates. Browser and e2e CI press Shift only in Chromium and WebKit, with Playwright's synthetic key presses, which pass through no OS and no hardware keyboard, so what an OS, a browser or a keyboard does with Shift is checked by hand on each browser and device named below, before each stage gate and after any change to `src/core/input/controls.ts` or `src/web/input/devices.ts`. Use a dev or preview build: on the desktop as above, and on a phone or a tablet through the preview deploy ([preview-deploy.md](preview-deploy.md)) with a hardware keyboard.
