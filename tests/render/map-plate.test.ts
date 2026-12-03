@@ -16,8 +16,9 @@
 // - drawMap: nothing in the frame border's band, the rim at BORDER_FONT_PX and the disc inside it; the arrowhead at
 //   the centre pointing up, it and the rim the same at every heading and spot; ahead up and the player's right
 //   right; a wall a 1-px line on each side of a shown cell that faces rock; a shut door its cell filled, with no
-//   black pixel inside it at any of 72 headings; a locked door its key's sign in the key's colour between two
-//   door-brown bars; an open door a gap;
+//   black pixel inside it at any of 72 headings, from a cell corner and from 4 points in every open cell 1 to 6 cells
+//   from it at 108, 144 and 36 px; a locked door its key's sign in the key's colour between two door-brown bars; an
+//   open door a gap;
 // - the keys room: no locked door's pixel and no pickup's touches a wall's at 24 headings; where marks meet (the
 //   closets' pickups 2 cells behind their shut doors), the later in the stamp order clips the earlier: at 108 px
 //   every locked door keeps every pixel, at 36 px door 2 loses at most 5 of its 15 to door 3, and each closet's
@@ -93,7 +94,7 @@ import { edgeMarkRow } from '../../src/core/typeset/edge-mark.ts';
 import { COLOR_RGB, CVD_KINDS, Family, SHADES, THREAT_PRESETS } from '../../src/core/typeset/palette.gen.ts';
 import { WEAPON_PIECES, WEAPON_SIZES, weaponSize } from '../../src/core/typeset/weapon.ts';
 import { readLevel } from '../../tools/lib/files.ts';
-import { dist2, doorMarks, inHalo, keyDoorsOf, onDisc, onRim, pickupMark, planLevel, platePoint, plateLint, radiusOf, stamped, yawOfDeg, type LintFrame } from './map-checks.ts';
+import { dist2, doorMarks, inHalo, keyDoorsOf, onDisc, onRim, pickupMark, planLevel, platePoint, plateLint, radiusOf, sinCos, stamped, yawOfDeg, type LintFrame } from './map-checks.ts';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -646,6 +647,63 @@ describe('drawMap: walls, doors and locked doors', () => {
     }
     expect(bad).toEqual([]);
   });
+
+  it('a shut door’s block has no black pixel inside its turned cell from fractional spots: 4 points in every open cell 1 to 6 cells from it, at 72 headings, at 108, 144 and 36 px', () => {
+    // The plan without the locked door, whose bars and halo, stamped later, may clip the block from some spots; the
+    // arrowhead's box and halo, stamped last, aside. Only the block's box is read: its centre's plate point ± 2k.
+    const plain = planLevel(PLAN.map((r) => r.replace('!', '#')), ['player 3 3 0']);
+    const kinds2 = roomKinds(plain.grid);
+    const live2 = createWorld(plain).grid;
+    const POINTS = [
+      [0.17, 0.29],
+      [0.71, 0.13],
+      [0.37, 0.83],
+      [0.89, 0.61],
+    ] as const;
+    const bad: string[] = [];
+    const inside: Record<number, number> = {};
+    let poses = 0;
+    for (const size of [108, 144, 36]) {
+      const p = plateOf(size, kinds2.length);
+      const k = size < 72 ? MAP_K_SMALL : MAP_K;
+      const c = size / 2;
+      const arrow = stamped(MARK_PLAYER, c, c);
+      for (let cy = 1; cy <= 5; cy++) {
+        for (let cx = 1; cx <= 11; cx++) {
+          const d = Math.hypot(cx - 5, cy - 2);
+          if (PLAN[cy]?.[cx] !== '.' || d < 1 || d > 6) continue;
+          for (const [fx, fy] of POINTS) {
+            const x = cx + fx;
+            const y = cy + fy;
+            for (let deg = 0; deg < 360; deg += 5) {
+              const px = draw(p, kinds2, live2, x, y, deg);
+              const [sn, cs] = sinCos(yawOfDeg(deg));
+              const [bu, bt] = platePoint(size, x, y, yawOfDeg(deg), 5.5, 2.5);
+              poses++;
+              for (let t = Math.floor(bt - 2 * k); t <= Math.ceil(bt + 2 * k); t++) {
+                for (let u = Math.floor(bu - 2 * k); u <= Math.ceil(bu + 2 * k); u++) {
+                  if (!onDisc(size, u, t) || inHalo(MARK_PLAYER, arrow.u0, arrow.t0, u, t)) continue;
+                  // The pixel's centre back in the world (the transform inverted), at least 0.02 cells inside the cell.
+                  const a = (u + 0.5 - c) / k;
+                  const b = (c - (t + 0.5)) / k;
+                  const wx = x + b * cs - a * sn;
+                  const wy = y + a * cs + b * sn;
+                  if (wx <= 5.02 || wx >= 5.98 || wy <= 2.02 || wy >= 2.98) continue;
+                  inside[size] = (inside[size] ?? 0) + 1;
+                  if (px[t * size + u] === 0 && bad.length < 10) bad.push(`${size} px from (${x.toFixed(2)}, ${y.toFixed(2)}) at ${deg}°: (${u}, ${t})`);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(poses).toBe(3 * 46 * 4 * 72);
+    // The pixels read inside the cell over every pose, so the check never reads nothing: about 7.8 a pose at 3 px a
+    // cell, 3.2 at 2.
+    expect(inside).toEqual({ 108: 103_461, 144: 103_461, 36: 42_080 });
+    expect(bad).toEqual([]);
+  }, 120_000);
 });
 
 describe('the keys room: its locked doors and the closets behind them', () => {
