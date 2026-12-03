@@ -8,8 +8,9 @@
 // - The check at the end of frame(), after lockstep's return, opens the dialog
 //   in 'dead' on the frame of the death: on tick 683 to 685 (a frame runs at
 //   most MAX_TICKS_PER_FRAME ticks), with Pause.user set, the button focused
-//   and its words in order, over that frame, which no tick replaces while it
-//   is up. The HP counter reads HP 0 AR 0 (the health is -4).
+//   and its words in order, and no tick runs while it is up. The HP counter
+//   reads HP 0 AR 0 (the health is -4). The frame under the card is checked
+//   against a twin, and through Shift+C, in tests/e2e/restart.e2e.test.ts.
 // - Space (the fire key) and Escape do nothing there, and a window blur
 //   leaves it up.
 // - Play again (Enter): a new Session (main.ts restart(), as boot makes one)
@@ -69,7 +70,7 @@ beforeAll(async () => {
 });
 
 describe('the dead card on the real loop (?agent=1, no lockstep)', () => {
-  it(`opens in dead on the frame of the death (tick ${DEATH_TICK} to ${DEATH_TICK + MAX_TICKS_PER_FRAME - 1}), with Pause.user set and its words in order, over that frame; HP 0 AR 0; no tick runs while it is up`, async () => {
+  it(`opens in dead on the frame of the death (tick ${DEATH_TICK} to ${DEATH_TICK + MAX_TICKS_PER_FRAME - 1}), with Pause.user set and its words in order; HP 0 AR 0; no tick runs while it is up`, async () => {
     const s = hook().session;
     if (s == null) throw new Error('no Session');
     s.step(Array.from({ length: DEATH_TICK - 3 }, () => IDLE_INTENT), { render: 'last' });
@@ -85,7 +86,6 @@ describe('the dead card on the real loop (?agent=1, no lockstep)', () => {
     expect([box().querySelector('h2')?.textContent, box().querySelector('#glyph-dialog-text')?.textContent, box().querySelector('#glyph-dialog-prompt')?.textContent, box().querySelector('button')?.textContent]).toEqual([t.title, t.intro.join(''), t.prompt, t.button]);
     expect(document.activeElement).toBe(box().querySelector('button'));
     expect(hpText()).toBe(healthText(0, 0));
-    expect(hook().frameText(), 'the frame on screen is the tick of the death').toBe(s.frame('text'));
     await new Promise((res) => setTimeout(res, 200));
     expect(hook().read().tick, 'paused: no tick').toBe(r.tick);
   });
