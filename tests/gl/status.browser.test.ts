@@ -80,6 +80,16 @@
 //   beside the signal put back at the bottom right, the pair the stats' cap
 //   was made for, put more than 21,824 in one window at 2560x300; and two
 //   labels a window apart are seen together, one pixel further apart not.
+// - The HP counter (R22's stand-in for #4's HUD, at the user's request: the
+//   player dies and the card says so): #glyph-health, HP h AR a, styled as the
+//   kill counter, at the view's top left, 4 px in, and 24 px down in dev and
+//   preview builds (under the debug line, debug-hud.ts) where production has
+//   it 4 px down. A plain element, never announced (negative control:
+//   role=status is caught); neutral colours (negative control: #f00 is
+//   caught); showHealth(h, a) writes only on a change. With its widest text
+//   (HP 100 AR 100) at both of its places, on every view above, it meets no
+//   map, weapon, aim mark, centre, edge mark, #hint, other label or IMMORTAL
+//   at its widest; the flash bound counts it with the three.
 // - main.ts mounts them in #view at boot, after IMMORTAL, and shows the
 //   Session's kills and ammo state on every frame it uploads: with
 //   ?agent=1&lockstep=1, a scripted kill shows on that tick's frame, LOW AMMO at
@@ -100,6 +110,7 @@ import {
   AMMO_OUT_FIST,
   ammoShown,
   ammoText,
+  healthText,
   killsText,
   SAID_NONE,
   statusSaid,
@@ -112,7 +123,7 @@ import { LEDGER_MAX } from '../../src/core/render/hit-record.ts';
 import { createMapRect, mapRect } from '../../src/core/render/map-plate.ts';
 import { createIntentRecorder } from '../../src/core/replay/recorder.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
-import { FLASH_AREA_CSS_PX2, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, KEY_TURN_BAM_PER_TICK, WARN_MAX } from '../../src/core/tuning.ts';
+import { ARMOR_MAX, FLASH_AREA_CSS_PX2, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, KEY_TURN_BAM_PER_TICK, PLAYER_MAX_HEALTH, WARN_MAX } from '../../src/core/tuning.ts';
 import { aimMarkCells } from '../../src/core/typeset/aim.ts';
 import { edgeMarkRow } from '../../src/core/typeset/edge-mark.ts';
 import { WEAPON_PIECES, WEAPON_SIZES, weaponSize } from '../../src/core/typeset/weapon.ts';
@@ -122,7 +133,7 @@ import { COPY_FALLBACK_ID, mountCopy } from '../../src/web/ui/copy.ts';
 import { DIALOG_ID, mountDialog } from '../../src/web/ui/dialog.ts';
 import { IMMORTAL_ID, IMMORTAL_STATS_ID, mountImmortal, type ImmortalUi } from '../../src/web/ui/immortal.ts';
 import { mountLegend } from '../../src/web/ui/legend.ts';
-import { AMMO_ID, AMMO_STATUS_ID, KILLS_ID, mountStatus, type StatusUi } from '../../src/web/ui/status.ts';
+import { AMMO_ID, AMMO_STATUS_ID, HEALTH_ID, KILLS_ID, mountStatus, type StatusUi } from '../../src/web/ui/status.ts';
 import { mountPage, restoreFrame, type PageLayout } from './page.ts';
 
 const rect = (el: Element): DOMRect => el.getBoundingClientRect();
@@ -546,6 +557,62 @@ describe('the counter, the signal and the status line', () => {
   });
 });
 
+describe('the HP counter (#glyph-health)', () => {
+  it('its id; mounted in #view, before the kill counter, a plain element: no role, no aria-live, not aria-hidden; role=status is caught (the control)', async () => {
+    const { page, ui } = await mount();
+    const hp = byId(HEALTH_ID);
+    expect(HEALTH_ID).toBe('glyph-health');
+    expect(hp.parentElement).toBe(page.view);
+    const kids = [...page.view.children];
+    expect(kids.indexOf(hp)).toBeLessThan(kids.indexOf(byId(KILLS_ID)));
+    ui.showHealth(PLAYER_MAX_HEALTH, 0);
+    expect([hp.textContent, shown(hp)]).toEqual(['HP 100 AR 0', true]);
+    expect([hp.getAttribute('role'), hp.getAttribute('aria-live'), hp.getAttribute('aria-hidden'), liveRegion(hp)]).toEqual([null, null, null, false]);
+    hp.setAttribute('role', 'status');
+    expect(liveRegion(hp), 'the control').toBe(true);
+  });
+
+  it("at the view's top left, 4 px in and 24 px down in this dev build (under the debug line; production's is 4 px down, prod.e2e), over the stage; the kill counter's box and font", async () => {
+    const { page, ui } = await mount();
+    ui.showHealth(PLAYER_MAX_HEALTH, ARMOR_MAX);
+    const v = rect(page.view);
+    const h = rect(byId(HEALTH_ID));
+    expect([h.left - v.left, h.top - v.top].map(Math.round)).toEqual([4, 24]);
+    const hc = getComputedStyle(byId(HEALTH_ID));
+    const kc = getComputedStyle(byId(KILLS_ID));
+    const look = (c: CSSStyleDeclaration): string[] => [c.position, c.zIndex, c.fontSize, c.lineHeight, c.fontFamily, c.color, c.backgroundColor, c.borderTopWidth, c.borderTopStyle, c.borderTopColor, c.paddingLeft, c.paddingRight, c.pointerEvents, c.userSelect, c.whiteSpace];
+    expect(look(hc)).toEqual(look(kc));
+    expect(Math.round(h.height), "one line, the counter's height").toBe(Math.round(rect(byId(KILLS_ID)).height));
+    byId(HEALTH_ID).style.pointerEvents = 'auto';
+    expect(document.elementFromPoint(h.left + h.width / 2, h.top + h.height / 2)).toBe(byId(HEALTH_ID));
+  });
+
+  it('showHealth(h, a) reads HP h AR a and writes only on a change: one text write a change, none however often it is called with the same; writing the same text again counts (the control)', async () => {
+    const { ui } = await mount();
+    const w = writes([HEALTH_ID]);
+    cleanups.push(() => w.stop());
+    ui.showHealth(100, 0);
+    for (let i = 0; i < 100; i++) ui.showHealth(100, 0);
+    expect(w.take()[HEALTH_ID], 'the first: one write').toEqual({ text: 1, attr: 0 });
+    for (const [h, a] of [[92, 0], [92, 50], [4, 50], [0, 0]] as const) {
+      for (let i = 0; i < 60; i++) ui.showHealth(h, a);
+      expect([w.take()[HEALTH_ID], byId(HEALTH_ID).textContent], `${h}, ${a}`).toEqual([{ text: 1, attr: 0 }, healthText(h, a)]);
+    }
+    byId(HEALTH_ID).textContent = healthText(0, 0);
+    expect(w.take()[HEALTH_ID], 'the control: the same text again is a write').toEqual({ text: 1, attr: 0 });
+  });
+
+  it('every colour it draws is neutral; a counter styled #f00 is caught (the control); dispose() removes it', async () => {
+    const { ui } = await mount();
+    ui.showHealth(4, 50);
+    for (const c of coloursOf(byId(HEALTH_ID))) expect(neutral(c), c).toBe(true);
+    byId(HEALTH_ID).style.color = '#f00';
+    expect(coloursOf(byId(HEALTH_ID)).every(neutral), 'the control').toBe(false);
+    ui.dispose();
+    expect(document.getElementById(HEALTH_ID)).toBeNull();
+  });
+});
+
 /** One measured page: its grid, and each label's box and the grid cells it covers. */
 interface Measured {
   readonly id: string;
@@ -559,6 +626,8 @@ interface Measured {
   readonly kills: readonly number[];
   readonly ammo: readonly number[];
   readonly immortal: readonly number[];
+  /** The HP counter at its widest, in this dev build's place (24 px down) and production's (4 px down). */
+  readonly health?: readonly (readonly number[])[];
   /** Columns c0..c1 and rows r0..r1 of the grid each label covers (part of a cell counts). */
   readonly killsCells: readonly number[];
   readonly ammoCells: readonly number[];
@@ -573,7 +642,7 @@ interface Measured {
   readonly markReach?: number;
   /** The ?record=1 bar's box as the labels' (dev and preview builds). */
   readonly recordBar?: readonly number[];
-  /** The three labels' summed area, CSS px². */
+  /** The labels' summed area, CSS px² (the HP counter's included). */
   readonly area: number;
   /** The most of it inside one 341x256 CSS px window, CSS px². */
   readonly window: number;
@@ -740,17 +809,18 @@ function expectLines(c: Case, what: string): void {
 }
 
 /** The page at `c`'s size with the longest texts, IMMORTAL shown with its widest stats, #hint as main.ts would set it; its scene and the labels' boxes. */
-async function measure(c: Case, style: Readonly<Record<string, string>> = {}): Promise<{ sc: Scene; kills: Box; ammo: Box; imm: Box; hint: Box | null; page: PageLayout; ui: StatusUi }> {
+async function measure(c: Case, style: Readonly<Record<string, string>> = {}): Promise<{ sc: Scene; kills: Box; ammo: Box; imm: Box; hp: Box; hint: Box | null; page: PageLayout; ui: StatusUi }> {
   const { page, ui, immortal } = await mount(c.w, c.h);
   for (const [k, v] of Object.entries(style)) page.view.style.setProperty(k, v);
   ui.show(MOST_KILLS, LONGEST);
+  ui.showHealth(PLAYER_MAX_HEALTH, ARMOR_MAX);
   immortal.show(true, ...WIDEST_STATS);
   const sc = sceneOf(page, c.dpr);
   if (sc.L.hint) {
     page.hint.hidden = false;
     await until(() => page.view.style.getPropertyValue('--status-bottom') === `${rect(page.hint).height + 4}px`, `${c.id}: the hint measured`);
   } else await frames();
-  return { sc, kills: box(rect(byId(KILLS_ID))), ammo: box(rect(byId(AMMO_ID))), imm: box(rect(byId(IMMORTAL_ID))), hint: sc.L.hint ? box(rect(page.hint)) : null, page, ui };
+  return { sc, kills: box(rect(byId(KILLS_ID))), ammo: box(rect(byId(AMMO_ID))), imm: box(rect(byId(IMMORTAL_ID))), hp: box(rect(byId(HEALTH_ID))), hint: sc.L.hint ? box(rect(page.hint)) : null, page, ui };
 }
 
 describe("geometry: with the longest texts and IMMORTAL's widest stats, neither label meets the map, the weapon, the aim mark, the centre, an edge mark, #hint, the other label or IMMORTAL, the signal sits over the counter, and no 341x256 CSS px window holds 21,824 CSS px² of the three", () => {
@@ -764,9 +834,20 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
 
   for (const c of CASES) {
     it(`${c.id}: ${c.w}x${c.h} CSS px, dpr ${c.dpr}`, async () => {
-      const { sc, kills, ammo, imm, hint, page, ui } = await measure(c);
+      const { sc, kills, ammo, imm, hp, hint, page, ui } = await measure(c);
       const grid = `${sc.L.cols}x${sc.L.rows}`;
       if (c.grid !== undefined) expect(grid, 'the grid').toBe(c.grid);
+      // The HP counter at its widest, in this dev build's place and in production's (4 px down): clear of all of it.
+      const hpEl = byId(HEALTH_ID);
+      expect(hpEl.textContent).toBe(healthText(PLAYER_MAX_HEALTH, ARMOR_MAX));
+      hpEl.style.top = '4px';
+      const hpProd = box(rect(hpEl));
+      hpEl.style.top = '24px';
+      for (const [place, b] of [['dev, 24 px down', hp], ['production, 4 px down', hpProd]] as const) {
+        const met = [...clashes(sc, b, kills, imm, hint), ...(meets(b, ammo) ? ['the signal'] : [])];
+        expect(met, `${c.id} (${grid}, scale ${sc.L.s}): the HP counter, ${place}, ${JSON.stringify(round(b))}`).toEqual([]);
+        expect(b.left >= rect(page.view).left && b.right <= rect(page.view).right && b.top >= rect(page.view).top, `${c.id}: the HP counter inside the view`).toBe(true);
+      }
       const what = `${c.id} (${grid}, scale ${sc.L.s}): kills ${JSON.stringify(round(kills))}, ammo ${JSON.stringify(round(ammo))}`;
       expect(clashes(sc, kills, ammo, imm, hint), `${what}: the counter`).toEqual([]);
       // The signal in every state it shows (the longest last, as measured): clear of all of it, or on the one measured
@@ -793,9 +874,9 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
         expect(ammo.bottom, `${what}: the signal just above the counter`).toBeCloseTo(kills.top - 4, 1);
       }
       expect(byId(IMMORTAL_ID).textContent, `${what}: IMMORTAL with its widest stats`).toBe(`${IMMORTAL_LABEL}\n${immortalStats(...WIDEST_STATS)}`);
-      const total = area(kills) + area(ammo) + area(imm);
-      const most = windowArea([kills, ammo, imm]);
-      expect(most, `${what}: the three labels' largest area in a 10° window`).toBeLessThan(G176_AREA);
+      const total = area(kills) + area(ammo) + area(imm) + area(hp);
+      const most = Math.max(windowArea([kills, ammo, imm, hp]), windowArea([kills, ammo, imm, hpProd]));
+      expect(most, `${what}: the labels' largest area in a 10° window, the HP counter's included`).toBeLessThan(G176_AREA);
       // The ?record=1 bar (dev and preview builds), mounted in #view as main.ts mounts it: at the bottom right, over the
       // map's corner while a recording runs, and over neither label.
       const unmount = mountReplayUi(createIntentRecorder(0), () => {
@@ -817,6 +898,7 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
         kills: rel(kills),
         ammo: rel(ammo),
         immortal: rel(imm),
+        health: [rel(hp), rel(hpProd)],
         killsCells: cellsUnder(sc, c.dpr, kills),
         ammoCells: cellsUnder(sc, c.dpr, ammo),
         weaponGap: sc.weapons.length === 0 ? [] : [kills, ammo].map((b) => Math.round(Math.min(...sc.weapons.map((w) => gap(b, w.box))) * 10) / 10),
@@ -872,18 +954,18 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
 
   for (const c of FLASH_VIEWS) {
     it(`the flash bound at ${c.id}: no 341x256 CSS px window holds 21,824 CSS px² of the three labels, and none holds IMMORTAL's box and the signal together`, async () => {
-      const { sc, kills, ammo, imm, page } = await measure(c);
+      const { sc, kills, ammo, imm, hp, page } = await measure(c);
       const grid = `${sc.L.cols}x${sc.L.rows}`;
       const what = `${c.id} (${grid}, scale ${sc.L.s}): kills ${JSON.stringify(round(kills))}, ammo ${JSON.stringify(round(ammo))}, IMMORTAL ${JSON.stringify(round(imm))}`;
       expect(byId(IMMORTAL_ID).textContent, `${what}: IMMORTAL with its widest stats`).toBe(`${IMMORTAL_LABEL}\n${immortalStats(...WIDEST_STATS)}`);
-      const most = windowArea([kills, ammo, imm]);
-      expect(most, `${what}: the three labels' largest area in a 10° window`).toBeLessThan(G176_AREA);
+      const most = windowArea([kills, ammo, imm, hp]);
+      expect(most, `${what}: the labels' largest area in a 10° window, the HP counter's included`).toBeLessThan(G176_AREA);
       expect(windowArea([ammo, imm]), `${what}: IMMORTAL's box and the signal never in one window`).toBe(Math.max(windowArea([ammo]), windowArea([imm])));
       expectStacked(ammo, kills, what);
       expectLines(c, what);
       const v = rect(page.view);
       const rel = (b: Box): number[] => round({ left: b.left - v.left, top: b.top - v.top, right: b.right - v.left, bottom: b.bottom - v.top });
-      report.push({ id: c.id, css: [c.w, c.h], dpr: c.dpr, grid: `${grid} s${sc.L.s}`, font: getComputedStyle(byId(AMMO_ID)).fontSize, hint: sc.L.hint, weapon: '', kills: rel(kills), ammo: rel(ammo), immortal: rel(imm), killsCells: [], ammoCells: [], weaponGap: [], stackGap: Math.round((kills.top - ammo.bottom) * 10) / 10, markReach: Math.round(markReach(sc, ammo) * 10) / 10, area: Math.round(area(kills) + area(ammo) + area(imm)), window: Math.round(most) });
+      report.push({ id: c.id, css: [c.w, c.h], dpr: c.dpr, grid: `${grid} s${sc.L.s}`, font: getComputedStyle(byId(AMMO_ID)).fontSize, hint: sc.L.hint, weapon: '', kills: rel(kills), ammo: rel(ammo), immortal: rel(imm), killsCells: [], ammoCells: [], weaponGap: [], stackGap: Math.round((kills.top - ammo.bottom) * 10) / 10, markReach: Math.round(markReach(sc, ammo) * 10) / 10, area: Math.round(area(kills) + area(ammo) + area(imm) + area(hp)), window: Math.round(most) });
     });
   }
 
@@ -991,6 +1073,15 @@ describe("main.ts shows the Session's kills and ammo state (?agent=1&lockstep=1)
     expect(kids.indexOf(byId(KILLS_ID)), 'after IMMORTAL').toBeGreaterThan(kids.indexOf(byId(IMMORTAL_ID)));
     expect([byId(KILLS_ID).parentElement, byId(AMMO_ID).parentElement, byId(AMMO_STATUS_ID).parentElement]).toEqual([page.view, page.view, page.view]);
     expect([byId(KILLS_ID).textContent, byId(AMMO_ID).hidden, byId(AMMO_STATUS_ID).textContent]).toEqual([killsText(0), true, '']);
+    expect(hook().read().dialog, 'behind the start dialog').toBe('start');
+  });
+
+  it("the HP counter, mounted in #view at boot after IMMORTAL, reads the Session's health and armor behind the start dialog: HP 100 AR 0, from the first layout's upload", () => {
+    const kids = [...page.view.children];
+    expect(kids.indexOf(byId(HEALTH_ID)), 'after IMMORTAL').toBeGreaterThan(kids.indexOf(byId(IMMORTAL_ID)));
+    const s = hook().session;
+    expect([s?.health, s?.armor]).toEqual([PLAYER_MAX_HEALTH, 0]);
+    expect(byId(HEALTH_ID).textContent).toBe(healthText(PLAYER_MAX_HEALTH, 0));
     expect(hook().read().dialog, 'behind the start dialog').toBe('start');
   });
 

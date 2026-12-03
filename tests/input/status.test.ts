@@ -13,6 +13,8 @@
 //   ticks each, to the tick before the rounds land (REFILL_TICKS); 5 too for a
 //   count of 0 at 0 rounds, clamped (a state from before the count; unclamped
 //   it would read 6).
+// - The HP counter's text (R22's stand-in, at the user's request: the player
+//   dies and the card says so): HP h AR a, from Session.health and .armor.
 // - The texts: KILLS n; OUT OF AMMO, +5 in Ns and, with a gun in hand, 3 fist;
 //   LOW AMMO and 2 needs 5; nothing while off or dead. The keys are the
 //   bindings' (controls.ts KEY_WEAPONS through legend.ts keyLabel) and the
@@ -41,6 +43,7 @@ import {
   ammoShown,
   ammoStateOf,
   ammoText,
+  healthText,
   killsText,
   refillSeconds,
   SAID_LOW,
@@ -118,6 +121,10 @@ describe("the signal's and the counter's text", () => {
     expect([0, 1, 26, 999, 1024].map(killsText)).toEqual(['KILLS 0', 'KILLS 1', 'KILLS 26', 'KILLS 999', 'KILLS 1024']);
   });
 
+  it('the HP counter: HP h AR a', () => {
+    expect([healthText(100, 0), healthText(92, 0), healthText(4, 50), healthText(0, 0), healthText(100, 100)]).toEqual(['HP 100 AR 0', 'HP 92 AR 0', 'HP 4 AR 50', 'HP 0 AR 0', 'HP 100 AR 100']);
+  });
+
   it('the keys come from the bindings (KEY_WEAPONS, keyLabel) and the numbers from tuning.ts: 2 needs LAUNCHER_AMMO, +REFILL_AMMO, 3 fist', () => {
     expect([keyOf(2), keyOf(3)]).toEqual(['2', '3']);
     expect(ammoText(AMMO_LOW)).toBe(`LOW AMMO\n${keyOf(2)} needs ${LAUNCHER_AMMO}`);
@@ -136,7 +143,7 @@ describe("the signal's and the counter's text", () => {
   });
 
   it('every line of every text and message is printable ASCII and names no game (negative control: an arrow or a curly quote is not printable ASCII)', () => {
-    const all = [...STATES.map(ammoText).filter((t) => t !== ''), killsText(0), killsText(1024), AMMO_LOW_MESSAGE, AMMO_OUT_MESSAGE, AMMO_BACK_MESSAGE];
+    const all = [...STATES.map(ammoText).filter((t) => t !== ''), killsText(0), killsText(1024), healthText(100, 0), healthText(0, 100), AMMO_LOW_MESSAGE, AMMO_OUT_MESSAGE, AMMO_BACK_MESSAGE];
     for (const t of all) {
       for (const line of t.split('\n')) expect(line, JSON.stringify(t)).toMatch(PRINTABLE);
       expect(t.toLowerCase()).not.toContain('doom');
