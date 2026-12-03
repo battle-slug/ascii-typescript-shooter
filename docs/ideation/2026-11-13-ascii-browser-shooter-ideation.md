@@ -9,7 +9,7 @@ focus: An original 1990s-style ASCII first-person shooter rendered live in the b
 ## Codebase Context
 
 - **Greenfield.** The repo is empty: no code, no git, no prior ideation, no `docs/solutions/` learnings. The ideas are grounded in the request's constraints and known prior art, not in existing code.
-- **Scope guardrail.** This is an *original* game in the genre: fast first-person run-and-gun, hordes, hitscan and projectile enemies, keycards and locked doors, secrets, pickups. It has its own name, creatures, levels and look. It is **not** a port or recreation of an existing game: no id Tech 1 engine and no game-data WADs, commercial or free. Keep that game's trademarked name (ZeniMax/id) out of the public title, URL and marketing.
+- **Scope guardrail.** This is an *original* game in the genre: fast first-person run-and-gun, hordes, hitscan and projectile enemies, keycards and locked doors, secrets, pickups. It has its own name, creatures, levels and look. It is **not** a port or recreation of an existing game: no id Tech 1 engine and no game-data WADs, commercial or free. Keep the classic game's trademarked name (ZeniMax/id) out of the public title, URL and marketing; a private working name may use it.
 - **Interpretation.** "Completely procedural, so it's not video" is read as *every frame is computed live as a character grid from game state and input*. Procedural *content* (levels, sound, textures) was treated as an adjacent opportunity; see Open Questions.
 - **Constraints the ideas were grounded in:**
   - **C1 Targets:** desktop and iOS Safari, low- and mid-range Android; touch, keyboard and mouse, gamepad; 320–430 px portrait phones up to 4K.

@@ -1198,7 +1198,7 @@ export function claim(i: number, prio: number, dq: number,
   /LICENSES.txt
     Content-Type: text/plain; charset=utf-8
   ```
-  - Preview deploys sit behind a Cloudflare Access policy that admits only the testers, and they send `X-Robots-Tag: noindex`. *As built: `public/_headers` sends it on every path, since every deploy is a test deploy until release; drop it at launch (`docs/testing/preview-deploy.md`).*
+  - Preview deploys sit behind a Cloudflare Access policy that admits only the testers, and they send `X-Robots-Tag: noindex`. *As built: `public/_headers` sends it on every path, since every Cloudflare Pages deploy is a test deploy until release (the public copy on GitHub Pages goes without these headers); drop it at launch (`docs/testing/preview-deploy.md`).*
   - The Pages project uses a neutral codename, never the working name (origin, Problem Frame).
 - **One allowlisted URL reader** (`src/web/url.ts`). It reads at most 256 characters and ignores unknown keys, and values never reach the DOM. URL parameters can only turn safety and accessibility options *on* (`reducedFlash=1`, `reducedMotion=1`, `mono=1`), never off. Nothing outside the game can disable the governor or override `prefers-reduced-motion`. The checker fixtures that need ungoverned flashes call `flash-check.ts` directly and never pass through the option parser.
 - **Dependencies.**
@@ -1665,7 +1665,7 @@ Checks at `b67ee5a`, all passing: typecheck; 1,270 Node tests; 426 browser tests
 
 ##### Immortal mode, the weapon view, the aim mark and shot trace, and e2e control tests (2026-11-23)
 
-**The requests.** Before the next stage, the user asked, in two messages (verbatim):
+**The requests.** Before the next stage, the user asked, in two messages (verbatim, but for the bracketed words):
 
 > Add immortal mode key combination and add it in the legend and the dialog. Check that controls work as intended, for this build tests. make sure the chosen weapon is visible on the screen like in [the classic 1990s shooters].
 
