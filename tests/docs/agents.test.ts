@@ -1,6 +1,8 @@
-// docs/agents.md against the code it documents, where the change before Stage 2
-// (the plan's Phase 1 status, "Immortal mode, the weapon view, the aim mark and
-// shot trace, and e2e control tests") changed what is true:
+// docs/agents.md against the code it documents, where a change before Stage 2
+// changed what is true: the first two below since the plan's Phase 1 status,
+// "Immortal mode, the weapon view, the aim mark and shot trace, and e2e control
+// tests", and the third since "A door, once opened, stays open, and a locked
+// door's use takes its key" (origin R24, at the user's request):
 //
 // - What a restore takes. A restore takes a snapshot of its own version only
 //   (src/core/session.ts restore, 'unsupported snapshot version';
@@ -14,6 +16,12 @@
 // - The overlay passes. The doc names them in the order typesetFrame calls them
 //   (src/core/typeset/typesetter.ts), each over the last. The order decides the
 //   glyph where a trace crosses an aim-mark cell.
+// - What opens a locked door. A use at a locked door opens it only while its
+//   key is held, and takes that key; a switch drives every door or lift linked
+//   to it with no key held, and takes none (src/core/sim/world.ts useCell;
+//   tests/sim/world.test.ts, "a switch opens a key door linked to it and takes
+//   no key"). So every clause that says a locked door opens only with its key,
+//   or only while it is held, says it of a use at the door.
 //
 // The controls: each check flags the sentence the doc carried before, and the
 // order check a wrong order.
@@ -89,6 +97,26 @@ describe('docs/agents.md: what a restore takes', () => {
       "Immortal mode is sim state (the sim header's byte 54, the last tick's toggle, and the actor header's byte 17, the mode), 0 in a stream that never toggles: every committed hash and the state version stay as they were, and a snapshot from before it restores with the mode off.";
     expect(olderSnapshot(before)).toBe(true);
     expect(REFUSED.test(before)).toBe(false);
+  });
+});
+
+/** The clauses of a sentence (split at its semicolons) that say a locked door opens only with its key, or only while it is held. */
+const keyOnly = (s: string): string[] => s.split(';').filter((c) => /\blocked doors?\b/i.test(c) && /\bopens?\b[^;]*\bonly (while|with|when|if)\b[^;]*\bkeys?\b/i.test(c));
+/** Whether such a clause says it of a use at the door: a use or a press there, or E. */
+const atAUse = (c: string): boolean => /\b((a|the) (use|press)|E) (at|opens) (a|the) locked door\b/i.test(c);
+
+describe('docs/agents.md: what opens a locked door', () => {
+  it('every clause that says a locked door opens only with its key says it of a use at the door, as a switch needs none', () => {
+    const clauses = sentences(AGENTS).flatMap(keyOnly);
+    // Never vacuous: the `use` row's.
+    expect(clauses.length).toBeGreaterThan(0);
+    expect(clauses.filter((c) => !atAUse(c))).toEqual([]);
+  });
+
+  it('the control: the sentence the doc carried before is flagged', () => {
+    const before =
+      "A locked door opens only while its key is held, and the use that opens it takes that key, on the use's own tick; a door, once opened, stays open for the rest of the session, so a use at an open door, like a refused one, does nothing and takes nothing; a switch drives every door or lift linked to it and takes no key (revised before Stage 2, on 2026-12-03, at the user's request; below, Doors and keys) |";
+    expect(keyOnly(before).filter((c) => !atAUse(c))).toEqual(["A locked door opens only while its key is held, and the use that opens it takes that key, on the use's own tick"]);
   });
 });
 
