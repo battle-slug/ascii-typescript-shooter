@@ -458,10 +458,15 @@ class Parser {
   }
 }
 
+/** Why a level over LEVEL_MAX_CHARS is refused, at 1:1. */
+const TOO_LARGE = `level larger than ${LEVEL_MAX_CHARS} characters`;
+
 function parseOrReject(raw: string): Level {
-  // A CRLF line end reads as LF, before the size limit counts the text; a lone CR is left to the printable check.
+  // A CRLF line end reads as LF, before the size limit counts the text; a lone CR is left to the printable check. That at
+  // most halves the text, so an input over twice the limit never fits: it is refused before it is read, never copied.
+  if (raw.length > 2 * LEVEL_MAX_CHARS) throw new Reject(1, 1, TOO_LARGE);
   const text = raw.replaceAll('\r\n', '\n');
-  if (text.length > LEVEL_MAX_CHARS) throw new Reject(1, 1, `level larger than ${LEVEL_MAX_CHARS} characters`);
+  if (text.length > LEVEL_MAX_CHARS) throw new Reject(1, 1, TOO_LARGE);
   const lines = text.split('\n');
   if (lines.length > 1 && lines.at(-1) === '') lines.pop();
   const p = new Parser();
