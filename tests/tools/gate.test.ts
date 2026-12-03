@@ -6,6 +6,7 @@
 // only the cheap ones run through the CLI.
 
 import { execFileSync } from 'node:child_process';
+import { win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { formatGate, runGate, STAGE1_CHECKS, STAGE1_PENDING_HUMAN, vitestOutcome, type CheckSpec, type GateReport } from '../../tools/gate.ts';
@@ -51,6 +52,11 @@ describe('the Stage 1 check list', () => {
       'bench',
     ]);
     expect(STAGE1_CHECKS.filter((c) => c.advisory === true).map((c) => c.id)).toEqual(['bench']);
+  });
+
+  it('every command check runs this Node: on Windows npm is npm.cmd, which a spawn without a shell cannot start', () => {
+    for (const c of STAGE1_CHECKS) if (c.kind === 'command') expect(c.cmd, c.id).toBe(process.execPath);
+    expect(STAGE1_CHECKS.find((c) => c.id === 'build')).toMatchObject({ args: ['--run', 'build'] });
   });
 
   it('flash-check passes on PASS (0) and WARN (3), never on FAIL (1)', () => {
@@ -134,6 +140,15 @@ describe('vitestOutcome', () => {
     expect(vitestOutcome(report, ['tests/a.test.ts', 'tests/b.test.ts'], '/r')).toMatchObject({ status: 'fail', details: { failed: 1, failures: ['b bad: expected 1 to be 0'] } });
     expect(vitestOutcome(report, ['tests/c.test.ts'], '/r')).toMatchObject({ status: 'fail', details: { missing: ['tests/c.test.ts'] } });
     expect(vitestOutcome(null, ['tests/a.test.ts'], '/r').status).toBe('fail');
+  });
+
+  it("on Windows, finds a file Vitest names with '/' under a root node:path names with '\\'", () => {
+    const win = { testResults: report.testResults.map((r) => ({ ...r, name: `C:${r.name}` })) };
+    expect(vitestOutcome(win, ['tests/a.test.ts'], 'C:\\r', win32)).toMatchObject({ status: 'pass', details: { files: 1, tests: 1, failed: 0 } });
+    expect(vitestOutcome(win, ['tests/a.test.ts', 'tests/b.test.ts'], 'c:\\r\\', win32)).toMatchObject({ status: 'fail', details: { failed: 1, failures: ['b bad: expected 1 to be 0'] } });
+    // The other tests' report and root as they run on Windows, on the current drive.
+    expect(vitestOutcome(report, ['tests/a.test.ts'], '/r', win32).status).toBe('pass');
+    expect(vitestOutcome(win, ['tests/c.test.ts'], 'C:\\r', win32)).toMatchObject({ status: 'fail', details: { missing: ['tests/c.test.ts'] } });
   });
 });
 

@@ -226,7 +226,7 @@ describe('render-only', () => {
     }
     expect(frames).toBeGreaterThanOrEqual(MIN_SHOT_FRAMES[name]);
     expect(shots).toBeGreaterThanOrEqual(name === 'stress-arena' ? 100 : 8);
-  }, 4 * REPLAY_TIMEOUT_MS);
+  }, 8 * REPLAY_TIMEOUT_MS);
 
   it.each(FIRING)('%s, at every frame that draws a hit cue (a creature in the tint, a hit warning’s ink, a dying row): every option set’s session, stepped in lockstep, has the same arrays and overlay; meta differs only in its option bits', (name) => {
     const base = firing(name);
@@ -249,7 +249,7 @@ describe('render-only', () => {
       }
     }
     expect(frames).toBeGreaterThanOrEqual(MIN_CUE_FRAMES[name]);
-  }, 4 * REPLAY_TIMEOUT_MS);
+  }, 8 * REPLAY_TIMEOUT_MS);
 
   // The stage gate's matrix (tests/gate-matrix.ts): in a gate run every preset
   // and every option combination, set on one session at each sampled tick.
@@ -306,7 +306,7 @@ describe('render-only', () => {
       }
       expect(frames).toBeGreaterThanOrEqual(MIN_SHOT_FRAMES[name]);
       expect(compared).toBe(Math.ceil(frames / SHOT_STRIDE) * sets.length);
-    }, gateTimeout(4 * REPLAY_TIMEOUT_MS));
+    }, gateTimeout(8 * REPLAY_TIMEOUT_MS));
   });
 
   it('negative control: the same comparison sees a frame one tick apart as different', () => {

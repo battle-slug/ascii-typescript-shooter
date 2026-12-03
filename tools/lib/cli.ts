@@ -3,7 +3,7 @@
 // documented, distinct exit codes, and 2 always means usage or bad input.
 // Stack traces never reach stdout.
 
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ToolError } from './files.ts';
 
@@ -63,7 +63,7 @@ export function runTool(metaUrl: string, main: (argv: readonly string[]) => numb
   if (entry === undefined || resolve(entry) !== fileURLToPath(metaUrl)) return;
   const argv = process.argv.slice(2);
   const json = argv.includes('--json');
-  const name = fileURLToPath(metaUrl).replace(/^.*\//, '').replace(/\.ts$/, '');
+  const name = basename(fileURLToPath(metaUrl), '.ts');
   const fail = (err: unknown): void => {
     const code = err instanceof ToolError ? err.code : 2;
     const reason = err instanceof Error ? err.message : String(err);

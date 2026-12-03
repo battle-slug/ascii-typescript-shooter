@@ -27,7 +27,7 @@
 //   checks public/_headers with it). Patterns here are exact paths or end in a
 //   `*` splat, the only forms public/_headers uses.
 
-import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync, type BigIntStats } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
@@ -106,8 +106,12 @@ const TYPES: Readonly<Record<string, string>> = Object.freeze({
   '.svg': 'image/svg+xml',
 });
 
-/** The file under `root` for a request path, or null (outside it, _headers itself, or not a file). */
-function fileFor(root: string, url: string): { file: string; path: string } | null {
+/**
+ * The file under `root` for a request path, or null (outside it, _headers itself, or not a file). _headers is known by
+ * what it is, not by its name: '/_headers/' reaches it too, '/_HEADERS' where names are case-insensitive (macOS,
+ * Windows), and on Windows '/_headers.' and '/_headers::$DATA'.
+ */
+function fileFor(root: string, url: string, headers: BigIntStats | undefined): { file: string; path: string } | null {
   let path: string;
   try {
     path = decodeURIComponent(new URL(url, 'http://localhost').pathname);
@@ -118,9 +122,11 @@ function fileFor(root: string, url: string): { file: string; path: string } | nu
   if (path.includes('\0')) return null;
   const rel = path === '/' ? 'index.html' : path.slice(1);
   const file = resolve(root, rel);
-  if (!file.startsWith(root + sep) || rel === '_headers') return null;
+  if (!file.startsWith(root + sep) || file === join(root, '_headers')) return null;
   try {
-    return statSync(file).isFile() ? { file, path } : null;
+    const st = statSync(file, { bigint: true });
+    if (headers !== undefined && st.ino !== 0n && st.ino === headers.ino && st.dev === headers.dev) return null;
+    return st.isFile() ? { file, path } : null;
   } catch {
     return null;
   }
@@ -136,8 +142,9 @@ export function serveDir(dir: string): Promise<Served> {
     if ((err as { code?: string }).code !== 'ENOENT') throw err;
     rules = new Map();
   }
+  const headersFile = statSync(join(root, '_headers'), { bigint: true, throwIfNoEntry: false });
   const handle = (req: IncomingMessage, res: ServerResponse): void => {
-    const hit = req.method === 'GET' || req.method === 'HEAD' ? fileFor(root, req.url ?? '/') : null;
+    const hit = req.method === 'GET' || req.method === 'HEAD' ? fileFor(root, req.url ?? '/', headersFile) : null;
     if (hit === null) {
       res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('not found');

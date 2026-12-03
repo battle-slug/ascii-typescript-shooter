@@ -31,7 +31,7 @@ import { LAYOUT_PRESETS, presetLayout } from '../src/core/layout/presets.ts';
 import { FLASH_MODES, runFlashCheck, worseVerdict, type FlashMode, type FlashReport, type FlashVerdict } from '../src/core/replay/flash-check.ts';
 import type { Replay } from '../src/core/replay/format.ts';
 import { emit, parseArgs, runTool } from './lib/cli.ts';
-import { readLevel, readReplay, ROOT, ToolError } from './lib/files.ts';
+import { readLevel, readReplay, replayName, ROOT, ToolError } from './lib/files.ts';
 
 const STRESS = 'stress-arena';
 const EXIT: Readonly<Record<FlashVerdict, number>> = { PASS: 0, FAIL: 1, WARN: 3 };
@@ -77,7 +77,7 @@ function load(path: string): { name: string; replay: Replay; level: string } {
   } catch (err) {
     throw new ToolError(err instanceof Error ? err.message : String(err), 2);
   }
-  return { name: path.replace(/^.*\//, '').replace(/\.replay\.txt$/, ''), replay, level };
+  return { name: replayName(path), replay, level };
 }
 
 const line = (r: RunRow): string =>

@@ -14,6 +14,10 @@
 // `npm test` runs the two Node projects; `npm run test:browser` the browsers
 // (`-- --browser=chromium` or `-- --browser=webkit` for one); `npm run
 // test:e2e` both e2e projects (`test:e2e:chromium` or `test:e2e:webkit` for one).
+// Each runs `vitest run` through tools/vitest-ci.ts, which sets CI=1, so a
+// missing golden fails instead of being written, on Windows as elsewhere: npm
+// runs the scripts through cmd.exe there, which cannot run a `CI=1 vitest run`
+// script (revised before Stage 2, on 2026-12-03, at the user's request).
 
 import { playwright } from '@vitest/browser-playwright';
 import { BaseSequencer, type TestSpecification } from 'vitest/node';
@@ -57,6 +61,10 @@ export default defineConfig({
   test: {
     exclude: ['tests/fixtures/**', 'node_modules/**'],
     sequence: { sequencer: BackendFirst },
+    // No test gets Vitest's 5 s default: a test that takes 2 or 3 s on a fast
+    // machine can pass it on a slower one (a Windows laptop whose scanner reads
+    // each file a test opens). The browser and e2e projects set their own.
+    testTimeout: 60_000,
     projects: [
       {
         extends: true,

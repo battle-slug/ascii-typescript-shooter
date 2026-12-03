@@ -24,7 +24,7 @@
 // Some cases place a creature by hand, to stand it in a doorway.
 
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { HEIGHT_PER_DIGIT, parseLevel, type Level } from '../../src/core/level/format.ts';
@@ -301,7 +301,8 @@ describe('a source scan: only damageCreature sets a creature dead or writes its 
     readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith('.ts') ? [join(dir, e.name)] : []));
 
   it('in src/, the dead state and a creature’s health are written in damageCreature only, besides createActorState and decodeActors', () => {
-    const all = files(SRC).flatMap((f) => writes(readFileSync(f, 'utf8')).map((w) => `${relative(SRC, f)} ${w}`));
+    // Each file by its path under src/ with '/', as on Windows too, where node:path writes '\'.
+    const all = files(SRC).flatMap((f) => writes(readFileSync(f, 'utf8')).map((w) => `${relative(SRC, f).split(sep).join('/')} ${w}`));
     expect(all).toEqual(['core/sim/actors.ts createActorState: health', 'core/sim/actors.ts damageCreature: health', 'core/sim/actors.ts damageCreature: dead', 'core/sim/actors.ts decodeActors: health']);
   });
 

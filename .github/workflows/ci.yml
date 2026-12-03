@@ -138,3 +138,24 @@ jobs:
           name: webkit-out
           path: tests/.out/
           if-no-files-found: ignore
+
+  # Windows: npm runs every package.json script through cmd.exe there, whatever
+  # the step's shell (bash, the default above), so this job runs the scripts and
+  # the Node tests as a Windows checkout does: Git for Windows' checkout, which
+  # .gitattributes keeps LF, and cmd.exe (docs/solutions/test-failures/
+  # ci-not-recognized-on-windows-npm-scripts-20261203.md).
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run gen:check
+      - run: npm test

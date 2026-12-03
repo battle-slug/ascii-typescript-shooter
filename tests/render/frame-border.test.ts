@@ -270,7 +270,7 @@ describe('the rule: the border paints only black pixels of the band and the lett
     const placed = placeLayout(presetLayout('pixel4a-landscape') ?? GRIDS[0]!, 2340 + 2 * 40 + 1, 1080 + 2 * 25 + 1);
     expect([placed.marginX, placed.marginY]).toEqual([40, 25]);
     expectRule(sessionFrame('door-use@205 at pixel4a-landscape in a larger stage', s, placed));
-  }, REPLAY_TIMEOUT_MS);
+  }, 3 * REPLAY_TIMEOUT_MS);
 });
 
 describe('the edges: what sits in the band keeps its pixels', () => {

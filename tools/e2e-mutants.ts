@@ -28,7 +28,7 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, sep, type PlatformPath } from 'node:path';
 import type { Plugin } from 'vite';
 import { emit, parseArgs, runTool, ToolError } from './lib/cli.ts';
 import { ROOT } from './lib/files.ts';
@@ -514,9 +514,14 @@ export function pageEnv(urls: Partial<Record<BuildMode, string>>): Record<string
   return Object.fromEntries(MODES.map((mode) => [PAGE_URL_ENV[mode], urls[mode] ?? '']));
 }
 
-/** A Vite plugin that applies `m` to its module (before the TypeScript transform), failing the build unless the string occurs once there and the module is bundled. */
-export function mutantPlugin(m: Mutant): Plugin {
-  const target = resolve(ROOT, m.file);
+/**
+ * A Vite plugin that applies `m` to its module (before the TypeScript transform), failing the build unless the string
+ * occurs once there and the module is bundled. A module is `m`'s when its path under `root`, with '/', is `m.file`
+ * (`paths.relative`, as tools/vite-modules.ts names the bundle's modules): on Windows Vite's ids use '/' and the case
+ * on disk (realpathSync.native), the root '\' and the case the shell was given, and node:path's relative ignores case
+ * there. `paths` is node:path for this platform; the tests pass path.win32.
+ */
+export function mutantPlugin(m: Mutant, root: string = ROOT, paths: Pick<PlatformPath, 'relative' | 'sep'> = { relative, sep }): Plugin {
   let applied = 0;
   return {
     name: `glyph:e2e-mutant:${m.id}`,
@@ -525,7 +530,7 @@ export function mutantPlugin(m: Mutant): Plugin {
       applied = 0;
     },
     transform(code, id) {
-      if (id.split('?')[0] !== target) return null;
+      if (paths.relative(root, id.split('?')[0] ?? '').split(paths.sep).join('/') !== m.file) return null;
       const n = code.split(m.find).length - 1;
       if (n !== 1) this.error(`mutant ${m.id}: ${JSON.stringify(m.find)} occurs ${n} times in ${m.file}, not once`);
       applied++;
@@ -615,7 +620,8 @@ async function buildAndRun(dir: string, name: string, engine: Engine, tests: rea
   } finally {
     for (const s of served) await s.close();
     for (const site of sites) {
-      rmSync(site, { recursive: true, force: true });
+      // Retries: on Windows a scanner may still hold a file of the build (EBUSY, EPERM).
+      rmSync(site, { recursive: true, force: true, maxRetries: 5 });
       rmSync(`${site}.modules.json`, { force: true });
     }
   }
@@ -651,7 +657,7 @@ async function main(argv: readonly string[]): Promise<number> {
     emit(args.json, { kind: 'summary', ok: survived === 0, mutants: mutants.length, killed: mutants.length - survived, survived }, `${mutants.length - survived} of ${mutants.length} mutants killed${survived > 0 ? `, ${survived} survived` : ''}`);
     return survived === 0 ? 0 : 1;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 

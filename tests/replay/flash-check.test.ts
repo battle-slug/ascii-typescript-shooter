@@ -720,7 +720,8 @@ describe('the identity option (test-only)', () => {
     const calls: string[] = [];
     const scan = (dir: string): void => {
       for (const e of readdirSync(join(root, dir), { withFileTypes: true })) {
-        const rel = join(dir, e.name);
+        // With '/', as on Windows too, where node:path writes '\'.
+        const rel = `${dir}/${e.name}`;
         if (e.isDirectory()) scan(rel);
         if (!e.isFile() || !rel.endsWith('.ts')) continue;
         const text = readFileSync(join(root, rel), 'utf8');
@@ -1844,5 +1845,5 @@ describe('the map in the checker’s cell model', () => {
     expect(r.headroom).toEqual(flashReport(head));
     expect(flashReport(blindHead), 'the map moves this run: it covers surface cells the headroom gain lights').not.toEqual(flashReport(head));
     expect(flashReport(blindReal).transitions).toBe(0);
-  }, 60_000);
+  }, 180_000);
 });

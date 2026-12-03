@@ -60,7 +60,8 @@ describe('serveDir', () => {
   });
   afterAll(async () => {
     await served.close();
-    rmSync(dir, { recursive: true, force: true });
+    // Retries: on Windows a scanner may still hold a file of the build (EBUSY, EPERM).
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   });
 
   it("serves '/' as index.html whatever the query, on 127.0.0.1, with every header of the matching _headers rules", async () => {
@@ -86,8 +87,8 @@ describe('serveDir', () => {
     expect([js.status, js.headers['content-type']]).toEqual([200, 'text/javascript; charset=utf-8']);
   });
 
-  it('negative controls: _headers itself, a missing file, a directory and a path outside it are 404', async () => {
-    for (const path of ['/_headers', '/missing.html', '/sub', '/../secret.txt', '/sub/../../secret.txt', '/%2e%2e/secret.txt']) {
+  it('negative controls: _headers itself (by any name the file system takes for it), a missing file, a directory and a path outside it are 404', async () => {
+    for (const path of ['/_headers', '/_headers/', '/_HEADERS', '/_Headers', '/missing.html', '/sub', '/../secret.txt', '/sub/../../secret.txt', '/%2e%2e/secret.txt']) {
       const r = await get(served.url, path);
       expect(r.status, path).toBe(404);
       expect(r.body, path).not.toContain('outside');
@@ -107,7 +108,7 @@ describe('buildPage', () => {
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'glyph-preview-'));
   });
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
 
   it('builds the preview page under its CSP, with the dev tools in, its module list beside the directory and public/_headers copied', async () => {
     const out = join(dir, 'site');
