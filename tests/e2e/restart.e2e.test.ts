@@ -22,6 +22,7 @@ import { healthText } from '../../src/core/input/status.ts';
 import { parseReplay } from '../../src/core/replay/format.ts';
 import type { Session } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
+import { Pause } from '../../src/core/sim/pause.ts';
 import { MAX_TICKS_PER_FRAME } from '../../src/core/tuning.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { HEALTH_ID, KILLS_ID } from '../../src/web/ui/status.ts';
@@ -101,7 +102,7 @@ describe('the dead card on the built page, its own loop and real keys', () => {
     await expect.poll(async () => (await g.read()).dialog, { ...WAIT, message: 'the dead card opens' }).toBe('dead');
     const c = await card(g);
     const t = DIALOG_TEXT.dead;
-    expect(c).toMatchObject({ dialog: 'dead', mask: 1, title: t.title, line: t.intro.join(''), prompt: t.prompt, button: t.button, focused: true, hp: healthText(0, 0) });
+    expect(c).toMatchObject({ dialog: 'dead', mask: Pause.user, title: t.title, line: t.intro.join(''), prompt: t.prompt, button: t.button, focused: true, hp: healthText(0, 0) });
     expect(c.tick, 'on the frame of the death').toBeGreaterThanOrEqual(death);
     expect(c.tick).toBeLessThanOrEqual(death + MAX_TICKS_PER_FRAME - 1);
     const twin = await twinOf(g);

@@ -31,6 +31,11 @@
 //   blur or a hidden page reopens it in 'paused' (a blur or a hide not in
 //   lockstep), and the game stays paused until Resume. It lists the key
 //   legend's player keys, from the same groups as the strip.
+// - The death (R22, at the user's request: the player dies and the card says
+//   so): at the end of frame(), after lockstep's return, a dead player
+//   (Session.ammoState AMMO_DEAD) opens the dialog in 'dead' over the frame of
+//   the death, a pause like any other. Lockstep never opens it: an agent's
+//   clock sees a dead player as before, and production has no lockstep.
 // - Tick pacing is core/sim/loop.ts pace(); P is the median rAF delta over the
 //   first PACE_MEASURE_MS after Start (the accumulator tier runs until then).
 // - Layout: layout/measure.ts reports device pixels; core/layout/solve.ts solves
@@ -127,6 +132,7 @@ import bakeoffText from '../../levels/bakeoff.txt?raw';
 import { DEV_FORMATS } from '../core/dev-formats.ts';
 import { fontFor } from '../core/font/registry.ts';
 import { createControls, dropControls, releaseControls } from '../core/input/controls.ts';
+import { AMMO_DEAD } from '../core/input/status.ts';
 import { presetLayout } from '../core/layout/presets.ts';
 import { createRowHysteresis, placeLayout, settleLayout, settleLayoutNow, solveLayout, type Layout } from '../core/layout/solve.ts';
 import { parseLevel } from '../core/level/format.ts';
@@ -527,6 +533,9 @@ function boot(): void {
       lastDropped = loop.droppedTicks;
       recorder.commit();
     }
+    // The player died (the sim ignores a dead player's keys, and the creatures stop): the dialog opens in 'dead' over this
+    // frame, and its pause stops the ticks. After lockstep's return, so an agent's clock never meets it.
+    if (s.ammoState === AMMO_DEAD) dialog?.die();
     kick(pm, sched);
   }
 
