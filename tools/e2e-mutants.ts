@@ -220,6 +220,15 @@ const T = Object.freeze({
     title:
       "E at the mech-room door with real keys (door-use's first 164 ticks: 0.86 cells from it, facing it, both posts in view): it opens on that tick, by DOOR_SPEED; within the 16 ticks of its rise the leaf leaves the view from the floor up, and both posts keep their cells; every frame the twin's",
   },
+  // The dead card (R22, at the user's request: the player dies and the card says so), on the page's own loop.
+  deadCard: {
+    file: 'restart.e2e.test.ts',
+    title: "the death opens the card on its frame: You died, the line, the prompt and Play again, focused; HP 0 AR 0; the frame the twin's, which Shift+C copies; Space and Escape do nothing",
+  },
+  playAgain: {
+    file: 'restart.e2e.test.ts',
+    title: "Play again: Enter starts a new game at once, the fresh twin's at its tick, every door shut, KILLS 0 and HP 100 AR 0, the degrade step kept; idle, the player dies again, and a click on Play again does the same",
+  },
 });
 
 /** The planned mutants: one exact string each, and the test that must catch it. */
@@ -501,6 +510,20 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
     test: T.doorStays,
   },
   { id: 'key-kept', file: WORLD, find: 'keys & ~m.key', replace: 'keys', breaks: 'the use that opens a locked door keeps its key', test: T.keyUsed },
+  // The dead card: the death's check (after lockstep's return), Space in 'dead', Play again's new game and its step, the HP counter.
+  { id: 'death-check', file: MAIN, find: 'if (s.ammoState === AMMO_DEAD) dialog?.die();', replace: '', breaks: 'a death opens no card: the game freezes behind nothing', test: T.deadCard },
+  {
+    id: 'death-lockstep',
+    file: MAIN,
+    find: 'if (lockstep || session === null) {',
+    replace: 'if (session?.ammoState === AMMO_DEAD) dialog?.die();\n    if (lockstep || session === null) {',
+    breaks: "the death's check runs in lockstep too: an agent's clock meets the card",
+    test: T.death,
+  },
+  { id: 'dead-space', file: 'src/core/input/dialog.ts', find: " || (state === 'dead' && k.code === 'Space')", replace: '', breaks: 'Space closes the dead card: a player firing as they die skips it', test: T.deadCard },
+  { id: 'hp-unwritten', file: 'src/web/ui/status.ts', find: 'hp.textContent = healthText(h, a);', replace: '', breaks: 'the HP counter is never written', test: T.deadCard },
+  { id: 'no-restart', file: MAIN, find: "if (state === 'dead' && !restart()) return;", replace: '', breaks: 'Play again resumes the dead game: no new game', test: T.playAgain },
+  { id: 'step-dropped', file: MAIN, find: 'newGame(layout, o, degradeStep)', replace: 'newGame(layout, o, 0)', breaks: "Play again drops the degrade step: the new game's is 0", test: T.playAgain },
 ].map((m) => Object.freeze(m)));
 
 /** A mutant's build mode: Mutant.build, the preview by default. */

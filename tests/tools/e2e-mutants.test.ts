@@ -74,7 +74,7 @@ const DOORS = ['door-key-colour', 'door-off', 'door-posts', 'door-top'];
 /** The doors' rule's mutants, by id: an opened door's latch, and the key a locked door's use takes. */
 const LATCH = ['door-closes', 'key-kept'];
 /** The dead card's mutants, by id: the check, its place, Space, Play again, the degrade step, the HP counter's write. */
-const DEATH = ['death-check', 'death-lockstep', 'dead-space', 'hp-unwritten', 'no-restart', 'step-dropped'];
+const DEATH = ['dead-space', 'death-check', 'death-lockstep', 'hp-unwritten', 'no-restart', 'step-dropped'];
 
 /** The plugin hooks with a context whose error() throws, as the bundler's does (`root` and `paths`: the plugin's, ROOT and node:path by default). */
 function hooks(m: Mutant, root?: string, paths?: Pick<PlatformPath, 'relative' | 'sep'>): { transform: (code: string, id: string) => { code: string } | null; buildStart: () => void; buildEnd: (err?: Error) => void } {
