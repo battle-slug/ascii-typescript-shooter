@@ -1111,10 +1111,11 @@ describe('a 1-cell shut plain door’s block against an enemy dot', () => {
     expect(GUNNER.count).toBe(1);
   });
 
-  it('at each of 24 headings on the 36- and 48-px plates (2 px a cell) and the 108-px one (3 px), the 5 × 5 ink windows centred on the block and on the dot differ by at least 3 px: at least 6 at 2 px a cell and 11 at 3, as drawn; the marks’ own pixels alone differ by 2 at heading 0 on the 36-px plate', () => {
+  it('at each of 24 headings on the 36- and 48-px plates (2 px a cell) and the 108-px one (3 px), the 5 × 5 ink windows centred on the block and on the dot differ by at least 3 px: at least 6 at 2 px a cell and 12 at 3, as drawn; the marks’ own pixels alone differ by 2 at heading 0 on the 36-px plate', () => {
     const r = blockAgainstDot(false);
     expect(r.under).toEqual([]);
-    expect(r.least).toEqual({ 36: 6, 48: 6, 108: 11 });
+    // At 3 px a cell 12, since a shut door's block fills every pixel whose centre lies inside it (11 with its lines alone).
+    expect(r.least).toEqual({ 36: 6, 48: 6, 108: 12 });
     // The marks alone, each at its box's top-left: what a comparison of their bitmaps sees (the mark tests above).
     const l = look(36, 0);
     const own = (pts: readonly Px[]): Set<string> => {

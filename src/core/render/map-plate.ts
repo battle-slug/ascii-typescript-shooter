@@ -20,10 +20,12 @@
 //   plate under MAP_SMALL_BELOW px.
 // - Walls: a 1-px line along each side of a shown cell that faces rock in the pristine level, so a thin wall between
 //   two shown rooms gets both faces. A door is shut when its ceiling is at its floor in the live grid. A shut door
-//   fills its cell in door brown, its four sides and lines 1/(2k) of a cell apart across it, so no pixel inside it
-//   stays black at any heading; an open door is a gap. A shut locked door is its key's sign, in the key's colour as
-//   the 3D view draws a key door's sign, between two door-brown bars: the bars tell it from the key that opens it.
-//   The doorways out of the rooms two away (depth 3) are drawn whole, so a shut door there shows its whole block.
+//   fills its cell in door brown: its four sides, lines 1/(2k) of a cell apart across it, and then every pixel still
+//   black whose centre lies inside the turned cell, so no pixel inside it stays black at any heading or spot (with
+//   the lines alone one stayed black, from under one pose in a hundred); an open door is a gap. A shut locked door is
+//   its key's sign, in the key's colour as the 3D view draws a key door's sign, between two door-brown bars: the bars
+//   tell it from the key that opens it. The doorways out of the rooms two away (depth 3) are drawn whole, so a shut
+//   door there shows its whole block.
 // - The marks are an original design traced from no game's sprites. Each kind has its own shape (R11): a 2×2 dot
 //   for an enemy, coloured by its species as an extra; `+` health, `=` ammo (a killed creature's drop too), a shield
 //   for armor, all pickup green; `! ? &` for keys 1-3 in their keys' colours; the notched arrowhead for the player.
@@ -265,6 +267,34 @@ function side(p: MapPlate, k: number, cx: number, cy: number, e: number, v: numb
   segment(p, k, v);
 }
 
+/**
+ * Fills in value v every pixel on the disc still black whose centre lies inside cell (cx, cy) turned onto the plate:
+ * each pixel of the box k around the cell's centre, its centre taken back to the world (the transform inverted, from
+ * the player's point (sc[4], sc[5]) and the yaw's sine sc[0] and cosine sc[1]).
+ */
+function fillCell(p: MapPlate, k: number, cx: number, cy: number, v: number): void {
+  const sc = p.sc;
+  sc[2] = cx + 0.5;
+  sc[3] = cy + 0.5;
+  toPlate(p, k);
+  const s = p.size;
+  const c = s >> 1;
+  const u0 = Math.max(0, Math.floor((sc[2] ?? 0) - k));
+  const u1 = Math.min(s - 1, Math.ceil((sc[2] ?? 0) + k));
+  const t0 = Math.max(0, Math.floor((sc[3] ?? 0) - k));
+  const t1 = Math.min(s - 1, Math.ceil((sc[3] ?? 0) + k));
+  for (let t = t0; t <= t1; t++) {
+    const b = (c - t - 0.5) / k;
+    for (let u = u0; u <= u1; u++) {
+      if (p.px[t * s + u] !== 0) continue;
+      const a = (u + 0.5 - c) / k;
+      const x = (sc[4] ?? 0) + b * (sc[1] ?? 0) - a * (sc[0] ?? 0);
+      const y = (sc[5] ?? 0) + a * (sc[1] ?? 0) + b * (sc[0] ?? 0);
+      if (x > cx && x < cx + 1 && y > cy && y < cy + 1) put(p, u, t, v);
+    }
+  }
+}
+
 /** Stamps mark m in value v centred on the plate point (sc[2], sc[3]), upright, in a one-pixel black halo. */
 function stampAt(p: MapPlate, m: MapMark, v: number): void {
   const { w, h, ink } = m;
@@ -331,7 +361,8 @@ export function drawMap(p: MapPlate, kinds: Uint8Array, g: WorldGrid, pose: Pose
       if ((depth[i] ?? UNREACHED) > 3) continue;
       const tag = g.tags[i] ?? 0;
       if ((tag & Tag.door) !== 0 && (g.ceilH[i] ?? 0) <= (g.floorH[i] ?? 0)) {
-        // A shut locked door is stamped after the pickups; a plain one is filled: its sides, then lines across it.
+        // A shut locked door is stamped after the pickups; a plain one is filled: its sides, lines across it, then
+        // every pixel left black inside it.
         if ((tag & KEY_MASK) !== 0) continue;
         for (let e = 0; e < 4; e++) side(p, k, cx, cy, e, MAP_DOOR);
         for (let j = 1; j < 2 * k; j++) {
@@ -341,6 +372,7 @@ export function drawMap(p: MapPlate, kinds: Uint8Array, g: WorldGrid, pose: Pose
           sc[9] = sc[7] ?? 0;
           segment(p, k, MAP_DOOR);
         }
+        fillCell(p, k, cx, cy, MAP_DOOR);
         continue;
       }
       if (cx === 0 || kinds[i - 1] === RoomKind.solid) side(p, k, cx, cy, 0, MAP_WALL);
