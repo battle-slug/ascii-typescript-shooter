@@ -11,7 +11,10 @@
 // - the leaf and the header split at the door's open height, the pristine level's ceilH: a top of 2 cells in a room
 //   of 3.5 has a header and a lintel, a top of 3.5 none (the control: the live grid's ceilH, a shut door's floor,
 //   makes the whole face header, so no sign);
-// - opening, from the cast alone: the leaf shrinks from below, the posts and the lintel stay put, open shows no leaf;
+// - opening, from the cast alone: the leaf shrinks from below and open shows no leaf; 4 cells away, where the door's
+//   top falls on a sample boundary, the posts and the lintel stay put; 8.3 cells away, where the top splits a cell row
+//   2 to 2, a tie the leaf wins while the door is shut, the posts stay put and the lintel drops into that row, one
+//   row, once the leaf has left it, on the last ticks of opening (the control: ties to the header keep it in its row);
 // - the posts on all four faces: `[` left of the door as seen and `]` right, one column each from 2 to 12 cells, none
 //   at 13 cells (under 4 columns: the sign alone) or at grazing incidence;
 // - the class rule at its bounds, each cell's samples recounted from the cast over head-on views near and far: 4 or
@@ -421,7 +424,7 @@ describe('the leaf and the header: the door’s own size, from its open height',
 });
 
 describe('opening and open, from the cast alone', () => {
-  it('at 4, 8, 12 and 16 ticks after E: the leaf shrinks from below, the posts and the lintel stay put, open shows no leaf', () => {
+  it('4 cells away, where the door’s top falls on a sample boundary, at 4, 8, 12 and 16 ticks after E: the leaf shrinks from below, the posts and the lintel stay put, open shows no leaf', () => {
     const room = build(ROOM);
     const r = rig(PORTRAIT);
     const view = { ...before(room.door, 90, 4), deg: 90 };
@@ -449,6 +452,30 @@ describe('opening and open, from the cast alone', () => {
       // Below the leaf, the gap shows what is behind the door: the twin's texels.
       for (const k of cells(s)) if (k.r > (ticks < 16 ? bottom : leaf0.r0 - 1) && !isPost(k)) expect(same(k, was(s, k.c, k.r)), `(${k.c},${k.r}) at ${ticks} ticks`).toBe(true);
     }
+  });
+
+  it('8.3 cells away, where the door’s top splits a cell row 2 to 2: the posts stay put; the lintel holds its row while the leaf is in the split row below it, then drops into that row, one row, once the leaf has left it (travel 30, a tick before open), and stays there open', () => {
+    const room = build(ROOM);
+    const r = rig(PORTRAIT);
+    const view = { ...before(room.door, 90, 8.3), deg: 90 };
+    const shut = shoot(r, { live: room.live, open: room.open, ...view });
+    expect(framedFaults(shut, { sign: '=', header: true })).toEqual([]);
+    const posts = (s: Shot): string[] => cells(s, true).filter((k) => isPost(k)).map((k) => `${k.c},${k.r}${k.ch}`);
+    const lintel = (s: Shot): string[] => cells(s, true).filter(isLintel).map((k) => `${k.c},${k.r}`);
+    const row0 = boxOf(cells(shut).filter(isLintel)).r0;
+    const below = lintel(shut).map((k) => `${k.split(',')[0]},${row0 + 1}`);
+    const cell = room.door[1] * room.live.w + room.door[0];
+    useCell(room.world, cell, 0);
+    const seen: string[] = [];
+    while (room.world.movers[room.world.moverOf[cell]!]!.phase !== MoverPhase.open) {
+      tickWorld(room.world, []);
+      const travel = room.live.ceilH[cell]!;
+      const s = shoot(r, { live: room.live, open: room.open, ...view });
+      expect(posts(s), `travel ${travel}: the posts`).toEqual(posts(shut));
+      expect(lintel(s), `travel ${travel}: the lintel`).toEqual(travel < 30 ? lintel(shut) : below);
+      seen.push(`${travel}`);
+    }
+    expect(seen, 'every tick of the opening, DOOR_SPEED a tick').toEqual(Array.from({ length: 16 }, (_, i) => `${DOOR_SPEED * (i + 1)}`));
   });
 
   it('nothing is kept between calls: the open door drawn by the DoorLook that drew it shut equals the open door drawn by a fresh one', () => {
