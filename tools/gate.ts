@@ -343,7 +343,8 @@ async function runVitest(specs: readonly VitestSpec[]): Promise<{ report: unknow
   } catch {
     report = null;
   }
-  rmSync(dir, { recursive: true, force: true });
+  // Retries: on Windows a scanner may still hold a file Vitest just wrote (EBUSY, EPERM).
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   return { report, proc };
 }
 

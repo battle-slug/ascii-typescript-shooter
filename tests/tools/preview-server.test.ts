@@ -60,7 +60,8 @@ describe('serveDir', () => {
   });
   afterAll(async () => {
     await served.close();
-    rmSync(dir, { recursive: true, force: true });
+    // Retries: on Windows a scanner may still hold a file of the build (EBUSY, EPERM).
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   });
 
   it("serves '/' as index.html whatever the query, on 127.0.0.1, with every header of the matching _headers rules", async () => {
@@ -107,7 +108,7 @@ describe('buildPage', () => {
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'glyph-preview-'));
   });
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
 
   it('builds the preview page under its CSP, with the dev tools in, its module list beside the directory and public/_headers copied', async () => {
     const out = join(dir, 'site');

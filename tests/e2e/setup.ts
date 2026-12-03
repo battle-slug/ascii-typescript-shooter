@@ -43,7 +43,8 @@ export default async function setup(project: TestProject): Promise<(() => Promis
   const served: Served[] = [];
   const stop = async (): Promise<void> => {
     for (const s of served) await s.close();
-    rmSync(dir, { recursive: true, force: true });
+    // Retries: on Windows a scanner may still hold a file of the builds (EBUSY, EPERM).
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   };
   try {
     for (const [mode, key] of PAGES) {

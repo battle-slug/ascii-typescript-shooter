@@ -599,7 +599,8 @@ async function buildAndRun(dir: string, name: string, engine: Engine, tests: rea
   } finally {
     for (const s of served) await s.close();
     for (const site of sites) {
-      rmSync(site, { recursive: true, force: true });
+      // Retries: on Windows a scanner may still hold a file of the build (EBUSY, EPERM).
+      rmSync(site, { recursive: true, force: true, maxRetries: 5 });
       rmSync(`${site}.modules.json`, { force: true });
     }
   }
@@ -635,7 +636,7 @@ async function main(argv: readonly string[]): Promise<number> {
     emit(args.json, { kind: 'summary', ok: survived === 0, mutants: mutants.length, killed: mutants.length - survived, survived }, `${mutants.length - survived} of ${mutants.length} mutants killed${survived > 0 ? `, ${survived} survived` : ''}`);
     return survived === 0 ? 0 : 1;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 

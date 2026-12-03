@@ -72,7 +72,8 @@ const LEVEL = readFileSync(join(ROOT, 'levels/typesetter-test.txt'), 'utf8');
 const builds: string[] = [];
 afterAll(() => {
   for (const dir of builds.splice(0)) {
-    rmSync(dir, { recursive: true, force: true });
+    // Retries: on Windows a scanner may still hold a file of the build (EBUSY, EPERM).
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
     rmSync(`${dir}.modules.json`, { force: true });
   }
 });
