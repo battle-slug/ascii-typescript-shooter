@@ -18,9 +18,10 @@
 //   and HP 100 AR 0, the degrade step set before the death kept. Then,
 //   paused (Esc), the new game is restored to tick 0 (a Node twin's snapshot)
 //   and stepped through crowd-alert's first 33 ticks, a kill on tick 32, and
-//   idle ticks to 3 before the death the twin finds (tick 1366); resumed, the
-//   card opens with KILLS 1, and a click on Play again starts a new game:
-//   KILLS 0, HP 100 AR 0, the fresh twin's sim hash.
+//   idle ticks to 3 before the death the twin finds (tick 1366), at degrade
+//   step 2 (the snapshot's is 0); resumed, the card opens with KILLS 1, and a
+//   click on Play again starts a new game: KILLS 0, HP 100 AR 0, step 2 kept,
+//   the fresh twin's sim hash.
 // The controls are tools/e2e-mutants.ts's death-card mutants.
 
 import { readFileSync } from 'node:fs';
@@ -202,16 +203,18 @@ describe('the dead card on the built page, its own loop and real keys', () => {
         if (s === null || s === undefined) throw new Error('no Session');
         s.restore(Uint8Array.from(zero));
         s.step(route, { render: 'last' });
+        // The snapshot's degrade step is 0: step 2 now, for Play again to keep.
+        s.setOptions({ degradeStep: 2 });
       },
       { zero, route },
     );
     await g.press('Escape');
     await expect.poll(async () => (await g.read()).dialog, { ...WAIT, message: 'the second death opens the card' }).toBe('dead');
-    expect(await newGame(g), 'dead, one kill').toMatchObject({ alive: false, kills: killsText(1), hp: healthText(0, armor) });
+    expect(await newGame(g), 'dead, one kill, degrade step 2').toMatchObject({ alive: false, kills: killsText(1), hp: healthText(0, armor), step: 2 });
     await g.page.click(`#${DIALOG_ID} button`);
     await expect.poll(async () => (await g.read()).dialog, { ...WAIT, message: 'a click plays again' }).toBeNull();
     const third = await newGame(g);
-    expect(third, 'alive, KILLS 0 and HP 100 AR 0, the degrade step kept').toMatchObject({ alive: true, step: dead.step, hp: healthText(100, 0), kills: killsText(0), mask: 0 });
+    expect(third, 'alive, KILLS 0 and HP 100 AR 0, degrade step 2 kept').toMatchObject({ alive: true, step: 2, hp: healthText(100, 0), kills: killsText(0), mask: 0 });
     expect(third.tick).toBeLessThan(120);
     expect(third.sim, "the fresh twin's sim hash at its tick").toBe(freshHash(g, third.tick));
   });

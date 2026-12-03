@@ -3,16 +3,17 @@
 //
 // - The game runs through core/session.ts, like the goldens and the tools:
 //   each tick takes one TickIntent and steps the Session; a typeset frame is
-//   uploaded to the GPU sink. The Session is created at the first layout.
+//   uploaded to the GPU sink. The Session is created at the first layout,
+//   and afresh by Play again after a death (newGame, the same call).
 // - The text screen (#app) says why the game cannot run instead of leaving a
 //   blank canvas: 'glyph needs WebGL2.' and the reason when the renderer fails
 //   (at boot, after a restore, or with a replaced canvas), and 'glyph could
 //   not start.' and the error's message when createSession throws at the
-//   first layout (a level the parser refuses, say; plan: "Error & Failure
-//   Propagation"), which also stops measuring the stage, or when ?bakeoff=1's
-//   createBakeoff refuses its scene at boot, before the renderer exists. It
-//   hides #shell, which would cover it, the dialog with it, disposed without
-//   resuming, so no tick runs.
+//   first layout or at Play again (a level the parser refuses, say; plan:
+//   "Error & Failure Propagation"), which also stops measuring the stage, or
+//   when ?bakeoff=1's createBakeoff refuses its scene at boot, before the
+//   renderer exists. It hides #shell, which would cover it, the dialog with
+//   it, disposed without resuming, so no tick runs.
 // - The Session's dev formats (core/dev-formats.ts: the golden and annotated
 //   frames, the plane hashes, state()'s summary and the snapshot codec behind
 //   snapshot(), restore() and simHash()) are passed only behind __DEV_TOOLS__.
@@ -36,6 +37,17 @@
 //   (Session.ammoState AMMO_DEAD) opens the dialog in 'dead' over the frame of
 //   the death, a pause like any other. Lockstep never opens it: an agent's
 //   clock sees a dead player as before, and production has no lockstep.
+//   Play again (its button; Enter or a click) starts a new game in the page
+//   (restart): a new Session as boot makes one, at the layout, the options
+//   and the degrade step in force, uploaded and presented at once, then the
+//   resume, whose first frame runs no tick. Everything in the Session starts
+//   over (the tick, the player, every creature, pickup and door, immortal
+//   mode, the kills, the border); the page's own parts stay (the layout and
+//   its hysteresis, the options, the degrade latch, the pacing, the renderer,
+//   the labels, the recorder). Every closure here reads `session` when it
+//   runs; the agent's lockstep clock, the one that keeps it, never meets the
+//   card. With ?record=1 (dev and preview) Play again reloads the page
+//   instead: a recording is one game from tick 0.
 // - Tick pacing is core/sim/loop.ts pace(); P is the median rAF delta over the
 //   first PACE_MEASURE_MS after Start (the accumulator tier runs until then).
 // - Layout: layout/measure.ts reports device pixels; core/layout/solve.ts solves
@@ -345,15 +357,7 @@ function boot(): void {
     layout = next;
     disturbed = true;
     if (session === null) {
-      try {
-        session = createSession({ level, seed: 0, layout: next, options, ...(url.perf ? { now: () => performance.now() } : {}), ...(bakeoff !== null ? { probe: bakeoff.probe } : {}), ...(__DEV_TOOLS__ ? { devFormats: DEV_FORMATS } : {}) });
-      } catch (err) {
-        // Nothing is left to lay out: stop measuring the stage first, so hiding it from inside the measurer's callback leaves
-        // no resize undelivered (a "ResizeObserver loop" error). Then the text screen, not #app alone: #shell covers it.
-        measurer.dispose();
-        textScreen(NO_START, err instanceof SessionError ? err.message : String(err));
-        return;
-      }
+      if (!newGame(next, options, 0)) return;
       if (__DEV_TOOLS__ && debugHudWanted(url)) hud = mountDebugHud(document);
       if (__DEV_TOOLS__ && rec !== null) {
         const parsed = parseLevel(level);
@@ -377,6 +381,24 @@ function boot(): void {
     }
     uploadCurrent();
     presentCurrent();
+  }
+
+  /**
+   * A new game, as boot makes it: tick 0 of the level at seed 0, at layout `at`, options `o` and degrade step `step`; the
+   * first layout's, and Play again's (restart). False when createSession throws (a level the parser refuses, say): then
+   * the text screen says why.
+   */
+  function newGame(at: Layout, o: RenderOptions, step: number): boolean {
+    try {
+      session = createSession({ level, seed: 0, layout: at, options: o, degradeStep: step, ...(url.perf ? { now: () => performance.now() } : {}), ...(bakeoff !== null ? { probe: bakeoff.probe } : {}), ...(__DEV_TOOLS__ ? { devFormats: DEV_FORMATS } : {}) });
+      return true;
+    } catch (err) {
+      // Nothing is left to lay out: stop measuring the stage first, so hiding it from inside the measurer's callback leaves
+      // no resize undelivered (a "ResizeObserver loop" error). Then the text screen, not #app alone: #shell covers it.
+      measurer.dispose();
+      textScreen(NO_START, err instanceof SessionError ? err.message : String(err));
+      return false;
+    }
   }
 
   /** Solves the measured stage and applies the result; `hold` false applies a held row grow at once (Start). */
@@ -598,6 +620,25 @@ function boot(): void {
     if (__DEV_TOOLS__ && bakeoff !== null) trialKeys = mountTrialUi(bakeoff, () => session?.tick ?? 0, view ?? document.body);
     if (__DEV_TOOLS__ && url.perf && layout !== null) startRecorder(layout);
   }
+  /**
+   * Play again, the dead card's close: a new game at the layout, options and degrade step in force (createSession takes
+   * the step apart from the options), on screen at once; the resume after it runs no tick on its first frame. True when
+   * the game may resume: false after the text screen, and with ?record=1 (dev and preview), whose recording is one game
+   * from tick 0, where it reloads the page instead.
+   */
+  function restart(): boolean {
+    if (__DEV_TOOLS__ && rec !== null) {
+      location.reload();
+      return false;
+    }
+    // A death needs a Session, and so a layout: without them there is nothing to start over.
+    if (session === null || layout === null) return true;
+    const { degradeStep, ...o } = session.options;
+    if (!newGame(layout, o, degradeStep)) return false;
+    uploadCurrent();
+    presentCurrent();
+    return true;
+  }
   /** ?perf=1: the recorder and its bar, from Start, so nothing while the dialog was up voids the run; its header has the layout at Start. */
   function startRecorder(at: Layout): void {
     lastDpr = window.devicePixelRatio;
@@ -610,6 +651,8 @@ function boot(): void {
     opened: () => pause(Pause.user, true),
     closed: (state) => {
       if (state === 'start') begin();
+      // Play again: a new game, then the resume (none after the text screen or a ?record=1 reload).
+      if (state === 'dead' && !restart()) return;
       pause(Pause.user, false);
     },
     modalOpen: () => (pm.mask & Pause.modal) !== 0,
