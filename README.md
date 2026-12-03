@@ -180,7 +180,7 @@ You start in room A, facing the door. Behind it, a gunner faces the door, and ke
    example: { cells: [40, 33, 0, 2], rooms: 3, corridors: 0, doorways: 2, links: ['A-B', 'B-C'] },
    ```
 
-   A wrong value fails with a diff that shows the right one. Then create its expected map file, `tests/golden/map/rooms-example.txt`, with `npx vitest run --project unit tests/render/map-rooms.test.ts --update`, and review it. Two more tests read every level. Every creature you can shoot must stand where you can walk, so you can pick up the ammo it drops. And in your level, no creature may be in sight from more than 31.24 cells away.
+   A wrong value fails with a diff that shows the right one. Then create its expected map file, `tests/golden/map/rooms-example.txt`, with `npx vitest run --project unit tests/render/map-rooms.test.ts --update`, and review it. Other tests read every level too. Every creature you can shoot must stand where you can walk, so you can pick up the ammo it drops. Every key must lie where you can walk while the locked doors are shut, and each locked door needs a key of its own. And in your level, no creature may be in sight from more than 31.24 cells away.
 
 ## Technologies, languages and libraries
 
