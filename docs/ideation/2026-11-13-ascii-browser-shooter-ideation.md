@@ -1,15 +1,15 @@
 ---
 date: 2026-11-13
 topic: ascii-browser-shooter
-focus: An original Doom-style ASCII shooter rendered live in the browser. Procedural, lightweight, works on mobile; libraries and forks allowed.
+focus: An original 1990s-style ASCII first-person shooter rendered live in the browser. Procedural, lightweight, works on mobile; libraries and forks allowed.
 ---
 
-# Ideation: Original Doom-Style ASCII Shooter for the Browser
+# Ideation: Original 1990s-Style ASCII Shooter for the Browser
 
 ## Codebase Context
 
 - **Greenfield.** The repo is empty: no code, no git, no prior ideation, no `docs/solutions/` learnings. The ideas are grounded in the request's constraints and known prior art, not in existing code.
-- **Scope guardrail.** This is an *original* game in the genre: fast first-person run-and-gun, hordes, hitscan and projectile enemies, keycards and locked doors, secrets, pickups. It has its own name, creatures, levels and look. It is **not** a port or recreation of Doom, so no Doom engine plus Doom/Freedoom WAD content. Keep "doom" out of the public title, URL and marketing, because DOOM is a ZeniMax/id trademark; a private working name may use it.
+- **Scope guardrail.** This is an *original* game in the genre: fast first-person run-and-gun, hordes, hitscan and projectile enemies, keycards and locked doors, secrets, pickups. It has its own name, creatures, levels and look. It is **not** a port or recreation of an existing game: no id Tech 1 engine and no game-data WADs, commercial or free. Keep that game's trademarked name (ZeniMax/id) out of the public title, URL and marketing.
 - **Interpretation.** "Completely procedural, so it's not video" is read as *every frame is computed live as a character grid from game state and input*. Procedural *content* (levels, sound, textures) was treated as an adjacent opportunity; see Open Questions.
 - **Constraints the ideas were grounded in:**
   - **C1 Targets:** desktop and iOS Safari, low- and mid-range Android; touch, keyboard and mouse, gamepad; 320–430 px portrait phones up to 4K.
@@ -70,7 +70,7 @@ Actors bypass wall shading entirely:
 
 The game must be fully playable in monochrome. Text that would break the rule, such as in-world sound words or signage, stays out of the 3D view or uses a clearly separate visual register.
 
-**Rationale:** One rule delivers readability, originality and near-zero bytes. At 3k–20k cells, perspective-correct sprites collapse into noise, while a letter in one cell reads instantly (the Rogue/NetHack convention). Carried into first-person 3D, it gives a look nobody will mistake for Doom or any other shooter. The rule constrains every texture, enemy, pickup and HUD element made later, so it's only cheap if it's fixed first.
+**Rationale:** One rule delivers readability, originality and near-zero bytes. At 3k–20k cells, perspective-correct sprites collapse into noise, while a letter in one cell reads instantly (the Rogue/NetHack convention). Carried into first-person 3D, it gives a look nobody will mistake for any other shooter. The rule constrains every texture, enemy, pickup and HUD element made later, so it's only cheap if it's fixed first.
 
 **Downsides:**
 - Letters as monsters can tip into a "typing tutor" tone, so test the tone early.
@@ -188,7 +188,7 @@ Touch input logs the resolved target id, never the touched cell. Lock validity, 
 - Vendor tiny, permissively licensed pieces. That means ZzFX for sound effects, and ZzFXM only if it renders off the main thread (both MIT). ZzFXM renders whole songs synchronously but needs no AudioContext, so it can run in a Worker.
 - Write the parts that make the game distinctive yourself: typesetter, layout, renderer, generator.
 - Also write the small utilities that libraries handle poorly here: sfc32 with named streams, multi-source Dijkstra, a ~1 KB floating stick.
-- No heavy runtimes (three.js, well over 100 KB gzipped; p5.js; Babylon), no xterm.js, and no forked Doom engines or GPL terminal Doom ports.
+- No heavy runtimes (three.js, well over 100 KB gzipped; p5.js; Babylon), no xterm.js, and no forked id Tech 1 engines or GPL terminal ports of them.
 
 **Stretch goal:** an inline core of about 12–14 KB *compressed*, including response headers, that fits in the server's initial congestion window (10 TCP segments ≈ 14.6 KB; QUIC ≈ 12–14.7 KB). It becomes playable as soon as the first response flight arrives after the connection handshakes.
 
@@ -219,7 +219,7 @@ Touch input logs the resolved target id, never the touched cell. Lock validity, 
 - Laying the graph out in space is the hard 80%.
 - About 60 templates start to repeat within a few levels.
 - Three critics read "completely procedural" as *real-time rendering*, not generated levels, so confirm the scope before investing heavily.
-- Oblige is GPL and built around id-engine map formats (mainly Doom): borrow its ideas, not its code.
+- Oblige is GPL and built around id-engine map formats (mainly id Tech 1's): borrow its ideas, not its code.
 
 **Confidence:** 65%
 **Complexity:** High
@@ -251,7 +251,7 @@ The critics' notes agreed on the order:
 1. **What did "completely procedural" mean?** Real-time rendering only (#1 and #3 cover it), or also generated levels and content (#7 becomes core)?
 2. **Mobile orientation:** portrait-first (the #4 bet) or landscape-first?
 3. **Tone:** grim and visceral, or playful and typographic? Letters as monsters can read as whimsical.
-4. **Original title and theme:** needed before anything is public; avoid hell, demon and space-marine setups that echo Doom.
+4. **Original title and theme:** needed before anything is public; avoid hell, demon and space-marine setups that echo the classic 1990s shooters.
 
 ## Rejection Summary
 
@@ -271,7 +271,7 @@ The critics' notes agreed on the order:
 | 12 | S5 Seeds as content | Merged into #7; the "campaign is 30 integers" part was rejected for the same reason as M10. |
 | 13 | M7 extras: 100k-seed bot swarms, legibility CI gates, LAN phone mirror | Deferred as research projects. Golden frames and replay tests survive in #3. |
 | — | M1, M2, M3, M4, M6, M9, M11, M13, M16, M17, M19, M21, S1, S2, S4, S6 | Merged into survivors #1–#7 as noted on each. |
-| — | *Pre-scope:* port the Doom engine (doomgeneric / source ports → WASM) with Doom or Freedoom WADs | Out of scope because it recreates an existing game. The engine (doomgeneric and the source ports) is GPL-2.0, and a Freedoom WAD is tens of MB, far beyond the weight budget. |
+| — | *Pre-scope:* port the id Tech 1 engine (a portable C port or source ports → WASM) with commercial or free game-data WADs | Out of scope because it recreates an existing game. The engine and its source ports are GPL-2.0, and the free game-data WAD is tens of MB, far beyond the weight budget. |
 
 ## How This Was Produced
 

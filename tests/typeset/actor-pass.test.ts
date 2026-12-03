@@ -24,7 +24,7 @@ const N = 40;
 const ROWS = 16;
 const FOV = 70;
 const HEIGHT_UNITS = 16;
-/** A creature's body (cells): Doom's 56/64 tall. */
+/** A creature's body (cells): 56/64 tall, as in the classic 1990s shooters. */
 const H = 14 / HEIGHT_UNITS;
 const R = 0.25;
 const EYE = { x: 2.5, y: 10.5 };

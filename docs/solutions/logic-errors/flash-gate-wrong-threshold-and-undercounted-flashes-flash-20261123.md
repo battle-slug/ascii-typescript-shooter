@@ -26,7 +26,7 @@ Stage 1's photosensitive-flash gate (`npm run flash`, task 1.8) first judged eve
 
 ## Environment
 
-- **Project:** glyph, an original Doom-style ASCII shooter for the browser. `src/core` has no DOM and is deterministic. Branch `feat/glyph-typesetter`; TypeScript 7.0.2, Vitest 5.1.0, Node 22.21.1.
+- **Project:** glyph, an original first-person shooter for the browser, drawn in text characters. `src/core` has no DOM and is deterministic. Branch `feat/glyph-typesetter`; TypeScript 7.0.2, Vitest 5.1.0, Node 22.21.1.
 - **Code:**
   - `src/core/layout/flash-area.ts`: the area math (`flashArea`, `windowCellsFor`, `N_THR_MIN`, `governorNThr`).
   - `src/core/layout/presets.ts`: each preset's `dpr`.

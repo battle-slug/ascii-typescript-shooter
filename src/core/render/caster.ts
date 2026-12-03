@@ -3,9 +3,10 @@
 // Geometry only: it reads the WorldGrid and the pose, never light, and writes a
 // per-ray span table and the SampleBuffer (render/contracts.ts).
 // - Traversal: a near-to-far grid DDA per ray with an open window [top, bot) in
-//   fractional sample rows, clipped like Build and Doom (the five-step boundary
-//   rule in traceRay). Distances are Euclidean along the unit ray, so rows are
-//   linear in height over distance (render/projection.ts).
+//   fractional sample rows, clipped like Build and the classic 1990s shooters
+//   (the five-step boundary rule in traceRay). Distances are Euclidean along
+//   the unit ray, so rows are linear in height over distance
+//   (render/projection.ts).
 // - Fixed rules: DDA ties step x first (explicit `<`); depths and row
 //   projections clamp at NEAR; floors above the eye and ceilings below it come
 //   out empty through min/max clamping; window edges are stored as Float32 and

@@ -86,11 +86,11 @@ export const FOG_DENSITY = 0.072;
 // ---------------------------------------------------------------------------
 // World (sim/world.ts). Heights are in 1/16-cell units, distances in cells.
 
-/** Body radius (Doom's 16/64). */
+/** Body radius (16/64, as in the classic 1990s shooters). */
 export const PLAYER_RADIUS = 0.25;
-/** Body height: the headroom a cell needs to be entered (Doom's 56/64 ≈ 14/16). */
+/** Body height: the headroom a cell needs to be entered (56/64 ≈ 14/16, as in the classic 1990s shooters). */
 export const PLAYER_HEIGHT = 14;
-/** The highest riser a body walks up (Doom's 24/64 = 6/16). One level height digit (4/16) is a stair; two are a ledge. */
+/** The highest riser a body walks up (24/64 = 6/16, as in the classic 1990s shooters). One level height digit (4/16) is a stair; two are a ledge. */
 export const STEP_HEIGHT = 6;
 /** How far ahead `use` reaches, in cells. */
 export const USE_REACH = 1;
@@ -206,7 +206,7 @@ export const LAYOUT_GROW_HOLD_MS = 1000;
 /** Provisional field of view (plan P7): about 70° in portrait, 85° in landscape and on desktop. */
 export const FOV_PORTRAIT_DEG = 70;
 export const FOV_LANDSCAPE_DEG = 85;
-/** Eye height above the floor, in 1/16 cell (Doom's 41/64 ≈ 10/16). */
+/** Eye height above the floor, in 1/16 cell (41/64 ≈ 10/16, as in the classic 1990s shooters). */
 export const EYE_HEIGHT = 10;
 
 // ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "An original Doom-style ASCII shooter for the browser.",
+  "description": "An original 1990s-style first-person shooter for the browser, its 3D view drawn live in ASCII characters.",
   "engines": {
     "node": ">=22.18"
   },

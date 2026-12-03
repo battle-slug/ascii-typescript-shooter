@@ -25,7 +25,7 @@ In the deterministic sim, a lift moved its floor (`grid.floorH`), but nothing mo
 
 ## Environment
 
-- **Project:** glyph, an original Doom-style ASCII browser shooter. The deterministic sim and renderer live in `src/core`.
+- **Project:** glyph, an original first-person shooter for the browser, drawn in text characters. The deterministic sim and renderer live in `src/core`.
 - **Branch:** `feat/glyph-typesetter`, Phase 0 foundations.
 - **Stack:** TypeScript 7.0.2, Vitest 5.1.0, Vite 8.3.8, Node 22.21.1.
 - **Affected component:** `src/core/sim/world.ts` (`tickWorld`, `returnBlocked`, `moveBody`, `floorUnder`) and `src/core/sim/state.ts` (`stepSim`). Note that the schema's `component` enum is Rails-centric; `service_object` is the closest match to a module of pure domain functions.

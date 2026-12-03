@@ -433,7 +433,7 @@ A unit test pins a hash of the direction table for M ∈ {309, 563, 640}. The br
 #### Column caster (#5 slice) (revised in deepening)
 
 - **Input.** The caster reads only the `WorldGrid` and the pose. It has no light inputs.
-- **Traversal.** A near-to-far grid DDA per ray with an open window `[top, bot)` in fractional sample rows, using the same clipping model as Build and Doom. At each boundary between cells A and B, apply these in order:
+- **Traversal.** A near-to-far grid DDA per ray with an open window `[top, bot)` in fractional sample rows, using the same clipping model as the Build engine and id Tech 1. At each boundary between cells A and B, apply these in order:
   1. A's floor.
   2. A's ceiling.
   3. B's riser, if `floor_B > floor_A`.
@@ -1667,7 +1667,7 @@ Checks at `b67ee5a`, all passing: typecheck; 1,270 Node tests; 426 browser tests
 
 **The requests.** Before the next stage, the user asked, in two messages (verbatim):
 
-> Add immortal mode key combination and add it in the legend and the dialog. Check that controls work as intended, for this build tests. make sure the chosen weapon is visible on the screen like in real Doom game.
+> Add immortal mode key combination and add it in the legend and the dialog. Check that controls work as intended, for this build tests. make sure the chosen weapon is visible on the screen like in [the classic 1990s shooters].
 
 > The player's aim mark should always be on the screen as well as the player's weapon. The trace of player's shot should also be shown every time the player shoots.
 
