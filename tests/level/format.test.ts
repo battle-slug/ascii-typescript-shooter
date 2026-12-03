@@ -1,9 +1,12 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { nextBelow, nextU32, stream } from '../../src/core/math/rng.ts';
 import {
   HEIGHT_PER_DIGIT,
   LEVEL_MAX_CHARS,
   LEVEL_MAX_DIM,
+  LEVEL_MAX_LINE,
   LEVEL_MAX_THINGS,
   parseLevel,
   type Level,
@@ -71,6 +74,21 @@ const withLine = (n: number, line: string): string => {
   return lines.join('\n');
 };
 const lineOf = (needle: string): number => TINY.split('\n').indexOf(needle) + 1;
+
+/** Every LF line end as CRLF, as Git for Windows checks a text file out by default (core.autocrlf=true). */
+const crlf = (text: string): string => text.replaceAll('\n', '\r\n');
+/** Every other LF line end as CRLF, from the first. */
+const mixed = (text: string): string => {
+  let k = 0;
+  return text.replace(/\n/g, () => (k++ % 2 === 0 ? '\r\n' : '\n'));
+};
+const LEVELS_DIR = fileURLToPath(new URL('../../levels/', import.meta.url));
+/** The committed levels' file names (levels/*.txt). */
+const LEVEL_FILES = readdirSync(LEVELS_DIR)
+  .filter((f) => f.endsWith('.txt'))
+  .sort();
+/** A committed level's text with LF line ends, whatever the checkout's. */
+const levelLf = (file: string): string => readFileSync(`${LEVELS_DIR}${file}`, 'utf8').replaceAll('\r\n', '\n');
 
 describe('parseLevel', () => {
   it('parses every layer of a small level into a WorldGrid', () => {
@@ -214,10 +232,68 @@ describe('parseLevel', () => {
     expect(fails(TINY.replace('[links]', `${tooMany}\n[links]`)).reason).toMatch(/more than 1024 things/);
   });
 
-  it('rejects non-ASCII, control characters and CR line ends', () => {
+  it('rejects non-ASCII and control characters', () => {
     expect(fails(TINY.replace('; a comment', '; café'))).toMatchObject({ line: 2, reason: 'non-printable or non-ASCII character' });
-    expect(fails(TINY.replace(/\n/g, '\r\n'))).toMatchObject({ line: 1 });
     expect(fails(TINY.replace('#...#', '#.\t.#')).line).toBe(6);
+  });
+
+  it('parses every committed level with CRLF line ends exactly as with LF, and with the two mixed', () => {
+    expect(LEVEL_FILES, 'the two levels the page imports among them').toEqual(expect.arrayContaining(['bakeoff.txt', 'typesetter-test.txt']));
+    for (const file of LEVEL_FILES) {
+      const lf = levelLf(file);
+      const want = parseLevel(lf);
+      expect(want.ok, `${file} with LF`).toBe(true);
+      expect(parseLevel(crlf(lf)), `${file} with CRLF`).toStrictEqual(want);
+      expect(parseLevel(mixed(lf)), `${file} with LF and CRLF mixed`).toStrictEqual(want);
+    }
+  });
+
+  it('counts LEVEL_MAX_CHARS on the text as LF: a level of exactly that length parses with CRLF too, and one character more is refused either way', () => {
+    // TINY and comment lines of at most LEVEL_MAX_LINE characters, the last one cut to fit.
+    let lf = TINY;
+    for (let room = LEVEL_MAX_CHARS - lf.length; room > 0; room = LEVEL_MAX_CHARS - lf.length) {
+      lf += room === 1 ? '\n' : `;${'x'.repeat(Math.min(LEVEL_MAX_LINE, room - 1) - 1)}\n`;
+    }
+    expect(lf.length).toBe(LEVEL_MAX_CHARS);
+    expect(crlf(lf).length).toBeGreaterThan(LEVEL_MAX_CHARS);
+    const want = parseLevel(lf);
+    expect(want.ok).toBe(true);
+    expect(parseLevel(crlf(lf))).toStrictEqual(want);
+    const over = `${lf};`;
+    expect(fails(over)).toEqual({ line: 1, col: 1, reason: `level larger than ${LEVEL_MAX_CHARS} characters` });
+    expect(fails(crlf(over))).toEqual(fails(over));
+  });
+
+  it("reports a bad level's line and column the same with CRLF line ends as with LF", () => {
+    const gunner = lineOf('gunner 3.5 1.5');
+    const bad = [
+      withLine(5, '#.x.#'), // a bad plan character
+      withLine(5, '#..#'), // a short row
+      withLine(10, '01!00'), // a bad floor digit
+      withLine(gunner, 'gunner 3.5 9.5'), // y outside the grid, at column 12
+      withLine(gunner, 'gunner  3.5 1.5'), // two spaces
+      withLine(5, '#.\r.#'), // a lone CR
+      withLine(2, `;${'x'.repeat(LEVEL_MAX_LINE)}`), // a line one character too long
+      TINY.replace('; a comment', '; café'),
+      TINY.replace('[scenes]', '[extras]'),
+      TINY.replace('[things]\nplayer 2.5 1.5 90\n', '[things]\n'), // no player, reported at the last line
+    ];
+    for (const lf of bad) {
+      const want = fails(lf);
+      expect(fails(crlf(lf)), `with CRLF: ${JSON.stringify(want)}`).toEqual(want);
+      expect(fails(mixed(lf)), `mixed: ${JSON.stringify(want)}`).toEqual(want);
+    }
+  });
+
+  it('refuses a lone CR, one with no LF after it, as a non-printable character at its line and column', () => {
+    const np = 'non-printable or non-ASCII character';
+    expect(fails(withLine(5, '#.\r.#')), 'inside a line').toEqual({ line: 5, col: 3, reason: np });
+    expect(fails(TINY.replace('#.,.#\n', '#.,.#\r')), 'as a line end').toEqual({ line: 5, col: 6, reason: np });
+    expect(fails(TINY.replace('#.,.#\n', '#.,.#\r\r\n')), 'before a CRLF').toEqual({ line: 5, col: 6, reason: np });
+    expect(fails(`${TINY}\r`), 'the last character').toEqual({ line: TINY.split('\n').length, col: 1, reason: np });
+    const header = '#level format=v1 id=bare';
+    const bare = [header, '[plan]', '###', '#.#', '###', '[floor]', '000', '000', '000', '[ceil]', '000', '080', '000', '[things]', 'player 1.5 1.5'];
+    expect(fails(bare.join('\r')), 'every line end a CR').toEqual({ line: 1, col: header.length + 1, reason: np });
   });
 });
 
