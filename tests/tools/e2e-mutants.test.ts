@@ -38,6 +38,13 @@
 //   kept; both in sim/world.ts, each caught in the preview by the fire-use e2e
 //   file's case for it (the mech-room door watched 200 ticks after E, and the
 //   ? door used with key 2), which no other mutant names;
+// - the dead card's mutants (R22, at the user's request: the player dies and
+//   the card says so): the death's check removed, the check also run in
+//   lockstep, Space closing the card, Play again not starting a new game,
+//   the degrade step not carried, and the HP counter never written; in the
+//   preview, each caught by the restart e2e file's case for it, but the
+//   lockstep one, which death.e2e catches (its first Escape after the death
+//   would be swallowed by the card);
 // - a mutant's build reaches its test: the run gives the e2e globalSetup that
 //   build's URL, '' for the other, which it takes as given, building nothing;
 // - the transform plugin replaces the one occurrence in its module only, and
@@ -66,6 +73,8 @@ const MAP = ['map-depth', 'map-door', 'map-heading', 'map-off', 'map-prod', 'map
 const DOORS = ['door-key-colour', 'door-off', 'door-posts', 'door-top'];
 /** The doors' rule's mutants, by id: an opened door's latch, and the key a locked door's use takes. */
 const LATCH = ['door-closes', 'key-kept'];
+/** The dead card's mutants, by id: the check, its place, Space, Play again, the degrade step, the HP counter's write. */
+const DEATH = ['death-check', 'death-lockstep', 'dead-space', 'hp-unwritten', 'no-restart', 'step-dropped'];
 
 /** The plugin hooks with a context whose error() throws, as the bundler's does (`root` and `paths`: the plugin's, ROOT and node:path by default). */
 function hooks(m: Mutant, root?: string, paths?: Pick<PlatformPath, 'relative' | 'sep'>): { transform: (code: string, id: string) => { code: string } | null; buildStart: () => void; buildEnd: (err?: Error) => void } {
@@ -115,6 +124,7 @@ describe('the e2e mutants', () => {
       shader: count('src/web/gl/shader.ts'),
       actorPass: count('src/core/typeset/actor-pass.ts'),
       statusRules: count('src/core/input/status.ts'),
+      statusUi: count('src/web/ui/status.ts'),
       legend: count('src/core/input/legend.ts'),
       simInput: count('src/core/sim/input.ts'),
       mapRooms: count('src/core/render/map-rooms.ts'),
@@ -126,9 +136,9 @@ describe('the e2e mutants', () => {
       hitRecord: 2,
       simState: 1,
       world: 2,
-      main: 8,
+      main: 12,
       devices: 4,
-      dialogRules: 2,
+      dialogRules: 3,
       dialogUi: 3,
       copy: 1,
       weapon: 2,
@@ -139,13 +149,14 @@ describe('the e2e mutants', () => {
       shader: 1,
       actorPass: 3,
       statusRules: 1,
+      statusUi: 1,
       legend: 3,
       simInput: 4,
       mapRooms: 1,
       mapPlate: 3,
       doorLook: 2,
     });
-    expect(MUTANTS).toHaveLength(76);
+    expect(MUTANTS).toHaveLength(82);
     // frame()'s own first-tick flag, apart from the keyboard tick it shares with the agent's 'keys' (the rAF-loop test).
     expect(MUTANTS.find((m) => m.find === 'keyboardTick(i === 0)')).toMatchObject({ file: 'src/web/main.ts', replace: 'keyboardTick(false)', test: { file: 'frame-loop.e2e.test.ts' } });
   });
@@ -308,6 +319,34 @@ describe('the e2e mutants', () => {
     const titles = new Set(ours.map((m) => m.test.title));
     expect(titles.size, 'a case each').toBe(2);
     expect(MUTANTS.filter((m) => titles.has(m.test.title)).map((m) => m.id).sort(), 'no other mutant names either case').toEqual(LATCH);
+  });
+
+  it("the dead card's mutants: the death's check removed or also run in lockstep, Space closing the card, Play again not starting a new game, the degrade step not carried, the HP counter never written; each caught in the preview by the restart e2e file's case for it, the lockstep one by death.e2e", () => {
+    const ours = MUTANTS.filter((m) => DEATH.includes(m.id));
+    expect(ours.map((m) => m.id).sort()).toEqual(DEATH);
+    const byId = (id: string): Mutant | undefined => ours.find((m) => m.id === id);
+    // The check at the end of frame(), after lockstep's return: removed, and run before that return as well.
+    expect(byId('death-check')).toMatchObject({ file: 'src/web/main.ts', find: 'if (s.ammoState === AMMO_DEAD) dialog?.die();', replace: '' });
+    expect(byId('death-lockstep')).toMatchObject({ file: 'src/web/main.ts', find: 'if (lockstep || session === null) {', test: { file: 'death.e2e.test.ts' } });
+    expect(byId('death-lockstep')?.replace).toMatch(/^if \(session\?\.ammoState === AMMO_DEAD\) dialog\?\.die\(\);\s+if \(lockstep \|\| session === null\) \{$/);
+    // Space swallowed in 'dead' (core/input/dialog.ts dialogKeyAction), Play again's restart and its step, and the counter's write.
+    expect(byId('dead-space')).toMatchObject({ file: 'src/core/input/dialog.ts', replace: '' });
+    expect(byId('dead-space')?.find).toContain("state === 'dead' && k.code === 'Space'");
+    expect(byId('no-restart')).toMatchObject({ file: 'src/web/main.ts', find: "if (state === 'dead' && !restart()) return;", replace: '' });
+    expect(byId('step-dropped')).toMatchObject({ file: 'src/web/main.ts', find: 'newGame(layout, o, degradeStep)', replace: 'newGame(layout, o, 0)' });
+    expect(byId('hp-unwritten')).toMatchObject({ file: 'src/web/ui/status.ts', find: 'hp.textContent = healthText(h, a);', replace: '' });
+    expect(ours.map((m) => buildOf(m)), 'all in the preview').toEqual(ours.map(() => 'preview'));
+    const restart = ours.filter((m) => m.id !== 'death-lockstep');
+    expect(restart.map((m) => m.test.file), 'the restart e2e file').toEqual(restart.map(() => 'restart.e2e.test.ts'));
+    const source = readFileSync(join(ROOT, 'tests/e2e/restart.e2e.test.ts'), 'utf8');
+    for (const m of restart) expect(source.includes(m.test.title), `${m.id}: its case's title, as written in the file`).toBe(true);
+    // The card's case catches the check, Space and the counter; Play again's case the restart and the step.
+    const card = new Set(['death-check', 'dead-space', 'hp-unwritten'].map((id) => byId(id)?.test.title));
+    const again = new Set(['no-restart', 'step-dropped'].map((id) => byId(id)?.test.title));
+    expect([card.size, again.size], 'a case for each group').toEqual([1, 1]);
+    expect([...card][0]).not.toBe([...again][0]);
+    expect(byId('death-lockstep')?.test, "death.e2e's test, which the dead-weapon mutant names").toEqual(MUTANTS.find((m) => m.id === 'dead-weapon')?.test);
+    expect(MUTANTS.filter((m) => m.test.file === 'restart.e2e.test.ts').map((m) => m.id).sort(), 'no other mutant names the restart e2e file').toEqual(restart.map((m) => m.id).sort());
   });
 
   it("a mutant's build reaches its test: the run gives the e2e globalSetup that build's URL, '' for the other, which it takes as given (preview-server.ts givenPages), building nothing", () => {
