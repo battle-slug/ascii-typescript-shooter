@@ -87,11 +87,13 @@ describe("package.json's scripts", () => {
 describe('tools/vitest-ci.ts', () => {
   // The fixture checks that its run has CI=1; its folder is Vitest's root, and --no-cache keeps Vitest from writing there.
   const FIXTURE = ['--root', 'tests/fixtures/vitest-ci', '--no-cache'];
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  // Without CI, and without colours: Vitest's colour check says yes on Windows and wherever FORCE_COLOR is set.
+  const env: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: '1' };
   delete env['CI'];
+  delete env['FORCE_COLOR'];
   const run = (args: readonly string[]): { status: number | null; out: string } => {
     const r = spawnSync(process.execPath, args, { cwd: ROOT, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    return { status: r.status, out: `${r.stdout}${r.stderr}` };
+    return { status: r.status, out: `${r.stdout}${r.stderr}`.replace(/\u001b\[[0-9;]*m/g, '') };
   };
 
   it('runs `vitest run` with its arguments and CI=1, and exits with its code', () => {
