@@ -1,6 +1,6 @@
 # Preview deploy (task 0.10)
 
-Device runs and remote playtests use an access-gated **Cloudflare Pages** preview. Pages can set response headers through `_headers`; GitHub Pages cannot, so it is not used. Nothing here has been created yet: the account, project and Access policy are the developer's steps.
+Device runs and remote playtests use an access-gated **Cloudflare Pages** preview. Pages can set response headers through `_headers`; GitHub Pages cannot, so previews do not use it (the public copy on GitHub Pages, `.github/workflows/pages.yml`, goes without these headers). Nothing here has been created yet: the account, project and Access policy are the developer's steps.
 
 ## What gets deployed
 

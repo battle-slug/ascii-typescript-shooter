@@ -1,0 +1,60 @@
+# Publishes the production page (dev tools compiled out) to GitHub Pages at
+# https://battle-slug.github.io/ascii-typescript-shooter/. It runs only when
+# started by hand (Actions > pages > Run workflow), so every deploy is the
+# owner's decision, and it needs Settings > Pages > Build and deployment >
+# Source set to "GitHub Actions".
+#
+# The build is one self-contained file with relative links only, so it works
+# under the /ascii-typescript-shooter/ sub-path without a Vite `base`. GitHub
+# Pages cannot send custom headers: the meta CSP stamped by tools/csp.ts still
+# applies, but public/_headers (frame-ancestors, COOP/COEP, HSTS, nosniff,
+# Permissions-Policy, X-Robots-Tag) does not, so the file is not published.
+# actions/configure-pages is left out: nothing here uses its outputs.
+name: pages
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # The production page: dev tools compiled out, the Spleen notice present.
+      - run: npm run dist-check
+      # GitHub Pages reads no headers from _headers; it would only serve it as a file.
+      - run: rm dist/_headers
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

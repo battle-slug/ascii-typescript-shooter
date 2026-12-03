@@ -2672,7 +2672,7 @@ These are carried from the origin's Success Criteria, with how each is measured.
   - iPhone 11 or SE 2020; Pixel 4a or Galaxy A51; Moto G7 Play or Galaxy A10 (used); a Mac running Safari for Web Inspector; cables.
   - The exact floor device is chosen in task 0.11, which answers the origin's deferred question on R20.
 - **People:** at least 2 playtesters other than the developer for each stage gate (origin, Dependencies), ideally including one with a color-vision deficiency by Stage 2. They test remotely through the access-gated preview deploy.
-- **Hosting:** Cloudflare Pages, which can set response headers (`_headers`), with a Cloudflare Access policy on previews and a neutral codename. GitHub Pages cannot set headers, so it is not used.
+- **Hosting:** Cloudflare Pages, which can set response headers (`_headers`), with a Cloudflare Access policy on previews and a neutral codename. GitHub Pages cannot set headers, so previews do not use it; the public copy is published there by hand, without them (`.github/workflows/pages.yml`; the page's meta CSP still applies; revised before Stage 2, on 2026-12-03, at the user's request: this read "so it is not used").
 - **CI:** GitHub Actions with a Linux runner (Node and Chromium) and a macOS 15 runner (WebKit).
 - **Slices built in Phase 0 and later expanded by their owners:** #3 (core, cell buffer, Session), #5 (world and caster), #6 (size gate).
 - **Stand-ins until the owning sub-project delivers:**
