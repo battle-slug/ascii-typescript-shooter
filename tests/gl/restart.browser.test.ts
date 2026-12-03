@@ -12,17 +12,24 @@
 //   is up. The HP counter reads HP 0 AR 0 (the health is -4).
 // - Space (the fire key) and Escape do nothing there, and a window blur
 //   leaves it up.
+// - Play again (Enter): a new Session (main.ts restart(), as boot makes one)
+//   at the page's layout, options and degrade step, running at once with no
+//   start dialog: its sim hash at its tick is a fresh twin's on idle ticks,
+//   KILLS 0 and HP 100 AR 0, the mask 0, and its ticks run on.
 
+import levelText from '../../levels/typesetter-test.txt?raw';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
+import { DEV_FORMATS } from '../../src/core/dev-formats.ts';
 import { DIALOG_TEXT } from '../../src/core/input/dialog.ts';
-import { healthText } from '../../src/core/input/status.ts';
+import { healthText, killsText } from '../../src/core/input/status.ts';
+import { createSession } from '../../src/core/session.ts';
 import { IDLE_INTENT } from '../../src/core/sim/input.ts';
 import { Pause } from '../../src/core/sim/pause.ts';
 import { MAX_TICKS_PER_FRAME } from '../../src/core/tuning.ts';
 import type { GlyphHook } from '../../src/web/agent-hook.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
-import { HEALTH_ID } from '../../src/web/ui/status.ts';
+import { HEALTH_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 import { mountPage } from './page.ts';
 
 /** The tick the idle player dies on, on typesetter-test at seed 0. */
@@ -89,5 +96,30 @@ describe('the dead card on the real loop (?agent=1, no lockstep)', () => {
     await userEvent.keyboard('{Escape}');
     window.dispatchEvent(new FocusEvent('blur'));
     expect(hook().read()).toMatchObject({ dialog: 'dead', tick, controls: { keys: [], pressed: 0 } });
+  });
+
+  it('Enter plays again: a new Session at the layout, options and degrade step in force, a fresh game, running at once with no start dialog; KILLS 0 and HP 100 AR 0', async () => {
+    const dead = hook().session;
+    if (dead == null) throw new Error('no Session');
+    dead.setOptions({ degradeStep: 1 });
+    const layout = hook().layout();
+    await userEvent.keyboard('{Enter}');
+    await until(() => hook().read().dialog === null, 'closed');
+    const s = hook().session;
+    if (s == null) throw new Error('no Session');
+    expect(s, 'a new Session').not.toBe(dead);
+    // The tick and the hash in one task, then the twin's at that tick on idle ticks.
+    const tick = s.tick;
+    const hash = s.simHash();
+    expect(tick).toBeLessThan(120);
+    expect(s.state().player).toMatchObject({ alive: true, health: 100, armor: 0, immortal: false });
+    expect([s.options.degradeStep, hook().layout()], 'the degrade step and the layout kept').toEqual([1, layout]);
+    expect([document.getElementById(HEALTH_ID)?.textContent, document.getElementById(KILLS_ID)?.textContent]).toEqual([healthText(100, 0), killsText(0)]);
+    if (layout === null) throw new Error('no layout');
+    const twin = createSession({ level: levelText, seed: 0, layout, devFormats: DEV_FORMATS });
+    twin.step(Array.from({ length: tick }, () => IDLE_INTENT), { render: 'none' });
+    expect(hash).toBe(twin.simHash());
+    expect(hook().read().mask).toBe(0);
+    await until(() => hook().read().tick > tick, 'ticks run after Play again');
   });
 });

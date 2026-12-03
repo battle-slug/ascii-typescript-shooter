@@ -12,14 +12,23 @@
 //   with You died, the line, the prompt and Play again, the button focused;
 //   the HP counter reads HP 0 AR 0; the frame on screen is the twin's at that
 //   tick, and Shift+C copies it. Space (the fire key) and Escape do nothing.
-//   The controls are tools/e2e-mutants.ts's death-card mutants.
+// - Play again: Enter starts a new game at once, with no start dialog: the
+//   new Session's sim hash at its tick is a fresh twin's on idle ticks, every
+//   door shut again (state().movers: the mech-room door open before), KILLS 0
+//   and HP 100 AR 0, the degrade step set before the death kept. Then,
+//   paused (Esc), the new game is restored to tick 0 (a Node twin's snapshot)
+//   and stepped through crowd-alert's first 33 ticks, a kill on tick 32, and
+//   idle ticks to 3 before the death the twin finds (tick 1366); resumed, the
+//   card opens with KILLS 1, and a click on Play again starts a new game:
+//   KILLS 0, HP 100 AR 0, the fresh twin's sim hash.
+// The controls are tools/e2e-mutants.ts's death-card mutants.
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { createSession } from '../../src/core/dev-formats.ts';
 import { DIALOG_TEXT } from '../../src/core/input/dialog.ts';
-import { healthText } from '../../src/core/input/status.ts';
-import { parseReplay } from '../../src/core/replay/format.ts';
+import { healthText, killsText } from '../../src/core/input/status.ts';
+import { expandReplay, parseReplay } from '../../src/core/replay/format.ts';
 import type { Session } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { Pause } from '../../src/core/sim/pause.ts';
@@ -40,6 +49,14 @@ function openTheDoor(): TickIntent[] {
   return [...out, { ...IDLE_INTENT, use: 1 }];
 }
 const OPEN = openTheDoor();
+
+/** crowd-alert's first 33 ticks: at seed 0 the rifle kills a creature on tick 32. */
+function killOne(): TickIntent[] {
+  const parsed = parseReplay(readFileSync(new URL('../replays/crowd-alert.replay.txt', import.meta.url), 'utf8'));
+  if (!parsed.ok) throw new Error(parsed.reason);
+  return expandReplay(parsed.replay).slice(0, 33);
+}
+const KILL = killOne();
 
 /** A twin of the page's game: typesetter-test at seed 0 on the page's layout, with the dev formats and the page's options and degrade step now. */
 async function twinOf(g: Game): Promise<Session> {
@@ -89,6 +106,36 @@ async function toTheBrink(g: Game, death: number): Promise<void> {
   await g.page.evaluate((xs) => window.__glyph?.session?.step(xs, { render: 'last' }), intents);
 }
 
+/** The new game after Play again, in one read: its tick and sim hash, the movers' phases, the pause mask, the degrade step, the counters. */
+async function newGame(g: Game): Promise<{ tick: number; sim: number; movers: string[]; mask: number; step: number; alive: boolean; hp: string; kills: string }> {
+  return g.page.evaluate(
+    ({ hpId, killsId }) => {
+      const h = window.__glyph;
+      const s = h?.session;
+      if (h === undefined || s === null || s === undefined) throw new Error('no Session');
+      const r = h.read();
+      return {
+        tick: s.tick,
+        sim: s.simHash(),
+        movers: (r.state?.movers ?? []).map((m) => m.phase),
+        mask: r.mask,
+        step: s.options.degradeStep,
+        alive: r.state?.player.alive ?? false,
+        hp: document.getElementById(hpId)?.textContent ?? '',
+        kills: document.getElementById(killsId)?.textContent ?? '',
+      };
+    },
+    { hpId: HEALTH_ID, killsId: KILLS_ID },
+  );
+}
+
+/** A fresh game's sim hash at `tick` on idle ticks. */
+function freshHash(g: Game, tick: number): number {
+  const t = createSession({ level: LEVEL, seed: 0, layout: g.layout });
+  t.step(Array.from({ length: tick }, () => IDLE_INTENT), { render: 'none' });
+  return t.simHash();
+}
+
 describe('the dead card on the built page, its own loop and real keys', () => {
   const browser = useBrowser();
 
@@ -116,5 +163,56 @@ describe('the dead card on the built page, its own loop and real keys', () => {
     await g.press('Shift+Space');
     expect(await card(g), 'Space and Escape do nothing').toMatchObject({ dialog: 'dead', tick: c.tick, focused: true });
     expect((await g.read()).controls, 'nothing latched').toMatchObject({ keys: [], pressed: 0 });
+  });
+
+  it("Play again: Enter starts a new game at once, the fresh twin's at its tick, every door shut, KILLS 0 and HP 100 AR 0, the degrade step kept; idle, the player dies again, and a click on Play again does the same", async () => {
+    const g = await browser.open({ lockstep: false });
+    const death = await deathTick(g);
+    await toTheBrink(g, death);
+    await g.page.evaluate(() => window.__glyph?.session?.setOptions({ degradeStep: 1 }));
+    await g.press('Enter');
+    await expect.poll(async () => (await g.read()).dialog, { ...WAIT, message: 'the dead card opens' }).toBe('dead');
+    const dead = await newGame(g);
+    expect(dead, 'dead, the mech-room door open, the degrade step 1').toMatchObject({ alive: false, step: 1, hp: healthText(0, 0) });
+    expect(dead.movers, 'the mech-room door open').toContain('open');
+
+    await g.press('Enter');
+    await expect.poll(async () => (await g.read()).dialog, { ...WAIT, message: 'Enter plays again' }).toBeNull();
+    const again = await newGame(g);
+    expect(again.tick, 'a new game').toBeLessThan(dead.tick);
+    expect(again, 'alive, KILLS 0 and HP 100 AR 0, the degrade step kept, no pause').toMatchObject({ alive: true, step: dead.step, hp: healthText(100, 0), kills: killsText(0), mask: 0 });
+    expect(again.movers.every((m) => m === 'rest'), `every door shut again: ${again.movers.join(', ')}`).toBe(true);
+    expect(again.sim, "the fresh twin's sim hash at its tick").toBe(freshHash(g, again.tick));
+    await expect.poll(async () => (await g.read()).tick, { ...WAIT, message: 'the new game runs' }).toBeGreaterThan(again.tick);
+
+    // Paused, the new game goes back to tick 0 (a twin's snapshot), then a kill and idle ticks to 3 before the death.
+    await g.press('Escape');
+    await expect.poll(async () => (await g.read()).dialog, { ...WAIT, message: 'Escape pauses the new game' }).toBe('paused');
+    const twin = createSession({ level: LEVEL, seed: 0, layout: g.layout });
+    const zero = Array.from(twin.snapshot());
+    twin.step(KILL, { render: 'none' });
+    expect(twin.kills, 'crowd-alert kills on tick 32').toBe(1);
+    while (twin.state().player.alive && twin.tick < 4000) twin.step(IDLE_INTENT, { render: 'none' });
+    expect(twin.tick, 'then, idle, the player dies on tick 1366').toBe(1366);
+    const armor = twin.state().player.armor;
+    const route = [...KILL, ...Array.from({ length: twin.tick - 3 - KILL.length }, () => IDLE_INTENT)];
+    await g.page.evaluate(
+      ({ zero, route }) => {
+        const s = window.__glyph?.session;
+        if (s === null || s === undefined) throw new Error('no Session');
+        s.restore(Uint8Array.from(zero));
+        s.step(route, { render: 'last' });
+      },
+      { zero, route },
+    );
+    await g.press('Escape');
+    await expect.poll(async () => (await g.read()).dialog, { ...WAIT, message: 'the second death opens the card' }).toBe('dead');
+    expect(await newGame(g), 'dead, one kill').toMatchObject({ alive: false, kills: killsText(1), hp: healthText(0, armor) });
+    await g.page.click(`#${DIALOG_ID} button`);
+    await expect.poll(async () => (await g.read()).dialog, { ...WAIT, message: 'a click plays again' }).toBeNull();
+    const third = await newGame(g);
+    expect(third, 'alive, KILLS 0 and HP 100 AR 0, the degrade step kept').toMatchObject({ alive: true, step: dead.step, hp: healthText(100, 0), kills: killsText(0), mask: 0 });
+    expect(third.tick).toBeLessThan(120);
+    expect(third.sim, "the fresh twin's sim hash at its tick").toBe(freshHash(g, third.tick));
   });
 });

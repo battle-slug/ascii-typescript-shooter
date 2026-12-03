@@ -9,6 +9,10 @@
 // animation frames), never a sleep; the frame is read as copy as text gives it
 // to the player (Shift+C, whose clipboard write the init script records).
 // - Start: KILLS 0 at the view's bottom left, and no signal.
+// - The dead card (R22, at the user's request): HP 100 AR 0 at the view's top
+//   left, 4 px in; idle from Start on the pumped loop, the death on tick 683
+//   opens You died, HP 0 AR 0, and stops the frames; Space and Escape do
+//   nothing; Enter plays again at once, HP 100 AR 0 and KILLS 0.
 // - Shift+I: the IMMORTAL label (so the player, who dies at idle on tick 683,
 //   lives through the refill's wait).
 // - Space held: LOW AMMO / 2 needs 5, then OUT OF AMMO / +5 in 5s / 3 fist at
@@ -127,7 +131,9 @@
 
 import { describe, expect, it } from 'vitest';
 import { createSession } from '../../src/core/dev-formats.ts';
+import { DIALOG_TEXT } from '../../src/core/input/dialog.ts';
 import { IMMORTAL_LABEL, immortalMessage } from '../../src/core/input/immortal.ts';
+import { healthText, killsText } from '../../src/core/input/status.ts';
 import { PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { MAP_ROWS_MIN } from '../../src/core/render/map-plate.ts';
 import type { Session, SimSummary } from '../../src/core/session.ts';
@@ -135,7 +141,7 @@ import { keyTurnBam, type TickIntent } from '../../src/core/sim/input.ts';
 import { DEGRADE_WINDOW_MS, DOOR_SPEED, DT_MS, GUNNER_DAMAGE, KEY_STRAFE_SLOW, LAUNCHER_AMMO, PACE_MEASURE_MS, PLAYER_MAX_HEALTH, REFILL_AMMO, REFILL_TICKS, SPAWNER_DAMAGE, SPIT_DAMAGE, TICK_HZ } from '../../src/core/tuning.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { IMMORTAL_ID, IMMORTAL_STATS_ID, IMMORTAL_STATUS_ID } from '../../src/web/ui/immortal.ts';
-import { AMMO_ID, AMMO_STATUS_ID, KILLS_ID } from '../../src/web/ui/status.ts';
+import { AMMO_ID, AMMO_STATUS_ID, HEALTH_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 import { idle, intent } from './keys.ts';
 import { expectStatsLaidOut } from './labels.ts';
 import { cellsRect, ENGINE, expectArrowhead, expectMirrored, framesPass, LEVEL, lowestRow, mapSquare, mirrorRgb, postsOf, PUMP_POLL_MS, rgbDiff, sessionDoorCells, uiOver, useBrowser, type ProductionGame } from './page.ts';
@@ -324,6 +330,8 @@ async function hitsPass(p: ProductionGame, n: number): Promise<readonly [number,
 
 /** The pumped frames after Start's primed one: idle ones, the ones the keys are held through, and one after their release. */
 const PUMP = Object.freeze({ idle: 5, held: 30, after: 1 });
+/** The tick the idle player dies on, on typesetter-test at seed 0. */
+const DEATH_TICK = 683;
 /** A pumped page's waits: polled on an interval (page.ts PUMP_POLL_MS), never on its animation frames, which only the pump runs. */
 const PUMP_WAIT = Object.freeze({ timeout: 30_000, polling: PUMP_POLL_MS });
 
@@ -750,5 +758,51 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     expect(frames, "fewer frames than the pacing's measuring period and the degrade window take, so the latch never judges one").toBeLessThan((PACE_MEASURE_MS + DEGRADE_WINDOW_MS) / DT_MS);
     expect(p.pageErrors(), 'no page error').toEqual([]);
     expect(await p.csp(), "no CSP violation but WebKit's screenshot allowance, one a screenshot (page.ts rgbAt)").toEqual(ENGINE === 'webkit' ? Array.from({ length: 2 }, () => ({ directive: 'style-src-elem', blocked: 'inline', sample: '' })) : []);
+  }, 120_000);
+  // The dead card (R22, at the user's request: the player dies and the card says so), as a player meets it: idle from
+  // Start, without Shift+I, on the pumped frame loop (a 60 Hz tick a frame), so the idle death on tick 683 comes in 683
+  // frames of the page's time rather than 11.4 s of the clock.
+  it("the production build's dead card: HP 100 AR 0 at the view's top left, 4 px in, behind the start dialog; idle from Start, the death opens You died over its frame, focused, with HP 0 AR 0, and no frame runs; Space and Escape do nothing; Enter plays again at once: HP 100 AR 0, KILLS 0, the frames running; no agent hook, no page error, no CSP violation", async () => {
+    const p = await browser.openProduction({ pump: true });
+    expect(await p.page.evaluate(() => window.__glyph === undefined), 'no agent hook, though the URL asks for one').toBe(true);
+    const hp = (): Promise<{ text: string; left: number; top: number } | null> =>
+      p.page.evaluate((id) => {
+        const e = document.getElementById(id);
+        const r = e?.getBoundingClientRect();
+        const v = document.getElementById('view')?.getBoundingClientRect();
+        return e === null || r === undefined || v === undefined ? null : { text: e.textContent ?? '', left: Math.round(r.left - v.left), top: Math.round(r.top - v.top) };
+      }, HEALTH_ID);
+    const card = (): Promise<{ shown: boolean; title: string; line: string; prompt: string; button: string; focused: boolean }> =>
+      p.page.evaluate((id) => {
+        const d = document.getElementById(id);
+        const q = (sel: string): string => d?.querySelector(sel)?.textContent ?? '';
+        return { shown: d !== null && getComputedStyle(d).display !== 'none', title: q('h2'), line: q('#glyph-dialog-text'), prompt: q('#glyph-dialog-prompt'), button: q('button'), focused: d?.querySelector('button') === document.activeElement };
+      }, DIALOG_ID);
+    expect(await hp(), "behind the start dialog: the view's top left, 4 px in").toEqual({ text: healthText(PLAYER_MAX_HEALTH, 0), left: 4, top: 4 });
+    await p.press('Enter');
+    await p.page.waitForFunction(
+      (id) => {
+        const d = document.getElementById(id);
+        return d !== null && getComputedStyle(d).display === 'none';
+      },
+      DIALOG_ID,
+      PUMP_WAIT,
+    );
+    expect(await p.pump(1), "Start's primed frame").toEqual({ ran: 1, frames: 1 });
+    await p.pump(DEATH_TICK + 30);
+    const t = DIALOG_TEXT.dead;
+    expect(await card(), 'the death opens the dead card, its button focused').toEqual({ shown: true, title: t.title, line: t.intro.join(''), prompt: t.prompt, button: t.button, focused: true });
+    expect((await hp())?.text, 'the health ran out').toBe(healthText(0, 0));
+    expect((await p.pump(5)).ran, 'paused: no frame runs behind the card').toBe(0);
+    await p.press('Space');
+    await p.press('Escape');
+    expect((await card()).shown, 'Space and Escape do nothing').toBe(true);
+    await p.press('Enter');
+    expect((await card()).shown, 'Enter plays again at once').toBe(false);
+    expect(await hp(), 'a new game').toEqual({ text: healthText(PLAYER_MAX_HEALTH, 0), left: 4, top: 4 });
+    expect(await placed(p, KILLS_ID)).toMatchObject({ text: killsText(0), corner: 'bottom left' });
+    expect((await p.pump(5)).ran, 'the frames run again').toBe(5);
+    expect(p.pageErrors(), 'no page error').toEqual([]);
+    expect(await p.csp(), 'no CSP violation').toEqual([]);
   }, 120_000);
 });
