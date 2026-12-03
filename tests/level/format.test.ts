@@ -264,6 +264,27 @@ describe('parseLevel', () => {
     expect(fails(crlf(over))).toEqual(fails(over));
   });
 
+  it('refuses an input over twice LEVEL_MAX_CHARS for its size before it reads a line end, within the 50 ms a parse may take', () => {
+    // A CRLF read as LF at most halves the text, so such an input never fits: here 16 Mi characters of CRLF pairs, 8 Mi as LF.
+    const huge = '\r\n'.repeat(8 * 1024 * 1024);
+    const t0 = performance.now();
+    const r = parseLevel(huge);
+    const ms = performance.now() - t0;
+    expect(r).toEqual({ ok: false, line: 1, col: 1, reason: `level larger than ${LEVEL_MAX_CHARS} characters` });
+    expect(ms).toBeLessThan(50);
+  });
+
+  it('reads an input of twice LEVEL_MAX_CHARS, which may fit as LF, within 50 ms, and refuses one character more for its size', () => {
+    // LEVEL_MAX_CHARS CRLF pairs are LEVEL_MAX_CHARS line ends as LF: the text fits, and its empty first line is a bad header.
+    const pairs = '\r\n'.repeat(LEVEL_MAX_CHARS);
+    const t0 = performance.now();
+    const r = parseLevel(pairs);
+    const ms = performance.now() - t0;
+    expect(r).toEqual(parseLevel(''));
+    expect(ms).toBeLessThan(50);
+    expect(fails(`${pairs};`)).toEqual({ line: 1, col: 1, reason: `level larger than ${LEVEL_MAX_CHARS} characters` });
+  });
+
   it("reports a bad level's line and column the same with CRLF line ends as with LF", () => {
     const gunner = lineOf('gunner 3.5 1.5');
     const bad = [
