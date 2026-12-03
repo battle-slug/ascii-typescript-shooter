@@ -1,6 +1,6 @@
 # glyph
 
-An original 1990s-style first-person shooter for the browser, with a 3D world drawn entirely in text characters.
+An original 1990s-style first-person shooter (FPS) for the browser, with a 3D world drawn entirely in ASCII characters.
 
 ![The opening view in text characters: a lit room with a gunner and a spitter, and through its doorways a dim room and a dark room in one line of sight](docs/images/opening-view.png)
 
@@ -218,4 +218,4 @@ Also planned: a website for the game.
 
 ## Licence and credits
 
-No licence has been chosen yet. The font is [Spleen](https://github.com/fcambus/spleen) 6x12, version 2.2.0, by Frederic Cambus, under the BSD-2-Clause licence. Five of its glyphs are redrawn for this game. The licence text ships in [`public/LICENSES.txt`](public/LICENSES.txt).
+The game is under the [MIT licence](LICENSE). The font is [Spleen](https://github.com/fcambus/spleen) 6x12, version 2.2.0, by Frederic Cambus, under the BSD-2-Clause licence. Five of its glyphs are redrawn for this game. Both licence texts ship in [`public/LICENSES.txt`](public/LICENSES.txt).
