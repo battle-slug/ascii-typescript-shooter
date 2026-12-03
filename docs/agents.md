@@ -211,7 +211,7 @@ request; origin R24; `sim/world.ts`, step 2 of `sim/state.ts`'s tick,
   `active`, `wait` and `returning`, as before: it waits `LIFT_WAIT_TICKS` at
   its bottom, a use re-arms the wait, and it lowers again rather than rise
   into a body. Only the player opens a door (creatures, projectiles and the
-  map never do), and nothing restarts a session.
+  map never do), and only a reload, a close or Play again ends a session.
 - **The use that opens a locked door takes its key**: `useCell` returns the
   key bits held after the use and `stepSim` stores them in `sim.keys`, in
   step 2 of the tick of the press, before step 4 raises the door and step 9

@@ -112,7 +112,7 @@ The first line is `#level format=v1 id=<id>`, where the id is the file's name: l
 | `[links]` | no | `<sx> <sy> <tx> <ty>`: the switch at (sx, sy) drives the door or lift at (tx, ty). |
 
 - **Heights.** A digit is 1/4 cell, so `4` is one cell. Where you walk, leave at least one cell between floor and ceiling. A rise of one digit is a stair step; two or more is a ledge.
-- **Doors** start shut. Only the player opens doors, with E or a switch; creatures never do. A door you open stays open for the rest of the session, until the page reloads. E opens a locked door only while you hold its key, and uses the key up; a second key of a kind you already hold stays on the floor until you have used yours. Touching door cells with the same tag move as one door.
+- **Doors** start shut. Only the player opens doors, with E or a switch; creatures never do. A door you open stays open until the page reloads or Play again starts the level over. E opens a locked door only while you hold its key, and uses the key up; a second key of a kind you already hold stays on the floor until you have used yours. Touching door cells with the same tag move as one door.
 - **Lifts** sink to the lowest floor next to them, then rise again.
 - **Things.** x and y are in cells, so `2.5` is the middle of column 2. Facing is in degrees: 0 is east, 90 south.
 
