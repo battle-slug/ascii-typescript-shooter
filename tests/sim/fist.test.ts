@@ -387,15 +387,15 @@ describe('the encoded state: weapon 3 and the strike bit', () => {
     expect(encodeSim(b)).toEqual(bytes);
   });
 
-  it('a weapon byte of 0 or 4 is refused (bad weapon), and the sim is untouched; 1, 2 and 3 restore', () => {
+  it('a weapon byte of 0 or 5 is refused (bad weapon), and the sim is untouched; 1 to 4 restore (4 the bomb, tests/sim/bomb.test.ts)', () => {
     const s = createSim(ahead('gunner', NEAR), 1);
-    for (const w of [0, 1, 2, 3, 4, 0xff]) {
+    for (const w of [0, 1, 2, 3, 4, 5, 0xff]) {
       const bytes = encodeSim(s);
       bytes[header(s) + 16] = w;
       const b = createSim(ahead('gunner', NEAR), 1);
       const h = simHash(b);
       const r = decodeSimInto(b, bytes);
-      if (w >= 1 && w <= 3) {
+      if (w >= 1 && w <= 4) {
         expect(r, `weapon ${w}`).toEqual({ ok: true });
         expect(b.act.weapon).toBe(w);
       } else {

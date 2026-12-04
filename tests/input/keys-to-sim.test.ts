@@ -546,7 +546,7 @@ describe("a scripted session's intents, tick by tick: with Shift held today's ke
   }
 
   /** Today's keyboard, independent of sim/input.ts takeIntent: from the pending input before the tick, a turn of KEY_TURN_BAM_PER_TICK and a whole walk's strafe. */
-  function today(p: { readonly held: number; readonly pressed: number; readonly weapon: 0 | 1 | 2 | 3; readonly immortal: 0 | 1 }, first: boolean): TickIntent {
+  function today(p: { readonly held: number; readonly pressed: number; readonly weapon: 0 | 1 | 2 | 3 | 4; readonly immortal: 0 | 1 }, first: boolean): TickIntent {
     const bits = first ? p.held | p.pressed : p.held;
     const axis = (plus: number, minus: number): -1 | 0 | 1 => {
       const v = ((bits & plus) !== 0 ? 1 : 0) - ((bits & minus) !== 0 ? 1 : 0);

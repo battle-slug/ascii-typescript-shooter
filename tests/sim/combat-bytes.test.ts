@@ -19,14 +19,20 @@
 //
 // The tests set ActorState's fields by hand, so they pin the bytes whatever
 // sets the fields.
+//
+// The bomb (R24, at the user's request) adds no byte either: the weapon byte
+// (u8 @16 of the combat header) takes 4 with the bomb in hand, and a
+// projectile slot's fromPlayer byte (u8 @1) takes 2 for a bomb in flight. Every
+// committed stream that never selects 4 holds neither value, so its states are
+// unchanged; checkActors refuses a weapon past 4 and a fromPlayer past 2.
 
 import { describe, expect, it } from 'vitest';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { expandReplay } from '../../src/core/replay/format.ts';
 import { ACTOR_HEADER_BYTES, CREATURE_DROP_AT, CREATURE_STATE_AT, CreatureState, type CreatureStateId } from '../../src/core/sim/actors.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
-import { createSim, creatureByteOffset, decodeSimInto, encodeSim, SIM_STATE_VERSION, simHash, stepSim, type SimDecode, type Sim } from '../../src/core/sim/state.ts';
-import { GUNNER_HEALTH, REFILL_TICKS, RIFLE_DAMAGE, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
+import { createSim, creatureByteOffset, decodeSimInto, encodeSim, SIM_STATE_VERSION, simHash, simStateBytes, stepSim, warnByteRange, type SimDecode, type Sim } from '../../src/core/sim/state.ts';
+import { BOMB_AMMO, GUNNER_HEALTH, MAX_PROJECTILES, REFILL_TICKS, RIFLE_DAMAGE, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { level as levelText, replay, REPLAY_TIMEOUT_MS } from '../determinism/shared.ts';
 import { level } from '../render/scene.ts';
 
@@ -284,5 +290,88 @@ describe('in the 8 replays committed before them', () => {
     expect([cleared, clearedBy], 'cleared by the rifle’s shot').toEqual([last + 1, 1]);
     expect(kill).toBeGreaterThan(first);
     expect(ticks.taken).toEqual(Array.from({ length: rp.ticks - kill + 1 }, (_, k) => kill + k));
+  });
+});
+
+describe('the bomb’s values in bytes that were there: the weapon byte 4, a projectile’s fromPlayer 2', () => {
+  /** Where projectile slot k's record starts in encodeSim's output, and each record's size. */
+  function projectileAt(s: Sim, k: number): number {
+    const [at, len] = warnByteRange(s);
+    return at + len + k * PROJECTILE_BYTES;
+  }
+  /** Each projectile slot's bytes, from the state's size: what follows the slots is the pickups' bytes and the flow field's. */
+  const PROJECTILE_BYTES = (() => {
+    const s = createSim(room(), 1);
+    const [at, len] = warnByteRange(s);
+    return (simStateBytes(s) - at - len - s.act.nPickups - s.act.flow.dist.length * 2) / MAX_PROJECTILES;
+  })();
+
+  /** room() with the bomb thrown on tick 2 and `fly` more ticks run: autoaim takes gunner 0, at whose feet it bursts on tick 26, killing both. */
+  function thrown(fly: number): Sim {
+    const s = createSim(room(), 1);
+    stepSim(s, { ...IDLE_INTENT, weapon: 4 });
+    stepSim(s, FIRE);
+    for (let t = 0; t < fly; t++) stepSim(s, IDLE_INTENT);
+    return s;
+  }
+
+  it('a state with the bomb in hand writes 4 at the combat header’s @16, and one with a bomb in flight 2 at its slot’s @1; no byte more, and SIM_STATE_VERSION stays 3', () => {
+    expect(PROJECTILE_BYTES).toBe(64);
+    const s = thrown(10);
+    const k = s.act.pFromPlayer.indexOf(2);
+    expect(s.act.pAlive[k]).toBe(1);
+    const bytes = encodeSim(s);
+    expect(bytes[header(s) + 16]).toBe(4);
+    expect([bytes[projectileAt(s, k)], bytes[projectileAt(s, k) + 1]]).toEqual([1, 2]);
+    expect(bytes.length).toBe(encodeSim(createSim(room(), 1)).length);
+    expect(SIM_STATE_VERSION).toBe(3);
+  });
+
+  it.each([0, 10, 23])('a state %i ticks into the bomb’s flight round-trips, and the run goes on identically through the burst and its kills', (fly) => {
+    const a = thrown(fly);
+    const bytes = encodeSim(a);
+    const b = createSim(room(), 1);
+    expect(decodeSimInto(b, bytes)).toEqual({ ok: true });
+    expect(encodeSim(b)).toEqual(bytes);
+    let burst = false;
+    for (let t = 0; t < 80; t++) {
+      stepSim(a, IDLE_INTENT);
+      stepSim(b, IDLE_INTENT);
+      expect(simHash(b), `tick ${a.tick}`).toBe(simHash(a));
+      if (a.act.endN > 0) burst = true;
+    }
+    expect(burst).toBe(true);
+    expect([...b.act.cState]).toEqual([CreatureState.dead, CreatureState.dead]);
+  });
+
+  it('a weapon byte of 5 is refused (bad weapon), and a fromPlayer byte of 3 (bad projectile k); the sim untouched either way (controls: 4 and 2 restore)', () => {
+    const s = thrown(10);
+    const k = s.act.pFromPlayer.indexOf(2);
+    const edit = (at: number, v: number): Uint8Array => {
+      const bytes = encodeSim(s);
+      bytes[at] = v;
+      return bytes;
+    };
+    const decode = (bytes: Uint8Array): SimDecode => {
+      const b = createSim(room(), 1);
+      const h = simHash(b);
+      const r = decodeSimInto(b, bytes);
+      if (!r.ok) expect(simHash(b)).toBe(h);
+      return r;
+    };
+    expect(decode(edit(header(s) + 16, 5))).toEqual({ ok: false, reason: 'bad weapon' });
+    expect(decode(edit(projectileAt(s, k) + 1, 3))).toEqual({ ok: false, reason: `bad projectile ${k}` });
+    expect(decode(edit(header(s) + 16, 4))).toEqual({ ok: true });
+    expect(decode(edit(projectileAt(s, k) + 1, 2))).toEqual({ ok: true });
+  });
+
+  it('BOMB_AMMO rounds in the pool and the bomb in hand: a restore keeps it; under BOMB_AMMO the next live tick makes it the rifle (tests/sim/bomb.test.ts)', () => {
+    const a = createSim(room(), 1);
+    stepSim(a, { ...IDLE_INTENT, weapon: 4 });
+    a.act.ammo = BOMB_AMMO;
+    const b = createSim(room(), 1);
+    expect(decodeSimInto(b, encodeSim(a))).toEqual({ ok: true });
+    stepSim(b, IDLE_INTENT);
+    expect(b.act.weapon).toBe(4);
   });
 });

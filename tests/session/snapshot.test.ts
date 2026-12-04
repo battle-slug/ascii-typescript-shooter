@@ -58,18 +58,27 @@
 // armor before anything changes: a crafted one is refused, as is a sim no tick
 // reaches (decodeSimInto's combat bounds), and nothing changes.
 //
+// The bomb (R24, at the user's request): its flight is a projectile's (its
+// slot's fromPlayer 2, in the sim section) and its toss and boom are shot
+// record entries, so a snapshot in its flight, at its burst or under its
+// balloon restores the frames of the uninterrupted run, and the version stays
+// 7. No committed replay throws one yet: a scripted throw on the test level
+// stands in, and its control empties the shot record, which loses the burst's
+// impact mark.
+//
 // The replays, the sections and the twin restores are tests/session/snapshot-
 // twins.ts's; the dry run's are checked in tests/session/snapshot-dry-run.test.ts,
 // and the key-doors run's (its doors among them) in
 // tests/session/snapshot-key-doors.test.ts.
 
 import { describe, expect, it } from 'vitest';
+import { createSession } from '../../src/core/dev-formats.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { BORDER_TICKS, createHitRecord, encodeHitRecord, hitBeforeTick, hitRecordBytes, LEDGER_MAX, recordHits } from '../../src/core/render/hit-record.ts';
 import { createShotRecord, encodeShotRecord, recordShots, RecordKind, SHOT_ENTRY_BYTES, SHOT_RECORD_BYTES, SHOT_RING } from '../../src/core/render/shot-record.ts';
 import { SessionError, SNAPSHOT_VERSION, type Session } from '../../src/core/session.ts';
 import { ACTOR_HEADER_BYTES } from '../../src/core/sim/actors.ts';
-import type { TickIntent } from '../../src/core/sim/input.ts';
+import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createSim, creatureByteOffset, decodeSimInto, simHash, stepSim } from '../../src/core/sim/state.ts';
 import { SLOT_COUNT } from '../../src/core/typeset/creature-art.ts';
 import { readLevel, readReplay, replayPath } from '../../tools/lib/files.ts';
@@ -557,7 +566,7 @@ describe('the shot record', () => {
     const record = /bad shot record/;
     const bad: [string, Uint8Array, RegExp][] = [
       ['head', ring((b) => (b[0] = SHOT_RING)), record],
-      ['kind', ring((b) => (b[e] = RecordKind.burst + 1)), record],
+      ['kind', ring((b) => (b[e] = RecordKind.boom + 1)), record],
       ['slot', ring((b) => (b[e + 1] = 64)), record],
       ['NaN', ring((_, v) => v.setFloat64(e + 14 + 8 * 3, NaN, true)), record],
       ['short', join({ ...parts, ring: parts.ring.subarray(1) }), record],
@@ -578,6 +587,61 @@ describe('the shot record', () => {
     }
     later.restore(snap);
     expect(same(split(later.snapshot()).ring, parts.ring)).toBe(true);
+  }, 60_000);
+});
+
+describe('the bomb: a snapshot in its flight, at its burst or under its balloon restores the uninterrupted frames', () => {
+  // The test level from its start, seed 0, as the page plays it: 4 on tick 1, Space on tick 2; the bomb flies to tick
+  // 41, bursts on the floor 7.9 cells out, kills the lit room's pair, and its boom's rows last to tick 100.
+  const script = (t: number): TickIntent => (t === 1 ? { ...IDLE_INTENT, weapon: 4 } : t === 2 ? { ...IDLE_INTENT, fire: 1 } : IDLE_INTENT);
+  const session = (): Session => createSession({ level: readLevel('typesetter-test'), seed: 0, layout: 'pixel4a-landscape', name: 'bomb-snapshot' });
+  /** Steps `s` from its tick to `to`, one typeset a tick; the golden frames and sim hashes. */
+  const on = (s: Session, to: number): string[] => {
+    const out: string[] = [];
+    while (s.tick < to) {
+      s.step(script(s.tick + 1), { render: 'every' });
+      out.push(`${s.simHash()} ${s.frame('golden')}`);
+    }
+    return out;
+  };
+  /** The shot record's entry 0's kind in a snapshot (the throw is the run's only shot). */
+  const kind0 = (snap: Uint8Array): number => split(snap).ring[1]!;
+
+  it.each([
+    [2, RecordKind.toss, 'the throw’s tick'],
+    [20, RecordKind.toss, 'in flight'],
+    [40, RecordKind.toss, 'the tick before the burst'],
+    [41, RecordKind.boom, 'the burst'],
+    [44, RecordKind.boom, 'under the impact mark'],
+    [70, RecordKind.boom, 'under the balloon'],
+  ] as const)('at %i (record entry %i, %s): restored, and restored into a twin, the next 40 frames are the run’s; SNAPSHOT_VERSION 7', (p, kind, _when) => {
+    const s = session();
+    on(s, p);
+    const snap = s.snapshot();
+    expect(new DataView(snap.buffer).getUint32(4, true)).toBe(SNAPSHOT_VERSION);
+    expect(SNAPSHOT_VERSION).toBe(7);
+    expect(kind0(snap)).toBe(kind);
+    const want = on(s, p + 40);
+    expect(s.state().player.kills, 'the lit room’s pair').toBe(2);
+    s.restore(snap);
+    expect(on(s, p + 40)).toEqual(want);
+    const twin = session();
+    twin.restore(snap);
+    expect(on(twin, p + 40)).toEqual(want);
+  }, 60_000);
+
+  it('the control: restored with the shot record emptied, in flight or at the burst, the burst’s impact mark is lost and the frames differ', () => {
+    for (const p of [20, 41]) {
+      const s = session();
+      on(s, p);
+      const snap = s.snapshot();
+      // To tick 50: past the impact mark's last tick, 41 + IMPACT_TICKS − 1.
+      const want = on(s, 50);
+      const cold = session();
+      cold.restore(ringEmptied(snap));
+      const got = on(cold, 50);
+      expect(got.some((f, i) => f !== want[i]), `restored at ${p} with the record emptied`).toBe(true);
+    }
   }, 60_000);
 });
 

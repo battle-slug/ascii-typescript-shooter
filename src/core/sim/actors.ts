@@ -3,8 +3,9 @@
 // allocates nothing. sim/state.ts calls it in this order each tick:
 //
 //   1. selectWeapon, then playerFire. The rifle takes over a launcher left
-//      under LAUNCHER_AMMO rounds, which cannot fire, on the tick after its
-//      last shell; a press of 2 under LAUNCHER_AMMO is refused, and nothing
+//      under LAUNCHER_AMMO rounds, or a bomb left under BOMB_AMMO, neither of
+//      which can fire, on the tick after its last shell or throw; a press of 2
+//      under LAUNCHER_AMMO, or of 4 under BOMB_AMMO, is refused, and nothing
 //      switches back. Then the selected weapon fires while fire is held, once
 //      per period, if there is ammo. Weapon 1 (rapid-fire hitscan) damages the
 //      nearest creature on the aim line that the player can see; weapon 2
@@ -17,11 +18,22 @@
 //      once on that same nearest creature when it stands within FIST_REACH
 //      along the aim, for FIST_DAMAGE. A strike costs no ammo, is no shot (no
 //      report, no muzzle light) and makes no noise; the strike bit marks the
-//      last attack as the fist's, and a gun's shot clears it.
+//      last attack as the fist's, and a gun's shot clears it. Weapon 4, the
+//      bomb (R24, at the user's request), is thrown as the launcher fires, for
+//      BOMB_AMMO rounds once per BOMB_PERIOD_TICKS: a projectile of the
+//      player's that does no damage, from the eye along the aim at BOMB_SPEED,
+//      its start falling just enough to land at that creature's feet, and never
+//      rising. A throw is reported and is a noise, but lights no muzzle.
 //   2. (tickWorld: doors and lifts, sim/world.ts.)
 //   3. stepProjectiles: each projectile moves in substeps of PROJECTILE_STEP,
 //      dies on a wall, floor or ceiling, or hits a body (the player's hit
-//      creatures, the creatures' hit the player) for its damage.
+//      creatures, the creatures' hit the player) for its damage. A bomb falls
+//      BOMB_FALL faster every tick and passes every body: a cell that stops it
+//      (a wall, a shut door, a riser, the grid's edge) drops it at its foot,
+//      and it bursts on the floor of its own cell. Its blast kills every live
+//      creature within BOMB_RADIUS of the burst, whatever stands between,
+//      through damageCreature, and the boom is a noise; it never hurts the
+//      player.
 //   4. refreshFlow, every FLOW_REFRESH_TICKS ticks: the shared flow field
 //      (sim/flow.ts) from the cells the player overlaps.
 //   5. stepCreatures, per creature in index order:
@@ -78,9 +90,10 @@
 // taken as in normal mode.
 //
 // The shot report (derived, never encoded, like hitBy): this tick's player
-// shot, written by playerFire (the weapon, its aim target, the shell's slot,
-// and where autoaim aimed), and the stops of the player's shells, written by
-// stepProjectiles (the slot and the stop point, whatever stopped it). sim/
+// shot, written by playerFire (the weapon, its aim target, the shell's or the
+// bomb's slot, and where autoaim aimed), and the stops of the player's shells
+// and bombs, written by stepProjectiles (the slot and the stop point, whatever
+// stopped it; a bomb's is its burst). sim/
 // state.ts clears it first in every tick, and decodeActors on a restore; the
 // Session's shot record (render/shot-record.ts) reads it after every tick. Only
 // these two steps know it: later in the tick the creatures move, a kill takes
@@ -114,6 +127,11 @@ import {
   ARMOR_ABSORB_DIVISOR,
   ARMOR_MAX,
   ARMOR_PICKUP,
+  BOMB_AMMO,
+  BOMB_FALL,
+  BOMB_PERIOD_TICKS,
+  BOMB_RADIUS,
+  BOMB_SPEED,
   CREATURE_EYE_HEIGHT,
   CREATURE_HEIGHT,
   CREATURE_KEEP_GAP,
@@ -190,8 +208,8 @@ export interface ActorState {
   health: number;
   armor: number;
   ammo: number;
-  /** The selected weapon: 1 the rapid-fire hitscan, 2 the projectile launcher, 3 the fist. */
-  weapon: 1 | 2 | 3;
+  /** The selected weapon: 1 the rapid-fire hitscan, 2 the projectile launcher, 3 the fist, 4 the bomb. */
+  weapon: 1 | 2 | 3 | 4;
   /** Ticks until the weapon may fire again. */
   fireCooldown: number;
   /**
@@ -237,16 +255,16 @@ export interface ActorState {
 
   /**
    * This tick's player shot (derived, never encoded; cleared first in every tick and on decode, see the header): the
-   * weapon that fired (0 none, a fist's strike included: it is no shot; 1 the rifle, 2 the launcher), its aim target's
-   * creature index (−1 for none), the launcher shell's projectile slot (−1 for the rifle), and in shotAt
-   * (SHOT_X..SHOT_TARGET_Z) the shooter's x, y and eye z, the target's distance along the aim and its mid-height, where
-   * autoaim aimed (z in 1/16 cell; 0 and 0 without a target).
+   * weapon that fired (0 none, a fist's strike included: it is no shot; 1 the rifle, 2 the launcher, 4 the bomb's
+   * throw), its aim target's creature index (−1 for none), the shell's or the bomb's projectile slot (−1 for the
+   * rifle), and in shotAt (SHOT_X..SHOT_TARGET_Z) the shooter's x, y and eye z, the target's distance along the aim
+   * and its mid-height, where autoaim aimed (z in 1/16 cell; 0 and 0 without a target).
    */
-  shotWeapon: 0 | 1 | 2;
+  shotWeapon: 0 | 1 | 2 | 4;
   shotTarget: number;
   shotSlot: number;
   readonly shotAt: Float64Array;
-  /** This tick's stops of the player's shells (derived, never encoded): endN of them, their slots and per stop [x, y, z] (z in 1/16 cell). */
+  /** This tick's stops of the player's shells and bombs (derived, never encoded): endN of them, their slots and per stop [x, y, z] (z in 1/16 cell). */
   readonly endSlot: Uint8Array;
   readonly endAt: Float64Array;
   endN: number;
@@ -457,8 +475,8 @@ function damageCreature(a: ActorState, i: number, dmg: number, bodies: Body[]): 
 
 /**
  * The player's kills: the creatures in state dead. Every death is one (only damageCreature kills, and only the
- * player's rifle, shells and fist call it), and cState is encoded, so the count needs no state of its own and a restore
- * restores it. n byte reads; no allocation.
+ * player's rifle, shells, fist and bombs' blasts call it), and cState is encoded, so the count needs no state of its
+ * own and a restore restores it. n byte reads; no allocation.
  */
 export function killCount(a: ActorState): number {
   let k = 0;
@@ -466,7 +484,7 @@ export function killCount(a: ActorState): number {
   return k;
 }
 
-/** A gunshot at (x, y): unaware creatures within NOISE_RANGE are alerted. */
+/** A gunshot, a throw or a bomb's burst at (x, y): unaware creatures within NOISE_RANGE are alerted. */
 function noise(a: ActorState, x: number, y: number): void {
   const r2 = NOISE_RANGE * NOISE_RANGE;
   for (let i = 0; i < a.n; i++) {
@@ -528,7 +546,7 @@ export function clearShotReport(a: ActorState): void {
   a.hurtAbsorb = 0;
 }
 
-/** Reports the stop of the player's shell in slot k at its stored position (no double crosses the call). */
+/** Reports the stop of the player's shell or bomb in slot k at its stored position (no double crosses the call). */
 function reportStop(a: ActorState, k: number): void {
   const n = a.endN;
   a.endN = n + 1;
@@ -549,7 +567,9 @@ function hits(b: Body, x: number, y: number, z: number): boolean {
 /**
  * Moves every projectile one tick; walls, floors and ceilings stop it, a body takes its damage. A shell of the
  * player's that stops (its time out, a wall, floor or ceiling, off the grid, a creature) is reported with its slot
- * and its stop point, the position it keeps (endSlot, endAt).
+ * and its stop point, the position it keeps (endSlot, endAt). The player's bomb (fromPlayer 2) falls BOMB_FALL faster
+ * every tick and passes every body; a cell it moves into that stops it puts it back and ends its way forward, so it
+ * drops at that cell's foot, and the floor of its own cell bursts it there: reported as a shell's stop, then its blast.
  */
 export function stepProjectiles(a: ActorState, world: World, player: Body, bodies: Body[]): void {
   const g = world.grid;
@@ -557,19 +577,25 @@ export function stepProjectiles(a: ActorState, world: World, player: Body, bodie
     if (a.pAlive[k] !== 1) continue;
     const ttl = (a.pTtl[k] ?? 0) - 1;
     a.pTtl[k] = ttl;
+    // A bomb lands long before its time runs out: from the eye over the deepest floor a level can hold, 35 digits
+    // down, it falls for 155 ticks (tests/tuning.test.ts).
     if (ttl <= 0) {
       a.pAlive[k] = 0;
       if (a.pFromPlayer[k] === 1) reportStop(a, k);
       continue;
     }
-    const vx = a.pVX[k] ?? 0;
-    const vy = a.pVY[k] ?? 0;
+    // The bomb (fromPlayer 2) falls BOMB_FALL faster every tick.
+    if (a.pFromPlayer[k] === 2) a.pVZ[k] = (a.pVZ[k] ?? 0) - BOMB_FALL;
+    let vx = a.pVX[k] ?? 0;
+    let vy = a.pVY[k] ?? 0;
     const vz = a.pVZ[k] ?? 0;
     const steps = Math.max(1, Math.ceil(Math.sqrt(vx * vx + vy * vy) / PROJECTILE_STEP));
     let x = a.pX[k] ?? 0;
     let y = a.pY[k] ?? 0;
     let z = a.pZ[k] ?? 0;
     for (let s = 0; s < steps && a.pAlive[k] === 1; s++) {
+      const px = x;
+      const py = y;
       x += vx / steps;
       y += vy / steps;
       z += vz / steps;
@@ -577,9 +603,21 @@ export function stepProjectiles(a: ActorState, world: World, player: Body, bodie
       const cy = Math.floor(y);
       const i = cy * g.w + cx;
       if (cx < 0 || cy < 0 || cx >= g.w || cy >= g.h || z <= (g.floorH[i] ?? 0) || z >= (g.ceilH[i] ?? 0)) {
+        if (a.pFromPlayer[k] === 2) {
+          // A cell the bomb moves into that stops it is a wall, a shut door, a riser or off the grid: it drops at its
+          // foot. In its own cell it has met the floor (it never rises, so it meets no ceiling): it bursts on it.
+          if (cx !== Math.floor(px) || cy !== Math.floor(py)) {
+            x = px;
+            y = py;
+            vx = vy = a.pVX[k] = a.pVY[k] = 0;
+            continue;
+          }
+          z = g.floorH[i] ?? 0;
+        }
         a.pAlive[k] = 0;
         break;
       }
+      if (a.pFromPlayer[k] === 2) continue;
       if (a.pFromPlayer[k] === 1) {
         for (let c = 0; c < a.n; c++) {
           if (a.cState[c] === CreatureState.dead || !hits(a.cBody[c] as Body, x, y, z)) continue;
@@ -595,8 +633,29 @@ export function stepProjectiles(a: ActorState, world: World, player: Body, bodie
     a.pX[k] = x;
     a.pY[k] = y;
     a.pZ[k] = z;
-    if (a.pAlive[k] === 0 && a.pFromPlayer[k] === 1) reportStop(a, k);
+    if (a.pAlive[k] === 0 && a.pFromPlayer[k] !== 0) {
+      reportStop(a, k);
+      if (a.pFromPlayer[k] === 2) blast(a, k, bodies);
+    }
   }
+}
+
+/**
+ * The burst of the bomb in slot k, at its stored point (R24, at the user's request: "all creatures are wiped in a
+ * reasonable distance"): every live creature within BOMB_RADIUS cells of it, across the floor, dies through
+ * damageCreature, its whole health taken, whatever stands between (a wall, a shut door, a sill, a ledge: no line of
+ * sight is asked); then the boom is a noise. The player is never hurt.
+ */
+function blast(a: ActorState, k: number, bodies: Body[]): void {
+  const x = a.pX[k] ?? 0;
+  const y = a.pY[k] ?? 0;
+  for (let i = 0; i < a.n; i++) {
+    const b = a.cBody[i] as Body;
+    const dx = b.x - x;
+    const dy = b.y - y;
+    if (a.cState[i] !== CreatureState.dead && dx * dx + dy * dy <= BOMB_RADIUS * BOMB_RADIUS) damageCreature(a, i, a.cHealth[i] ?? 0, bodies);
+  }
+  noise(a, x, y);
 }
 
 /**
@@ -648,13 +707,15 @@ function aimTarget(a: ActorState, g: WorldGrid, p: Body): number {
 /**
  * Selects a weapon (0 = no change), on a live tick after the walk (sim/state.ts step 1). The rifle takes over a
  * launcher left under LAUNCHER_AMMO rounds, which cannot fire: the tick before ended with its last shell (whose own
- * frame draws the kick), or a restore left it so. Then the rifle and the fist are selected at any ammo, and the
- * launcher only with LAUNCHER_AMMO rounds or more, so a press of 2 under that is refused and the weapon in hand stays;
- * nothing switches back to it, and only a press picks the fist.
+ * frame draws the kick), or a restore left it so; and a bomb left under BOMB_AMMO rounds, likewise. Then the rifle and
+ * the fist are selected at any ammo, the launcher only with LAUNCHER_AMMO rounds or more and the bomb only with
+ * BOMB_AMMO, so a press of 2 or 4 under that is refused and the weapon in hand stays; nothing switches back to either,
+ * and only a press picks the fist.
  */
 export function selectWeapon(a: ActorState, weapon: number): void {
   if (a.weapon === 2 && a.ammo < LAUNCHER_AMMO) a.weapon = 1;
-  if (weapon === 1 || weapon === 3 || (weapon === 2 && a.ammo >= LAUNCHER_AMMO)) a.weapon = weapon;
+  if (a.weapon === 4 && a.ammo < BOMB_AMMO) a.weapon = 1;
+  if (weapon === 1 || weapon === 3 || (weapon === 2 && a.ammo >= LAUNCHER_AMMO) || (weapon === 4 && a.ammo >= BOMB_AMMO)) a.weapon = weapon;
 }
 
 /**
@@ -681,9 +742,13 @@ function strike(a: ActorState, g: WorldGrid, p: Body, aim: { readonly yaw: SimYa
  * so a held fire tries again next tick. Returns 1 when it fired, with this
  * tick's shot report written (ActorState.shotWeapon..shotAt); a gun's shot
  * clears the strike bit. With the fist (weapon 3) it strikes instead, at any
- * ammo, and returns 0: a strike is no shot, so it lights no muzzle. The yaw is
- * read from its holder (the player): a uint32 passed to a call the JIT does
- * not inline is boxed.
+ * ammo, and returns 0: a strike is no shot, so it lights no muzzle. The bomb
+ * (weapon 4) is thrown as the launcher fires, a free slot needed, for
+ * BOMB_AMMO rounds and BOMB_PERIOD_TICKS: a projectile of the player's
+ * (fromPlayer 2) with no damage, at BOMB_SPEED along the aim; it reports the
+ * throw, clears the strike bit and makes a noise, and returns 0: a throw
+ * lights no muzzle. The yaw is read from its holder (the player): a uint32
+ * passed to a call the JIT does not inline is boxed.
  */
 export function playerFire(a: ActorState, world: World, p: Body, aim: { readonly yaw: SimYaw }, fire: number, bodies: Body[]): 0 | 1 {
   if (a.fireCooldown > 0) a.fireCooldown -= 1;
@@ -693,7 +758,8 @@ export function playerFire(a: ActorState, world: World, p: Body, aim: { readonly
     return 0;
   }
   const rifle = a.weapon === 1;
-  const cost = rifle ? RIFLE_AMMO : LAUNCHER_AMMO;
+  const bomb = a.weapon === 4;
+  const cost = rifle ? RIFLE_AMMO : bomb ? BOMB_AMMO : LAUNCHER_AMMO;
   if (a.ammo < cost) return 0;
   a.sc[0] = aim.yaw;
   detSinCosIn(a.sc, BAM_TURN);
@@ -703,17 +769,21 @@ export function playerFire(a: ActorState, world: World, p: Body, aim: { readonly
   const z = p.z + EYE_HEIGHT;
   let slot = -1;
   if (!rifle) {
+    const speed = bomb ? BOMB_SPEED : LAUNCHER_SPEED;
     let vz = 0;
     if (target >= 0) {
       const b = a.cBody[target] as Body;
       const d = Math.sqrt((b.x - p.x) * (b.x - p.x) + (b.y - p.y) * (b.y - p.y));
-      vz = ((b.z + b.height / 2 - z) * LAUNCHER_SPEED) / d;
+      // The shell flies at the target's mid-height. The bomb lands at its feet after the d / BOMB_SPEED ticks it flies,
+      // falling BOMB_FALL faster each tick (z after n ticks: z + n·vz − BOMB_FALL·n(n + 1)/2), but never rises: past its
+      // reach it falls short, as it does at the riser below a target up on a raised floor.
+      vz = bomb ? Math.min(0, ((b.z - z) * BOMB_SPEED) / d + (BOMB_FALL * (d / BOMB_SPEED + 1)) / 2) : ((b.z + b.height / 2 - z) * LAUNCHER_SPEED) / d;
     }
-    slot = spawnProjectile(a, 1, p.x, p.y, z, c * LAUNCHER_SPEED, s * LAUNCHER_SPEED, vz, LAUNCHER_DAMAGE);
+    slot = spawnProjectile(a, bomb ? 2 : 1, p.x, p.y, z, c * speed, s * speed, vz, bomb ? 0 : LAUNCHER_DAMAGE);
     if (slot < 0) return 0; // every slot in use: not fired
   }
   a.ammo -= cost;
-  a.fireCooldown = rifle ? RIFLE_PERIOD_TICKS : LAUNCHER_PERIOD_TICKS;
+  a.fireCooldown = rifle ? RIFLE_PERIOD_TICKS : bomb ? BOMB_PERIOD_TICKS : LAUNCHER_PERIOD_TICKS;
   a.struck = 0;
   // The report: where autoaim aimed, before a kill takes the target out of `bodies` (its body keeps its place).
   a.shotWeapon = a.weapon;
@@ -730,7 +800,8 @@ export function playerFire(a: ActorState, world: World, p: Body, aim: { readonly
     if (rifle) damageCreature(a, target, RIFLE_DAMAGE, bodies);
   }
   noise(a, p.x, p.y);
-  return 1;
+  // A throw is no shot: it lights no muzzle.
+  return bomb ? 0 : 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -971,8 +1042,9 @@ export function fillActorView(a: ActorState, v: ActorView): void {
  * Writes the live projectiles into the ProjectileView (slot order), with their
  * world-space history: a projectile flies straight at its velocity, so the
  * position j ticks ago is its position less j velocities, for the ticks it has
- * flown (PROJECTILE_TTL_TICKS − ttl), up to TRAIL_SLOTS; and whether it is the
- * player's (fromPlayer).
+ * flown (PROJECTILE_TTL_TICKS − ttl), up to TRAIL_SLOTS (a bomb falls, so its
+ * trail follows its velocity of that tick, straight back along it); and whose
+ * it is (fromPlayer: 1 the player's shell, 2 the player's bomb).
  */
 export function fillProjectileView(a: ActorState, v: ProjectileView): void {
   let k = 0;
@@ -1052,7 +1124,7 @@ export function fillPickupView(a: ActorState, world: World, v: PickupView): void
 
 /**
  * The combat header: health, armor, ammo, fire cooldown (int32; health at most PLAYER_MAX_HEALTH and armor 0 to
- * ARMOR_MAX, as pickups cap them), weapon (u8 @16, 1-3), immortal mode (u8 @17, 0 or 1, and 1 only with health above
+ * ARMOR_MAX, as pickups cap them), weapon (u8 @16, 1-4), immortal mode (u8 @17, 0 or 1, and 1 only with health above
  * 0: it goes on only while the player lives, and then nothing lowers health; 0 when never toggled, so a state from
  * before it reads as off), the refill count and the strike bit (u16 @18: the count in bits 0-8, at most REFILL_TICKS
  * and 0 while ammo is above 0, the strike bit at bit 9, bits 10-15 reserved and 0; all 0 until the player runs dry or
@@ -1067,7 +1139,7 @@ export const CREATURE_BYTES = 40;
 export const CREATURE_STATE_AT = 36;
 /** Drop taken: 1 once a dead creature's dropped ammo is taken, never on a live one; 0 from before it, so the drop is there. */
 export const CREATURE_DROP_AT = 37;
-/** Per projectile slot: alive, fromPlayer (u8), ttl, damage (i32), x, y, z, vx, vy, vz (f64). */
+/** Per projectile slot: alive, fromPlayer (u8: 0 a creature's or a spawner's, 1 the player's shell, 2 the player's bomb), ttl, damage (i32), x, y, z, vx, vy, vz (f64). */
 const PROJECTILE_BYTES = 64;
 
 export const actorStateBytes = (a: ActorState): number => ACTOR_HEADER_BYTES + a.n * CREATURE_BYTES + warnStateBytes(a.warn) + MAX_PROJECTILES * PROJECTILE_BYTES + a.nPickups + a.flow.dist.length * 2;
@@ -1118,7 +1190,7 @@ export function encodeActors(a: ActorState, v: DataView, o: number): number {
 export function checkActors(a: ActorState, v: DataView, o: number): string | null {
   const weapon = v.getUint8(o + 16);
   if (v.getUint32(o + 20, true) !== a.n || v.getUint32(o + 24, true) !== a.nPickups) return 'actor counts differ';
-  if (weapon < 1 || weapon > 3) return 'bad weapon';
+  if (weapon < 1 || weapon > 4) return 'bad weapon';
   const health = v.getInt32(o, true);
   const armor = v.getInt32(o + 4, true);
   const ammo = v.getInt32(o + 8, true);
@@ -1139,7 +1211,7 @@ export function checkActors(a: ActorState, v: DataView, o: number): string | nul
   if (warnBad !== null) return warnBad;
   o += warnStateBytes(a.warn);
   for (let k = 0; k < MAX_PROJECTILES; k++, o += PROJECTILE_BYTES) {
-    if (v.getUint8(o) > 1 || v.getUint8(o + 1) > 1) return `bad projectile ${k}`;
+    if (v.getUint8(o) > 1 || v.getUint8(o + 1) > 2) return `bad projectile ${k}`;
     for (let f = 16; f < PROJECTILE_BYTES; f += 8) if (!Number.isFinite(v.getFloat64(o + f, true))) return `bad projectile ${k}`;
   }
   for (let k = 0; k < a.nPickups; k++) if (v.getUint8(o++) > 1) return `bad pickup ${k}`;
@@ -1153,7 +1225,7 @@ export function decodeActors(a: ActorState, v: DataView, o: number, player: Body
   a.ammo = v.getInt32(o + 8, true);
   a.fireCooldown = v.getInt32(o + 12, true);
   const weapon = v.getUint8(o + 16);
-  a.weapon = weapon === 2 || weapon === 3 ? weapon : 1;
+  a.weapon = weapon > 1 && weapon < 5 ? (weapon as 2 | 3 | 4) : 1;
   a.immortal = v.getUint8(o + 17) === 1 ? 1 : 0;
   const refill = v.getUint16(o + REFILL_AT, true);
   a.refillT = refill & REFILL_COUNT;

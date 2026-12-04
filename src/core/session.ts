@@ -113,7 +113,7 @@ import type { TickIntent } from './sim/input.ts';
 import { poseInto } from './sim/player.ts';
 import { activeWarnIds, activeWarnings, firedWarnIds } from './sim/warn.ts';
 import { createSim, stepSim, type Sim } from './sim/state.ts';
-import { FIST_PERIOD_TICKS, LAUNCHER_PERIOD_TICKS, MAX_RANGE, MAX_RANGE_CUT, RIFLE_PERIOD_TICKS } from './tuning.ts';
+import { BOMB_PERIOD_TICKS, FIST_PERIOD_TICKS, LAUNCHER_PERIOD_TICKS, MAX_RANGE, MAX_RANGE_CUT, RIFLE_PERIOD_TICKS } from './tuning.ts';
 import { carryActorRender, type ActorPass } from './typeset/actor-pass.ts';
 import { createTypesetter, typesetFrame, type OverlayFrame, type Typesetter } from './typeset/typesetter.ts';
 import { WEAPON_SIZES, weaponSize } from './typeset/weapon.ts';
@@ -254,8 +254,8 @@ export interface PlayerSummary {
   readonly health: number;
   readonly armor: number;
   readonly ammo: number;
-  /** 1 the rapid-fire hitscan, 2 the projectile launcher, 3 the fist. */
-  readonly weapon: 1 | 2 | 3;
+  /** 1 the rapid-fire hitscan, 2 the projectile launcher, 3 the fist, 4 the bomb. */
+  readonly weapon: 1 | 2 | 3 | 4;
   /** The Tag.key1..3 bits held. */
   readonly keys: number;
   readonly alive: boolean;
@@ -271,8 +271,8 @@ export interface PlayerSummary {
    * last round goes, up to REFILL_TICKS on the tick before REFILL_AMMO rounds land; 0 with rounds, and kept once dead.
    */
   readonly refill: number;
-  /** This tick's shot (the sim's shot report): 0 none (a fist's strike is no shot), 1 the rifle, 2 the launcher. */
-  readonly shot: 0 | 1 | 2;
+  /** This tick's shot (the sim's shot report): 0 none (a fist's strike is no shot), 1 the rifle, 2 the launcher, 4 the bomb's throw. */
+  readonly shot: 0 | 1 | 2 | 4;
   /** The strike bit (sim/actors.ts): the player's last attack was the fist's strike, landed or not; a gun's shot clears it. */
   readonly struck: boolean;
   /** The creatures killed (Session.kills). */
@@ -313,7 +313,10 @@ export interface ProjectileSummary {
   readonly x: number;
   readonly y: number;
   readonly z: number;
+  /** The player's shell or bomb; false for a creature's or a spawner's projectile. */
   readonly fromPlayer: boolean;
+  /** The player's bomb (sim/actors.ts fromPlayer 2); absent on every other projectile. */
+  readonly bomb?: true;
 }
 
 /** A hitscan warning in progress (sim/warn.ts): the attacker's letter draws in reverse video. */
@@ -487,7 +490,7 @@ function checkIntent(x: TickIntent, i: number): void {
   if (!Number.isInteger(x.turnBam) || x.turnBam < INT32_MIN || x.turnBam > INT32_MAX) throw new SessionError(`intent ${i}: turnBam must be an Int32`);
   if (!isBit(x.fire)) throw new SessionError(`intent ${i}: fire must be 0 or 1`);
   if (!isBit(x.use)) throw new SessionError(`intent ${i}: use must be 0 or 1`);
-  if (x.weapon !== 0 && x.weapon !== 1 && x.weapon !== 2 && x.weapon !== 3) throw new SessionError(`intent ${i}: weapon must be 0, 1, 2 or 3`);
+  if (x.weapon !== 0 && x.weapon !== 1 && x.weapon !== 2 && x.weapon !== 3 && x.weapon !== 4) throw new SessionError(`intent ${i}: weapon must be 0, 1, 2, 3 or 4`);
   // Optional: an intent from before it has none, which is 0.
   if (x.toggleImmortal !== undefined && !isBit(x.toggleImmortal)) throw new SessionError(`intent ${i}: toggleImmortal must be 0 or 1`);
 }
@@ -842,7 +845,12 @@ export function createSession(cfg: SessionConfig): Session {
  *   ticks since the strike (FIST_PERIOD_TICKS less the cooldown, while that is above 0 and the player alive) and
  *   wait 0; while it is clear, the cooldown left is a gun's, and the fist draws no strike: it is lowered by the whole
  *   cooldown and rises to rest as it drains to 0, when the fist may strike. So a gun's cooldown running out plays no
- *   blow, and a dead player's fist rests.
+ *   blow, and a dead player's fist rests;
+ * - the bomb's, as a gun's but with no muzzle count to wait for, a throw lighting none: sinceShot is the ticks since
+ *   the throw (BOMB_PERIOD_TICKS less the cooldown, while that is above 0 and the player alive), and wait 0, since no
+ *   cooldown runs above the bomb's period, the longest. A cooldown another weapon left is at most its own period, so
+ *   it reads as more ticks since a throw than the throw's frames last (WEAPON_KICK, tests/tuning.test.ts): only a
+ *   throw plays the throw, and a dead player's bomb rests.
  */
 function overlayFrameInto(out: OverlayFrame, sim: Sim, hidden: boolean): void {
   const a = sim.act;
@@ -854,8 +862,9 @@ function overlayFrameInto(out: OverlayFrame, sim: Sim, hidden: boolean): void {
     out.wait = struck ? 0 : a.fireCooldown;
     return;
   }
-  const period = a.weapon === 1 ? RIFLE_PERIOD_TICKS : LAUNCHER_PERIOD_TICKS;
-  out.sinceShot = a.health > 0 && sim.lights.muzzle > 0 && a.fireCooldown > 0 && a.fireCooldown <= period ? period - a.fireCooldown : -1;
+  // A throw lights no muzzle, so the bomb's frames need none (see above).
+  const period = a.weapon === 1 ? RIFLE_PERIOD_TICKS : a.weapon === 2 ? LAUNCHER_PERIOD_TICKS : BOMB_PERIOD_TICKS;
+  out.sinceShot = a.health > 0 && (sim.lights.muzzle > 0 || a.weapon === 4) && a.fireCooldown > 0 && a.fireCooldown <= period ? period - a.fireCooldown : -1;
   out.wait = a.fireCooldown > period ? a.fireCooldown - period : 0;
 }
 

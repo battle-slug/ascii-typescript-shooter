@@ -8,9 +8,10 @@
 // any tick reproduces the frame. It holds world points, so another grid keeps
 // it, and no option or degrade step reaches it.
 //
-// An entry: its kind (RecordKind), the launcher shell's slot (NO_SHELL for the
-// rifle), its tick (the shot's first typeset tick: sim.tick after its step), a
-// burst's tick (end; 0 for every other kind), the yaw it was fired along (BAM),
+// An entry: its kind (RecordKind), the launcher shell's or the bomb's slot
+// (NO_SHELL for the rifle), its tick (the shot's first typeset tick: sim.tick
+// after its step), a burst's or a boom's tick (end; 0 for every other kind),
+// the yaw it was fired along (BAM),
 // and its origin and end point (x, y in cells, z in cells: the sim's 1/16 cell
 // divided by 16):
 // - a rifle hit ends on the aim line at the target's along-aim distance, at
@@ -25,7 +26,10 @@
 // - a launch keeps its shell's slot and ends at its origin. When the sim
 //   reports that slot's stop, the newest launch of the slot becomes a burst
 //   ending at the stop point, at that tick. The report holds the stop point, so
-//   a creature's projectile taking the slot later in the tick changes nothing.
+//   a creature's projectile taking the slot later in the tick changes nothing;
+// - a bomb's throw is a toss, kept as a launch is, and its stop, the bomb's
+//   burst on a floor, makes it a boom: an impact mark and, for BOOM_TICKS, the
+//   balloon saying BOOM (render/boom-look.ts draws it).
 // SHOT_RING entries keep every launch until its burst's impact mark has shown
 // in full, under continuous rifle fire after it: the rifle's first shot comes
 // LAUNCHER_PERIOD_TICKS (40) after the launch (the cooldown is shared) and one
@@ -33,7 +37,11 @@
 // entry 40 + 6·(SHOT_RING − 1) ticks after it; a shell flies at most
 // PROJECTILE_TTL_TICKS − 1 (599) ticks, about 180 cells, and its mark lasts
 // IMPACT_TICKS (8) more, so 96 entries (gone after 610 ticks) are the fewest
-// that outlive 607. A launch overwritten first would leave no burst.
+// that outlive 607. A launch overwritten first would leave no burst. A toss
+// is kept through its balloon: the rifle's first shot comes BOMB_PERIOD_TICKS
+// (60) after the throw, so its entry goes 60 + 6·95 = 630 ticks after it,
+// while a bomb lands within 155 ticks of its throw (tests/tuning.test.ts) and
+// its balloon shows BOOM_TICKS (60) more, 215 in all.
 //
 // Allocation-free per tick and per typeset: typed arrays only, the walk written
 // inline, doubles through Float64Array slots (a call that the JIT does not
@@ -54,12 +62,14 @@ export const SHOT_RING = 96;
 export const TRACE_TICKS = 4;
 /** Typesets an impact mark shows: ages 0..IMPACT_TICKS − 1. */
 export const IMPACT_TICKS = 8;
-/** Rows a ShotView needs to hold every row the record can give: a trace and an impact per entry. */
+/** Typesets a bomb's BOOM balloon shows: ages 0..BOOM_TICKS − 1 from its burst (1 s). */
+export const BOOM_TICKS = 60;
+/** Rows a ShotView needs to hold every row the record can give: two per entry, a trace and an impact, or a boom's impact and its balloon. */
 export const SHOT_VIEW_ROWS = 2 * SHOT_RING;
 /** The slot of an entry without a shell. */
 export const NO_SHELL = 0xff;
 
-/** Entry kinds: none, a rifle shot's (hit, wall, far), a launcher shot's in flight (launch) and after its shell stopped (burst). */
+/** Entry kinds: none, a rifle shot's (hit, wall, far), a launcher shot's in flight (launch) and after its shell stopped (burst), a bomb's in flight (toss) and after it burst (boom): each stopped kind its flying kind + 1. */
 export const RecordKind = Object.freeze({
   empty: 0,
   hit: 1,
@@ -67,6 +77,8 @@ export const RecordKind = Object.freeze({
   far: 3,
   launch: 4,
   burst: 5,
+  toss: 6,
+  boom: 7,
 } as const);
 
 /** An entry's bytes: kind, slot (u8), tick, end, yaw (u32), then the origin and end point (6 × f64). */
@@ -124,8 +136,8 @@ export function recordShots(r: ShotRecord, sim: Sim): void {
     r.end[k] = 0;
     // The yaw it was fired along: stepPlayer turns before playerFire, and nothing turns the player after it.
     r.yaw[k] = sim.player.yaw;
-    if (a.shotWeapon === 2) {
-      r.kind[k] = RecordKind.launch;
+    if (a.shotWeapon === 2 || a.shotWeapon === 4) {
+      r.kind[k] = a.shotWeapon === 2 ? RecordKind.launch : RecordKind.toss;
       r.slot[k] = a.shotSlot >= 0 ? a.shotSlot : NO_SHELL;
       at[o + 3] = ox;
       at[o + 4] = oy;
@@ -205,8 +217,9 @@ export function recordShots(r: ShotRecord, sim: Sim): void {
     const slot = a.endSlot[n] ?? NO_SHELL;
     for (let j = 1; j <= SHOT_RING; j++) {
       const k = (r.head + SHOT_RING - j) % SHOT_RING;
-      if (r.kind[k] !== RecordKind.launch || r.slot[k] !== slot) continue;
-      r.kind[k] = RecordKind.burst;
+      const kind = r.kind[k] ?? RecordKind.empty;
+      if ((kind !== RecordKind.launch && kind !== RecordKind.toss) || r.slot[k] !== slot) continue;
+      r.kind[k] = kind + 1;
       r.end[k] = now;
       const o = 6 * k;
       at[o + 3] = a.endAt[3 * n] ?? 0;
@@ -220,9 +233,11 @@ export function recordShots(r: ShotRecord, sim: Sim): void {
 /**
  * The record at `tick` into `v`, oldest shot first, up to its capacity: a hit,
  * wall or far trace at ages 0..TRACE_TICKS − 1; a hit's impact (hitImpact) and
- * a wall's (impact) at ages 0..IMPACT_TICKS − 1; a burst's impact at ages
- * 0..IMPACT_TICKS − 1 from its stop. A launch in flight gives no row (its
- * streak follows the ProjectileView). Ticks compare mod 2^32, as stored.
+ * a wall's (impact) at ages 0..IMPACT_TICKS − 1; a burst's or a boom's impact
+ * at ages 0..IMPACT_TICKS − 1 from its stop, and a boom's balloon (ShotKind
+ * boom) at ages 0..BOOM_TICKS − 1. A launch in flight gives no row (its streak
+ * follows the ProjectileView), nor does a toss (the bomb draws as a projectile).
+ * Ticks compare mod 2^32, as stored.
  */
 export function fillShotView(r: ShotRecord, tick: number, v: ShotView): void {
   const now = tick >>> 0;
@@ -234,9 +249,10 @@ export function fillShotView(r: ShotRecord, tick: number, v: ShotView): void {
       const age = (now - (r.tick[k] ?? 0)) >>> 0;
       if (age < TRACE_TICKS) n = putRow(r, v, n, k, kind === RecordKind.hit ? ShotKind.hit : kind === RecordKind.wall ? ShotKind.wall : ShotKind.far, age);
       if (kind !== RecordKind.far && age < IMPACT_TICKS) n = putRow(r, v, n, k, kind === RecordKind.hit ? ShotKind.hitImpact : ShotKind.impact, age);
-    } else if (kind === RecordKind.burst) {
+    } else if (kind === RecordKind.burst || kind === RecordKind.boom) {
       const age = (now - (r.end[k] ?? 0)) >>> 0;
       if (age < IMPACT_TICKS) n = putRow(r, v, n, k, ShotKind.impact, age);
+      if (kind === RecordKind.boom && age < BOOM_TICKS) n = putRow(r, v, n, k, ShotKind.boom, age);
     }
   }
   v.count = n;
@@ -285,7 +301,7 @@ export function decodeShotRecord(r: ShotRecord, bytes: Uint8Array): boolean {
   if (v.getUint8(0) >= SHOT_RING) return false;
   for (let k = 0; k < SHOT_RING; k++) {
     const o = 1 + k * SHOT_ENTRY_BYTES;
-    if (v.getUint8(o) > RecordKind.burst) return false;
+    if (v.getUint8(o) > RecordKind.boom) return false;
     const slot = v.getUint8(o + 1);
     if (slot !== NO_SHELL && slot >= MAX_PROJECTILES) return false;
     for (let f = 0; f < 6; f++) if (!Number.isFinite(v.getFloat64(o + 14 + 8 * f, true))) return false;

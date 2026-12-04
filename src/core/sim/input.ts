@@ -54,8 +54,8 @@ export interface TickIntent {
   /** Fire held this tick, or pressed since the previous first tick. */
   readonly fire: 0 | 1;
   readonly use: 0 | 1;
-  /** Weapon selected this tick (0 = no change; 1 the rifle, 2 the launcher, 3 the fist). */
-  readonly weapon: 0 | 1 | 2 | 3;
+  /** Weapon selected this tick (0 = no change; 1 the rifle, 2 the launcher, 3 the fist, 4 the bomb). */
+  readonly weapon: 0 | 1 | 2 | 3 | 4;
   /**
    * Immortal mode's toggle, edge-triggered like use: a tick with 1 after a tick with 0 turns the mode on or off
    * (sim/state.ts). Optional, absent meaning 0, so an intent from before it stays valid; takeIntent always sets it.
@@ -86,7 +86,7 @@ export interface PendingInput {
   /** Buttons pressed since the last first tick (OR-latched). Never Button.Fast: Shift is a level only. */
   pressed: number;
   /** Latched weapon selection (0 = none). */
-  weapon: 0 | 1 | 2 | 3;
+  weapon: 0 | 1 | 2 | 3 | 4;
   /** Latched immortal toggle: each press flips it, so two presses before a tick cancel (1 = toggle on the next first tick). */
   immortal: 0 | 1;
   /**
@@ -115,7 +115,7 @@ export function releaseAll(p: PendingInput): void {
   p.held = 0;
 }
 
-export function selectWeapon(p: PendingInput, weapon: 1 | 2 | 3): void {
+export function selectWeapon(p: PendingInput, weapon: 1 | 2 | 3 | 4): void {
   p.weapon = weapon;
 }
 

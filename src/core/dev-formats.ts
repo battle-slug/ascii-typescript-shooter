@@ -104,7 +104,7 @@ function summarise(sim: Sim, record: HitRecord): SimSummary {
   const hits = [...a.hitBy.subarray(0, a.hitN)];
   const projectiles: ProjectileSummary[] = [];
   for (let k = 0; k < a.pAlive.length; k++) {
-    if (a.pAlive[k] === 1) projectiles.push({ id: projectileId(a, k), x: a.pX[k] ?? 0, y: a.pY[k] ?? 0, z: a.pZ[k] ?? 0, fromPlayer: a.pFromPlayer[k] === 1 });
+    if (a.pAlive[k] === 1) projectiles.push({ id: projectileId(a, k), x: a.pX[k] ?? 0, y: a.pY[k] ?? 0, z: a.pZ[k] ?? 0, fromPlayer: a.pFromPlayer[k] !== 0, ...(a.pFromPlayer[k] === 2 ? { bomb: true } : {}) });
   }
   const pickups: PickupSummary[] = [];
   for (let k = 0; k < a.nPickups; k++) pickups.push({ id: pickupId(a, k), kind: PICKUP_NAMES[a.kKind[k] ?? 0] ?? 'health', x: a.kX[k] ?? 0, y: a.kY[k] ?? 0, taken: a.kTaken[k] === 1 });

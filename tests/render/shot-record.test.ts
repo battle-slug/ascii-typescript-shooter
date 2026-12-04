@@ -14,23 +14,27 @@
 //   MAX_RANGE is far too, ending MAX_RANGE cells along its path;
 // - a launch keeps its shell's slot. When that slot's shell stops, the newest
 //   launch of the slot becomes a burst at the stop point and tick, even when a
-//   creature's projectile takes the slot later in that tick.
+//   creature's projectile takes the slot later in that tick;
+// - a bomb's throw (R24, at the user's request) is a toss, kept as a launch is,
+//   and its slot's stop, the burst, makes it a boom at the burst point and tick.
 // fillShotView turns it into the ShotView a typeset draws (render/contracts.ts),
-// oldest first: a hit, wall or far trace at ages 0..TRACE_TICKS − 1, and a
-// hit's, a wall's or a burst's impact at ages 0..IMPACT_TICKS − 1. The ring is
-// the fewest entries that keep a launch, under continuous rifle fire after it,
-// through its shell's longest flight and its burst's whole impact mark (the
-// worst case, in 'the ring'). Its snapshot bytes round-trip, and a bad record is
-// refused without a change.
+// oldest first: a hit, wall or far trace at ages 0..TRACE_TICKS − 1, a hit's, a
+// wall's, a burst's or a boom's impact at ages 0..IMPACT_TICKS − 1, and a
+// boom's balloon row at ages 0..BOOM_TICKS − 1. The ring is the fewest entries
+// that keep a launch, under continuous rifle fire after it, through its shell's
+// longest flight and its burst's whole impact mark (the worst case, in 'the
+// ring'); a toss it keeps through its balloon. Its snapshot bytes round-trip,
+// and a bad record is refused without a change.
 
 import { describe, expect, it } from 'vitest';
 import { ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
 import { Role } from '../../src/core/cells/roles.ts';
-import { parseLevel, type Level } from '../../src/core/level/format.ts';
+import { HEIGHT_PER_DIGIT, LEVEL_MAX_DIGIT, parseLevel, type Level } from '../../src/core/level/format.ts';
 import { BAM_TURN } from '../../src/core/math/angle.ts';
 import { detSinCos } from '../../src/core/math/detrig.ts';
 import { createShotView, ShotKind, type ShotView } from '../../src/core/render/contracts.ts';
 import {
+  BOOM_TICKS,
   createShotRecord,
   decodeShotRecord,
   encodeShotRecord,
@@ -51,13 +55,14 @@ import { createSession, type Session } from '../../src/core/session.ts';
 import { SHOT_ALONG } from '../../src/core/sim/actors.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createSim, stepSim, type Sim } from '../../src/core/sim/state.ts';
-import { CREATURE_HEIGHT, EYE_HEIGHT, LAUNCHER_PERIOD_TICKS, MAX_RANGE, PROJECTILE_TTL_TICKS, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
+import { BOMB_FALL, BOMB_PERIOD_TICKS, CREATURE_HEIGHT, EYE_HEIGHT, LAUNCHER_PERIOD_TICKS, MAX_RANGE, PROJECTILE_TTL_TICKS, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { level as levelText, replay } from '../determinism/shared.ts';
 import { level } from './scene.ts';
 
 const intent = (o: Partial<TickIntent>): TickIntent => ({ ...IDLE_INTENT, ...o });
 const FIRE = intent({ fire: 1 });
 const LAUNCH = intent({ weapon: 2, fire: 1 });
+const THROW = intent({ weapon: 4, fire: 1 });
 const EYE = EYE_HEIGHT / 16;
 
 /** A bare sim and a record that reads it after every tick, as the Session does. */
@@ -378,6 +383,84 @@ describe('recordShots: the launcher', () => {
   });
 });
 
+describe('recordShots: the bomb', () => {
+  /** A level lane 20 cells long: a toss from (1.5, 1.5) east bursts on the floor 7.9 cells out. */
+  const LANE = (): Level => corridor('.'.repeat(20), PLAYER);
+
+  it('a throw is a toss: it keeps the bomb’s slot and ends at its origin, the eye; when the bomb bursts it becomes a boom at the burst point and tick', () => {
+    const { s, r, step } = recorder(LANE());
+    step(THROW);
+    const yaw = s.player.yaw;
+    const toss = { kind: RecordKind.toss, slot: 0, tick: 1, end: 0, yaw, at: [1.5, 1.5, EYE, 1.5, 1.5, EYE] };
+    expect(newest(r)).toEqual(toss);
+    while (s.act.pAlive[0] === 1) {
+      step(IDLE_INTENT);
+      if (s.act.pAlive[0] === 1) expect(newest(r), `tick ${s.tick}`).toEqual(toss);
+    }
+    expect(s.tick).toBe(40);
+    expect(newest(r)).toEqual({ ...toss, kind: RecordKind.boom, end: 40, at: [1.5, 1.5, EYE, s.act.endAt[0]!, 1.5, 0] });
+    expect(newest(r).at[3]).toBeCloseTo(9.4, 9);
+    expect(entries(r)).toHaveLength(1);
+  });
+
+  it('kinds: a stopped kind is its flying kind + 1, launch to burst and toss to boom, and a stop turns the newest of its slot’s, whichever it is', () => {
+    expect([RecordKind.burst - RecordKind.launch, RecordKind.boom - RecordKind.toss]).toEqual([1, 1]);
+    const { s, r } = recorder(LANE());
+    for (const [k, kind] of [[1, RecordKind.toss], [2, RecordKind.launch]] as const) {
+      r.kind[k] = kind;
+      r.slot[k] = 7;
+      r.tick[k] = 10 + k;
+    }
+    r.head = 3;
+    s.act.endN = 1;
+    s.act.endSlot[0] = 7;
+    s.act.endAt.set([7.25, 1.5, 0]);
+    s.tick = 40;
+    recordShots(r, s);
+    expect([r.kind[1], r.kind[2]]).toEqual([RecordKind.toss, RecordKind.burst]);
+  });
+
+  it('fillShotView: a toss in flight gives no row (the bomb draws as a projectile); its boom an impact at ages 0..IMPACT_TICKS − 1 and a balloon row at 0..BOOM_TICKS − 1 from the burst, both at the burst point; never a trace', () => {
+    const { s, r, step } = recorder(LANE());
+    step(THROW);
+    expect(viewAt(r, s.tick)).toEqual([]);
+    while (s.act.pAlive[0] === 1) {
+      step(IDLE_INTENT);
+      if (s.act.pAlive[0] === 1) expect(viewAt(r, s.tick), `tick ${s.tick}`).toEqual([]);
+    }
+    const burst = s.tick;
+    const end = newest(r).at.slice(3) as number[];
+    for (let age = 0; age <= BOOM_TICKS; age++) {
+      const want = [...(age < IMPACT_TICKS ? [{ kind: ShotKind.impact, age, at: end }] : []), ...(age < BOOM_TICKS ? [{ kind: ShotKind.boom, age, at: end }] : [])];
+      expect(viewAt(r, burst + age), `age ${age}`).toEqual(want);
+    }
+    expect(BOOM_TICKS, 'one second').toBe(60);
+  });
+
+  it('the ring keeps a toss through its balloon under continuous rifle fire after it: overwritten 60 + 6·(SHOT_RING − 1) ticks after the throw, past the longest fall’s burst and BOOM_TICKS', () => {
+    // The longest fall: from the eye over the deepest floor a level holds, at no start speed (tests/tuning.test.ts).
+    let fall = 1;
+    while ((BOMB_FALL * fall * (fall + 1)) / 2 < EYE_HEIGHT + LEVEL_MAX_DIGIT * HEIGHT_PER_DIGIT) fall++;
+    expect(BOMB_PERIOD_TICKS + RIFLE_PERIOD_TICKS * (SHOT_RING - 1)).toBeGreaterThanOrEqual(fall + BOOM_TICKS);
+    // On the lane: the throw, then the rifle held from the tick the cooldown allows; the balloon on every tick of it.
+    const { s, r, step } = recorder(corridor('.'.repeat(20), [...PLAYER, ...AMMO]));
+    step(THROW);
+    let burst = -1;
+    const shown: number[] = [];
+    const rifle: number[] = [];
+    for (let t = 0; t < 200; t++) {
+      step(t < BOMB_PERIOD_TICKS - 1 ? IDLE_INTENT : HOLD);
+      if (burst < 0 && s.act.endN > 0) burst = s.tick;
+      if (s.act.shotWeapon === 1) rifle.push(s.tick);
+      if (viewAt(r, s.tick).some((row) => row.kind === ShotKind.boom)) shown.push(s.tick);
+    }
+    expect(burst).toBe(40);
+    expect(rifle[0], 'the rifle’s first shot, the tick the throw’s cooldown allows').toBe(1 + BOMB_PERIOD_TICKS);
+    expect(rifle.length).toBeGreaterThan(20);
+    expect(shown).toEqual(Array.from({ length: BOOM_TICKS }, (_, age) => burst + age));
+  });
+});
+
 describe('the ring', () => {
   it(`keeps the last SHOT_RING (${SHOT_RING}) shots: the ${SHOT_RING + 1}th overwrites the oldest`, () => {
     const { r, step } = recorder(corridor('.....#....', [...PLAYER, ...AMMO]));
@@ -640,6 +723,17 @@ describe('snapshot bytes', () => {
     ]);
   });
 
+  it('every kind 0 to boom (7) restores, a bomb’s toss and boom among them; 8 is refused', () => {
+    const good = encodeShotRecord(busy());
+    const e = 1 + 3 * SHOT_ENTRY_BYTES;
+    for (let kind = 0; kind <= RecordKind.boom + 1; kind++) {
+      const b = good.slice();
+      b[e] = kind;
+      expect(decodeShotRecord(createShotRecord(), b), `kind ${kind}`).toBe(kind <= RecordKind.boom);
+    }
+    expect(RecordKind.boom).toBe(7);
+  });
+
   it('refuses a wrong length, a head past the ring, an unknown kind, a slot past the pool, a non-finite point; and changes nothing', () => {
     const r = busy();
     const good = encodeShotRecord(r);
@@ -653,7 +747,7 @@ describe('snapshot bytes', () => {
       ['short', good.subarray(0, good.length - 1)],
       ['long', new Uint8Array([...good, 0])],
       ['head', corrupt((b) => (b[0] = SHOT_RING))],
-      ['kind', corrupt((b) => (b[e] = RecordKind.burst + 1))],
+      ['kind', corrupt((b) => (b[e] = RecordKind.boom + 1))],
       ['slot 64', corrupt((b) => (b[e + 1] = 64))],
       ['slot 0xfe', corrupt((b) => (b[e + 1] = 0xfe))],
       ...[0, 1, 2, 3, 4, 5].flatMap((f): [string, Uint8Array][] => [
@@ -667,11 +761,12 @@ describe('snapshot bytes', () => {
       expect(decodeShotRecord(target, b), what).toBe(false);
       expect(encodeShotRecord(target), `${what}: unchanged`).toEqual(good);
     }
-    // The edges that are fine: head SHOT_RING − 1, the last slot and none, a burst.
+    // The edges that are fine: head SHOT_RING − 1, the last slot and none, a burst and a boom, the last kind.
     const edges = corrupt((b) => {
       b[0] = SHOT_RING - 1;
       b[e] = RecordKind.burst;
       b[e + 1] = 63;
+      b[e + SHOT_ENTRY_BYTES] = RecordKind.boom;
       b[e + SHOT_ENTRY_BYTES + 1] = NO_SHELL;
     });
     expect(decodeShotRecord(createShotRecord(), edges)).toBe(true);

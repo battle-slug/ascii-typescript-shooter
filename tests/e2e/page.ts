@@ -108,7 +108,7 @@ import { MAP_PLAYER, MARK_PLAYER, type MapRect } from '../../src/core/render/map
 import { panPxFor } from '../../src/core/render/pixel-map.ts';
 import type { Session, SimSummary } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
-import { AMMO_DROP, AMMO_MAX, AMMO_PICKUP, FIST_PERIOD_TICKS, LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS, RIFLE_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
+import { AMMO_DROP, AMMO_MAX, AMMO_PICKUP, BOMB_AMMO, BOMB_PERIOD_TICKS, FIST_PERIOD_TICKS, LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS, RIFLE_AMMO, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { AIM_FG, AIM_FLAGS, AIM_GLYPH_EVEN, AIM_GLYPH_ODD, aimMarkCells } from '../../src/core/typeset/aim.ts';
 import { cvdRow, paletteTexture } from '../../src/core/typeset/palette.ts';
 import { SHOT_TRACE_GLYPH } from '../../src/core/typeset/shots.ts';
@@ -411,9 +411,9 @@ export function expectAim(v: Look, where: string): void {
   }
 }
 
-/** By weapon id (tuning.ts): its period, and the rounds a shot costs; the fist's strike costs none. */
-const PERIOD = [0, RIFLE_PERIOD_TICKS, LAUNCHER_PERIOD_TICKS, FIST_PERIOD_TICKS] as const;
-const AMMO = [0, RIFLE_AMMO, LAUNCHER_AMMO, 0] as const;
+/** By weapon id (tuning.ts): its period, and the rounds a shot costs; the fist's strike costs none, the bomb's throw BOMB_AMMO. */
+const PERIOD = [0, RIFLE_PERIOD_TICKS, LAUNCHER_PERIOD_TICKS, FIST_PERIOD_TICKS, BOMB_PERIOD_TICKS] as const;
+const AMMO = [0, RIFLE_AMMO, LAUNCHER_AMMO, 0, BOMB_AMMO] as const;
 
 /**
  * The ammo after `from` rounds took the pickups and drops taken between two states, in the sim's order
@@ -455,7 +455,7 @@ export function expectShot(v: Look, weapon: 1 | 2, where: string): void {
   }
   const s = stateOf(v);
   const p = s.player;
-  const shells = s.projectiles.filter((q) => q.fromPlayer);
+  const shells = s.projectiles.filter((q) => q.fromPlayer && q.bomb !== true);
   expect(shells.length, `${where}: the launcher's shell in flight`).toBeGreaterThan(0);
   const d = (q: (typeof shells)[number]): number => (q.x - p.x) ** 2 + (q.y - p.y) ** 2;
   const shell = shells.reduce((a, b) => (d(b) < d(a) ? b : a));
@@ -1109,14 +1109,15 @@ class GamePage extends OpenedPage implements Game {
       // The shot report is the step's last tick's: the shot's weapon in hand, its cost (the step's takes counted) and its cooldown.
       const want = { weapon: p.shot, ammo: afterTakes(before, after, before.player.ammo - AMMO[p.shot]), cooldown: PERIOD[p.shot] };
       expect({ weapon: p.weapon, ammo: p.ammo, cooldown: p.fireCooldown }, `${where}: one shot, on the step's last tick (its first frame is this one)`).toEqual(want);
-      expectShot(v, p.shot, where);
+      // A throw draws no trace or streak (the bomb flies as any projectile does).
+      if (p.shot !== 4) expectShot(v, p.shot, where);
       return;
     }
     // Only a shot spends a round (the fist's strike costs AMMO[3], none): with no shot on the last tick, a round gone
     // went to one before it, whose first frame went unchecked.
     expect(before.player.ammo - p.ammo, `${where}: no round spent before the step's last tick`).toBeLessThanOrEqual(AMMO[3]);
-    // A strike is no shot: no trace (a shell of the player's still in flight keeps its streak).
-    if (struckNow(p) && !after.projectiles.some((s) => s.fromPlayer)) expectNoShot(v, `${where}: the strike`);
+    // A strike is no shot: no trace (a shell of the player's still in flight keeps its streak; a bomb draws none).
+    if (struckNow(p) && !after.projectiles.some((s) => s.fromPlayer && s.bomb !== true)) expectNoShot(v, `${where}: the strike`);
   }
 
   async look(where: string): Promise<Look> {

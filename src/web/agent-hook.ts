@@ -65,7 +65,7 @@ export interface AgentRead {
    * the game takes, and a lost Shift keyup leaves the level set until a key event reports no Shift. It is never in
    * `pressed` or `keys`: Shift is a level, no game key.
    */
-  readonly controls: { readonly keys: readonly string[]; readonly held: number; readonly pressed: number; readonly weapon: 0 | 1 | 2 | 3; readonly immortal: 0 | 1 };
+  readonly controls: { readonly keys: readonly string[]; readonly held: number; readonly pressed: number; readonly weapon: 0 | 1 | 2 | 3 | 4; readonly immortal: 0 | 1 };
   /** session.state(), or null before the first layout. */
   readonly state: SimSummary | null;
 }

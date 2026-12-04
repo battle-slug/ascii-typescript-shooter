@@ -267,7 +267,10 @@ export interface ProjectileView {
   readonly hn: Uint8Array;
   /** Unique, non-zero entity id. */
   readonly entity: Uint16Array;
-  /** 1 for the player's shells (the launcher's), 0 for the creatures' projectiles: only the player's get a shot trace. */
+  /**
+   * 1 for the player's shells (the launcher's), 2 for the player's bombs, 0 for the creatures' projectiles: only a
+   * shell gets a shot trace (a bomb draws none, its head and trail as any other projectile's).
+   */
   readonly fromPlayer: Uint8Array;
 }
 
@@ -294,15 +297,18 @@ export function createProjectileView(capacity: number): ProjectileView {
 // draws (render/shot-record.ts fillShotView fills it from the Session's shot
 // record, oldest shot first). A row is a world end point (cells, z in cells)
 // and what to draw there: a rifle trace from the weapon's muzzle to it, ending
-// at a hit, a wall or, far, past the view's range; or an impact mark on it.
+// at a hit, a wall or, far, past the view's range; or an impact mark on it; or
+// a bomb's BOOM balloon over it (render/boom-look.ts, the page's pass after
+// the typeset, not the shot pass).
 
-/** ShotView kinds: a rifle trace ending at a hit, a wall or far; a wall's or a burst's impact; a hit's impact. */
+/** ShotView kinds: a rifle trace ending at a hit, a wall or far; a wall's or a burst's impact; a hit's impact; a bomb's burst, its balloon. */
 export const ShotKind = Object.freeze({
   hit: 1,
   wall: 2,
   far: 3,
   impact: 4,
   hitImpact: 5,
+  boom: 6,
 } as const);
 export type ShotKindId = (typeof ShotKind)[keyof typeof ShotKind];
 
@@ -312,7 +318,7 @@ export interface ShotView {
   count: number;
   /** ShotKind. */
   readonly kind: Uint8Array;
-  /** Ticks since the shot (a trace, a hit's or a wall's impact) or since the shell stopped (a burst's impact): 0 on its first frame. */
+  /** Ticks since the shot (a trace, a hit's or a wall's impact) or since the shell stopped or the bomb burst (a burst's impact, a boom): 0 on its first frame. */
   readonly age: Uint8Array;
   /** The end point: x, y in cells, z in cells. */
   readonly x: Float64Array;

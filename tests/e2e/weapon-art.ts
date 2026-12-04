@@ -3,7 +3,7 @@
 // typeset/weapon.ts, independently of drawWeapon), its drawn top row, and its
 // pixels on screen against the CPU mirror of the twin's frame
 // (render/frag-mirror.ts, the shader's mirror). The weapons are the rifle (1),
-// the launcher (2) and the fist (3).
+// the launcher (2), the fist (3) and the bomb (4).
 
 import { expect } from 'vitest';
 import { Role } from '../../src/core/cells/roles.ts';
@@ -16,8 +16,8 @@ import { paletteTexture } from '../../src/core/typeset/palette.ts';
 import { WEAPON_FLAGS, WEAPON_PIECES, weaponSize, type WeaponPiece } from '../../src/core/typeset/weapon.ts';
 import { cellsOf, charAt, glyphChar, overlayAt, shown, type Game, type Look } from './page.ts';
 
-/** A weapon's id: 1 the rifle, 2 the launcher, 3 the fist. */
-export type Weapon = 1 | 2 | 3;
+/** A weapon's id: 1 the rifle, 2 the launcher, 3 the fist, 4 the bomb. */
+export type Weapon = 1 | 2 | 3 | 4;
 
 /**
  * Rows each weapon's art sits below the top of its footprint at rest, by id: the guns none, the fist one (the user's

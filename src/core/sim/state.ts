@@ -15,19 +15,21 @@
 //      toggle does nothing;
 //   1. stepPlayer: turn by intent.turnBam, then walk and strafe; then the
 //      weapon (sim/actors.ts selectWeapon): the rifle takes over a launcher
-//      left under LAUNCHER_AMMO rounds, which cannot fire, and intent.weapon
-//      selects one, the launcher only from LAUNCHER_AMMO rounds;
+//      left under LAUNCHER_AMMO rounds or a bomb left under BOMB_AMMO, neither
+//      of which can fire, and intent.weapon selects one, the launcher only
+//      from LAUNCHER_AMMO rounds and the bomb only from BOMB_AMMO;
 //   2. use, edge-triggered (a tick with use = 1 after one with use = 0): the
 //      first switch, door or lift within USE_REACH along the new yaw; a
 //      locked door started from rest takes its key here (sim/world.ts
 //      useCell), so the state after the tick holds the key gone and the door
 //      rising;
-//   3. the player's weapon fires, or the fist strikes (damage and deaths
-//      resolve here);
+//   3. the player's weapon fires, or the fist strikes, or a bomb is thrown
+//      (damage and deaths resolve here, but a bomb's, in step 5);
 //   4. tickWorld: doors and lifts advance, a door to its full travel, where
 //      it stays open, and a lift never rising into a body; a lift carries the
 //      bodies standing on it;
-//   5. projectiles move and hit;
+//   5. projectiles move and hit; a bomb that meets a floor bursts, and its
+//      blast kills every live creature within BOMB_RADIUS;
 //   6. on ticks that are a multiple of FLOW_REFRESH_TICKS, the flow field is
 //      rebuilt from the player's cells;
 //   7. creatures: awareness (line of sight), attacks (the spitter's wind-up

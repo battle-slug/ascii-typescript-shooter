@@ -1,23 +1,29 @@
 // Every creature's death is the player's kill (origin R24, at the user's
 // request: "Add a counter of monsters killed"). The kill count is the
 // creatures in state dead in the encoded sim state (Session.kills), so nothing
-// but the player's own shots and blows may lower a creature's health. Today
-// only damageCreature (sim/actors.ts) does, and its callers are the rifle, the
-// player's shells, a shell landing after the player died included, and the
-// fist. Creature and spawner projectiles test only the player; there is no
-// splash; a door, once opened, stays open, so it never closes on a body,
-// lifts rise only where a body fits, and nothing falls. A future cause of a creature's death would
-// have to tell the count apart before it lands, and these tests fail until it
-// does:
+// but the player's own shots, blows and bombs may lower a creature's health.
+// Today only damageCreature (sim/actors.ts) does, and its callers are the
+// rifle, the player's shells, a shell landing after the player died included,
+// the fist, and a bomb's blast, a bomb bursting after the player died included.
+// Creature and spawner projectiles test only the player; the one splash is a
+// bomb's blast (R24, at the user's request: "all creatures are wiped in a
+// reasonable distance"); a door, once opened, stays open, so it never closes on
+// a body, lifts rise only where a body fits, and nothing falls. A future cause
+// of a creature's death would have to tell the count apart before it lands,
+// and these tests fail until it does:
 // - behavioural: on every tick of the committed replays, and of scripted
 //   streams that put spawner shells, spits and a gunner's shots through live
-//   creatures, hold a door open on one, carry one on a lift and punch two, a
-//   creature's health falls only by the player's shots and blows of that tick:
-//   RIFLE_DAMAGE when the rifle's shot report names it, LAUNCHER_DAMAGE for
-//   each of the player's shells that stopped that tick within its reach, and
-//   FIST_DAMAGE for one creature within the fist's reach on a tick the fist
-//   struck (no report names a blow: a strike is the fist in hand, the strike
-//   bit set and the shared cooldown at FIST_PERIOD_TICKS after a live tick);
+//   creatures, hold a door open on one, carry one on a lift, punch two and
+//   throw a bomb into a pair, a creature's health falls only by the player's
+//   shots, blows and bombs of that tick: RIFLE_DAMAGE when the rifle's shot
+//   report names it, LAUNCHER_DAMAGE for each of the player's shells that
+//   stopped that tick within its reach, FIST_DAMAGE for one creature within
+//   the fist's reach on a tick the fist struck (no report names a blow: a
+//   strike is the fist in hand, the strike bit set and the shared cooldown at
+//   FIST_PERIOD_TICKS after a live tick), and all of its health left, to 0,
+//   when one of the player's bombs burst that tick within BOMB_RADIUS of where
+//   it stood (a bomb's slot is its throw's report's; its burst is that slot's
+//   stop);
 // - a source scan: in src/, only damageCreature sets a creature dead or writes
 //   its health, besides its creation and a restore.
 //
@@ -33,7 +39,7 @@ import { CreatureState } from '../../src/core/sim/actors.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { createSim, stepSim, type Sim } from '../../src/core/sim/state.ts';
 import { MoverPhase } from '../../src/core/sim/world.ts';
-import { CREATURE_RADIUS, FIST_DAMAGE, FIST_PERIOD_TICKS, FIST_REACH, GUNNER_HEALTH, LAUNCHER_DAMAGE, PROJECTILE_RADIUS, RIFLE_DAMAGE, RIFLE_PERIOD_TICKS, SPITTER_HEALTH } from '../../src/core/tuning.ts';
+import { BOMB_RADIUS, CREATURE_RADIUS, FIST_DAMAGE, FIST_PERIOD_TICKS, FIST_REACH, GUNNER_HEALTH, LAUNCHER_DAMAGE, PROJECTILE_RADIUS, RIFLE_DAMAGE, RIFLE_PERIOD_TICKS, SPITTER_HEALTH } from '../../src/core/tuning.ts';
 import { level as levelText, replay, REPLAY_NAMES, REPLAY_TIMEOUT_MS } from '../determinism/shared.ts';
 import { level } from '../render/scene.ts';
 
@@ -41,14 +47,15 @@ const intent = (o: Partial<TickIntent>): TickIntent => ({ ...IDLE_INTENT, ...o }
 const TOGGLE = intent({ toggleImmortal: 1 });
 const FIRE = intent({ fire: 1 });
 
-/** The falls a run saw: by the rifle, by shells, by the fist, and every one no shot or blow of the player's accounts for. */
+/** The falls a run saw: by the rifle, by shells, by the fist, by bombs, and every one no shot, blow or bomb of the player's accounts for. */
 interface Falls {
   rifle: number;
   shell: number;
   fist: number;
+  bomb: number;
   readonly unexplained: string[];
 }
-const NONE = (): Falls => ({ rifle: 0, shell: 0, fist: 0, unexplained: [] });
+const NONE = (): Falls => ({ rifle: 0, shell: 0, fist: 0, bomb: 0, unexplained: [] });
 
 /**
  * Steps `s` through `intents`. On every tick each creature's health may fall only by RIFLE_DAMAGE when the rifle's
@@ -56,14 +63,18 @@ const NONE = (): Falls => ({ rifle: 0, shell: 0, fist: 0, unexplained: [] });
  * CREATURE_RADIUS + PROJECTILE_RADIUS of it (where it stood: no creature moves before the shells, a lift moves only
  * its height), plus FIST_DAMAGE on a tick the fist struck, for one creature at most, standing within the reach of a
  * blow: FIST_REACH along the aim and CREATURE_RADIUS off it, so within their hypotenuse of the player (where both
- * stood in step 3: the player moves before it, creatures after). The shells' damage is at most one per stop. Anything
- * else is unexplained.
+ * stood in step 3: the player moves before it, creatures after). The shells' damage is at most one per stop. Or, when
+ * one of the player's bombs burst that tick within BOMB_RADIUS of where the creature stood (across the floor), by all
+ * its health left, to exactly 0: the blast takes it whatever else hit it first that tick. The bombs are the slots the
+ * throws' reports name, from their throw until their stop. Anything else is unexplained.
  */
 function playerFalls(s: Sim, intents: Iterable<TickIntent>, falls: Falls = NONE()): Falls {
   const a = s.act;
   const x = new Float64Array(a.n);
   const y = new Float64Array(a.n);
   const hp = new Int32Array(a.n);
+  /** The player's bombs in flight, by slot. */
+  const bombs = new Set<number>();
   for (const i of intents) {
     for (let c = 0; c < a.n; c++) {
       x[c] = a.cBody[c]!.x;
@@ -75,14 +86,22 @@ function playerFalls(s: Sim, intents: Iterable<TickIntent>, falls: Falls = NONE(
     // A strike this tick: a live tick that left the fist in hand, its bit set and the shared cooldown at its period.
     let blow = alive && a.weapon === 3 && a.struck === 1 && a.fireCooldown === FIST_PERIOD_TICKS ? 1 : 0;
     const p = s.player.body;
+    // This tick's throw (step 3), then this tick's stops (step 5): a bomb's stop is its burst; the rest are shells'.
+    if (a.shotWeapon === 4) bombs.add(a.shotSlot);
+    const bursts: [number, number][] = [];
+    const stops: [number, number][] = [];
+    for (let e = 0; e < a.endN; e++) (bombs.delete(a.endSlot[e]!) ? bursts : stops).push([a.endAt[3 * e]!, a.endAt[3 * e + 1]!]);
     let shells = 0;
     for (let c = 0; c < a.n; c++) {
       const fall = hp[c]! - a.cHealth[c]!;
       if (fall === 0) continue;
+      if (a.cHealth[c] === 0 && a.cState[c] === CreatureState.dead && bursts.some(([bx, by]) => Math.hypot(bx - x[c]!, by - y[c]!) <= BOMB_RADIUS)) {
+        falls.bomb++;
+        continue;
+      }
       const rifle = a.shotWeapon === 1 && a.shotTarget === c ? RIFLE_DAMAGE : 0;
       const reach = blow === 1 && Math.hypot(x[c]! - p.x, y[c]! - p.y) <= Math.hypot(FIST_REACH, CREATURE_RADIUS);
-      let near = 0;
-      for (let e = 0; e < a.endN; e++) if (Math.hypot(a.endAt[3 * e]! - x[c]!, a.endAt[3 * e + 1]! - y[c]!) <= CREATURE_RADIUS + PROJECTILE_RADIUS) near++;
+      const near = stops.filter(([sx, sy]) => Math.hypot(sx - x[c]!, sy - y[c]!) <= CREATURE_RADIUS + PROJECTILE_RADIUS).length;
       // Shells alone first, then with the tick's one blow when the creature stood within its reach.
       const fist = [0, ...(reach ? [FIST_DAMAGE] : [])].find((f) => {
         const m = (fall - rifle - f) / LAUNCHER_DAMAGE;
@@ -101,7 +120,7 @@ function playerFalls(s: Sim, intents: Iterable<TickIntent>, falls: Falls = NONE(
       falls.shell += m;
       shells += m;
     }
-    if (shells > a.endN) falls.unexplained.push(`tick ${s.tick}: ${shells} shell hits from ${a.endN} stops`);
+    if (shells > stops.length) falls.unexplained.push(`tick ${s.tick}: ${shells} shell hits from ${stops.length} stops`);
   }
   return falls;
 }
@@ -200,10 +219,27 @@ describe('behavioural: a creature’s health falls only by the player’s shots 
       }
     };
     const falls = playerFalls(s, watch());
-    expect(falls).toEqual({ rifle: 0, shell: 0, fist: Math.ceil(GUNNER_HEALTH / FIST_DAMAGE) + Math.ceil(SPITTER_HEALTH / FIST_DAMAGE), unexplained: [] });
+    expect(falls).toEqual({ rifle: 0, shell: 0, fist: Math.ceil(GUNNER_HEALTH / FIST_DAMAGE) + Math.ceil(SPITTER_HEALTH / FIST_DAMAGE), bomb: 0, unexplained: [] });
     expect(dead(s)).toEqual([0, 2]);
     expect([s.act.cHealth[1], s.act.cState[1]]).toEqual([GUNNER_HEALTH, CreatureState.unaware]);
     expect(hits, 'shells, spits and a gunner’s shots landed').toBeGreaterThan(3);
+  });
+
+  it('a bomb thrown into a pair: its blast takes both, whole, on its burst’s tick; the rifle’s hits before it count as the rifle’s', () => {
+    // Two gunners beside the bomb's landing (7.9 cells out), each 0.8 off the aim line, so autoaim takes neither. The
+    // rifle first hits the gunner far down the line beyond them, which comes at the player but stays out of the blast;
+    // the bomb is thrown once the shared cooldown runs out.
+    const s = createSim(long(['player 1.5 2.5 0', 'gunner 9 1.7 0', 'gunner 10 3.3 0', 'gunner 19.5 2.5 0']), 1);
+    const script = function* (): Generator<TickIntent> {
+      yield FIRE;
+      for (let k = 0; k < RIFLE_PERIOD_TICKS; k++) yield IDLE_INTENT;
+      yield intent({ weapon: 4, fire: 1 });
+      for (let k = 0; k < 60; k++) yield IDLE_INTENT;
+    };
+    const falls = playerFalls(s, script());
+    expect(falls).toEqual({ rifle: 1, shell: 0, fist: 0, bomb: 2, unexplained: [] });
+    expect(dead(s)).toEqual([0, 1]);
+    expect([...s.act.cHealth]).toEqual([0, 0, GUNNER_HEALTH - RIFLE_DAMAGE]);
   });
 
   it('spits and a gunner’s shots pass a creature between them and the player', () => {
