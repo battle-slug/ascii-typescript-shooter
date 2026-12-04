@@ -15,8 +15,9 @@
 // 5. Nor the door look (src/core/render/door-look.ts, origin R7), the pass
 //    after typesetFrame that reads the grid's tags and each door's open
 //    height, nor the BOOM balloon's (src/core/render/boom-look.ts, R9), the
-//    pass after it that draws a bomb's burst: the page bundles them, the
-//    library must not.
+//    pass after it that draws a bomb's burst, nor the balloon's art that pass
+//    draws (src/core/art/balloon.ts): the page bundles them, the library must
+//    not.
 //
 // Usage: node tools/size.ts [--no-build] [--library f] [--library-modules f] [--page f] [--page-modules f] [--json]
 // Exit codes: 0 within budget, 1 over budget, a node_modules module, or a map,
@@ -52,15 +53,15 @@ export interface SizeReport {
   readonly nodeModules: readonly string[];
   /** The map's modules (src/core/render/map-*.ts) in the library (must be empty; the page may hold them). */
   readonly mapModules: readonly string[];
-  /** The door look's and the BOOM balloon's modules (src/core/render/door-look*.ts, boom-look*.ts) in the library (must be empty; the page may hold them). */
+  /** The door look's and the BOOM balloon's modules (src/core/render/door-look*.ts, boom-look*.ts, src/core/art/balloon*.ts) in the library (must be empty; the page may hold them). */
   readonly doorModules: readonly string[];
   readonly pass: boolean;
 }
 
 /** A module of the map in the view's lower-right corner, which the library never bundles. */
 const MAP_MODULE = /(^|\/)src\/core\/render\/map-[^/]*$/;
-/** The door look and the BOOM balloon's pass, which the library never bundles either. */
-const DOOR_MODULE = /(^|\/)src\/core\/render\/(door|boom)-look[^/]*$/;
+/** The door look, and the BOOM balloon's pass and its art, which the library never bundles either. */
+const DOOR_MODULE = /(^|\/)src\/core\/(render\/(door|boom)-look|art\/balloon)[^/]*$/;
 
 const gzip9 = (text: string): number => gzipSync(text, { level: 9 }).length;
 const brotli11 = (text: string): number => brotliCompressSync(text, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;

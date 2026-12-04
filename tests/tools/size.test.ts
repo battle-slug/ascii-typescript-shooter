@@ -90,11 +90,12 @@ describe('measureSize', () => {
   });
 
   // The BOOM balloon (R9) is drawn by render/boom-look.ts, a page-only pass after typesetFrame as the door look is, and
-  // its art (art/balloon.ts) comes with it: a typeset module importing the pass would pull both into the library.
-  it('fails a library whose module list holds the BOOM balloon’s pass (src/core/render/boom-look.ts), as the door look; the page may hold it', () => {
+  // its art (art/balloon.ts) comes with it: a typeset module importing the pass would pull both into the library. R21
+  // keeps both out, so rule 5 refuses each, the art alone too.
+  it('fails a library whose module list holds the BOOM balloon’s pass (src/core/render/boom-look.ts) and its art (src/core/art/balloon.ts), as the door look, naming both; the page may hold them', () => {
     const lib = ['src/core/typeset/index.ts', 'src/core/typeset/shots.ts', 'src/core/render/contracts.ts'];
     const planted = measureSize({ library: '', libraryModules: [...lib, 'src/core/art/balloon.ts', 'src/core/render/boom-look.ts'], page: '', pageModules: [] });
-    expect(planted.doorModules).toEqual(['src/core/render/boom-look.ts']);
+    expect(planted.doorModules).toEqual(['src/core/art/balloon.ts', 'src/core/render/boom-look.ts']);
     expect(planted.mapModules).toEqual([]);
     expect(planted.pass).toBe(false);
     const both = measureSize({ library: '', libraryModules: [...lib, 'src/core/render/door-look.ts', 'src/core/render/boom-look.ts'], page: '', pageModules: [] });
@@ -102,8 +103,19 @@ describe('measureSize', () => {
     const clean = measureSize({ library: '', libraryModules: lib, page: '', pageModules: ['src/core/render/boom-look.ts', 'src/core/art/balloon.ts', 'src/core/render/door-look.ts'] });
     expect(clean.doorModules).toEqual([]);
     expect(clean.pass).toBe(true);
-    // Only the passes: a module that merely starts alike is not one.
+    // Only the passes and the art: a module that merely starts alike is not one.
     expect(measureSize({ library: '', libraryModules: [...lib, 'src/core/render/boomerang.ts', 'src/core/typeset/boom-look.ts'], page: '', pageModules: [] }).doorModules).toEqual([]);
+  });
+
+  it('fails a library whose module list holds the BOOM balloon’s art alone (src/core/art/balloon.ts), without its pass; the bomb in the hand (src/core/art/weapons/bomb.ts) is the library’s own', () => {
+    const lib = ['src/core/typeset/index.ts', 'src/core/typeset/weapon.ts', 'src/core/art/weapons/bomb.ts'];
+    const planted = measureSize({ library: '', libraryModules: [...lib, 'src/core/art/balloon.ts'], page: '', pageModules: [] });
+    expect(planted.doorModules).toEqual(['src/core/art/balloon.ts']);
+    expect(planted.mapModules).toEqual([]);
+    expect(planted.pass).toBe(false);
+    const clean = measureSize({ library: '', libraryModules: lib, page: '', pageModules: ['src/core/art/balloon.ts'] });
+    expect(clean.doorModules).toEqual([]);
+    expect(clean.pass).toBe(true);
   });
 
   const builds: string[] = [];
@@ -190,11 +202,11 @@ describe('tools/size.ts', () => {
     expect(lines.findIndex((l) => l.includes('door or balloon modules'))).toBe(lines.findIndex((l) => l.includes('map modules')) + 1);
   });
 
-  it('a library module list holding the BOOM balloon’s pass: the same FAIL line, naming it, and exit 1', () => {
+  it('a library module list holding the BOOM balloon’s pass and its art: the same FAIL line, naming both, and exit 1', () => {
     const boomMods = f('typeset-boom.modules.json', JSON.stringify(['src/core/typeset/index.ts', 'src/core/art/balloon.ts', 'src/core/render/boom-look.ts']));
     const planted = exec('--library', lib, '--library-modules', boomMods, '--page', page, '--page-modules', pageMods);
     expect(planted.code).toBe(1);
-    expect(planted.out).toMatch(/^FAIL door or balloon modules in the library: src\/core\/render\/boom-look\.ts$/m);
+    expect(planted.out).toMatch(/^FAIL door or balloon modules in the library: src\/core\/art\/balloon\.ts, src\/core\/render\/boom-look\.ts$/m);
     expect(planted.out).toMatch(/^ok   map modules in the library: none$/m);
   });
 });
