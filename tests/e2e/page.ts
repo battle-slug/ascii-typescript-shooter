@@ -1265,7 +1265,10 @@ export function framesPass(g: { readonly page: Page }, frames: number, ms: numbe
 /** Launches this project's engine. */
 async function launch(): Promise<Browser> {
   // Software GL (SwiftShader through ANGLE) stays available on a CPU-only runner, as in the browser project.
-  if (ENGINE === 'chromium') return chromium.launch({ args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  // --disable-lcd-text: Linux Chromium antialiases text in LCD subpixels, whose coloured fringes the neutral-label
+  // checks (labels.ts expectNeutralOnScreen) read as colour; macOS draws grey edges. Only this browser's text
+  // drawing changes: the page is the same.
+  if (ENGINE === 'chromium') return chromium.launch({ args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-lcd-text'] });
   return webkit.launch();
 }
 
