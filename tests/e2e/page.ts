@@ -4,9 +4,10 @@
 // bundle and its CSP, with public/_headers' headers.
 //
 // - useBrowser() launches the engine once per file (Chromium with the software
-//   GL flags of the browser project) and open() gives each test its own context
-//   and page: 1280x720 CSS px at dpr 1, ?agent=1&lockstep=1 (open({ lockstep:
-//   false }): ?agent=1 alone, so main.ts's rAF loop runs the ticks, for
+//   GL flags of the browser project and, unlike it, with LCD text off: see
+//   launch()) and open() gives each test its own context and page: 1280x720 CSS
+//   px at dpr 1, ?agent=1&lockstep=1 (open({ lockstep: false }): ?agent=1
+//   alone, so main.ts's rAF loop runs the ticks, for
 //   tests/e2e/frame-loop.e2e.test.ts; open({ mono: true }) adds ?mono=1, a
 //   safety option every build honours) and no ?layout=, so the grid is the
 //   measured one. (A preset keeps its own grid in any stage:
@@ -1266,7 +1267,10 @@ export function framesPass(g: { readonly page: Page }, frames: number, ms: numbe
 /** Launches this project's engine. */
 async function launch(): Promise<Browser> {
   // Software GL (SwiftShader through ANGLE) stays available on a CPU-only runner, as in the browser project.
-  if (ENGINE === 'chromium') return chromium.launch({ args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  // --disable-lcd-text: Linux Chromium antialiases text in LCD subpixels, whose coloured fringes the neutral-label
+  // checks (labels.ts expectNeutralOnScreen) read as colour; macOS draws grey edges. Only this browser's text
+  // drawing changes: the page is the same.
+  if (ENGINE === 'chromium') return chromium.launch({ args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-lcd-text'] });
   return webkit.launch();
 }
 

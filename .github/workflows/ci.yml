@@ -21,7 +21,7 @@ defaults:
 jobs:
   node:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -80,11 +80,10 @@ jobs:
   # its mirror at zero tolerance, the layout adapter, the lockstep harness and
   # the shared replay-hash tests against the one committed hash set. Then the
   # e2e tests: every control with real keys on the built preview page, under
-  # its CSP (tests/e2e); in this job also the e2e mutants (tools/e2e-mutants.ts),
-  # each a mutated build that its e2e test must fail.
+  # its CSP (tests/e2e). The e2e mutants run in a job of their own, below.
   chromium:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -103,14 +102,36 @@ jobs:
       # test fails loudly if WebGL2 is gone. Never skip it.
       - run: npm run test:browser -- --browser=chromium
       - run: npm run test:e2e:chromium
-      # Exit 1 when a mutant survives (or the unmutated baseline fails), 2 for a build error.
-      - run: npm run e2e:mutants -- --json
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: chromium-out
           path: tests/.out/
           if-no-files-found: ignore
+
+  # The e2e mutants (tools/e2e-mutants.ts), in Chromium: the unmutated baseline
+  # must pass every mutant's e2e test, then each mutated build must fail its
+  # own. A job of its own, set up as the chromium job is, so their time adds
+  # to no other job's.
+  e2e-mutants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install --with-deps chromium
+      # Exit 1 when a mutant survives (or the unmutated baseline fails), 2 for a build error.
+      - run: npm run e2e:mutants -- --json
 
   webkit:
     # Never macos-13, where WebGL is broken.

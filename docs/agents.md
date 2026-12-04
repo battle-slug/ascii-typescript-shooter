@@ -1208,7 +1208,9 @@ runs them). They are Node tests that drive the built page through the
   (`render/frag-mirror.ts`), ink against black; under the Digit2 key-eater the
   launcher's do not.
 - **The mutants** (`npm run e2e:mutants`, `tools/e2e-mutants.ts`; `-- --only
-  id,id`, `-- --engine webkit`, `-- --json`): 76 source mutants, each one
+  id,id`, `-- --engine webkit`, `-- --json`): 91 source mutants (82 before
+  the bomb's 9: revised before Stage 2, on 2026-12-03, at the user's
+  request), each one
   exact string replaced in one module (a binding swapped, the Shift+I rule,
   the immortal guard, main.ts's resume drop, its shared keyboard tick and
   frame()'s own first-tick flag, the pause gate, the pause key, the dialog's click and its
@@ -1237,7 +1239,10 @@ runs them). They are Node tests that drive the built page through the
   door brown, no posts, the open height from the live grid); and, revised
   before Stage 2, on 2026-12-03, at the user's request, the doors' rule (an
   opened door turning back at its full travel, and the use that opens a
-  locked door keeping its key, both in `sim/world.ts`); and, revised before
+  locked door keeping its key, both in `sim/world.ts`), and the dead card
+  (main.ts's death check removed or also run in lockstep, Space closing the
+  card, Play again resuming the dead game, the degrade step dropped, the HP
+  counter never written); and, revised before
   Stage 2, on 2026-12-03, at the user's request, the bomb (4 unbound, the
   legend without the bomb, 4 refused at any ammo, a free throw, a harmless
   blast, the balloon never drawn, the balloon without its clamp over the aim
@@ -1250,13 +1255,17 @@ runs them). They are Node tests that drive the built page through the
   baseline must first pass all of them. Exit 0 when every mutant is killed, 1
   when one survives or the baseline fails, 2 for a build error or a test that
   did not run as named. `tests/tools/e2e-mutants.test.ts` checks the strings
-  without building. About five and a half minutes in Chromium and three in
-  WebKit, with other work running (340 s and 192 s for the 76: revised
-  before Stage 2, on 2026-12-03, at the user's request; `docs/testing/e2e.md`).
+  without building. CI runs all 91 in Chromium, in the e2e-mutants job (next
+  bullet). A local run of the 91 took 389 s in Chromium and 226 s in WebKit
+  when the bomb's nine arrived, with other work running, and 465 s in
+  Chromium later on the same code, the baseline 230 s of it, on a machine
+  busy with other test runs (revised before Stage 2, on 2026-12-03, at the
+  user's request; 340 s and 192 s for the 76; `docs/testing/e2e.md`).
 - **CI**: the chromium job runs `test:e2e:chromium` right after its browser
-  tests, then `e2e:mutants -- --json`; the webkit job runs `test:e2e:webkit`
-  after its own (`tests/build/ci-workflow.test.ts` requires the three steps).
-  Firefox is in neither.
+  tests, and the webkit job runs `test:e2e:webkit` after its own; the
+  e2e-mutants job, a job of its own, runs `e2e:mutants -- --json` in Chromium
+  (`tests/build/ci-workflow.test.ts` requires the three steps). Firefox is in
+  none of them.
 
 ## Allocation check
 
