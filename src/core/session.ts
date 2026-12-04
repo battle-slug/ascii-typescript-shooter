@@ -71,6 +71,11 @@
 //   draws the same doors with nothing new in the snapshot. Its scratch is
 //   built per layout with the caster. SessionConfig.doors false leaves it
 //   out (tests only).
+// - A bomb's BOOM balloon (render/boom-look.ts; R9, at the user's request):
+//   every typeset, after the door look, draws one over the overlay for each
+//   burst in the frame's ShotView (1 s from the burst), through the shot
+//   pass, which clears it with the shot marks, so it too comes from the
+//   snapshot's shot record after a restore.
 // - The map in the view's lower-right corner (render/map-plate.ts, at the
 //   user's request): the pristine level's room kinds are worked out once
 //   (render/map-rooms.ts roomKinds), and every typeset, after the typesetter
@@ -100,6 +105,7 @@ import { parseLevel } from './level/format.ts';
 import { createRenderYawSlot, INT32_MAX, INT32_MIN } from './math/angle.ts';
 import { checkOptionPatch, DEFAULT_RENDER_OPTIONS, DEGRADE_MAX, isDegradeStep, leverActive, optionBits, optionsFromBits, withOptions, type RenderOptions } from './options.ts';
 import { castFrame, createCaster, type Caster } from './render/caster.ts';
+import { drawBooms } from './render/boom-look.ts';
 import { createHurtView, createShotView, type ProbeView } from './render/contracts.ts';
 import { createDoorLook, drawDoors, type DoorLook } from './render/door-look.ts';
 import { createFlashGovernor, governLights, type FlashGovernor } from './render/flash-governor.ts';
@@ -629,6 +635,9 @@ export function createSession(cfg: SessionConfig): Session {
     // The doors, switches and lifts over the typeset frame, from its cast: each door's open height is the pristine
     // level's ceilH (doors are stored open, and the live grid's ceilH moves with them).
     if (drawsDoors) drawDoors(doors, caster, sim.world.grid, sim.level.grid.ceilH, pose, buf);
+    // The bombs' BOOM balloons over the typeset frame's overlay, from its shot view (render/boom-look.ts), as page-only
+    // as the doors.
+    drawBooms(typesetter.shots, typesetter.actors, caster, pose, ry, view.shots, overlay);
     // The map: its square right of the widest weapon at its size (none with a probe view, which hides the weapon), a
     // map row a cell high.
     const size = probe === undefined ? weaponSize(layout.cols, layout.rows) : -1;

@@ -89,6 +89,23 @@ describe('measureSize', () => {
     expect(clean.pass).toBe(true);
   });
 
+  // The BOOM balloon (R9) is drawn by render/boom-look.ts, a page-only pass after typesetFrame as the door look is, and
+  // its art (art/balloon.ts) comes with it: a typeset module importing the pass would pull both into the library.
+  it('fails a library whose module list holds the BOOM balloon’s pass (src/core/render/boom-look.ts), as the door look; the page may hold it', () => {
+    const lib = ['src/core/typeset/index.ts', 'src/core/typeset/shots.ts', 'src/core/render/contracts.ts'];
+    const planted = measureSize({ library: '', libraryModules: [...lib, 'src/core/art/balloon.ts', 'src/core/render/boom-look.ts'], page: '', pageModules: [] });
+    expect(planted.doorModules).toEqual(['src/core/render/boom-look.ts']);
+    expect(planted.mapModules).toEqual([]);
+    expect(planted.pass).toBe(false);
+    const both = measureSize({ library: '', libraryModules: [...lib, 'src/core/render/door-look.ts', 'src/core/render/boom-look.ts'], page: '', pageModules: [] });
+    expect(both.doorModules).toEqual(['src/core/render/door-look.ts', 'src/core/render/boom-look.ts']);
+    const clean = measureSize({ library: '', libraryModules: lib, page: '', pageModules: ['src/core/render/boom-look.ts', 'src/core/art/balloon.ts', 'src/core/render/door-look.ts'] });
+    expect(clean.doorModules).toEqual([]);
+    expect(clean.pass).toBe(true);
+    // Only the passes: a module that merely starts alike is not one.
+    expect(measureSize({ library: '', libraryModules: [...lib, 'src/core/render/boomerang.ts', 'src/core/typeset/boom-look.ts'], page: '', pageModules: [] }).doorModules).toEqual([]);
+  });
+
   const builds: string[] = [];
   afterAll(() => {
     for (const dir of builds.splice(0)) {
@@ -98,7 +115,7 @@ describe('measureSize', () => {
     }
   });
 
-  it('the real library, built as the gate builds it, bundles no render/map- module and no door look, and passes', () => {
+  it('the real library, built as the gate builds it, bundles no render/map- module, no door look and no BOOM balloon, and passes', () => {
     const out = mkdtempSync(join(tmpdir(), 'glyph-library-'));
     builds.push(out);
     execFileSync(process.execPath, [join(ROOT, 'node_modules/vite/bin/vite.js'), 'build', '--config', 'vite.typeset.config.ts', '--outDir', out, '--logLevel', 'error'], { cwd: ROOT, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -108,7 +125,9 @@ describe('measureSize', () => {
     const r = measureSize({ library: readFileSync(join(out, 'typeset.js'), 'utf8'), libraryModules, page: '', pageModules: [] });
     expect(r.mapModules).toEqual([]);
     expect(r.doorModules).toEqual([]);
-    expect(libraryModules.filter((m) => m.includes('door-look'))).toEqual([]);
+    expect(libraryModules.filter((m) => m.includes('door-look') || m.includes('boom-look') || m.includes('art/balloon'))).toEqual([]);
+    // The shot pass it draws through is the library's own.
+    expect(libraryModules).toContain('src/core/typeset/shots.ts');
     expect(r.library.pass).toBe(true);
     expect(r.pass).toBe(true);
   }, 60_000);
@@ -162,12 +181,20 @@ describe('tools/size.ts', () => {
     const doorMods = f('typeset-door.modules.json', JSON.stringify(['src/core/typeset/index.ts', 'src/core/render/door-look.ts']));
     const planted = exec('--library', lib, '--library-modules', doorMods, '--page', page, '--page-modules', pageMods);
     expect(planted.code).toBe(1);
-    expect(planted.out).toMatch(/^FAIL door modules in the library: src\/core\/render\/door-look\.ts$/m);
+    expect(planted.out).toMatch(/^FAIL door or balloon modules in the library: src\/core\/render\/door-look\.ts$/m);
     expect(planted.out).toMatch(/^ok   map modules in the library: none$/m);
     const ok = exec(...files(lib));
     expect(ok.code).toBe(0);
-    expect(ok.out).toMatch(/^ok   door modules in the library: none$/m);
+    expect(ok.out).toMatch(/^ok   door or balloon modules in the library: none$/m);
     const lines = ok.out.split('\n');
-    expect(lines.findIndex((l) => l.includes('door modules'))).toBe(lines.findIndex((l) => l.includes('map modules')) + 1);
+    expect(lines.findIndex((l) => l.includes('door or balloon modules'))).toBe(lines.findIndex((l) => l.includes('map modules')) + 1);
+  });
+
+  it('a library module list holding the BOOM balloon’s pass: the same FAIL line, naming it, and exit 1', () => {
+    const boomMods = f('typeset-boom.modules.json', JSON.stringify(['src/core/typeset/index.ts', 'src/core/art/balloon.ts', 'src/core/render/boom-look.ts']));
+    const planted = exec('--library', lib, '--library-modules', boomMods, '--page', page, '--page-modules', pageMods);
+    expect(planted.code).toBe(1);
+    expect(planted.out).toMatch(/^FAIL door or balloon modules in the library: src\/core\/render\/boom-look\.ts$/m);
+    expect(planted.out).toMatch(/^ok   map modules in the library: none$/m);
   });
 });

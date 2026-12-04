@@ -57,7 +57,7 @@ export interface Typesetter {
   readonly edge: EdgeMarks;
   /** The overlay rectangle the weapon art covered last frame. */
   readonly weapon: WeaponPass;
-  /** The overlay cells the shot traces and impact marks wrote last frame. */
+  /** The overlay cells the shot traces and impact marks wrote last frame, and the page's BOOM balloons (render/boom-look.ts). */
   readonly shots: ShotPass;
 }
 

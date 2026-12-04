@@ -46,7 +46,9 @@
 // tests/replays/dry-run.replay.txt, looped, shows it), paths outside the
 // check's reach so far; and no window draws a door, switch or lift
 // (tests/tools/bench-alloc.test.ts), whose pass allocates nothing over 10,000
-// calls in a process of its own (tests/render/door-look.test.ts).
+// calls in a process of its own (tests/render/door-look.test.ts), nor a bomb's
+// BOOM balloon (no case throws one), whose pass allocates nothing either
+// (tests/render/boom-look.test.ts).
 // Looped, the two replays' players hold fire until they run out of ammo:
 // stress-arena's runs dry and lives, so its measured windows hold the rifle
 // shots of the slow refill (sim/actors.ts stepRefill: REFILL_AMMO rounds each

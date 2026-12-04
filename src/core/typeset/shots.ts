@@ -52,10 +52,17 @@
 //   it, creature bodies included (R5); walls, floors and sky never do. The aim
 //   mark is drawn after it, over it.
 //
+// A bomb's BOOM balloon (R9) is the page's, not this pass's: render/boom-look.ts
+// draws it after the typeset, through project here, and lists its cells
+// (Role.boom) in this frame's written list as put does, so they are cleared
+// with the shot marks before the next frame's; it never takes a cell the
+// overlay keeps. put itself is left as it was: the balloon's writer is its own.
+//
 // Allocation-free per frame: last frame's cells are cleared by index (only
-// those that still hold a shot role, so the weapon art redrawn over last
-// frame's muzzle cell stays), and doubles go through Float64Array slots
-// (ShotPass.f, ActorPass.f), never as call arguments or results.
+// those that still hold a shot role or the balloon's, so the weapon art
+// redrawn over last frame's muzzle cell stays), and doubles go through
+// Float64Array slots (ShotPass.f, ActorPass.f), never as call arguments or
+// results.
 
 import { FG, FLAGS, GLYPH, ROLE, TEXEL_BYTES, type CellBuffer, type OverlayBuffer } from '../cells/buffer.ts';
 import { Flag, Role } from '../cells/roles.ts';
@@ -80,11 +87,11 @@ export const SHOT_GLYPHS: readonly number[] = Object.freeze([SHOT_TRACE_GLYPH, S
 export const SHOT_FG = Family.marker * SHADES + SHADES - 1;
 export const SHOT_FLAGS = Flag.overlay;
 
-// ShotPass.f: a line's end points (cells), x0, y0, x1, y1.
+// ShotPass.f: a line's end points (cells), x0, y0, x1, y1; project() puts a point's overlay position in x1, y1.
 const S_X0 = 0;
 const S_Y0 = 1;
-const S_X1 = 2;
-const S_Y1 = 3;
+export const S_X1 = 2;
+export const S_Y1 = 3;
 
 export interface ShotPass extends ShotKeep {
   /** The overlay texel indices written this frame (n of them), cleared before the next frame's. */
@@ -164,9 +171,9 @@ function line(sp: ShotPass, ov: OverlayBuffer, fade: number, muzzle: number): vo
 
 /**
  * Projects the world point (x, y, z) already in ap.f's F_PX..F_PZ, and puts its overlay position in sp.f's
- * S_X1, S_Y1. False when it is within PLAYER_RADIUS.
+ * S_X1, S_Y1 (and its distance in ap.f's F_OD). False when it is within PLAYER_RADIUS.
  */
-function project(sp: ShotPass, ap: ActorPass, c: Caster, pose: Pose, ry: RenderYaw, cols: number): boolean {
+export function project(sp: ShotPass, ap: ActorPass, c: Caster, pose: Pose, ry: RenderYaw, cols: number): boolean {
   if (!projectPoint(ap, c, pose, ry.col0)) return false;
   const af = ap.f;
   const M = c.proj.M;
@@ -203,7 +210,7 @@ export function drawShots(sp: ShotPass, ap: ActorPass, c: Caster, pose: Pose, ry
   for (let k = 0; k < sp.n; k++) {
     const o = (sp.written[k] ?? 0) * TEXEL_BYTES;
     const role = gpu[o + ROLE];
-    if (role !== Role.shotTrace && role !== Role.shotImpact) continue;
+    if (role !== Role.shotTrace && role !== Role.shotImpact && role !== Role.boom) continue;
     gpu[o + GLYPH] = 0;
     gpu[o + FG] = 0;
     gpu[o + ROLE] = Role.empty;
@@ -242,7 +249,7 @@ export function drawShots(sp: ShotPass, ap: ActorPass, c: Caster, pose: Pose, ry
     f[S_Y0] = m;
     line(sp, ov, 0, 0);
   }
-  // The impact marks, over the traces.
+  // The impact marks, over the traces (a bomb's BOOM balloon is the page's: render/boom-look.ts).
   for (let k = 0; k < v.count; k++) {
     const kind = v.kind[k] ?? 0;
     if (kind !== ShotKind.impact && kind !== ShotKind.hitImpact) continue;

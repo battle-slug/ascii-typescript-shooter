@@ -14,11 +14,14 @@
 //    must not, so no typeset module or shared shader constant pulls them in.
 // 5. Nor the door look (src/core/render/door-look.ts, origin R7), the pass
 //    after typesetFrame that reads the grid's tags and each door's open
-//    height: the page bundles it, the library must not.
+//    height, nor the BOOM balloon's (src/core/render/boom-look.ts, R9), the
+//    pass after it that draws a bomb's burst: the page bundles them, the
+//    library must not.
 //
 // Usage: node tools/size.ts [--no-build] [--library f] [--library-modules f] [--page f] [--page-modules f] [--json]
-// Exit codes: 0 within budget, 1 over budget, a node_modules module, or a map
-// or door module in the library, 2 usage, a missing input or a failed build.
+// Exit codes: 0 within budget, 1 over budget, a node_modules module, or a map,
+// door or balloon module in the library, 2 usage, a missing input or a failed
+// build.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -49,15 +52,15 @@ export interface SizeReport {
   readonly nodeModules: readonly string[];
   /** The map's modules (src/core/render/map-*.ts) in the library (must be empty; the page may hold them). */
   readonly mapModules: readonly string[];
-  /** The door look's modules (src/core/render/door-look*.ts) in the library (must be empty; the page may hold them). */
+  /** The door look's and the BOOM balloon's modules (src/core/render/door-look*.ts, boom-look*.ts) in the library (must be empty; the page may hold them). */
   readonly doorModules: readonly string[];
   readonly pass: boolean;
 }
 
 /** A module of the map in the view's lower-right corner, which the library never bundles. */
 const MAP_MODULE = /(^|\/)src\/core\/render\/map-[^/]*$/;
-/** The door look, which the library never bundles either. */
-const DOOR_MODULE = /(^|\/)src\/core\/render\/door-look[^/]*$/;
+/** The door look and the BOOM balloon's pass, which the library never bundles either. */
+const DOOR_MODULE = /(^|\/)src\/core\/render\/(door|boom)-look[^/]*$/;
 
 const gzip9 = (text: string): number => gzipSync(text, { level: 9 }).length;
 const brotli11 = (text: string): number => brotliCompressSync(text, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
@@ -113,7 +116,7 @@ function main(argv: readonly string[]): number {
       `${mark(r.page.pass)} dist/index.html  ${r.page.gzip9} B gzip -9, ${r.page.brotli11} B brotli 11 (provisional limit ${r.page.limit} B), ${r.page.bytes} B raw`,
       `${mark(r.nodeModules.length === 0)} node_modules in bundles: ${r.nodeModules.length === 0 ? 'none' : r.nodeModules.join(', ')}`,
       `${mark(r.mapModules.length === 0)} map modules in the library: ${r.mapModules.length === 0 ? 'none' : r.mapModules.join(', ')}`,
-      `${mark(r.doorModules.length === 0)} door modules in the library: ${r.doorModules.length === 0 ? 'none' : r.doorModules.join(', ')}`,
+      `${mark(r.doorModules.length === 0)} door or balloon modules in the library: ${r.doorModules.length === 0 ? 'none' : r.doorModules.join(', ')}`,
     ].join('\n'),
   );
   return r.pass ? 0 : 1;

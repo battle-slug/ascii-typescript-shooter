@@ -643,6 +643,22 @@ describe('across frames', () => {
     expect(texel(r.ov, 30, 53)).toMatchObject({ ch: ',', role: Role.weapon });
   });
 
+  it('a BOOM balloon’s cells (Role.boom: render/boom-look.ts lists each in the written list, as put lists a shot’s) are cleared with the shot marks before the next frame’s; one not listed is not touched', () => {
+    const r = rig(60, 65);
+    shot(r, ShotKind.wall, pointAt(r, 0, 6));
+    draw(r);
+    // As the balloon's pass leaves them after the typeset: one cell listed, and one, for the control, not.
+    const orange = Family.splatter * SHADES + SHADES - 1;
+    writeOverlayCell(r.ov, 10, 5, glyphOf('|'), orange, Role.boom, SHOT_FLAGS);
+    r.sp.written[r.sp.n++] = 5 * 60 + 10;
+    writeOverlayCell(r.ov, 12, 5, glyphOf(')'), orange, Role.boom, SHOT_FLAGS);
+    r.view.shots.count = 0;
+    draw(r);
+    expect(texel(r.ov, 10, 5)).toEqual({ c: 10, r: 5, ch: ' ', role: Role.empty, fg: 0, flags: 0 });
+    expect(texel(r.ov, 12, 5)).toEqual({ c: 12, r: 5, ch: ')', role: Role.boom, fg: orange, flags: SHOT_FLAGS });
+    expect(shotCells(r.ov)).toEqual([]);
+  });
+
   it('allocation-free in shape: the pass keeps one index list the size of the grid and four doubles', () => {
     const sp = createShotPass(60, 65);
     expect(sp.written).toBeInstanceOf(Int32Array);
