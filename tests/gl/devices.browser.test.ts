@@ -247,7 +247,7 @@ describe('Shift, either key: a level the key events set', () => {
 });
 
 describe('the keyboard takes game keys only while the game runs', () => {
-  const GAME_KEYS = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyE', 'Digit1', 'Digit2', 'Digit3', 'KeyI'];
+  const GAME_KEYS = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyE', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyI'];
 
   it('while paused, no game key latches or loses its default, and a keyup still releases; running again, keys count, and each of them is a game key there (the control)', () => {
     let running = true;

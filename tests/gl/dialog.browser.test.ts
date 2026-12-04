@@ -836,7 +836,7 @@ describe('the key list', () => {
     });
   }
 
-  it('names the fist in both states: 3 fist right after 1/2 weapon, as the strip does (the user asked for a melee attack; the dialog is where a player learns the keys)', () => {
+  it('names the fist and the bomb in both states: 3 fist right after 1/2 weapon, then 4 bomb, as the strip does (the user asked for a melee attack and a bomb; the dialog is where a player learns the keys)', () => {
     const { rig, strip } = withStrip(PLAIN);
     for (const state of ['start', 'paused'] as const) {
       if (state === 'paused') {
@@ -844,11 +844,12 @@ describe('the key list', () => {
         rig.ui.pause();
       }
       const keys = listed();
-      expect(keys.slice(keys.indexOf('1/2 weapon'), keys.indexOf('1/2 weapon') + 2), state).toEqual(['1/2 weapon', '3 fist']);
+      expect(keys.slice(keys.indexOf('1/2 weapon'), keys.indexOf('1/2 weapon') + 3), state).toEqual(['1/2 weapon', '3 fist', '4 bomb']);
       expect(keys.filter((t) => t.endsWith(' fist')), state).toEqual(['3 fist']);
+      expect(keys.filter((t) => t.endsWith(' bomb')), state).toEqual(['4 bomb']);
     }
     const stripped = stripItems(strip, 'player');
-    expect(stripped.slice(stripped.indexOf('1/2 weapon'), stripped.indexOf('1/2 weapon') + 2)).toEqual(['1/2 weapon', '3 fist']);
+    expect(stripped.slice(stripped.indexOf('1/2 weapon'), stripped.indexOf('1/2 weapon') + 3)).toEqual(['1/2 weapon', '3 fist', '4 bomb']);
   });
 
   it('names Shift fast in both states: right after Left/Right turn, one Shift key box, as the strip does (the dialog is where a player learns the keys)', () => {

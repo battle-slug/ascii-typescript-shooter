@@ -8,8 +8,9 @@
 //
 // - Every key the page binds is listed exactly once, no entry names a key it
 //   does not bind, and every button and every weapon has a key, listed with
-//   its action: the guns' keys under weapon, the fist's under fist, both Shift
-//   keys under fast; a planted stale entry fails (the negative controls).
+//   its action: the guns' keys under weapon, the fist's under fist, the bomb's
+//   under bomb, both Shift keys under fast; a planted stale entry fails (the
+//   negative controls).
 // - Each key does what its entry says, pressed on a fresh Controls as
 //   devices.ts presses it (Shift's level from the keydown's shiftKey, then the
 //   key), or by the copy and pause rules (copy with exactly its Shift, the
@@ -41,11 +42,12 @@ const keyId = (k: LegendKey): string => (k.shift ? `Shift+${k.code}` : k.code);
 /** Every key the page binds, as keyId writes it: the game keys, the Shift keys, the immortal toggle and the copy shortcut (with Shift) and the pause key. */
 const BOUND: readonly string[] = [...KEY_BUTTONS.map((k) => k.code), ...FAST_KEYS, ...KEY_WEAPONS.map((k) => k.code), `Shift+${IMMORTAL_KEY.code}`, `Shift+${COPY_KEY_CODE}`, PAUSE_KEY_CODE];
 
-/** The entry a weapon's keys are listed under: the rifle's and the launcher's under weapon, the fist's under its own. */
+/** The entry a weapon's keys are listed under: the rifle's and the launcher's under weapon, the fist's and the bomb's under their own. */
 const WEAPON_ACTION: ReadonlyMap<number, string> = new Map([
   [1, 'weapon'],
   [2, 'weapon'],
   [3, 'fist'],
+  [4, 'bomb'],
 ]);
 
 /** Whether a listed key drives button `bit`: Fast's keys are the Shift keys (controls.ts FAST_KEYS, a level, no game key), every other button's KEY_BUTTONS'. */
@@ -62,7 +64,7 @@ function problems(table: readonly LegendEntry[], bound: readonly string[] = BOUN
   for (const x of listed) if (!bound.includes(x)) out.push(`${x} is not bound`);
   const keys = table.flatMap((e) => e.keys).filter((k) => !k.shift);
   for (const [name, bit] of Object.entries(Button)) if (!keys.some((k) => drives(k, bit))) out.push(`${name} has no key`);
-  for (const w of [1, 2, 3]) if (!keys.some((k) => KEY_WEAPONS.some((b) => b.code === k.code && b.weapon === w))) out.push(`weapon ${w} has no key`);
+  for (const w of [1, 2, 3, 4]) if (!keys.some((k) => KEY_WEAPONS.some((b) => b.code === k.code && b.weapon === w))) out.push(`weapon ${w} has no key`);
   for (const e of table) {
     if (e.keys.length === 0) out.push(`${e.action} lists no key`);
     for (const k of e.keys) {
@@ -151,7 +153,7 @@ function hintProblems(hint: string): string[] {
 }
 
 describe('the key legend', () => {
-  it('lists every key the page binds exactly once and nothing else; every button and every weapon has a key, under its action (the fist under fist, both Shift keys under fast)', () => {
+  it('lists every key the page binds exactly once and nothing else; every button and every weapon has a key, under its action (the fist under fist, the bomb under bomb, both Shift keys under fast)', () => {
     expect(problems(PLAYER_LEGEND)).toEqual([]);
   });
 
@@ -174,6 +176,13 @@ describe('the key legend', () => {
         ['Digit3 picks weapon 3 but is listed under weapon'],
       ],
       ['a gun under fist', PLAYER_LEGEND.map((e) => (e.action === 'fist' ? entry('fist', legendKey('Digit1')) : e.action === 'weapon' ? entry('weapon', legendKey('Digit3'), legendKey('Digit2')) : e)), ['Digit3 picks weapon 3 but is listed under weapon', 'Digit1 picks weapon 1 but is listed under fist']],
+      ['no bomb entry', without('bomb'), ['Digit4 is listed 0 times', 'weapon 4 has no key']],
+      [
+        'the bomb folded into the fist: 3/4 fist',
+        without('bomb').map((e) => (e.action === 'fist' ? { ...e, keys: [...e.keys, legendKey('Digit4')] } : e)),
+        ['Digit4 picks weapon 4 but is listed under fist'],
+      ],
+      ['the bomb under weapon: 1/2/4 weapon', without('bomb').map((e) => (e.action === 'weapon' ? { ...e, keys: [...e.keys, legendKey('Digit4')] } : e)), ['Digit4 picks weapon 4 but is listed under weapon']],
       ['a doubled key', [...PLAYER_LEGEND, entry('forward', legendKey('KeyW'))], ['KeyW is listed 2 times']],
       ['copy without its Shift', PLAYER_LEGEND.map((e) => (e.action === 'copy' ? entry(e.action, legendKey(COPY_KEY_CODE)) : e)), ['Shift+KeyC is listed 0 times', 'KeyC is not bound']],
       ['immortal without its Shift', PLAYER_LEGEND.map((e) => (e.action === 'immortal' ? entry(e.action, legendKey(IMMORTAL_KEY.code)) : e)), ['Shift+KeyI is listed 0 times', 'KeyI is not bound']],
@@ -197,17 +206,19 @@ describe('the key legend', () => {
       ['use', ['Use']],
       ['weapon', ['weapon 1', 'weapon 2']],
       ['fist', ['weapon 3']],
+      ['bomb', ['weapon 4']],
       ['immortal', ['immortal']],
       ['copy', ['copy']],
       ['pause', ['pause']],
     ]);
   });
 
-  it('discovery: every key that does anything, with or without Shift, is a bound key, and every bound key does something; a binding left out of BOUND, or a legend without the fist or Shift, is found (the controls)', () => {
+  it('discovery: every key that does anything, with or without Shift, is a bound key, and every bound key does something; a binding left out of BOUND, or a legend without the fist, the bomb or Shift, is found (the controls)', () => {
     expect(unbound(BOUND)).toEqual([]);
     const found = discovered();
     for (const b of BOUND) expect(found, b).toContain(b);
     expect(found, '3 picks the fist (Shift+3 too)').toEqual(expect.arrayContaining(['Digit3', 'Shift+Digit3']));
+    expect(found, '4 picks the bomb (Shift+4 too)').toEqual(expect.arrayContaining(['Digit4', 'Shift+Digit4']));
     // Fast is Shift's own: either Shift key's keydown holds it, and Q pressed with Shift does nothing more.
     expect(found, 'either Shift key holds Fast').toEqual(expect.arrayContaining([...FAST_KEYS]));
     expect(pendingAfter('KeyQ', true).held, 'Shift+Q holds what Shift alone does').toBe(Button.Fast);
@@ -217,10 +228,11 @@ describe('the key legend', () => {
     expect(problems(PLAYER_LEGEND, BOUND.filter((b) => b !== `Shift+${IMMORTAL_KEY.code}`))).toEqual(['Shift+KeyI is not bound']);
     expect(unbound(BOUND.filter((b) => !FAST_KEYS.includes(b)))).toEqual([...FAST_KEYS]);
     expect(problems(PLAYER_LEGEND.filter((e) => e.action !== 'fist'))).toEqual(['Digit3 is listed 0 times', 'weapon 3 has no key']);
+    expect(problems(PLAYER_LEGEND.filter((e) => e.action !== 'bomb'))).toEqual(['Digit4 is listed 0 times', 'weapon 4 has no key']);
     expect(problems(PLAYER_LEGEND.filter((e) => e.action !== 'fast'))).toEqual(['ShiftLeft is listed 0 times', 'ShiftRight is listed 0 times', 'Fast has no key']);
   });
 
-  it('the table, string by string: the pairs grouped (A/D strafe, Left/Right turn, 1/2 weapon), Shift fast after the turn (both Shift keys), then 3 fist; Shift+I after the weapons; Shift+C, which copies the view as text, is "copy"', () => {
+  it('the table, string by string: the pairs grouped (A/D strafe, Left/Right turn, 1/2 weapon), Shift fast after the turn (both Shift keys), then 3 fist and 4 bomb; Shift+I after the weapons; Shift+C, which copies the view as text, is "copy"', () => {
     expect(PLAYER_LEGEND.map((e) => [e.keys.map((k) => k.label), e.action])).toEqual([
       [['W', 'Up'], 'forward'],
       [['S', 'Down'], 'back'],
@@ -231,6 +243,7 @@ describe('the key legend', () => {
       [['E'], 'use'],
       [['1', '2'], 'weapon'],
       [['3'], 'fist'],
+      [['4'], 'bomb'],
       [['Shift+I'], 'immortal'],
       [['Shift+C'], 'copy'],
       [['Esc'], 'pause'],
@@ -248,6 +261,7 @@ describe('the key legend', () => {
       [['E'], 'use'],
       [['1', '2'], 'weapon'],
       [['3'], 'fist'],
+      [['4'], 'bomb'],
       [['Shift+I'], 'immortal'],
       [['Shift+C'], 'copy'],
       [['Esc'], 'pause'],

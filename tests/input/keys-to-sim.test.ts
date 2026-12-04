@@ -42,7 +42,7 @@ import { expandReplay, parseReplay } from '../../src/core/replay/format.ts';
 import type { Session, SimSummary } from '../../src/core/session.ts';
 import { IDLE_INTENT, keyTurnBam, takeIntent, type TickIntent } from '../../src/core/sim/input.ts';
 import {
-  DOOR_SPEED, FIST_PERIOD_TICKS, GUNNER_DAMAGE, GUNNER_HEALTH, KEY_SLOW_TURN_BAM_PER_TICK, KEY_STRAFE_SLOW, KEY_TURN_BAM_PER_TICK as K, LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS,
+  BOMB_AMMO, BOMB_PERIOD_TICKS, DOOR_SPEED, FIST_PERIOD_TICKS, GUNNER_DAMAGE, GUNNER_HEALTH, KEY_SLOW_TURN_BAM_PER_TICK, KEY_STRAFE_SLOW, KEY_TURN_BAM_PER_TICK as K, LAUNCHER_AMMO, LAUNCHER_PERIOD_TICKS,
   PLAYER_MAX_HEALTH, PLAYER_START_AMMO, PLAYER_WALK_PER_TICK as WALK, RIFLE_AMMO, RIFLE_DAMAGE, RIFLE_PERIOD_TICKS, SPIT_DAMAGE,
 } from '../../src/core/tuning.ts';
 
@@ -361,6 +361,15 @@ const CASES: readonly Case[] = [
     },
   },
   {
+    name: '4 selects the bomb on the next tick and Space throws it (BOMB_AMMO rounds, its cooldown, the throw reported); 1 then the rifle',
+    script: [...tap('Digit4'), frame(), ...tap('Space'), frame(), ...tap('Digit1'), frame()],
+    want: [intent({ weapon: 4 }), FIRE, intent({ weapon: 1 })],
+    effect(r) {
+      expect(r.states.map((s) => s.player.weapon)).toEqual([4, 4, 1]);
+      expect(at(r, 2).player, 'the throw').toMatchObject({ shot: 4, ammo: PLAYER_START_AMMO - BOMB_AMMO, fireCooldown: BOMB_PERIOD_TICKS });
+    },
+  },
+  {
     name: '3 and Space in one tick: the fist strikes on that tick, spending no ammo',
     script: hold(['Digit3', 'Space'], 1),
     want: [intent({ weapon: 3, fire: 1 })],
@@ -520,7 +529,7 @@ describe('what never toggles immortal mode, and the chords that cancel', () => {
 
 describe("a scripted session's intents, tick by tick: with Shift held today's keyboard exactly; without it the slow rates, W, S, Up and Down unchanged", () => {
   /** The keys a session presses: every game key, KeyI among them, and KeyQ, which is none. */
-  const CODES: readonly string[] = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyE', 'Digit1', 'Digit2', 'Digit3', 'KeyI', 'KeyQ'];
+  const CODES: readonly string[] = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyE', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyI', 'KeyQ'];
 
   /** A seeded session: keydowns (some of them repeats), keyups of held keys, and frames of 0 to 3 ticks. */
   function session(seed: number, events: number): Step[] {

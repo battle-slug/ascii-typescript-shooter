@@ -392,7 +392,7 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
     test: T.prod,
     build: 'production' as const,
   },
-  { id: 'no-fist-entry', file: 'src/core/input/legend.ts', find: "entry('fist', weaponKeys(true)),", replace: '', breaks: 'the legend never names the fist', test: T.fistLegend },
+  { id: 'no-fist-entry', file: 'src/core/input/legend.ts', find: "entry('fist', weaponKeys(FIST, FIST)),", replace: '', breaks: 'the legend never names the fist', test: T.fistLegend },
   // R22's immortal-mode stats: the sim's damage sum, the ledger's health and its reset, the stats' write and their mount.
   { id: 'hurt-damage', file: ACTORS, find: 'a.hurtDamage += dmg;', replace: '', breaks: "a landed hit's damage never summed: the box's health never falls", test: T.immortal },
   { id: 'ledger-health', file: HIT_RECORD, find: 'r.keptHealth + a.hurtDamage - absorbed', replace: 'r.keptHealth', breaks: "the ledger keeps no health off the hits: HP stays the switch-on's", test: T.immortal },

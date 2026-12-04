@@ -22,6 +22,7 @@ describe('the bindings', () => {
       ['Digit1', 1],
       ['Digit2', 2],
       ['Digit3', 3],
+      ['Digit4', 4],
     ]);
     for (const table of [KEY_BUTTONS, KEY_WEAPONS]) {
       expect(Object.isFrozen(table)).toBe(true);
@@ -51,8 +52,8 @@ describe('the bindings', () => {
     }
     // KeyI is a game key, with or without its Shift: its default is prevented while playing, as W's is.
     expect(isGameKey(IMMORTAL_KEY.code)).toBe(true);
-    // Own codes only: an Object.prototype name is no key; no digit past 3 picks anything.
-    for (const code of ['KeyQ', 'KeyC', 'KeyJ', 'KeyK', 'Escape', 'Enter', 'Tab', 'ShiftLeft', 'ShiftRight', 'F6', 'Digit0', 'Digit4', 'Digit9', 'Numpad3', 'toString', 'constructor', '__proto__', '']) expect(isGameKey(code), code).toBe(false);
+    // Own codes only: an Object.prototype name is no key; no digit past 4 picks anything.
+    for (const code of ['KeyQ', 'KeyC', 'KeyJ', 'KeyK', 'Escape', 'Enter', 'Tab', 'ShiftLeft', 'ShiftRight', 'F6', 'Digit0', 'Digit5', 'Digit9', 'Numpad4', 'toString', 'constructor', '__proto__', '']) expect(isGameKey(code), code).toBe(false);
   });
 
   it('the Shift keys are frozen data too: FAST_KEYS, ShiftLeft and ShiftRight, which hold Fast; neither is a game key, and their keydown and keyup are no game key\'s', () => {
@@ -183,7 +184,7 @@ describe('keyboard', () => {
     }
   });
 
-  it('Space fires, E uses, 1, 2 and 3 select a weapon: 3 the fist; the last press before a tick wins', () => {
+  it('Space fires, E uses, 1, 2, 3 and 4 select a weapon: 3 the fist, 4 the bomb; the last press before a tick wins', () => {
     const c = createControls();
     keyDown(c, 'Space', false);
     keyDown(c, 'KeyE', false);
@@ -202,6 +203,15 @@ describe('keyboard', () => {
     keyDown(c, 'Digit2', false);
     keyDown(c, 'Digit3', false);
     expect(takeIntent(c.pending, true).weapon, '2 then 3 before a tick: the fist').toBe(3);
+    expect(keyDown(c, 'Digit4', false)).toBe(true);
+    expect(c.keys, 'the bomb’s key is never held either').toEqual(['Space', 'KeyE']);
+    expect(takeIntent(c.pending, true)).toEqual({ ...IDLE_INTENT, fire: 1, use: 1, weapon: 4 });
+    keyDown(c, 'Digit4', false);
+    keyDown(c, 'Digit3', false);
+    expect(takeIntent(c.pending, true).weapon, '4 then 3 before a tick: the fist').toBe(3);
+    keyDown(c, 'Digit3', false);
+    keyDown(c, 'Digit4', false);
+    expect(takeIntent(c.pending, true).weapon, '3 then 4 before a tick: the bomb').toBe(4);
     expect(keyDown(c, 'Digit3', true), 'a repeat').toBe(true);
     expect(takeIntent(c.pending, true).weapon, 'a repeat latches nothing').toBe(0);
   });
@@ -239,7 +249,7 @@ describe('keyboard', () => {
     expect([after(1), after(2), after(3)]).toEqual([1, 0, 1]);
   });
 
-  it('Shift changes no other key than the turn and the strafe: Shift+W moves like W, Shift+S like S, Shift+Space fires, Shift+2 picks weapon 2, Shift+3 the fist, Shift+E uses, in its level and in the keydown alike', () => {
+  it('Shift changes no other key than the turn and the strafe: Shift+W moves like W, Shift+S like S, Shift+Space fires, Shift+2 picks weapon 2, Shift+3 the fist, Shift+4 the bomb, Shift+E uses, in its level and in the keydown alike', () => {
     for (const shift of [false, true]) {
       const c = createControls();
       syncShift(c, shift);
@@ -247,6 +257,8 @@ describe('keyboard', () => {
       expect(takeIntent(c.pending, true), `shift ${shift}`).toEqual({ ...IDLE_INTENT, move: 1, fire: 1, weapon: 2, use: 1 });
       expect(keyDown(c, 'Digit3', false, shift), `shift ${shift}`).toBe(true);
       expect(takeIntent(c.pending, true), `shift ${shift}`).toEqual({ ...IDLE_INTENT, move: 1, fire: 1, weapon: 3, use: 1 });
+      expect(keyDown(c, 'Digit4', false, shift), `shift ${shift}`).toBe(true);
+      expect(takeIntent(c.pending, true), `shift ${shift}`).toEqual({ ...IDLE_INTENT, move: 1, fire: 1, weapon: 4, use: 1 });
       keyUp(c, 'KeyW');
       keyDown(c, 'KeyS', false, shift);
       expect(takeIntent(c.pending, true).move, `S, shift ${shift}`).toBe(-1);

@@ -22,12 +22,13 @@
 //   the strafe, and changes no other key.
 //   The fist's key has an entry of its own after the guns', 3 fist, so the
 //   strip and the dialog name the melee attack (requirement R24's inventory,
-//   at the user's request) before the ammo runs out; a rebinding moves both
+//   at the user's request) before the ammo runs out, and so has the bomb's
+//   after it, 4 bomb (R24, at the user's request); a rebinding moves the
 //   entries, which take their keys from KEY_WEAPONS. Space stays "fire": it
-//   fires or strikes with the weapon in hand. A button with no key drops its
-//   entry, which the tests catch.
+//   fires, strikes or throws with the weapon in hand. A button with no key
+//   drops its entry, which the tests catch.
 // - Actions are short: Shift+C, which copies the view as text, is "copy", and
-//   Shift is "fast", after the user's "faster". On a 360 px phone the twelve
+//   Shift is "fast", after the user's "faster". On a 360 px phone the thirteen
 //   entries take three compact lines of the strip (index.html), so
 //   production's strip takes at most 3 rows of the grid on every layout
 //   preset; a dev or preview build's, with its dev keys, at most 5
@@ -111,19 +112,22 @@ const BUTTON_ENTRIES: readonly (readonly [action: string, buttons: readonly Butt
 const buttonKeys = (buttons: readonly ButtonBit[]): LegendKey[] =>
   buttons.flatMap((b) => (b === Button.Fast ? FAST_KEYS : KEY_BUTTONS.filter((k) => k.button === b).map((k) => k.code)).map((code) => legendKey(code)));
 
-/** The fist's weapon id (TickIntent.weapon 3): its key is listed as fist, the guns' keys as weapon. */
+/** The fist's and the bomb's weapon ids (TickIntent.weapon 3 and 4): each one's keys are listed under its own name, the guns' (1 and 2) as weapon. */
 const FIST = 3;
-const weaponKeys = (fist: boolean): LegendKey[] => KEY_WEAPONS.filter((k) => (k.weapon === FIST) === fist).map((k) => legendKey(k.code));
+const BOMB = 4;
+/** The keys that pick a weapon from `lo` to `hi`. */
+const weaponKeys = (lo: number, hi: number): LegendKey[] => KEY_WEAPONS.filter((k) => k.weapon >= lo && k.weapon <= hi).map((k) => legendKey(k.code));
 
 /**
- * The player's keys: the game keys (Shift fast after the turn, the guns' 1/2 weapon, then 3 fist, then immortal mode's
- * Shift+I), then copy (the view as text: Shift+C, as isCopyShortcut wants) and pause (Esc).
+ * The player's keys: the game keys (Shift fast after the turn, the guns' 1/2 weapon, then 3 fist, then 4 bomb, then
+ * immortal mode's Shift+I), then copy (the view as text: Shift+C, as isCopyShortcut wants) and pause (Esc).
  */
 export const PLAYER_LEGEND: readonly LegendEntry[] = Object.freeze(
   [
     ...BUTTON_ENTRIES.map(([action, buttons]) => entry(action, buttonKeys(buttons))),
-    entry('weapon', weaponKeys(false)),
-    entry('fist', weaponKeys(true)),
+    entry('weapon', weaponKeys(1, FIST - 1)),
+    entry('fist', weaponKeys(FIST, FIST)),
+    entry('bomb', weaponKeys(BOMB, BOMB)),
     entry('immortal', [legendKey(IMMORTAL_KEY.code, IMMORTAL_KEY.shift)]),
     entry('copy', [legendKey(COPY_KEY_CODE, true)]),
     entry('pause', [legendKey(PAUSE_KEY_CODE)]),
