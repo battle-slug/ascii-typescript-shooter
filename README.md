@@ -26,9 +26,9 @@ Open the address Vite prints, usually <http://localhost:5173/>, and press Enter 
 | W, S or Up, Down | Walk forward, back |
 | A, D | Strafe left, right |
 | Left, Right | Turn (hold Shift to turn and strafe faster) |
-| Space | Fire, or strike with the fist. Hold to keep firing. |
+| Space | Fire, strike with the fist, or throw the bomb. Hold to keep firing. |
 | E | Use a door, switch or lift just ahead |
-| 1, 2, 3 | Rifle, launcher, fist |
+| 1, 2, 3, 4 | Rifle, launcher, fist, bomb |
 | Esc | Pause or resume |
 | Shift+I | Immortal mode on or off |
 | Shift+C | Copy the view as plain text |
@@ -203,7 +203,7 @@ You start in room A, facing the door. Behind it, a gunner faces the door, and ke
 | Limit | Why |
 |---|---|
 | **One test level.** No level picker, exit or saving. After a death, Play again starts the level over. Its 7 creatures in a pen die only to a bomb that bursts beside it, and their ammo is out of reach. Its 20 hidden turrets cannot be killed, and an idle player dies in about 11 seconds. | Its rooms are fixtures for every case the renderer must handle, and tests cover it end to end. Real levels are planned. |
-| **Two kinds of creature, three weapons, one ammo pool.** | Placeholders to build the renderer against, with less art to fit in the size budget. |
+| **Two kinds of creature, four weapons, one ammo pool.** | Placeholders to build the renderer against, with less art to fit in the size budget. |
 | **A 2.5D grid.** One floor and one ceiling height per cell: no room above a room, no slopes, no diagonal walls. | One grid drives drawing, collision, line of sight, creature paths and the map, and levels stay plain text. |
 | **ASCII and one 6 × 12 font.** It is drawn at whole-number scales, so a bigger screen gets bigger glyphs, not a wider view. | Crisp glyphs on every device, frames cheap enough to build on the CPU, and frames you can copy as text. |
 | **No textures yet.** Surfaces are shaded with the tone ramp only. | The renderer is built in stages, and this is Stage 1. |

@@ -119,7 +119,11 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   shot. A rifle hit ends where autoaim aimed (the target's distance along the
   aim, at its mid-height); a miss at the first cell that blocks the aim at eye
   height, or 40 cells out (far; a hit beyond 40 is far too); a launcher shot
-  is a launch until its shell stops, then a burst at the stop point.
+  is a launch until its shell stops, then a burst at the stop point. A throw
+  of the bomb (revised before Stage 2, on 2026-12-03, at the user's request) is a toss (kind 6) until the bomb
+  stops, then a boom (kind 7) at its burst: an impact at ages 0-7 and a
+  `ShotKind.boom` row at ages 0 to `BOOM_TICKS` − 1 (60, a second), which the
+  page's balloon pass draws (below, The BOOM balloon); it draws no trace.
   `fillShotView` turns it into a typeset's `ShotView` (`render/contracts.ts`):
   traces at ages 0-3, impacts at 0-7, which the overlay draws (below, the shot
   trace).
@@ -128,8 +132,8 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
   the two hit cues, each creature's and the player's last hit tick (mod 2^32,
   0 for none). Around every sim tick on every `step()` path, `hitBeforeTick`
   copies the creatures' health and `recordHits` stamps each creature whose
-  health fell (only the player's rifle, shells and fist lower it, so a dead
-  creature's stamp is its kill) and the player when the sim's `hurtN` counted
+  health fell (only the player's rifle, shells, fist and bombs' blasts lower
+  it, so a dead creature's stamp is its kill) and the player when the sim's `hurtN` counted
   a hit. `ActorState.hurtN` (`sim/actors.ts damagePlayer`) counts this tick's
   hits that landed on the live player, a gunner's shot, a spit or a spawner's
   shell, immortal mode's included and none after death; it is derived and
@@ -189,9 +193,9 @@ s.simHash(); s.planeHashes();                     // what replay/run.ts records 
 | `move` | −1, 0, 1 | back, stop, forward (`PLAYER_WALK_PER_TICK` cells a tick) |
 | `strafe` | a multiple of 1/8 from −1 to 1 | the step screen-right this tick (negative: left), as a fraction of `PLAYER_WALK_PER_TICK`: −1 and 1 a walk left or right, 0 none, 0.5 half a walk. The keyboard strafes half a walk (`KEY_STRAFE_SLOW`) without Shift and a whole walk with either Shift key held; `Session.step` rejects anything else (a string, NaN, 0.3, 1/16, 2). A replay with a fractional strafe is written `intent=v4` |
 | `turnBam` | Int32 | turn this tick in BAM, 2^32 per full turn; positive turns right (screen-right). The keyboard turns `KEY_TURN_BAM_PER_TICK` = 23,860,929 a tick (120°/s) with either Shift key held (revised before Stage 2, on 2026-11-26, at the user's request). Without Shift a held turn key starts fine and speeds up, by the ticks it has been held (`src/core/sim/input.ts keyTurnBam`): `KEY_FINE_TURN_BAM_PER_TICK` = 795,364 a tick (4°/s) for its first `KEY_FINE_TURN_TICKS` (8) ticks, then a straight ramp over `KEY_TURN_RAMP_TICKS` (24) ticks to `KEY_SLOW_TURN_BAM_PER_TICK` = 7,953,643 (40°/s), which it keeps: 90° in 2.55 s. A quarter turn is 1,073,741,824 |
-| `fire` | 0, 1 | fire the selected weapon while held (weapon 1 every `RIFLE_PERIOD_TICKS`, 6, for 1 ammo; weapon 2 every `LAUNCHER_PERIOD_TICKS`, 40, for 5), if there is ammo; with weapon 3 strike with the fist every `FIST_PERIOD_TICKS` (20) at any ammo (revised before Stage 2, on 2026-11-26, at the user's request): the blow lands at once on the creature the rifle would hit (`aimTarget`: the nearest live one in front whose centre lies within its radius of the aim ray) when it stands within `FIST_REACH` (1 cell) along the aim, for `FIST_DAMAGE` (10), so 2 blows kill a gunner and 3 a spitter. A strike spends no ammo and is no shot: no shot report, trace, muzzle light or noise (a creature it hurts is alerted). The player walks and turns through it, as through any shot. One cooldown serves every weapon, so a switch never skips the recovery of the shot just fired: after a launcher shot the rifle first fires 40 ticks later (the weapon view draws it lowered meanwhile). A launcher shot that finds all `MAX_PROJECTILES` (64) projectile slots in use is not fired: no ammo is spent, no cooldown starts, and there is no muzzle light, kick or shot report; a held fire tries again on the next tick |
+| `fire` | 0, 1 | fire the selected weapon while held (weapon 1 every `RIFLE_PERIOD_TICKS`, 6, for 1 ammo; weapon 2 every `LAUNCHER_PERIOD_TICKS`, 40, for 5), if there is ammo; with weapon 3 strike with the fist every `FIST_PERIOD_TICKS` (20) at any ammo (revised before Stage 2, on 2026-11-26, at the user's request): the blow lands at once on the creature the rifle would hit (`aimTarget`: the nearest live one in front whose centre lies within its radius of the aim ray) when it stands within `FIST_REACH` (1 cell) along the aim, for `FIST_DAMAGE` (10), so 2 blows kill a gunner and 3 a spitter. A strike spends no ammo and is no shot: no shot report, trace, muzzle light or noise (a creature it hurts is alerted). The player walks and turns through it, as through any shot. With weapon 4 throw the bomb every `BOMB_PERIOD_TICKS` (60) for `BOMB_AMMO` (20) rounds (revised before Stage 2, on 2026-12-03, at the user's request): a projectile of the player's (`fromPlayer` 2) from the eye along the aim at `BOMB_SPEED` (0.2 cells a tick), falling `BOMB_FALL` faster every tick and never rising, so with the rifle's aim target in reach it lands at that creature's feet, and else about 7.9 cells out on level ground (short of a target farther off, or up on a raised floor). A wall, a shut door, a riser or the grid's edge in its way drops it at that foot; it bursts only on a floor, and every live creature within `BOMB_RADIUS` (4 cells) of the burst dies, whatever stands between, through `damageCreature`, so its drop, its red hit and `KILLS` follow; never the player. A throw reports shot 4 and makes a noise, as the burst does, but lights no muzzle. One cooldown serves every weapon, so a switch never skips the recovery of the shot just fired: after a launcher shot the rifle first fires 40 ticks later (the weapon view draws it lowered meanwhile). A launcher shot that finds all `MAX_PROJECTILES` (64) projectile slots in use is not fired: no ammo is spent, no cooldown starts, and there is no muzzle light, kick or shot report; a held fire tries again on the next tick |
 | `use` | 0, 1 | use, edge-triggered: a tick with 1 after a tick with 0 uses the first door, lift or switch within `USE_REACH` ahead. A use at a locked door opens it only while its key is held, and that use takes the key, on its own tick; a door, once opened, stays open for the rest of the session, so a use at an open door, like a refused one, does nothing and takes nothing; a switch drives every door or lift linked to it, needs no key and takes none (revised before Stage 2, on 2026-12-03, at the user's request; below, Doors and keys) |
-| `weapon` | 0, 1, 2, 3 | weapon select (0 = no change): 1 the rapid-fire hitscan, 2 the projectile launcher, 3 the fist (revised before Stage 2, on 2026-11-26, at the user's request). 2 under `LAUNCHER_AMMO` (5) rounds is refused, and the weapon in hand stays; a launcher left under 5 rounds by its shot becomes the rifle on the next live tick (`sim/actors.ts selectWeapon`), lowered and rising as after any swap. Nothing switches back, and nothing selects the fist but 3 |
+| `weapon` | 0, 1, 2, 3, 4 | weapon select (0 = no change): 1 the rapid-fire hitscan, 2 the projectile launcher, 3 the fist (revised before Stage 2, on 2026-11-26, at the user's request), 4 the bomb (revised before Stage 2, on 2026-12-03, at the user's request). 2 under `LAUNCHER_AMMO` (5) rounds is refused, and 4 under `BOMB_AMMO` (20), with nothing on screen to say so, and the weapon in hand stays; a launcher left under 5 rounds by its shot, or a bomb under 20 by its throw, becomes the rifle on the next live tick (`sim/actors.ts selectWeapon`), lowered and rising as after any swap. Nothing switches back, and nothing selects the fist but 3, nor the bomb but 4 |
 | `toggleImmortal` | 0, 1, or absent (0) | immortal mode's toggle, edge-triggered like `use`: a tick with 1 after a tick with 0 turns the mode on or off, first in its tick, so a hit or a pickup later in the same tick already sees it. While on, nothing changes health or armor (revised before Stage 2, on 2026-11-26, at the user's request), so the player cannot die and leaves the mode with the health and armor it entered with. No hit lowers them, but every shot still lands (a projectile is consumed, a gunner's hit is in `state().hits`). No health or armor pickup is taken: it stays on the floor, as a health pickup does at full health and an armor pickup at full armor (`state().pickups` lists it as not taken), and the switch-off tick, mortal from its start, takes one the player stands on. Ammo pickups, keys and drops are taken as usual. Turning it off leaves health and armor as they are. Off at every session start; a dead player's toggle does nothing. Each switch-on starts the hit count and the would-be health of the label's stats again, from the health at that switch-on (the hit record's ledger). A batch that repeats one intent (`step` with a list, `advance(n)`, a replay's `xN`) toggles once: two toggles need a tick with 0 between them |
 
 The sim runs at 60 ticks a second. Yaw 0 faces east (+x); y grows south.
@@ -356,6 +360,11 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
   `tools/play.ts --record` write a slow strafe in eighths and every other
   stream stays as it was; a build that reads only v1 to v3 rejects such a file
   at line 1.
+- `intent=v5` (revised before Stage 2, on 2026-12-03, at the user's request) is v4 plus weapon 4, the bomb: the
+  weapon field takes 0 to 4, and under v1 to v4 a line that selects 4 fails
+  (`weapon 4 needs intent=v5`). The writer says v5, with v2's columns comment,
+  only when some tick selects the bomb, so every other stream stays as it
+  was, and a build that reads only v1 to v4 rejects such a file at line 1.
 - Committed replays: `turn-sweep` (turning in place), `walk-route` (lit room to
   the corridor), `door-use` (the mech-room door, open from tick 202 to the
   end: revised before Stage 2, on 2026-12-03, at the user's request),
@@ -389,8 +398,13 @@ Plain text in `tests/replays/*.replay.txt`, parsed by `src/core/replay/format.ts
   at 2 rounds on tick 341; 2 refused at 0 rounds; the fist striking as the
   player walks, its two blows killing the dim-room gunner, whose drop is
   taken on the kill tick; ten rifle rounds to 0 on tick 674; the refill on
-  974, exactly 300 ticks later; 4 kills in all). A replay runs on the level
-  its header names.
+  974, exactly 300 ticks later; 4 kills in all) and `bomb-throw` (revised before Stage 2, on 2026-12-03, at the user's request);
+  `intent=v5`, 360 ticks at seed 42 on `pixel4a-landscape`, written by hand:
+  the one committed stream that throws. Standing at the start, facing east, 4
+  and Space: the bomb bursts on tick 41, 7.9 cells out, killing the lit room's
+  gunner and spitter, and its boom wakes the dim room's pair; Space again on
+  240 leaves 10 rounds, the rifle in hand from 241, and the burst on 279 kills
+  that pair in the doorway). A replay runs on the level its header names.
   Their per-tick hashes are in
   `tests/golden/hashes/<replay>.json`, one tick per line:
   `[tick, sim, glyph, fg, semantic, entity, depth, map]`, the file's
@@ -442,9 +456,9 @@ REPL commands (an optional `"id"` is echoed back; missing intent fields are 0):
 Answers are `{"ok":true,"tick":N,...}` or `{"ok":false,"error":"..."}`; a bad
 command never ends the REPL. `--replay <file> --to <tick>` starts the REPL from a
 replay. `--record` writes every tick taken (from tick 0) as a replay when stdin
-closes (`intent=v4` if a tick strafed a fraction of a walk, else `intent=v3`
-if a tick selected the fist, else `intent=v2` if a tick toggled immortal
-mode); a `restore` takes the
+closes (`intent=v5` if a tick selected the bomb, else `intent=v4` if a tick
+strafed a fraction of a walk, else `intent=v3` if a tick selected the fist,
+else `intent=v2` if a tick toggled immortal mode); a `restore` takes the
 recording back to the intents taken up to its snapshot, across branches, and
 with `--record` only a snapshot this REPL took can be restored (any other has
 unknown intents before it).
@@ -464,7 +478,7 @@ request).
 |---|---|---|
 | `tools/play.ts` | `play` | 0 ok; 1 bad replay or level; 2 usage, or a bad REPL command |
 | `tools/frame-diff.ts a b` | `frame-diff` | 0 equal; 1 different (side by side, `^` under changed cells); 2 |
-| `tools/size.ts` | `size` | 0 within budget; 1 over budget, a node_modules module, or a `src/core/render/map-*` or `src/core/render/door-look` module in the typeset library (the map and the door look are the page's; revised before Stage 2, on 2026-11-28, at the user's request); 2 |
+| `tools/size.ts` | `size` | 0 within budget; 1 over budget, a node_modules module, or a `src/core/render/map-*`, `src/core/render/door-look` or `src/core/render/boom-look` module in the typeset library (the map, the door look and the BOOM balloon are the page's; revised before Stage 2, on 2026-11-28 and on 2026-12-03, at the user's request); 2 |
 | `tools/dist-check.ts` | `dist-check` | 0 clean; 1 a dev-only string (the Session's dev formats among them, `DEV_FORMAT_MARKS`, and the snapshot codec's refusals, `SNAPSHOT_CODEC_MARKS`), a string no page may ship (pointer lock, `movementX`, a hidden cursor, or "doom" in any case), a missing font notice or label (`REQUIRED`: the kill counter's and the out-of-ammo signal's ids and words, immortal mode's stats and the start dialog's Shift sentence), or a CSP mismatch (the sha256 of every inline script and style, recomputed from the page, must be exactly its policy's, one policy meta before them, no `'unsafe-*'`); 2 |
 | `tools/bots/crowd-alert.ts`, `tools/bots/stress-arena.ts`, `tools/bots/dry-run.ts`, `tools/bots/key-doors.ts` `[--out f] [--check]` | | 0 written, or identical to the committed replay; 1 `--check` and different; 2 |
 | `tools/alloc-check.ts [--replay f] [--layout id] [--tier 60\|120\|30] [--warmup N] [--frames N]` | `alloc-check` (no `--replay`, `--tier` or `--layout`: the CI matrix) | 0 every case passes; 1 a minor GC or heap growth over 64 KB in a case; 2 (needs `--expose-gc`) |
@@ -524,8 +538,8 @@ controls). To change one of these replays, change its bot and re-record.
 
 - **Keyboard only**, on every device (`src/core/input/controls.ts`, wired by
   `src/web/input/devices.ts`): W S A D move and strafe, the arrows turn (Up
-  and Down move), Space fires (or strikes, with the fist), E uses, 1 and 2
-  pick a gun and 3 the fist, and Shift+I
+  and Down move), Space fires (or strikes, with the fist, or throws, with the
+  bomb), E uses, 1 and 2 pick a gun, 3 the fist and 4 the bomb, and Shift+I
   (`IMMORTAL_KEY`) toggles immortal mode, by `KeyboardEvent.code`. Nothing
   captures or hides the cursor, and page buttons take clicks and taps as
   usual.
@@ -709,18 +723,19 @@ controls). To change one of these replays, change its bot and re-record.
     and `--dialog-gap`), so it still fits there.
 - **The key legend** (`src/web/ui/legend.ts`, its table
   `src/core/input/legend.ts`) is `#legend`, a strip below `#view` in `#shell`,
-  for the whole session, twelve entries: `W/Up forward`, `S/Down back`,
+  for the whole session, thirteen entries: `W/Up forward`, `S/Down back`,
   `A/D strafe`, `Left/Right turn`, `Shift fast`, `Space fire`, `E use`,
-  `1/2 weapon`, `3 fist`, `Shift+I immortal`, `Shift+C copy` (the view as
-  text), `Esc pause`. `Shift fast` (revised before Stage 2, on 2026-11-26,
+  `1/2 weapon`, `3 fist`, `4 bomb`, `Shift+I immortal`, `Shift+C copy` (the
+  view as text), `Esc pause`. `Shift fast` (revised before Stage 2, on 2026-11-26,
   at the user's request) comes right after the turn it speeds: both Shift
   keys, `ShiftLeft` and `ShiftRight` (`controls.ts FAST_KEYS`), shown as one
   `Shift` box, and the start dialog's intro says "Hold Shift to turn and
   strafe fast." (`legend.ts FAST_HINT`, after "Keyboard only."; production's
   page must ship it, `tools/dist-check.ts`). `3 fist`
   (revised before Stage 2, on 2026-11-26, at the user's request) names the
-  melee attack before the ammo runs out; it and `1/2 weapon` take their keys
-  from `KEY_WEAPONS`, so a rebinding moves both.
+  melee attack before the ammo runs out; `4 bomb` (revised before Stage 2, on 2026-12-03, at the user's request)
+  comes right after it; they and `1/2 weapon` take their keys from
+  `KEY_WEAPONS`, so a rebinding moves them.
   - The table is generated from the bindings (`controls.ts KEY_BUTTONS`,
     `FAST_KEYS`, `KEY_WEAPONS` and `IMMORTAL_KEY`, `copy.ts COPY_KEY_CODE` with Shift,
     `dialog.ts PAUSE_KEY_CODE`), so it never lists a key the page does not
@@ -743,7 +758,7 @@ controls). To change one of these replays, change its bot and re-record.
     Under 600 CSS px wide (`index.html`) its text is 10 px in compact lines:
     line-height 1.1, no row gap, 1 px vertical padding and key boxes with side
     borders only (`--legend-gap`, `--legend-pad` and `--legend-key-border`,
-    which the strip's inline styles read), so its twelve entries take three
+    which the strip's inline styles read), so its thirteen entries take three
     lines, 35 CSS px, and no key box's top or bottom edge crosses into the
     next line. The breakpoint is 599 px, not 479 as first designed (a view
     480 to 503 CSS px wide then took three lines of 12 px, 53 px), nor 559,
@@ -765,11 +780,13 @@ controls). To change one of these replays, change its bot and re-record.
     three compact lines of 10 px), and from 280 CSS px (the folded Fold, the
     bound's floor) to 319 px at most 4 lines and 48 px; its text is never
     under 9 px, the one bound below 280 px (the test sweeps every width from
-    200 to 1100 CSS px). With the twelve entries it takes 1 line from 1063
-    CSS px wide in Chromium (1093 in WebKit), two from 485 px (498: compact
+    200 to 1100 CSS px). With the thirteen entries it takes 1 line from 1118
+    CSS px wide in Chromium (1149 in WebKit), two from 487 px (500: compact
     lines of 10 px under 600 px, lines of 12 px, 36 px, from 600), three from
-    300 px (308), four from 225 px (231) and five below that, and six below
-    206 px in WebKit (measured 2026-11-26; each
+    300 px (308), four from 225 px (231), five from 210 px (215) and six below
+    that (measured 2026-12-04; with twelve, measured 2026-11-26, 1 line from
+    1063 px (1093), two from 485 px (498), five below 225 px (231) and six
+    below 206 px in WebKit alone; each
     added entry moved these widths: with eleven, a window 925 to 979 px wide
     in Chromium, 951 to 1006 in WebKit, took two lines of 12 px, 36 px, where
     ten took one, and one 253 to 264 px wide, 260 to 271 in WebKit, four
@@ -784,8 +801,8 @@ controls). To change one of these replays, change its bot and re-record.
       scale 1 with rows of 8 CSS px: 320x569 (three compact lines, 31.67 px)
       costs 4 rows, 360x640 (three, 35 px) 5, and 640x360 (two lines of 12
       px, 36 px) 5. A folded Galaxy Fold (280x653 at dpr 3) has rows of 8 CSS
-      px at scale 2: its four compact lines of 9 px (41.56 px, with the twelve
-      entries; three, 31.67 px, with ten) cost 5.
+      px at scale 2: its four compact lines of 9 px (41.56 px, with the
+      thirteen entries as with twelve; three, 31.67 px, with ten) cost 5.
     - No one-line strip of 9 px fits a 1.5-dpr landscape phone: with ten
       entries one 9 px line was already 711 to 730 CSS px wide, over a 640 px
       view, and 8 px is under the 9 px floor. So there is no such rule.
@@ -1128,9 +1145,15 @@ runs them). They are Node tests that drive the built page through the
   inside its footprint, walking and turning through it, two blows, the kill
   and the drop), `kills` (`KILLS 1` on the kill's frame, one write, never
   announced), `rates` (timed turn and strafe holds with and without Shift,
-  Shift as a level, the legend's `Shift fast` and the dialog's sentence) and
-  `prod` (the production page: the labels, the signal and the refill, the
-  fist, the stats as relations, and both rates through the pump). `move`,
+  Shift as a level, the legend's `Shift fast` and the dialog's sentence),
+  `bomb` (revised before Stage 2, on 2026-12-03, at the user's request: `4 bomb` after `3 fist`; 4, its control
+  eaten at the DOM; the throw's blow, its rounds and no trace; the burst on
+  tick 41 killing the lit room's pair, `KILLS 2` written once and never
+  announced; the balloon's 118 cells for 60 frames, on screen the twin's
+  mirror; the rifle back after a second throw; a throw down from the mech
+  room's platform, its balloon kept over the aim mark's row) and `prod` (the
+  production page: the labels, the signal and the refill, the fist, the stats
+  as relations, both rates through the pump, and the BOOM balloon). `move`,
   `chords`, `fire-use`, `hurt-creature` and `kills` hold Shift where they rely
   on the full turn or strafe, and `pause` checks that Shift+Esc pauses.
 - **The hit cues on screen** (revised before Stage 2, on 2026-11-24):
@@ -1214,8 +1237,13 @@ runs them). They are Node tests that drive the built page through the
   door brown, no posts, the open height from the live grid); and, revised
   before Stage 2, on 2026-12-03, at the user's request, the doors' rule (an
   opened door turning back at its full travel, and the use that opens a
-  locked door keeping its key, both in `sim/world.ts`). Each is
-  built into a preview of its own, or a production page for the four
+  locked door keeping its key, both in `sim/world.ts`); and, revised before
+  Stage 2, on 2026-12-03, at the user's request, the bomb (4 unbound, the
+  legend without the bomb, 4 refused at any ammo, a free throw, a harmless
+  blast, the balloon never drawn, the balloon without its clamp over the aim
+  mark's row, the bomb at rest at its throw's height, the balloon behind
+  `__DEV_TOOLS__`). Each is
+  built into a preview of its own, or a production page for the five
   behind `__DEV_TOOLS__`, by a transform plugin that fails the build
   unless the string occurs exactly once in its module, served, and the one e2e
   test named for it (its file and exact title) must fail; the unmutated
@@ -1313,9 +1341,10 @@ shooting. `state().actors` lists every creature by id (its entity id in
 `frame('annotated').entities`), with its letter, state and wind-up tick;
 `state().projectiles` and `state().pickups` the rest. Health, ammo, armor and
 the three keys are pickups, and a killed creature's drop is one more ammo
-pickup where it fell; a dead player stops moving, using and firing. Three
-weapons (revised before Stage 2, on 2026-11-26, at the user's request: the fist is the third): the rifle and the launcher draw on one
-ammo pool, and the fist needs none.
+pickup where it fell; a dead player stops moving, using and firing. Four
+weapons (revised before Stage 2, on 2026-11-26, at the user's request: the fist is the third; and on 2026-12-03, at the user's
+request: the bomb is the fourth): the rifle, the launcher and the bomb draw
+on one ammo pool, and the fist needs none.
 
 Dev and preview builds show a debug health readout over the stage
 (`src/web/debug-hud.ts`, compiled out of production).
@@ -1426,7 +1455,10 @@ the frame's border red for a moment when the player is hit.
   `APPROACH_EXIT_CELLS_PER_S`). Its trail is `- | / \` strokes through its
   world-space history. Self-lit, depth-clipped, never drawn inside the player's
   radius. `ProjectileView.fromPlayer` is 1 for the player's shells (the
-  launcher's) and 0 for the creatures' projectiles.
+  launcher's), 2 for the player's bomb (revised before Stage 2, on 2026-12-03, at the user's request), which
+  is drawn as any projectile (its head and trail, a trail that follows its
+  fall) and draws no streak from the muzzle, and 0 for the creatures'
+  projectiles.
 - **Pickups**: their symbol in braces once wide enough (`PICKUP_FORM_ENTER_COLS`),
   else `$` for every kind, with hysteresis: `{+}` for health and armor, `{=}`
   for ammo, a killed creature's drop included (revised before Stage 2, on 2026-11-26, at the user's request: the door's `=`, inside
@@ -1439,7 +1471,9 @@ the frame's border red for a moment when the player is hit.
 All three are overlay texels the Session draws on every typeset, in every
 build; the overlay passes run the weapon, then the shots, then the aim mark,
 each over the last, and then the debug edge marks
-(`src/core/typeset/typesetter.ts typesetFrame`). The weapon and the mark are
+(`src/core/typeset/typesetter.ts typesetFrame`). The BOOM balloon is no
+typesetter pass: the Session draws it into the overlay after them, page-only
+(below, The BOOM balloon). The weapon and the mark are
 there alive or dead, paused or behind the dialog; a Session with a probe view
 (the dev bakeoff) draws neither. They read only sim state that is already
 encoded (the weapon, the shared fire cooldown, the muzzle count, the strike
@@ -1462,6 +1496,16 @@ bit, health) and the shot record (in the snapshot), so a re-render,
   fixed footprint on every strike, blow first, the blow on the hit's own
   frame. The strike bit (the actor header's bit 9 at @18) marks the last
   attack as the fist's, so a launcher's cooldown never plays a phantom punch.
+  The bomb (revised before Stage 2, on 2026-12-03, at the user's request; art in `art/weapons/bomb.ts`, a round
+  bomb with a lit fuse gripped in the fist's own hand, in the stone family, at
+  the four sizes inside the guns' size boxes) rests 1 row down, as the fist
+  does, and a throw plays the fist's blow (`WEAPON_KICK[4]` is the fist's
+  table) with the bomb still in the hand, on the throw's own frame, with no
+  muzzle light. `BOMB_PERIOD_TICKS` is the longest period, more than the
+  blow's 12 frames past any other, so no other weapon's cooldown plays a
+  throw, and the bomb is never drawn lowered; after a throw that leaves under
+  `BOMB_AMMO` rounds the rifle is drawn lowered and rises, as after the
+  launcher.
   A gun with no round is drawn as it is with rounds, whole. The fire cooldown is shared, so
   after a launcher shot a selected rifle is drawn lowered while the cooldown is
   above its period and rises a row a tick to rest, then fires in its own
@@ -1589,6 +1633,47 @@ plain wall beside it, and a locked door shows which key opens it.
   `tests/render/map-plate.test.ts` (the wall's key entries are the map's),
   and `tests/e2e/doors.e2e.test.ts` and `prod.e2e.test.ts` (below,
   End-to-end tests).
+
+## The BOOM balloon (revised before Stage 2, on 2026-12-03, at the user's request)
+
+The request (verbatim): "Design explosive weapon, when thrown it explodes when
+hits the floor, and then it draws a baloon saying BOOM, and all creatures are
+wiped in a reasonable distance". A bomb's burst draws a comic speech balloon
+saying BOOM for a second (R9, R14).
+
+- **The art** (`src/core/art/balloon.ts`): 24 by 6 cells, the word in strokes
+  (`|_)` B, `/ \` over `\_/` O, `|\/|` M), so no letter is drawn and R3 stands
+  (letters are the creatures'); `.`, `-`, `'` and its blanks in the marker
+  white (`SHOT_FG`), the strokes, sides and tail in fresh splatter's orange
+  (`BOOM_FG`), every glyph a shared one, in `Role.boom` (19, the overlay
+  tier, R5a). The blanks are drawn black over the scene.
+- **The pass** (`src/core/render/boom-look.ts drawBooms`): `session.ts render()`
+  runs it after `typesetFrame` and the door look, page-only like the door look:
+  `tools/size.ts` rule 5 fails a library that holds it. Each `ShotView` row of
+  kind boom (`render/shot-record.ts`, ages 0 to `BOOM_TICKS` − 1) draws one:
+  its tail's tip a cell over the burst point, the whole balloon kept inside
+  the grid (at the edge on the side of a burst out of view) and in the rows
+  over the aim mark's row, `(rows − 1) >> 1`, so the weapon art, its muzzle
+  cell and the aim mark never cut it (a burst that projects lower, thrown
+  down from a ledge, gets it just over that row, its tail down towards the
+  burst). A burst within `PLAYER_RADIUS` of the eye (thrown at the wall or the
+  shut door the player stands against) puts it at the top centre. Past
+  `MAX_RANGE` none is drawn, as no impact mark is. It shows through walls, as
+  a sound carries; every scene actor shows through it; it is written by the
+  shot pass's rules (never in the edge columns, never on a kept cell, listed
+  in the shot pass's written list) and cleared with the shot marks before the
+  next frame. It allocates nothing per frame.
+- **Light and motion:** the burst has no light, flash or shake; only the
+  burst's floor mark, the balloon and the creatures turning red as they die.
+  Each balloon cell is under `FLASH_DELTA` in every palette row (below, Flash
+  safety), and reduced-flash, reduced-motion and mono draw the same cells;
+  mono reads it by shape (R11 needs no new exception).
+- **The tests:** `tests/render/boom-look.test.ts` (its place at point blank, on
+  level ground and thrown down from the balcony on all 17 presets, its cells,
+  colours and role, actors through it, the edges, the short grids, and 10,000
+  calls with no allocation), `tests/replay/flash-check.test.ts`,
+  `tests/tools/size.test.ts` (rule 5), and `tests/e2e/bomb.e2e.test.ts` and
+  `prod.e2e.test.ts` (End-to-end tests, above).
 
 ## The map (revised before Stage 2)
 
@@ -1779,7 +1864,10 @@ copy, the frame goldens, the plane hashes and the R3 lint never see it.
   rows, 0.0410 in mono, and at most 0.0424 in any row (under `?cvd=p`); the
   aim mark is 0.0694 and the shot marks at most 0.0833 (`"`) in every row; the
   fist's brightest cell, its `(` (wood, shade 3), is 0.0306 in colour, 0.0307
-  in mono and at most 0.0313 in any row (under `?cvd=d`; revised before Stage 2, on 2026-11-26, at the user's request). So
+  in mono and at most 0.0313 in any row (under `?cvd=d`; revised before Stage 2, on 2026-11-26, at the user's request); the
+  bomb's, its `(`, at most 0.0311 (under `?cvd=p`); and the BOOM balloon's
+  (revised before Stage 2, on 2026-12-03, at the user's request) at most 0.0694, its white `-` in colour, its
+  orange strokes at most 0.0343 (`(` under `?cvd=d`). So
   all are below `FLASH_DELTA`, and so is every cell they cover or reveal: the
   brightest surface cell is 0.0552 in colour, 0.0560 in mono, and at most
   0.0571 in any row (under `?cvd=d`), and a door cell at most 0.0980 (revised
@@ -1790,6 +1878,13 @@ copy, the frame goldens, the plane hashes and the R3 lint never see it.
   strike, so the headroom check never counts one. `tests/replay/flash-check.test.ts` runs the stress replay with its
   traces at 3840×2160, 7680×4320 and 15360×8640 at DPR 1 (N_thr 9, 3 and 1):
   it PASSes at gain 1, and FAILs with every shot cell a reverse-video `#`.
+  The balloon (revised before Stage 2, on 2026-12-03, at the user's request) on the same monitors and at its
+  header preset, in `bomb-throw` and the point-blank fixture
+  (`tests/fixtures/flash/point-blank.replay.txt`): each PASSes at gain 1
+  and counts what its twin with every balloon cell taken out counts, on the
+  same ticks; with each balloon cell a reverse-video `#` it counts hundreds
+  of transitions and still PASSes (it shows once, for a second), and blinked
+  at 7.5 Hz it FAILs at N_thr 9, 3 and 1.
   At the headroom gain the traces have no margin at N_thr 3 or below, so a
   palette, light or texture change that brightens surfaces re-checks them
   there.
@@ -1883,7 +1978,8 @@ copy, the frame goldens, the plane hashes and the R3 lint never see it.
   view as its posts and lintel; 12 a second, on tick 1545, when that door
   shut again).
 - **The gate** (`npm run flash`): every committed replay (the dry run among
-  them since 2026-11-25, key-doors since 2026-11-28: 510 runs) on every preset in
+  them since 2026-11-25, key-doors since 2026-11-28, bomb-throw since
+  2026-12-03: 561 runs) on every preset in
   colour, mono and reduced-flash, every cell (scene and overlay) against the
   layout's own threshold, at gain 1, and the stress replay at the headroom gain
   too; and the negative control, the stress replay with no governor, which must

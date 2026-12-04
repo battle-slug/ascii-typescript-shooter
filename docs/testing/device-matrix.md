@@ -149,6 +149,15 @@ Revised before Stage 2, on 2026-12-03, at the user's request: the friend's repor
 - [ ] Enter plays again at once, with no start dialog: `HP 100 AR 0`, `KILLS 0`, the creatures at their spawn points, the mech-room door shut again after it was opened.
 - [ ] After a second death, a click on Play again does the same.
 
+## Firefox by hand: the bomb and its BOOM balloon
+
+Revised before Stage 2, on 2026-12-03, at the user's request: "Design explosive weapon, when thrown it explodes when hits the floor, and then it draws a baloon saying BOOM, and all creatures are wiped in a reasonable distance"; the user answered "ok" to every recommendation of the preview (the requirements, R22's eleventh revision). Browser and e2e CI run Chromium and WebKit only, so in Firefox by hand, before each stage gate and after any change to `src/core/render/boom-look.ts`, `src/core/art/balloon.ts`, `src/core/sim/actors.ts` or `src/core/input/controls.ts`:
+
+- [ ] The strip and the start dialog list `4 bomb` right after `3 fist`; 4 shows the bomb in the hand, resting one row low, and Space throws it, the hand swinging as the fist's blow, 20 rounds gone.
+- [ ] Thrown from the start without turning, the bomb bursts on the floor about 8 cells ahead: the lit room's gunner and spitter turn red and die, `KILLS 2`, and a balloon saying BOOM, white edges and an orange word, stands over the burst for about a second, then is gone; no flash, no light, no shake.
+- [ ] Walked into a wall and thrown at it, the balloon stands whole at the top centre for a second, and the player's `HP` does not fall from the burst.
+- [ ] After two throws from the start's 50 rounds the rifle is back in hand with 10, and 4 does nothing.
+
 ## Every browser and device: the two keyboard rates and Shift
 
 Revised before Stage 2, on 2026-11-26, at the user's request: the keyboard turns and strafes slower without Shift, and Shift held gives the full rates. Browser and e2e CI press Shift only in Chromium and WebKit, with Playwright's synthetic key presses, which pass through no OS and no hardware keyboard, so what an OS, a browser or a keyboard does with Shift is checked by hand on each browser and device named below, before each stage gate and after any change to `src/core/input/controls.ts` or `src/web/input/devices.ts`. Use a dev or preview build: on the desktop as above, and on a phone or a tablet through the preview deploy ([preview-deploy.md](preview-deploy.md)) with a hardware keyboard.

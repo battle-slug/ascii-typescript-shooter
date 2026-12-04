@@ -2357,6 +2357,45 @@ The player had died, and nothing on screen said so: the sim ignores a dead playe
 - **The playtest**: a first-time tester who is told nothing dies, says so, and plays again without help.
 - **An idle player dies again** 683 ticks after Play again at the same spot; the falling counter is the cue.
 
+##### The bomb, its throw, burst, blast and BOOM balloon (2026-12-03)
+
+**The request.** The user asked (verbatim):
+
+> Design explosive weapon, when thrown it explodes when hits the floor, and then it draws a baloon saying BOOM, and all creatures are wiped in a reasonable distance
+
+**The user's answers.** Shown a preview page with six choices, the user answered "ok" (2026-12-03), taking every recommendation: BOOM drawn in strokes in a 24×6 comic balloon, white edges, an orange word, its tail at the burst, and no letter, so R3 is unchanged; the page's provisional limit raised from 62,976 B to 62 KB, 63,488 B gzip, the library's 20,480 B untouched (R21); a throw costs 20 rounds of the shared pool, key 4 is refused under 20 rounds, and a throw that leaves under 20 puts the rifle back in hand; a blast radius of 4 cells; no shielding: every live creature within the radius dies, walls, doors, sills and steps or not, with no line-of-sight test, the drop-reach rule restated for it (the crowd pen's creatures can now die, and their drops can never be taken); and no fireball, light or shake: the burst's floor mark, the balloon, and the creatures turning red as they die. Settled in the design without asking: key 4 then Space; a falling toss that never rises above the eye, to the feet of the creature the rifle's autoaim is on; a burst only on a floor, a wall, a shut door or a step up dropping it at the foot; it never hurts the player; the balloon for 1 s, through walls, under every actor, kept whole, over the aim mark's row, at the top centre at point blank; the fist's swing as the throw; the bomb in flight drawn as any projectile; the name `bomb`, `4 bomb` in the key list; no bomb count, no low-ammo hint for key 4 and no spoken line (R22's eleventh revision has the answers and the options declined).
+
+**What changed** (each commit with its tests and the requirement text it revised):
+- `f201e36` the five constants (`tuning.ts`): `BOMB_PERIOD_TICKS` 60, `BOMB_AMMO` 20, `BOMB_SPEED` 0.2, `BOMB_FALL` 0.0125 and `BOMB_RADIUS` 4, after `FIST_REACH` in `TUNING`, so the session goldens' `tuning=` line moved once, 3341bc58 to a38efc13 (`0a1befe` re-blessed it alone, line 4 of 4 files).
+- `ddb0944` `Role.boom` (19), in the overlay tier, its glyphs shared ones (R5a).
+- `17d7a42` the sim (`sim/actors.ts`): selection from 20 rounds, the throw (`fromPlayer` 2, from the eye, no damage, the start vz to the target's feet and never upward, 20 rounds, the 60-tick cooldown, no muzzle light, a noise), the fall (`BOMB_FALL` faster each tick; a wall, shut door, riser or the grid's edge drops it at the foot), the burst on a floor, `blast()` (every live creature within 4 cells through `damageCreature`, then a noise; never the player); the shot record's toss and boom (kinds 6 and 7, `BOOM_TICKS`); no new encoded byte, `SIM_STATE_VERSION` 3 and `SNAPSHOT_VERSION` 7 kept (R9, R24).
+- `f5a4d2b` `intent=v5`, written only when a tick selects 4.
+- `191b35e` key 4, and `4 bomb` in the legend and the dialog after `3 fist` (R22).
+- `5cec586` the page's limit, 63,488 B, with its test, README and R21.
+- `0728428` the bomb in the hand (`art/weapons/bomb.ts`, the four sizes), its throw the fist's blow.
+- `04801ec` the balloon (`art/balloon.ts`, `render/boom-look.ts`), a page-only pass after `typesetFrame`, kept out of the library by `tools/size.ts` rule 5 (R9, R11, R14, R21).
+- `06c9bdc` `bomb-throw`, the one committed stream that throws (seed 42, 360 ticks, `intent=v5`: bursts on 41 and 279, 4 kills), with its hash file.
+- `2ba17ee` the balloon under the flash step in every palette row, and the point-blank throw as a flash fixture (`tests/fixtures/flash/point-blank.replay.txt`).
+- `47c4926` the drop-reach rule restated, and the bomb survey on every level: every throw from where the player can stand bursts on a floor the player can reach.
+- `b840caf` the e2e tests (`tests/e2e/bomb.e2e.test.ts`, and the balloon in production in `prod.e2e.test.ts`).
+- `884c8fa` nine e2e mutants for the bomb, 91 in all.
+- `2a3964b` two comments that still counted three weapons (`render/hit-record.ts`, `tuning.ts`).
+- This record, with `docs/agents.md`, the README's keys, R22's eleventh revision and a Key Decisions bullet, `docs/testing/e2e.md`, the playtest protocol's key list and the device matrix's Firefox items.
+
+**Measured.** The page is 63,281 B gzip -9 (54,788 B brotli 11), 207 B under 63,488 B; the library 20,098 B, 382 B under 20,480 B, with no map, door or balloon module in it (`node tools/size.ts`). The balloon's brightest cell is its white `-`, 0.0694 in colour, its orange strokes at most 0.0343 (`(` under `?cvd=d`), and the bomb in the hand at most 0.0311 (`(` under `?cvd=p`), all under `FLASH_DELTA`. The bomb survey (`tests/level/drop-reach.test.ts`, 180 yaws): on the shipped level bombs burst on all 1,844 cells the player can reach and on no other, 200 of them below a ledge the bomb fell over; on the other three levels on every reachable cell and on no other.
+
+**The new economy.** On the shipped level all 26 creatures can now die, so drops add at most 260 rounds. The crowd pen's 7, behind a sill no line of fire and no thrown bomb crosses, die only to a blast from a burst within 3 cells of the pen (92 cells of its room and its two doorways reach its 24 interior cells), and their 70 rounds can never be taken; `KILLS` then counts creatures the player may never have seen. The economy recorded above with the ammo's look (19 of the 26, 190 rounds) stands as it was then.
+
+**The checks at the end.** Under `caffeinate -i`, on this tree: `npm run typecheck` clean; `npm run gen:check`, the 5 generated files up to date; `npm run build`, then `npm run dist-check` clean and `node tools/size.ts` within both limits (the page byte for byte the one built at the e2e mutants' commit); `npm run alloc-check`, 11 of 11 cases with no minor GC (stress-arena's +20,272, +31,600 and +31,896 B at 60, 120 and 30 Hz the most, limit 65,536 B); the browser projects, Chromium and WebKit, 1,166 tests in 58 files (161 s); `npm run test:e2e`, both engines, 386 tests in 46 files (474 s); `npm run flash`, WARN as before (exit 3), 561 runs, every WARN the stress replay's at the headroom gain, bomb-throw's 51 runs PASS at gain 1 (291 s); `npm run e2e:mutants`, run at the mutants' commit and on no changed code since, the baseline's 59 named tests passing and 91 of 91 mutants killed in Chromium (389 s) and in WebKit (226 s); and `npm test`, 3,792 of 3,792, at the comments' commit and again on this tree.
+
+**Follow-ups:**
+- **Key 4 refused in silence:** at 6 to 19 rounds a press of 4 does nothing, and nothing on screen says why (the `LOW AMMO` box shows at 1 to 5 rounds and speaks of key 2). A hint such as `4 needs 20` would be the user's new choice, with its own bytes.
+- **The size budget:** 207 B are left under 63,488 B (the design's build left 276 B; the balloon's own writer, which keeps the shot pass's `put` as it was for the allocation check, costs the rest).
+- **The balloon under the `HP` counter:** a near burst out of view to the left clamps the balloon to the grid's left edge, where its top rows can lie partly under the `HP n AR n` counter at the view's top left; a point-blank balloon is centred, clear of it.
+- **The pen's drops:** 70 rounds a player can never take, and the kills of creatures behind a sill. A blast that spared what the player cannot reach would need a map of the player's reach in the game.
+- **A throw falls short** of a creature beyond 7.9 cells or up on a raised floor (the toss never rises); in flight the bomb looks like a shell or a spit (`*`, `@`).
+- **Firefox by hand** (`docs/testing/device-matrix.md`), and the playtest: whether a first-time tester reads the balloon and finds key 4.
+
 #### Phase 2: Stage 2 "Structure and feedback". Estimate 8–10 days, plus the gate.
 
 Origin R22 Stage 2 scope: R1 edges (revised before Stage 2, on 2026-11-28, at the user's request: but the door frames, which moved to Stage 1 with R7); R4 (size slots, glitch effect, placeholder close-up art; revised before Stage 2, on 2026-11-24, at the user's request: the size slots and the close-up art moved to Stage 1, and the glitch effect stays); R7 (revised before Stage 2, on 2026-11-28, at the user's request: moved to Stage 1, task 2.3); R9 (the rest: splatter, debris, the weapon's muzzle-flash frames, its lowering for the lock-on target and warnings, the lower or hide option; revised before Stage 2, when the art, its recoil, the aim mark and the shot traces moved to Stage 1, and on 2026-11-24 the red hit too); R14 (reduced-flash setting).
