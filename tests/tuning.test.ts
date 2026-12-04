@@ -60,7 +60,7 @@ describe('tuning', () => {
   it('the bomb’s period runs past every other weapon’s by at least the throw’s frames (the fist’s blow, WEAPON_KICK), so no other weapon’s cooldown plays a throw', () => {
     // With the bomb in hand the overlay plays the throw at sinceShot = BOMB_PERIOD_TICKS − cooldown (session.ts
     // overlayFrameInto); a cooldown another weapon left is at most its period, so it lands past the blow's last frame.
-    const blow = WEAPON_KICK[3] as Uint8Array;
+    const blow = WEAPON_KICK[4] as Uint8Array;
     expect(blow.length).toBe(12);
     const others = Math.max(T.RIFLE_PERIOD_TICKS, T.LAUNCHER_PERIOD_TICKS, T.FIST_PERIOD_TICKS);
     expect(T.BOMB_PERIOD_TICKS - others).toBeGreaterThanOrEqual(blow.length);

@@ -66,8 +66,8 @@ export interface Typesetter {
  * selected weapon, the shared fire cooldown, the muzzle count, the strike bit) and from its shot record (in the
  * snapshot), so a re-render or a restore draws the same frame:
  * - weapon: the selected weapon, 1 the rifle, 2 the launcher, 3 the fist or 4 the bomb; 0 draws none (the dev bakeoff);
- * - sinceShot: frames since the weapon's own shot or strike, the kick's index (typeset/weapon.ts WEAPON_KICK); −1 for
- *   none (the weapon at rest, WEAPON_REST);
+ * - sinceShot: frames since the weapon's own shot, strike or throw, the kick's index (typeset/weapon.ts WEAPON_KICK); −1
+ *   for none (the weapon at rest, WEAPON_REST);
  * - wait: ticks of the shared fire cooldown above the selected weapon's period (lowered by up to h − 2 rows);
  * - aim: 1 draws the aim mark (typeset/aim.ts); 0 in the dev bakeoff, whose reticle stands in;
  * - shots: the player's recent shots for this typeset (render/shot-record.ts fillShotView), which the shot pass

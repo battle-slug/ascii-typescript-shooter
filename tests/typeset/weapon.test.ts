@@ -9,9 +9,18 @@
 // blow at full height for 8 ticks, the recoil 2 rows down for 4, then at rest
 // again. The guns rest where they always have, so no frame that draws them
 // changes.
+//
+// Weapon 4 is the bomb (requirements R9 and R24, at the user's request:
+// "Design explosive weapon, when thrown it explodes when hits the floor, and
+// then it draws a baloon saying BOOM, and all creatures are wiped in a
+// reasonable distance"), in stone. It rests a row down as the fist does, and
+// its throw is the fist's blow, one table: the whole art, the bomb still in
+// the hand, at full height for 8 ticks, 2 rows down for 4, then at rest. It
+// fits the guns' size boxes, so no weapon size moves.
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { BOMB_ART } from '../../src/core/art/weapons/bomb.ts';
 import { FIST_ART } from '../../src/core/art/weapons/fist.ts';
 import { LAUNCHER_ART } from '../../src/core/art/weapons/launcher.ts';
 import { RIFLE_ART } from '../../src/core/art/weapons/rifle.ts';
@@ -24,7 +33,7 @@ import { solveLayout } from '../../src/core/layout/solve.ts';
 import { DEFAULT_RENDER_OPTIONS, optionBits, withOptions } from '../../src/core/options.ts';
 import { createShotView } from '../../src/core/render/contracts.ts';
 import { cellLuminance, lumaForOptionBits, maxSurfaceLuminance } from '../../src/core/replay/flash-check.ts';
-import { FIST_PERIOD_TICKS, FLASH_DELTA, LAUNCHER_PERIOD_TICKS, LAYOUT_HINT_COLS, MAX_TICKS_PER_FRAME, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
+import { BOMB_PERIOD_TICKS, FIST_PERIOD_TICKS, FLASH_DELTA, LAUNCHER_PERIOD_TICKS, LAYOUT_HINT_COLS, MAX_TICKS_PER_FRAME, RIFLE_PERIOD_TICKS } from '../../src/core/tuning.ts';
 import { EDGE_MARK_FG, EDGE_MARK_FLAGS, EDGE_MARK_LEFT, EDGE_MARK_RIGHT } from '../../src/core/typeset/edge-mark.ts';
 import * as barrel from '../../src/core/typeset/index.ts';
 import { CVD_KINDS, Family, SHADES, THREAT_PRESETS } from '../../src/core/typeset/palette.gen.ts';
@@ -38,11 +47,12 @@ const SMALL = 2;
 const TINY = 3;
 const NONE = -1;
 const glyphOf = (ch: string): number => ch.charCodeAt(0) - 0x20;
-const ART = [null, RIFLE_ART, LAUNCHER_ART, FIST_ART] as const;
-/** Each weapon's palette family, by weapon id: the rifle metal, the launcher tech, the fist wood. */
-const FAMILY = [-1, Family.metal, Family.tech, Family.wood] as const;
-const WEAPONS = [1, 2, 3] as const;
+const ART = [null, RIFLE_ART, LAUNCHER_ART, FIST_ART, BOMB_ART] as const;
+/** Each weapon's palette family, by weapon id: the rifle metal, the launcher tech, the fist wood, the bomb stone. */
+const FAMILY = [-1, Family.metal, Family.tech, Family.wood, Family.stone] as const;
+const WEAPONS = [1, 2, 3, 4] as const;
 const FIST = 3;
+const BOMB = 4;
 /** A grid of each size, largest first (weaponSize: large, medium, small, tiny). */
 const GRID_OF_SIZE: readonly (readonly [number, number])[] = [[60, 65], [106, 30], [100, 22], [106, 10]];
 /** A size's stored rows (one string, a row a line) padded back to the widest with as many spaces on each side (tests/art/weapons.test.ts holds the art to that rule). */
@@ -71,14 +81,14 @@ interface FixturePiece {
 const FIXTURE: readonly FixturePiece[] = (JSON.parse(readFileSync(new URL('../fixtures/weapon/pieces.json', import.meta.url), 'utf8')) as { pieces: FixturePiece[] }).pieces;
 
 const NO_SHOTS = createShotView(0);
-const frame = (weapon: 0 | 1 | 2 | 3, o: Partial<OverlayFrame> = {}): OverlayFrame => ({ weapon, sinceShot: -1, wait: 0, aim: 0, shots: NO_SHOTS, ...o });
+const frame = (weapon: 0 | 1 | 2 | 3 | 4, o: Partial<OverlayFrame> = {}): OverlayFrame => ({ weapon, sinceShot: -1, wait: 0, aim: 0, shots: NO_SHOTS, ...o });
 
 /**
- * The fist's pose by frames since its strike (OverlayFrame.sinceShot), as the rows the art sits down inside its
- * footprint: the blow at full height for ticks 0-7, the recoil 2 rows down for 8-11, at rest 1 row down from 12, and
- * with no strike (−1).
+ * The fist's pose by frames since its strike (OverlayFrame.sinceShot), and the bomb's by frames since its throw (the
+ * same blow), as the rows the art sits down inside its footprint: the blow at full height for ticks 0-7, the recoil 2
+ * rows down for 8-11, at rest 1 row down from 12, and with no strike or throw (−1).
  */
-const fistPose = (since: number): number => (since >= 0 && since <= 7 ? 0 : since >= 8 && since <= 11 ? 2 : 1);
+const blowPose = (since: number): number => (since >= 0 && since <= 7 ? 0 : since >= 8 && since <= 11 ? 2 : 1);
 
 /** A piece's at-rest footprint drawn at (c0, r0): in each column, its first ink row down to the bottom row, as "col,row". */
 function footprintOf(p: WeaponPiece, c0: number, r0: number, drop = 0): Set<string> {
@@ -124,7 +134,7 @@ const LUMA_ROWS: readonly (readonly [string, Float64Array])[] = [
 ];
 
 describe('the compiled art', () => {
-  it('WEAPON_SIZES: large, medium, small and tiny, each (height, the widest weapon’s width), taken over every weapon: unchanged by the fist', () => {
+  it('WEAPON_SIZES: large, medium, small and tiny, each (height, the widest weapon’s width), taken over every weapon: unchanged by the fist and the bomb', () => {
     expect(WEAPON_SIZES.map((s) => [s.name, s.h, s.w])).toEqual([
       ['large', 12, 22],
       ['medium', 8, 24],
@@ -132,14 +142,14 @@ describe('the compiled art', () => {
       ['tiny', 4, 12],
     ]);
     for (const [i, s] of WEAPON_SIZES.entries()) {
-      const all = [RIFLE_ART, LAUNCHER_ART, FIST_ART].map((art) => artRows(art[SIZE_NAMES[i]!]));
+      const all = [RIFLE_ART, LAUNCHER_ART, FIST_ART, BOMB_ART].map((art) => artRows(art[SIZE_NAMES[i]!]));
       expect(s.h).toBe(Math.max(...all.map((rows) => rows.length)));
       expect(s.w).toBe(Math.max(...all.map((rows) => rows[0]!.length)));
     }
   });
 
-  it('three weapons, four pieces each, every piece inside its size: its height, no wider', () => {
-    expect(WEAPON_PIECES).toHaveLength(4);
+  it('four weapons, four pieces each, every piece inside its size: its height, no wider', () => {
+    expect(WEAPON_PIECES).toHaveLength(5);
     for (const weapon of WEAPONS) {
       expect(WEAPON_PIECES[weapon], `weapon ${weapon}`).toHaveLength(SIZE_NAMES.length);
       for (const [i, p] of WEAPON_PIECES[weapon]!.entries()) {
@@ -147,14 +157,16 @@ describe('the compiled art', () => {
         expect(p.w, `weapon ${weapon} ${SIZE_NAMES[i]}`).toBeLessThanOrEqual(WEAPON_SIZES[i]!.w);
       }
     }
-    // The fist: 20×12, 16×8, 14×6 and 12×4.
+    // The fist and the bomb, in the fist's hand: 20×12, 16×8, 14×6 and 12×4.
     expect(WEAPON_PIECES[FIST]!.map((p) => [p.w, p.h])).toEqual([[20, 12], [16, 8], [14, 6], [12, 4]]);
+    expect(WEAPON_PIECES[BOMB]!.map((p) => [p.w, p.h])).toEqual([[20, 12], [16, 8], [14, 6], [12, 4]]);
   });
 
-  it('the R21 size gate counts the fist: the typeset barrel re-exports WEAPON_PIECES, the fist its weapon 3', () => {
+  it('the R21 size gate counts the fist and the bomb: the typeset barrel re-exports WEAPON_PIECES, the fist its weapon 3, the bomb its weapon 4', () => {
     expect(barrel.WEAPON_PIECES).toBe(WEAPON_PIECES);
     expect(barrel.WEAPON_SIZES).toBe(WEAPON_SIZES);
     expect(barrel.WEAPON_PIECES[FIST]).toHaveLength(SIZE_NAMES.length);
+    expect(barrel.WEAPON_PIECES[BOMB]).toHaveLength(SIZE_NAMES.length);
   });
 
   it('each piece is its art padded back: glyph = ASCII − 0x20, the paint, and each column’s top ink row', () => {
@@ -192,7 +204,7 @@ describe('the compiled art', () => {
     }
   });
 
-  it('paints in the scenery families only, never reverse: the rifle metal, the launcher tech, the fist wood', () => {
+  it('paints in the scenery families only, never reverse: the rifle metal, the launcher tech, the fist wood, the bomb stone', () => {
     const scenery = new Set(ROLE_RULES.weapon.families);
     expect([...scenery].sort()).toEqual(['metal', 'stone', 'tech', 'wood']);
     for (const weapon of WEAPONS) for (const p of WEAPON_PIECES[weapon]!) for (const fg of p.fg) if (fg !== 0) expect(fg >> 2, `weapon ${weapon}`).toBe(FAMILY[weapon]);
@@ -211,6 +223,22 @@ describe('the compiled art', () => {
       // Every size draws the seam and the knuckles, from the fist's glyphs only.
       expect(fgOf.has(';') && fgOf.has('('), SIZE_NAMES[i]).toBe(true);
       for (const ch of fgOf.keys()) expect("(_)/|\\';".includes(ch) || ch === ' ', `${SIZE_NAMES[i]} ${JSON.stringify(ch)}`).toBe(true);
+    }
+  });
+
+  it('the bomb’s paint: stone, the `;` of its top, its fuse and its sleeve’s seam at shade 1 (fg 1), every other glyph at shade 3 (fg 3), a blank fg 0', () => {
+    expect([Family.stone * SHADES + 1, Family.stone * SHADES + SHADES - 1]).toEqual([1, 3]);
+    for (const [i, p] of WEAPON_PIECES[BOMB]!.entries()) {
+      const fgOf = new Map<string, Set<number>>();
+      for (let k = 0; k < p.h * p.w; k++) {
+        const ch = String.fromCharCode(0x20 + p.glyph[k]!);
+        fgOf.set(ch, (fgOf.get(ch) ?? new Set()).add(p.fg[k]!));
+      }
+      for (const [ch, fgs] of fgOf) expect([...fgs], `${SIZE_NAMES[i]} ${JSON.stringify(ch)}`).toEqual([ch === ' ' ? 0 : ch === ';' ? 1 : 3]);
+      // Every size draws the bomb's top `.-;;-.`, the knuckles and the seam, from the bomb's glyphs only (the fist's,
+      // with `.` and `-`).
+      expect(['.', '-', '(', ';'].every((ch) => fgOf.has(ch)), SIZE_NAMES[i]).toBe(true);
+      for (const ch of fgOf.keys()) expect(".-(_)/|\\';".includes(ch) || ch === ' ', `${SIZE_NAMES[i]} ${JSON.stringify(ch)}`).toBe(true);
     }
   });
 
@@ -249,6 +277,21 @@ describe('the compiled art', () => {
     }
     expect(brightest.L).toBeCloseTo(0.0313, 4);
     expect(brightest.at).toBe('cvd d (');
+  });
+
+  it('the bomb is flash-safe by construction: every cell under FLASH_DELTA in every palette row, its brightest 0.0311, `(` under ?cvd=p', () => {
+    let brightest = { L: 0, at: '' };
+    for (const [label, Y] of LUMA_ROWS) {
+      for (const [i, p] of WEAPON_PIECES[BOMB]!.entries()) {
+        expect(lumFailures(`bomb ${SIZE_NAMES[i]}`, p, label, Y)).toEqual([]);
+        for (let k = 0; k < p.h * p.w; k++) {
+          const L = coverage(p.glyph[k]!) * (Y[p.fg[k]!] ?? 0);
+          if (L > brightest.L) brightest = { L, at: `${label} ${String.fromCharCode(0x20 + p.glyph[k]!)}` };
+        }
+      }
+    }
+    expect(brightest.L).toBeCloseTo(0.0311, 4);
+    expect(brightest.at).toBe('cvd p (');
   });
 
   it('negative control: one fist cell painted marker white is over FLASH_DELTA in every palette row, and named', () => {
@@ -429,33 +472,36 @@ describe('placement', () => {
     ['113x10', 113, 10],
   ];
 
-  it.each(FIST_GRIDS)('the fist on %s (%i×%i), at rest, in the blow and in the recoil: its at-rest footprint, centred, below the aim cells, never in an edge-mark column', (_id, cols, rows) => {
+  it.each(FIST_GRIDS)('the fist and the bomb on %s (%i×%i), at rest, in the blow and in the recoil: the at-rest footprint, centred, below the aim cells, never in an edge-mark column', (_id, cols, rows) => {
     const size = weaponSize(cols, rows);
     expect(size).toBeGreaterThanOrEqual(0);
-    const p = WEAPON_PIECES[FIST]![size]!;
-    const r0 = rows - p.h;
-    const c0 = (cols - p.w) >> 1;
-    const footprint = footprintOf(p, c0, r0);
-    for (const since of [-1, 0, 7, 8, 11, 12, FIST_PERIOD_TICKS - 1]) {
-      const ov = drawn(cols, rows, frame(FIST, { sinceShot: since }));
-      const cells = weaponCells(ov);
-      expect(cells, `since ${since}`).toEqual(footprint);
-      for (const k of cells) {
-        const [c, r] = k.split(',').map(Number) as [number, number];
-        expect(c).toBeGreaterThan(0);
-        expect(c).toBeLessThan(cols - 1);
-        expect(r).toBeGreaterThan(rows >> 1); // below both aim rows and the aim mark's row
+    for (const [weapon, period] of [[FIST, FIST_PERIOD_TICKS], [BOMB, BOMB_PERIOD_TICKS]] as const) {
+      const p = WEAPON_PIECES[weapon]![size]!;
+      const r0 = rows - p.h;
+      const c0 = (cols - p.w) >> 1;
+      const footprint = footprintOf(p, c0, r0);
+      for (const since of [-1, 0, 7, 8, 11, 12, period - 1]) {
+        const ov = drawn(cols, rows, frame(weapon, { sinceShot: since }));
+        const cells = weaponCells(ov);
+        expect(cells, `weapon ${weapon} since ${since}`).toEqual(footprint);
+        for (const k of cells) {
+          const [c, r] = k.split(',').map(Number) as [number, number];
+          expect(c).toBeGreaterThan(0);
+          expect(c).toBeLessThan(cols - 1);
+          expect(r).toBeGreaterThan(rows >> 1); // below both aim rows and the aim mark's row
+        }
+        // The art's top row (the fist's knuckles, the bomb's fuse) on the aim column cols >> 1: on the footprint's top
+        // row in the blow, a row below it otherwise.
+        const top = r0 + blowPose(since);
+        expect(texel(ov, cols >> 1, top).glyph, `weapon ${weapon} since ${since}`).not.toBe(0);
+        expect(texel(ov, cols >> 1, r0 - 1).role).toBe(Role.empty);
       }
-      // The knuckles on the aim column cols >> 1: on the footprint's top row in the blow, a row below it otherwise.
-      const knuckles = r0 + fistPose(since);
-      expect(texel(ov, cols >> 1, knuckles).glyph, `since ${since}`).not.toBe(0);
-      expect(texel(ov, cols >> 1, r0 - 1).role).toBe(Role.empty);
+      // The top row: at least ceil(2·rows/3), or rows − 4 on 9–11 rows.
+      expect(r0).toBeGreaterThanOrEqual(rows >= 9 && rows <= 11 ? rows - 4 : Math.ceil((2 * rows) / 3));
     }
-    // The top row: at least ceil(2·rows/3), or rows − 4 on 9–11 rows.
-    expect(r0).toBeGreaterThanOrEqual(rows >= 9 && rows <= 11 ? rows - 4 : Math.ceil((2 * rows) / 3));
   });
 
-  it('the fist’s placement covers the sizes: the 17 presets large, medium and small, the short grids tiny', () => {
+  it('the fist’s and the bomb’s placement covers the sizes: the 17 presets large, medium and small, the short grids tiny', () => {
     const sizes = FIST_GRIDS.map(([id, cols, rows]) => `${id} ${SIZE_NAMES[weaponSize(cols, rows)] ?? 'none'}`);
     expect(sizes.filter((s) => s.endsWith('large'))).toHaveLength(6);
     expect(sizes.filter((s) => s.endsWith('medium'))).toHaveLength(10);
@@ -487,11 +533,14 @@ function kickFailures(name: string, kick: ArrayLike<number>, rest: number, h: nu
 }
 
 describe('the kick: inside the fixed footprint', () => {
-  it('the tables: the rifle 1 row for 2 frames, the launcher 2 rows for 2 frames then 1 row for 2, the fist at full height for 8 (the blow) then 2 rows for 4 (the recoil); at rest the guns 0 rows, the fist 1', () => {
-    expect(WEAPON_KICK.map((k) => [...k])).toEqual([[], [1, 1], [2, 2, 1, 1], [0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2]]);
-    expect([...WEAPON_REST]).toEqual([0, 0, 0, 1]);
+  it('the tables: the rifle 1 row for 2 frames, the launcher 2 rows for 2 frames then 1 row for 2, the fist and the bomb at full height for 8 (the blow, the throw) then 2 rows for 4 (the recoil); at rest the guns 0 rows, the fist and the bomb 1', () => {
+    const blow = [0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2];
+    expect(WEAPON_KICK.map((k) => [...k])).toEqual([[], [1, 1], [2, 2, 1, 1], blow, blow]);
+    expect([...WEAPON_REST]).toEqual([0, 0, 0, 1, 1]);
     // The guns rest where they always have, so no frame that draws them (no golden) changes.
     expect([WEAPON_REST[1], WEAPON_REST[2]]).toEqual([0, 0]);
+    // The bomb's throw is the fist's blow, one table, so the two cannot drift apart.
+    expect(WEAPON_KICK[BOMB]).toBe(WEAPON_KICK[FIST]);
   });
 
   it('every kick and rest stays inside the footprint: 0 to h − 2 rows of the shortest piece, never a rise past its top', () => {
@@ -505,7 +554,7 @@ describe('the kick: inside the fixed footprint', () => {
     expect(kickFailures('weapon 3', Uint8Array.of(0, 3), 1, 4)).toEqual(['weapon 3 since 1: 3 rows, more than 2: fewer than its top 2 rows show']);
   });
 
-  it.each([[1, RIFLE_PERIOD_TICKS], [2, LAUNCHER_PERIOD_TICKS], [3, FIST_PERIOD_TICKS]] as const)('weapon %i: every frame since its shot has the at-rest footprint, the art moved down by the kick, blanks on top', (weapon, period) => {
+  it.each([[1, RIFLE_PERIOD_TICKS], [2, LAUNCHER_PERIOD_TICKS], [3, FIST_PERIOD_TICKS], [4, BOMB_PERIOD_TICKS]] as const)('weapon %i: every frame since its shot, strike or throw has the at-rest footprint, the art moved down by the kick, blanks on top', (weapon, period) => {
     for (const [cols, rows] of GRID_OF_SIZE) {
       const s = sequence(cols, rows);
       const rest = s.draw(frame(weapon));
@@ -542,18 +591,18 @@ describe('the kick: inside the fixed footprint', () => {
     expect(texel(kicked, 30, r0 + 1).glyph).toBe(texel(at, 30, r0).glyph);
   });
 
-  it('the fist’s poses by sinceShot, at every size: the blow at full height 0-7, the recoil 2 rows down 8-11, at rest 1 row down from 12 and at −1; one footprint throughout', () => {
-    const sinces = [-1, ...Array.from({ length: FIST_PERIOD_TICKS + 21 }, (_, i) => i), 100, 255];
+  it.each([['fist', FIST, FIST_PERIOD_TICKS], ['bomb', BOMB, BOMB_PERIOD_TICKS]] as const)('the %s’s poses by sinceShot, at every size: the blow at full height 0-7, the recoil 2 rows down 8-11, at rest 1 row down from 12 and at −1; one footprint throughout', (_name, weapon, period) => {
+    const sinces = [-1, ...Array.from({ length: period + 21 }, (_, i) => i), 100, 255];
     for (const [cols, rows] of GRID_OF_SIZE) {
-      const p = WEAPON_PIECES[FIST]![weaponSize(cols, rows)]!;
+      const p = WEAPON_PIECES[weapon]![weaponSize(cols, rows)]!;
       const r0 = rows - p.h;
       const c0 = (cols - p.w) >> 1;
       const footprint = footprintOf(p, c0, r0);
       for (const since of sinces) {
-        const ov = drawn(cols, rows, frame(FIST, { sinceShot: since }));
+        const ov = drawn(cols, rows, frame(weapon, { sinceShot: since }));
         const at = `${cols}×${rows} since ${since}`;
         expect(weaponCells(ov), at).toEqual(footprint);
-        const k = fistPose(since);
+        const k = blowPose(since);
         for (let c = 0; c < p.w; c++) {
           for (let r = p.top[c]!; r < p.h; r++) {
             const src = r - k;
@@ -599,6 +648,41 @@ describe('the kick: inside the fixed footprint', () => {
     expect(runs).toEqual([[0, 8], [2, 4], [1, 8]]);
     for (const [, ticks] of runs) expect(ticks).toBeGreaterThan(MAX_TICKS_PER_FRAME);
   });
+
+  it('the throw shows the whole bomb, the bomb still in the hand; at rest each column’s top footprint cell is an opaque blank, a dark rim above the fuse', () => {
+    for (const [cols, rows] of GRID_OF_SIZE) {
+      const p = WEAPON_PIECES[BOMB]![weaponSize(cols, rows)]!;
+      const r0 = rows - p.h;
+      const c0 = (cols - p.w) >> 1;
+      const thrown = drawn(cols, rows, frame(BOMB, { sinceShot: 0 }));
+      const rest = drawn(cols, rows, frame(BOMB));
+      for (let c = 0; c < p.w; c++) {
+        for (let r = p.top[c]!; r < p.h; r++) expect(texel(thrown, c0 + c, r0 + r).glyph, `${cols}×${rows} throw (${c}, ${r})`).toBe(p.glyph[r * p.w + c]);
+        expect(texel(rest, c0 + c, r0 + p.top[c]!), `${cols}×${rows} rest, column ${c}`).toEqual({ glyph: 0, fg: 0, role: Role.weapon, flags: WEAPON_FLAGS });
+      }
+      // In the throw the aim column's top cell (the muzzle cell) is the fuse's `'`, or at the tiny size, which has no
+      // fuse, the `;` of the bomb's top; a row down at rest, two in the recoil.
+      const recoil = drawn(cols, rows, frame(BOMB, { sinceShot: 8 }));
+      const mid = cols >> 1;
+      expect(texel(thrown, mid, r0).glyph, `${cols}×${rows}`).toBe(glyphOf(p.h === 4 ? ';' : "'"));
+      expect(texel(thrown, mid, r0).glyph).toBe(p.glyph[p.w >> 1]);
+      expect(texel(rest, mid, r0 + 1).glyph).toBe(texel(thrown, mid, r0).glyph);
+      expect(texel(recoil, mid, r0 + 2).glyph).toBe(texel(thrown, mid, r0).glyph);
+      expect([texel(rest, mid, r0).glyph, texel(recoil, mid, r0).glyph, texel(recoil, mid, r0 + 1).glyph]).toEqual([0, 0, 0]);
+    }
+  });
+
+  it(`each pose of the bomb’s throw lasts more than MAX_TICKS_PER_FRAME (${MAX_TICKS_PER_FRAME}) ticks of its ${BOMB_PERIOD_TICKS}, so a throw shows all three at 60 Hz, at 30 Hz and at a 3-tick catch-up`, () => {
+    const runs: [pose: number, ticks: number][] = [];
+    for (let since = 0; since < BOMB_PERIOD_TICKS; since++) {
+      const k = WEAPON_KICK[BOMB]![since] ?? WEAPON_REST[BOMB]!;
+      const last = runs[runs.length - 1];
+      if (last !== undefined && last[0] === k) last[1]++;
+      else runs.push([k, 1]);
+    }
+    expect(runs).toEqual([[0, 8], [2, 4], [1, BOMB_PERIOD_TICKS - 12]]);
+    for (const [, ticks] of runs) expect(ticks).toBeGreaterThan(MAX_TICKS_PER_FRAME);
+  });
 });
 
 describe('the lower and raise: a subset of the footprint, at least the top 2 rows showing', () => {
@@ -631,17 +715,19 @@ describe('the lower and raise: a subset of the footprint, at least the top 2 row
     }
   });
 
-  it('the fist lowered by min(h − 2, wait) keeps its rest pose: the footprint moved down, the art a row below its top, the knuckles always shown', () => {
+  // The Session never lowers the bomb (no cooldown runs above its period, the longest: tests/session/bomb-view.test.ts),
+  // but the pass lowers whatever weapon its frame holds a wait for, the bomb as the fist.
+  it.each([['fist', FIST, 'the knuckles'], ['bomb', BOMB, 'its top row']] as const)('the %s lowered by min(h − 2, wait) keeps its rest pose: the footprint moved down, the art a row below its top, %s always shown', (_name, weapon, _top) => {
     for (const [cols, rows] of GRID_OF_SIZE) {
       const s = sequence(cols, rows);
-      const rest = s.draw(frame(FIST));
-      const p = WEAPON_PIECES[FIST]![weaponSize(cols, rows)]!;
+      const rest = s.draw(frame(weapon));
+      const p = WEAPON_PIECES[weapon]![weaponSize(cols, rows)]!;
       const r0 = rows - p.h;
       const c0 = (cols - p.w) >> 1;
-      const k = WEAPON_REST[FIST]!;
+      const k = WEAPON_REST[weapon]!;
       let last = rest.size + 1;
       for (let wait = 0; wait <= LAUNCHER_PERIOD_TICKS; wait++) {
-        const cells = s.draw(frame(FIST, { wait }));
+        const cells = s.draw(frame(weapon, { wait }));
         const d = Math.min(p.h - 2, wait);
         for (const key of cells) expect(rest.has(key), `${cols}×${rows} wait ${wait}: ${key} outside the footprint`).toBe(true);
         expect(cells.size).toBeLessThanOrEqual(last);
@@ -654,7 +740,7 @@ describe('the lower and raise: a subset of the footprint, at least the top 2 row
             expect([t.glyph, t.fg], `${cols}×${rows} wait ${wait} (${c}, ${r})`).toEqual(src >= p.top[c]! ? [p.glyph[src * p.w + c], p.fg[src * p.w + c]] : [0, 0]);
           }
         }
-        // The knuckles (the art's top row, in the aim column) are drawn, at most on the bottom row.
+        // The art's top row in the aim column (the fist's knuckles, the bomb's fuse) is drawn, at most on the bottom row.
         expect(r0 + k + d).toBeLessThanOrEqual(rows - 1);
         expect(texel(s.ov, cols >> 1, r0 + k + d).glyph).toBe(p.glyph[p.w >> 1]);
       }
@@ -703,8 +789,8 @@ describe('across frames', () => {
     expect(s.ov.gpu).toEqual(drawn(60, 65, frame(2)).gpu);
     expect(s.draw(frame(1))).toEqual(rifle);
     expect(s.ov.gpu).toEqual(drawn(60, 65, frame(1)).gpu);
-    // To the fist and back, through a blow: each frame only the weapon in hand.
-    for (const f of [frame(FIST), frame(FIST, { sinceShot: 0 }), frame(2, { sinceShot: 0 }), frame(FIST, { sinceShot: 9 }), frame(1)]) {
+    // To the fist, the bomb and back, through a blow and a throw: each frame only the weapon in hand.
+    for (const f of [frame(FIST), frame(FIST, { sinceShot: 0 }), frame(2, { sinceShot: 0 }), frame(FIST, { sinceShot: 9 }), frame(BOMB), frame(BOMB, { sinceShot: 0 }), frame(FIST), frame(BOMB, { sinceShot: 9 }), frame(1)]) {
       expect(s.draw(f), `weapon ${f.weapon} since ${f.sinceShot}`).toEqual(footprintOf(WEAPON_PIECES[f.weapon]![LARGE]!, (60 - WEAPON_PIECES[f.weapon]![LARGE]!.w) >> 1, 65 - 12));
       expect(s.ov.gpu, `weapon ${f.weapon} since ${f.sinceShot}`).toEqual(drawn(60, 65, f).gpu);
     }
@@ -712,7 +798,7 @@ describe('across frames', () => {
 
   it('hidden: weapon 0 or no frame after a drawn one clears the art', () => {
     for (const next of [frame(0), null]) {
-      for (const before of [frame(2, { sinceShot: 0 }), frame(FIST, { sinceShot: 0 }), frame(FIST)]) {
+      for (const before of [frame(2, { sinceShot: 0 }), frame(FIST, { sinceShot: 0 }), frame(FIST), frame(BOMB, { sinceShot: 0 }), frame(BOMB)]) {
         const s = sequence(106, 30);
         expect(s.draw(before).size, `weapon ${before.weapon}`).toBeGreaterThan(0);
         expect(s.draw(next).size).toBe(0);
@@ -734,7 +820,7 @@ describe('across frames', () => {
     const r0 = rows - p.h;
     writeOverlayCell(s.ov, c0, r0, glyphOf('<'), EDGE_MARK_FG, Role.marker, EDGE_MARK_FLAGS);
     const before = [texel(s.ov, 0, mid), texel(s.ov, cols - 1, mid + 1), texel(s.ov, c0, r0)];
-    for (const f of [frame(1), frame(1, { sinceShot: 0 }), frame(2), frame(1, { wait: 30 }), frame(FIST), frame(FIST, { sinceShot: 0 }), frame(FIST, { sinceShot: 8 }), frame(FIST, { wait: 30 }), frame(0), null]) {
+    for (const f of [frame(1), frame(1, { sinceShot: 0 }), frame(2), frame(1, { wait: 30 }), frame(FIST), frame(FIST, { sinceShot: 0 }), frame(FIST, { sinceShot: 8 }), frame(FIST, { wait: 30 }), frame(BOMB), frame(BOMB, { sinceShot: 0 }), frame(BOMB, { sinceShot: 8 }), frame(0), null]) {
       s.draw(f);
       expect([texel(s.ov, 0, mid), texel(s.ov, cols - 1, mid + 1), texel(s.ov, c0, r0)]).toEqual(before);
     }

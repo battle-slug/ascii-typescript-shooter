@@ -7,15 +7,19 @@
 // and the footprint the kick moves inside (tests/typeset/weapon.test.ts holds
 // the compiled pieces to a frozen fixture).
 //
-// Three weapons: the rifle, the launcher and the fist (requirement R24's
+// Four weapons: the rifle, the launcher, the fist (requirement R24's
 // inventory, at the user's request: "a melee attack (use a fist, moving during
-// a strike)"). Every rule runs over all three, and the fist fits the two guns'
+// a strike)") and the bomb (R24, at the user's request: "Design explosive
+// weapon, when thrown it explodes when hits the floor, and then it draws a
+// baloon saying BOOM, and all creatures are wiped in a reasonable distance").
+// Every rule runs over all four, and the fist and the bomb fit the two guns'
 // size boxes, so no size moves. Each per-piece rule is a function over a
 // size's stored string that names what is wrong, so it also runs on a planted
 // bad row, its negative control.
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { BOMB_ART } from '../../src/core/art/weapons/bomb.ts';
 import { FIST_ART } from '../../src/core/art/weapons/fist.ts';
 import { LAUNCHER_ART } from '../../src/core/art/weapons/launcher.ts';
 import { RIFLE_ART } from '../../src/core/art/weapons/rifle.ts';
@@ -31,7 +35,11 @@ const WEAPONS: readonly (readonly [name: string, art: Art, dims: Dims])[] = [
   ['rifle', RIFLE_ART, { large: [20, 12], medium: [16, 8], small: [12, 6], tiny: [8, 4] }],
   ['launcher', LAUNCHER_ART, { large: [22, 12], medium: [24, 8], small: [18, 6], tiny: [12, 4] }],
   ['fist', FIST_ART, { large: [20, 12], medium: [16, 8], small: [14, 6], tiny: [12, 4] }],
+  ['bomb', BOMB_ART, { large: [20, 12], medium: [16, 8], small: [14, 6], tiny: [12, 4] }],
 ];
+
+/** The two guns, whose widest piece at each size sets that size's box. */
+const GUNS = ['rifle', 'launcher'];
 
 /** Today's size boxes, (width, height): each size's height and the wider gun's width (typeset/weapon.ts WEAPON_SIZES). */
 const BOXES: Dims = { large: [22, 12], medium: [24, 8], small: [18, 6], tiny: [12, 4] };
@@ -80,6 +88,52 @@ const FIST_ROWS: Readonly<Record<Size, readonly string[]>> = {
     '(_)(_)(_)(_)',
     '(__________)',
     '  \\  ;;  /  ',
+    '/____;;____\\',
+  ],
+};
+
+/**
+ * The bomb as designed, every size padded back: a round bomb, its top `.-;;-.` and its fuse `;'` rising from it (no
+ * fuse at the tiny size), gripped in the fist's hand, the four knuckles `(_)` in front of its lower half, over the
+ * fist's seamed sleeve.
+ */
+const BOMB_ROWS: Readonly<Record<Size, readonly string[]>> = {
+  large: [
+    "         ;'         ",
+    '       .-;;-.       ',
+    '      /      \\      ',
+    '     |        |     ',
+    '    (_)(_)(_)(_)    ',
+    '   / |  |  |  | \\   ',
+    '   |_          _|   ',
+    '   (____________)   ',
+    '    \\          /    ',
+    '    /    ;;    \\    ',
+    '  /      ;;      \\  ',
+    '/________;;________\\',
+  ],
+  medium: [
+    "       ;'       ",
+    '     .-;;-.     ',
+    '    (      )    ',
+    '  (_)(_)(_)(_)  ',
+    ' |_          _| ',
+    ' (____________) ',
+    '  /    ;;    \\  ',
+    '/______;;______\\',
+  ],
+  small: [
+    "      ;'      ",
+    '    .-;;-.    ',
+    ' (_)(_)(_)(_) ',
+    ' (__________) ',
+    '   \\  ;;  /   ',
+    '/_____;;_____\\',
+  ],
+  tiny: [
+    '   .-;;-.   ',
+    '(_)(_)(_)(_)',
+    '(__________)',
     '/____;;____\\',
   ],
 };
@@ -192,7 +246,7 @@ const PIECES = WEAPONS.flatMap(([name, art, dims]) => SIZES.map((size) => [`${na
 
 describe('the weapon art', () => {
   it('has the four sizes, in that order, each one string; the art is frozen', () => {
-    expect(WEAPONS.map(([name]) => name)).toEqual(['rifle', 'launcher', 'fist']);
+    expect(WEAPONS.map(([name]) => name)).toEqual(['rifle', 'launcher', 'fist', 'bomb']);
     for (const [name, art] of WEAPONS) {
       expect(Object.keys(art), name).toEqual([...SIZES]);
       expect(Object.isFrozen(art), name).toBe(true);
@@ -236,7 +290,8 @@ describe('the weapon art', () => {
 
   it('the size boxes are the two guns’: each size’s height, and the wider gun’s width', () => {
     for (const size of SIZES) {
-      const guns = WEAPONS.filter(([name]) => name !== 'fist').map(([, , dims]) => dims[size]);
+      const guns = WEAPONS.filter(([name]) => GUNS.includes(name)).map(([, , dims]) => dims[size]);
+      expect(guns, size).toHaveLength(2);
       expect(BOXES[size], size).toEqual([Math.max(...guns.map(([w]) => w)), guns[0]![1]]);
     }
   });
@@ -254,7 +309,17 @@ describe('the weapon art', () => {
     expect(SIZES.map((size) => [FIST_ROWS[size][0]!.length, FIST_ROWS[size].length])).toEqual([[20, 12], [16, 8], [14, 6], [12, 4]]);
   });
 
-  it.each(['rifle', 'launcher', 'fist'])('art/weapons/%s.ts opens with its originality note, imports nothing and names no other game', (name) => {
+  it('the bomb is the art as designed, row for row, at every size: 20×12, 16×8, 14×6 and 12×4, the fist’s', () => {
+    for (const size of SIZES) expect(padded(BOMB_ART[size], BOMB_ROWS[size][0]!.length), size).toEqual(BOMB_ROWS[size]);
+    expect(SIZES.map((size) => [BOMB_ROWS[size][0]!.length, BOMB_ROWS[size].length])).toEqual([[20, 12], [16, 8], [14, 6], [12, 4]]);
+    // Held in the fist's hand: at every size the knuckles span the fist's own, and the bottom row is the fist's sleeve.
+    for (const size of SIZES) {
+      expect(BOMB_ROWS[size], size).toContain(FIST_ROWS[size][0]);
+      expect(BOMB_ROWS[size].at(-1), size).toBe(FIST_ROWS[size].at(-1));
+    }
+  });
+
+  it.each(['rifle', 'launcher', 'fist', 'bomb'])('art/weapons/%s.ts opens with its originality note, imports nothing and names no other game', (name) => {
     const text = readFileSync(new URL(`../../src/core/art/weapons/${name}.ts`, import.meta.url), 'utf8');
     const head = text.slice(0, text.indexOf('\n\n')).replace(/\n\/\/ ?/g, ' ');
     expect(head).toContain("an original design traced from no game's sprites");

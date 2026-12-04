@@ -378,8 +378,8 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
   {
     id: 'fist-rest-top',
     file: 'src/core/typeset/weapon.ts',
-    find: 'export const WEAPON_REST: Uint8Array = Uint8Array.of(0, 0, 0, 1);',
-    replace: 'export const WEAPON_REST: Uint8Array = Uint8Array.of(0, 0, 0, 0);',
+    find: 'export const WEAPON_REST: Uint8Array = Uint8Array.of(0, 0, 0, 1, 1);',
+    replace: 'export const WEAPON_REST: Uint8Array = Uint8Array.of(0, 0, 0, 0, 1);',
     breaks: "the fist rests at its footprint's top, where its blow is",
     test: T.strike,
   },

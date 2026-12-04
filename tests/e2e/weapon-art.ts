@@ -21,10 +21,10 @@ export type Weapon = 1 | 2 | 3 | 4;
 
 /**
  * Rows each weapon's art sits below the top of its footprint at rest, by id: the guns none, the fist one (the user's
- * answer on its rest pose: a dark rim above its knuckles, so its blow can rise). The tests' own numbers, not
- * typeset/weapon.ts WEAPON_REST.
+ * answer on its rest pose: a dark rim above its knuckles, so its blow can rise), the bomb one (its throw is the fist's
+ * blow). The tests' own numbers, not typeset/weapon.ts WEAPON_REST.
  */
-export const REST_DOWN: readonly number[] = Object.freeze([0, 0, 0, 1]);
+export const REST_DOWN: readonly number[] = Object.freeze([0, 0, 0, 1, 1]);
 
 /** The piece of `weapon` drawn on the layout's grid, and where its rectangle sits: rows rows − h.., columns (cols − w) >> 1... */
 export function pieceOn(L: Pick<Layout, 'cols' | 'rows'>, weapon: Weapon): { readonly p: WeaponPiece; readonly r0: number; readonly c0: number } {
@@ -71,7 +71,7 @@ export function expectWeaponDrawn(v: Look, weapon: Weapon, down: number, what: s
   expect(artShown, `${what}: the art shows in the frame text`).toBeGreaterThanOrEqual(o.shownAtLeast ?? 1);
 }
 
-/** expectWeaponDrawn at rest: the guns at the top of their footprint, the fist one row down (REST_DOWN). */
+/** expectWeaponDrawn at rest: the guns at the top of their footprint, the fist and the bomb one row down (REST_DOWN). */
 export function expectWeaponAtRest(v: Look, weapon: Weapon, what: string, shownAtLeast = 1): void {
   expectWeaponDrawn(v, weapon, REST_DOWN[weapon] ?? 0, `${what}, at rest`, { shownAtLeast });
 }

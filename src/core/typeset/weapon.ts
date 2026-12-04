@@ -7,8 +7,8 @@
 //   A size is stored as one string, a row a line, each row without the spaces
 //   that centre it; compile pads every row back to the widest with as many
 //   blanks on each side. Paint: the rifle in the metal family, the launcher in
-//   tech, the fist in wood; `: ; #` take shade 1, every other glyph shade 3
-//   (fg = family·4 + shade); a blank fg 0.
+//   tech, the fist in wood, the bomb in stone; `: ; #` take shade 1, every other
+//   glyph shade 3 (fg = family·4 + shade); a blank fg 0.
 // - The size (weaponSize): the first of large, medium, small and tiny within a
 //   third of the rows and 2/5 of the columns; failing those, tiny while its top
 //   row stays below the aim cells (9-11 rows); none on fewer rows, or under
@@ -24,7 +24,7 @@
 //   rows down: the guns 0, the fist 1 (the top footprint cell of each column
 //   an opaque blank, a dark rim above its knuckles), so its blow can rise to
 //   the top, at full height, and its recoil drop 2 rows, all inside the one
-//   footprint. A
+//   footprint; the bomb 1 too, its throw being the fist's blow. A
 //   lowered weapon (OverlayFrame.wait: the shared cooldown above the weapon's
 //   period, shown as a lower and raise) moves down by min(h − 2, wait) and
 //   lets the scene show above it, a subset of the footprint; its top 2 rows
@@ -37,6 +37,7 @@
 // Allocation-free per frame: last frame's rectangle is cleared, then the piece
 // is copied. Module-level `const` only.
 
+import { BOMB_ART } from '../art/weapons/bomb.ts';
 import { FIST_ART } from '../art/weapons/fist.ts';
 import { LAUNCHER_ART } from '../art/weapons/launcher.ts';
 import { RIFLE_ART } from '../art/weapons/rifle.ts';
@@ -97,12 +98,13 @@ function compile(art: string, family: number): WeaponPiece {
 
 const compileAll = (art: Readonly<Record<WeaponSize['name'], string>>, family: number): readonly WeaponPiece[] => Object.freeze(SIZE_NAMES.map((s) => compile(art[s], family)));
 
-/** The compiled pieces by weapon id (1 the rifle, 2 the launcher, 3 the fist; 0 has none) and size index (WEAPON_SIZES). */
+/** The compiled pieces by weapon id (1 the rifle, 2 the launcher, 3 the fist, 4 the bomb; 0 has none) and size index (WEAPON_SIZES). */
 export const WEAPON_PIECES: readonly (readonly WeaponPiece[])[] = Object.freeze([
   Object.freeze([]),
   compileAll(RIFLE_ART, Family.metal),
   compileAll(LAUNCHER_ART, Family.tech),
   compileAll(FIST_ART, Family.wood),
+  compileAll(BOMB_ART, Family.stone),
 ]);
 
 /** The sizes, largest first: each (height, the widest weapon's width), over every weapon's piece at it. */
@@ -121,15 +123,17 @@ export const WEAPON_SIZES: readonly WeaponSize[] = Object.freeze(
 );
 const TINY = SIZE_NAMES.length - 1;
 
+/** The fist's blow: at full height for 8 frames, then its recoil 2 rows down for 4. */
+const BLOW = Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2);
 /**
- * Rows the art moves down, by frames since the weapon's shot or strike (index sinceShot; past the end, or −1, it sits
- * WEAPON_REST rows down). By weapon id. The fist: its blow at full height for 8 frames, then its recoil 2 rows down for
- * 4; every pose lasts more than MAX_TICKS_PER_FRAME ticks of its FIST_PERIOD_TICKS (tuning.ts), so each shows on a
- * frame of every strike.
+ * Rows the art moves down, by frames since the weapon's shot, strike or throw (index sinceShot; past the end, or −1, it
+ * sits WEAPON_REST rows down). By weapon id. The fist: its blow; every pose lasts more than MAX_TICKS_PER_FRAME ticks
+ * of its FIST_PERIOD_TICKS (tuning.ts), so each shows on a frame of every strike. The bomb's throw is the same blow,
+ * one table, its poses lasting as long within the longer BOMB_PERIOD_TICKS.
  */
-export const WEAPON_KICK: readonly Uint8Array[] = Object.freeze([new Uint8Array(0), Uint8Array.of(1, 1), Uint8Array.of(2, 2, 1, 1), Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2)]);
-/** Rows the art sits down when it does not kick, by weapon id: the guns 0, at the top of their footprint; the fist 1, so its blow can rise. */
-export const WEAPON_REST: Uint8Array = Uint8Array.of(0, 0, 0, 1);
+export const WEAPON_KICK: readonly Uint8Array[] = Object.freeze([new Uint8Array(0), Uint8Array.of(1, 1), Uint8Array.of(2, 2, 1, 1), BLOW, BLOW]);
+/** Rows the art sits down when it does not kick, by weapon id: the guns 0, at the top of their footprint; the fist and the bomb 1, so the blow can rise. */
+export const WEAPON_REST: Uint8Array = Uint8Array.of(0, 0, 0, 1, 1);
 
 /** Every weapon texel's flags. */
 export const WEAPON_FLAGS = Flag.overlay;
