@@ -1,0 +1,17 @@
+#replay format=v1 intent=v5 level=typesetter-test seed=0 layout=pixel4a-landscape options=mono:0,reducedFlash:0,reducedMotion:0
+# move strafe turnBam fire use weapon [toggleImmortal]  [xN repeats]
+# A point-blank throw for tests/replay/flash-check.test.ts, at the page's seed: turned round from the start and walked
+# into the lit room's west wall, the player throws the bomb at the wall it stands against. The bomb drops at the
+# wall's foot, a fifth of a cell from the eye, and bursts on tick 111, its BOOM balloon whole at the top centre over
+# the lit wall for a second; the lit room's pair stands more than BOMB_RADIUS away, and nothing dies.
+# mark turn round, half a turn in 30 ticks
+0 0 71582788 0 0 0 x30
+# mark walk west into the lit room's west wall
+1 0 0 0 0 0 x40
+# mark 4 selects the bomb
+0 0 0 0 0 4
+# mark Space throws it at the wall
+0 0 0 1 0 0
+0 0 0 0 0 0 x38
+# mark the burst at the wall's foot: the balloon at the top centre
+0 0 0 0 0 0 x71

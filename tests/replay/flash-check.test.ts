@@ -46,9 +46,10 @@ import {
   type FlashReport,
 } from '../../src/core/replay/flash-check.ts';
 import { DEFAULT_RENDER_OPTIONS, optionBits, optionsFromPairs, withOptions, type RenderOptions } from '../../src/core/options.ts';
-import { expandReplay } from '../../src/core/replay/format.ts';
+import { expandReplay, parseReplay, type Replay } from '../../src/core/replay/format.ts';
 import { sessionForReplay } from '../../src/core/replay/run.ts';
 import { createSession } from '../../src/core/session.ts';
+import { createSim, stepSim } from '../../src/core/sim/state.ts';
 import { parseLevel } from '../../src/core/level/format.ts';
 import { createMapPlate, createMapRect, drawMap, MAP_CREATURE, MAP_MAX, MAP_PLAYER, MAP_RIM, MAP_WALL, mapRect } from '../../src/core/render/map-plate.ts';
 import { MAP_PIERCE, mapPierces } from '../../src/core/render/map-pierce.ts';
@@ -67,6 +68,7 @@ import { BORDER_FG, COLOR_RGB, CVD_KINDS, Family, HURT_FG0, HURT_TINT, HURT_WARN
 import { cvdRow, paletteTexture } from '../../src/core/typeset/palette.ts';
 import { createTypesetter, typesetFrame, type OverlayFrame } from '../../src/core/typeset/typesetter.ts';
 import {
+  BOMB_RADIUS,
   CREATURE_BRIGHT_LIGHT,
   CREATURE_HEIGHT,
   CREATURE_RADIUS,
@@ -81,6 +83,7 @@ import {
   FLASH_WINDOW_CSS_W,
   FOG_STEPS_PER_CELL,
   MAX_RANGE,
+  PLAYER_RADIUS,
   TICK_HZ,
   WARN_MAX,
   FLASH_CONCURRENT_TICKS,
@@ -681,6 +684,212 @@ describe('the doors on DPR-1 monitors', () => {
     // The wall's `%` does not: no run.
     expect(at[238]!.offRun[3]).toBe(0);
     expect(mark - at[238]!.offRun[0]!).toBeLessThan(FLASH_DELTA);
+  }, 120_000);
+});
+
+// The BOOM balloon on the same monitors (render/boom-look.ts; R9 and R14, at the user's request: "Design explosive
+// weapon, when thrown it explodes when hits the floor, and then it draws a baloon saying BOOM, and all creatures are
+// wiped in a reasonable distance"), drawn for a second over a bomb's burst, with no light, flash or shake of its own.
+// Each of its cells is under FLASH_DELTA as drawn in every palette row a frame can be drawn with, so it never makes a
+// gain-1 transition however small the threshold. Two throws, at their header preset (pixel4a-landscape, N_thr 255) and
+// at N_thr 9, 3 and 1: bomb-throw (tests/replays: two bursts 7.9 cells out, a pair killed by each) and point-blank
+// (tests/fixtures/flash/point-blank.replay.txt: at the page's seed, turned round and walked into the lit room's west
+// wall, a bomb thrown at its foot bursts a fifth of a cell from the eye, the balloon whole at the top centre over the
+// lit wall). Each PASSes at gain 1, the map adding none, and counts what its twin counts with every balloon cell taken
+// out of the overlay, on the same ticks: the balloon adds no transition, and the few at N_thr 1 are the scene's. The
+// controls: with each balloon cell a reverse-video `#` the checker counts hundreds of transitions the presented frames
+// do not, but stays a PASS, as a balloon that shows once for a second is one flash; that `#` blinking at 7.5 Hz while
+// the balloon shows FAILs at N_thr 9, 3 and 1. At the phone preset neither counts: the balloon's 118 cells are under
+// its flash area.
+
+/** tests/fixtures/flash/<name>.replay.txt, parsed. */
+function flashFixture(name: string): Replay {
+  const r = parseReplay(readFileSync(fileURLToPath(new URL(`../fixtures/flash/${name}.replay.txt`, import.meta.url)), 'utf8'));
+  if (!r.ok) throw new Error(`${name}.replay.txt:${r.line}: ${r.reason}`);
+  return r.replay;
+}
+
+/**
+ * `rp` at `stage` (a preset id, or `<devW>x<devH>` at DPR 1), observed every frame at gain 1 in the frame's palette
+ * row, the map included, as monitorRun observes it (`real`); without the map (`blind`); with every balloon cell taken
+ * out of the overlay (`none`); with each balloon cell a reverse-video `#` (`bright`); and with that `#` on the ticks
+ * whose fourth bit is clear and the cell taken out on the others, a 7.5 Hz blink (`blink`). `differ` lists the ticks
+ * on which a cell's transition is in one of `real` and `none` and not the other; `cells` counts the balloon's cells
+ * over the run, `frames` the frames that draw one, `covered` those under the map's square.
+ */
+function boomRun(rp: Replay, stage: string) {
+  const opts = optionsFromPairs(rp.header.options);
+  if (!opts.ok) throw new Error(opts.reason);
+  const dev = /^(\d+)x(\d+)$/.exec(stage);
+  const layout = dev === null ? stage : { devW: Number(dev[1]), devH: Number(dev[2]) };
+  const s = createSession({ level: level(rp.header.level), seed: rp.header.seed, options: opts.options, layout });
+  expect(s.layoutName).toBe(dev === null ? stage : 'custom');
+  const area = flashArea(s.layout, presetDpr(s.layoutName));
+  const check = (): FlashCheck => createFlashCheck({ palette: 'frame', area });
+  const real = check();
+  const blind = check();
+  const none = check();
+  const bright = check();
+  const blink = check();
+  const { cols, rows } = s.layout;
+  const gone = createOverlayBuffer(cols, rows);
+  const hash = createOverlayBuffer(cols, rows);
+  const blinking = createOverlayBuffer(cols, rows);
+  const differ: number[] = [];
+  let cells = 0;
+  let frames = 0;
+  let covered = 0;
+  const observe = (): void => {
+    const v = s.frame('cells');
+    const ov = s.overlay;
+    const { c0, r0, h } = s.map.rect;
+    gone.gpu.set(ov.gpu);
+    hash.gpu.set(ov.gpu);
+    blinking.gpu.set(ov.gpu);
+    const off = (v.meta.tick & 4) !== 0;
+    let n = 0;
+    for (let o = 0; o < ov.gpu.length; o += TEXEL_BYTES) {
+      if (ov.gpu[o + ROLE] !== Role.boom) continue;
+      n++;
+      const i = o / TEXEL_BYTES;
+      if (h > 0 && i % cols >= c0 && Math.floor(i / cols) >= r0) covered++;
+      gone.gpu[o + ROLE] = Role.empty;
+      for (const b of off ? [hash] : [hash, blinking]) {
+        b.gpu[o + GLYPH] = HASH;
+        b.gpu[o + FLAGS] = b.gpu[o + FLAGS]! | Flag.reverse;
+      }
+      if (off) blinking.gpu[o + ROLE] = Role.empty;
+    }
+    cells += n;
+    if (n > 0) frames++;
+    observeFlashFrame(real, v, ov, s.map);
+    observeFlashFrame(blind, v, ov);
+    observeFlashFrame(none, v, gone, s.map);
+    observeFlashFrame(bright, v, hash, s.map);
+    observeFlashFrame(blink, v, blinking, s.map);
+    const t = v.meta.tick;
+    for (let i = 0; i < cols * rows; i++) {
+      if ((real.lastTick[i] === t) === (none.lastTick[i] === t)) continue;
+      differ.push(t);
+      break;
+    }
+  };
+  observe();
+  for (const x of expandReplay(rp)) {
+    s.step(x, { render: 'every' });
+    observe();
+  }
+  return { ticks: rp.ticks, nThr: area.nThr, real: flashReport(real), blind: flashReport(blind), none: flashReport(none), bright: flashReport(bright), blink: flashReport(blink), differ, cells, frames, covered };
+}
+
+describe('the BOOM balloon under the flash step', () => {
+  const BOMB_THROW = replay('bomb-throw');
+  const POINT_BLANK = flashFixture('point-blank');
+
+  it('as drawn, each of its 118 cells under FLASH_DELTA in each of the 8 palette rows a frame can be drawn with: `.`, `-`, `\'` and its blanks in the marker white, its strokes in splatter’s orange; the brightest the white `-` (0.0694, in colour), the orange at most 0.0343 (`(` under ?cvd=d)', () => {
+    // The balloon of bomb-throw's first burst, 4 ticks on, as session.ts render() draws it into the overlay.
+    const s = createSession({ level: level(BOMB_THROW.header.level), seed: BOMB_THROW.header.seed, layout: BOMB_THROW.header.layout });
+    for (const x of expandReplay(BOMB_THROW).slice(0, 45)) s.step(x, { render: 'every' });
+    const ov = s.overlay;
+    const drawn: [number, number][] = [];
+    for (let o = 0; o < ov.gpu.length; o += TEXEL_BYTES) {
+      if (ov.gpu[o + ROLE] !== Role.boom) continue;
+      drawn.push([ov.gpu[o + GLYPH]!, ov.gpu[o + FG]!]);
+      // The overlay flag alone, never reverse video: a cell's light at gain 1 is its ink times its fg's.
+      expect(ov.gpu[o + FLAGS]).toBe(Flag.overlay);
+    }
+    expect(drawn).toHaveLength(118);
+    const WHITE = Family.marker * SHADES + SHADES - 1;
+    const ORANGE = Family.splatter * SHADES + SHADES - 1;
+    for (const [g, fg] of drawn) expect([String.fromCharCode(0x20 + g), fg]).toEqual([expect.any(String), ".-' ".includes(String.fromCharCode(0x20 + g)) ? WHITE : ORANGE]);
+    const rowBits = [...new Set([0, optionBits(withOptions(DEFAULT_RENDER_OPTIONS, { mono: true })), ...THREAT_PRESETS.map((t) => optionBits(withOptions(DEFAULT_RENDER_OPTIONS, { threatPreset: t }))), ...CVD_KINDS.map((k) => optionBits(withOptions(DEFAULT_RENDER_OPTIONS, { cvd: k })))])];
+    expect(rowBits).toHaveLength(8);
+    const brightest = { white: { L: 0, at: '' }, orange: { L: 0, at: '' } };
+    for (const bits of rowBits) {
+      const Y = lumaForOptionBits(bits);
+      for (const [g, fg] of drawn) {
+        const L = ink(g) * (Y[fg] ?? 0);
+        expect(L, `${JSON.stringify(String.fromCharCode(0x20 + g))} fg ${fg}, options ${bits}`).toBeLessThan(FLASH_DELTA);
+        const b = fg === WHITE ? brightest.white : brightest.orange;
+        if (L > b.L) Object.assign(b, { L, at: `${bits} ${String.fromCharCode(0x20 + g)}` });
+      }
+    }
+    expect(brightest.white.L).toBeCloseTo(0.0694, 4);
+    expect(brightest.white.at).toBe('0 -');
+    expect(brightest.orange.L).toBeCloseTo(0.0343, 4);
+    expect(brightest.orange.at).toBe(`${optionBits(withOptions(DEFAULT_RENDER_OPTIONS, { cvd: 'd' }))} (`);
+  });
+
+  it('point-blank: at the page’s seed, turned round and walked into the lit room’s west wall, 4 and Space on ticks 71 and 72; the bomb bursts on tick 111 at the wall’s foot, a fifth of a cell from the eye (within PLAYER_RADIUS), with no creature within BOMB_RADIUS; its balloon, whole, at the top centre on the 60 frames from the burst and gone on the 61st', () => {
+    expect([POINT_BLANK.header.level, POINT_BLANK.header.seed, POINT_BLANK.header.layout, POINT_BLANK.ticks]).toEqual(['typesetter-test', 0, 'pixel4a-landscape', 181]);
+    const xs = expandReplay(POINT_BLANK);
+    expect(xs.flatMap((x, i) => (x.weapon !== 0 || x.fire !== 0 ? [[i + 1, x.weapon, x.fire]] : []))).toEqual([
+      [71, 4, 0],
+      [72, 0, 1],
+    ]);
+    const lv = parseLevel(level(POINT_BLANK.header.level));
+    if (!lv.ok) throw new Error(lv.reason);
+    const sim = createSim(lv.level, POINT_BLANK.header.seed);
+    const a = sim.act;
+    const s = createSession({ level: level(POINT_BLANK.header.level), seed: POINT_BLANK.header.seed, layout: POINT_BLANK.header.layout });
+    const { cols } = s.layout;
+    const bursts: [number, number][] = [];
+    const balloon: string[] = [];
+    for (const x of xs) {
+      const live = [...a.cState];
+      stepSim(sim, x);
+      s.step(x, { render: 'every' });
+      for (let k = 0; k < a.endN; k++) {
+        if (a.pFromPlayer[a.endSlot[k]!] !== 2) continue;
+        const [bx, by] = [a.endAt[3 * k]!, a.endAt[3 * k + 1]!];
+        bursts.push([sim.tick, Math.hypot(bx - sim.player.body.x, by - sim.player.body.y)]);
+        for (let i = 0; i < a.n; i++) if (live[i] !== 3) expect(Math.hypot(a.cBody[i]!.x - bx, a.cBody[i]!.y - by), `creature ${i}`).toBeGreaterThan(BOMB_RADIUS);
+      }
+      // Per frame: its balloon cells, their top row, and the column of the bottom row's last cell (the tail's tip).
+      const ov = s.overlay;
+      let n = 0;
+      let top = Infinity;
+      let tip = -1;
+      let bottom = -1;
+      for (let o = 0; o < ov.gpu.length; o += TEXEL_BYTES) {
+        if (ov.gpu[o + ROLE] !== Role.boom) continue;
+        const i = o / TEXEL_BYTES;
+        const r = Math.floor(i / cols);
+        n++;
+        top = Math.min(top, r);
+        if (r > bottom) [bottom, tip] = [r, i % cols];
+        else if (r === bottom) tip = Math.max(tip, i % cols);
+      }
+      balloon[s.tick] = n === 0 ? '' : `${n} ${top} ${tip}`;
+    }
+    expect(bursts.map(([t]) => t)).toEqual([111]);
+    expect(bursts[0]![1]).toBeCloseTo(0.2, 6);
+    expect(bursts[0]![1]).toBeLessThan(PLAYER_RADIUS);
+    expect(a.cState.filter((st) => st === 3)).toHaveLength(0);
+    for (let t = 1; t <= 181; t++) expect(balloon[t], `tick ${t}`).toBe(t >= 111 && t < 171 ? `118 0 ${cols >> 1}` : '');
+  });
+
+  it.each([
+    ['bomb-throw', 'pixel4a-landscape', 255, 0, 0, 0, 'PASS', 0],
+    ['bomb-throw', '3840x2160', 9, 0, 0, 773, 'FAIL', 16],
+    ['bomb-throw', '7680x4320', 3, 0, 0, 592, 'FAIL', 16],
+    ['bomb-throw', '15360x8640', 1, 2, 15, 535, 'FAIL', 16],
+    ['point-blank', 'pixel4a-landscape', 255, 0, 0, 0, 'PASS', 0],
+    ['point-blank', '3840x2160', 9, 0, 0, 252, 'FAIL', 16],
+    ['point-blank', '7680x4320', 3, 0, 0, 252, 'FAIL', 16],
+    ['point-blank', '15360x8640', 1, 1, 2, 262, 'FAIL', 16],
+  ] as const)('%s at %s (N_thr %i): PASS at gain 1 (%i/s, %i transitions), as with no balloon and on the same ticks, the map adding none; each balloon cell a reverse-video `#`: %i transitions, still a PASS; blinking at 7.5 Hz, a %s (%i/s)', (name, stage, nThr, perSecond, transitions, brightTransitions, blinkVerdict, blinkPerSecond) => {
+    const m = boomRun(name === 'bomb-throw' ? BOMB_THROW : POINT_BLANK, stage);
+    expect(m.nThr).toBe(nThr);
+    expect(m.real.frames).toBe(m.ticks + 1);
+    expect([m.cells, m.frames], 'the balloon: 118 cells on each of its 60 frames a burst').toEqual(name === 'bomb-throw' ? [14_160, 120] : [7080, 60]);
+    expect(m.covered, 'no balloon cell under the map').toBe(0);
+    expect([m.real.verdict, m.real.maxPerSecond, m.real.transitions], JSON.stringify(m.real)).toEqual(['PASS', perSecond, transitions]);
+    expect(m.blind, 'the map adds no transition').toEqual(m.real);
+    expect(m.none, 'the balloon adds no transition').toEqual(m.real);
+    expect(m.differ, 'ticks whose transitions differ without the balloon').toEqual([]);
+    expect([m.bright.verdict, m.bright.transitions], JSON.stringify(m.bright)).toEqual(['PASS', brightTransitions]);
+    expect([m.blink.verdict, m.blink.maxPerSecond], JSON.stringify(m.blink)).toEqual([blinkVerdict, blinkPerSecond]);
   }, 120_000);
 });
 
