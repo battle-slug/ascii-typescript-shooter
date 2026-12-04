@@ -1662,10 +1662,14 @@ saying BOOM for a second (R9, R14).
   kind boom (`render/shot-record.ts`, ages 0 to `BOOM_TICKS` − 1) draws one:
   its tail's tip a cell over the burst point, the whole balloon kept inside
   the grid (at the edge on the side of a burst out of view) and in the rows
-  over the aim mark's row, `(rows − 1) >> 1`, so the weapon art, its muzzle
-  cell and the aim mark never cut it (a burst that projects lower, thrown
-  down from a ledge, gets it just over that row, its tail down towards the
-  burst). A burst within `PLAYER_RADIUS` of the eye (thrown at the wall or the
+  over the aim mark's row, `(rows − 1) >> 1`, so on a grid of 13 rows or more
+  the weapon art, its muzzle cell and the aim mark never cut it (a burst that
+  projects lower, thrown down from a ledge, gets it just over that row, its
+  tail down towards the burst). A grid under 13 rows has no room for it
+  there: it stands at the top, where the aim mark and the weapon art keep
+  their cells, up to 4 of its 118 on 9 rows and 2 on 10, as many at the top
+  centre (`tests/render/boom-look.test.ts` pins those two), and up to 1 on
+  11 or 12. A burst within `PLAYER_RADIUS` of the eye (thrown at the wall or the
   shut door the player stands against) puts it at the top centre. Past
   `MAX_RANGE` none is drawn, as no impact mark is. It shows through walls, as
   a sound carries; every scene actor shows through it; it is written by the
