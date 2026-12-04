@@ -10,7 +10,8 @@
 // Task 1.5 added warn-at-tick-100 (a natural warning that begins at tick 100
 // and fires at 115) and crowd-alert (the penned crowd alerted by one shot);
 // the stress replay comes with task 1.8, and weapon-switch (both weapons fired
-// and swapped) with the weapon view.
+// and swapped) with the weapon view; bomb-throw (two bombs thrown from the
+// start, each burst killing a pair) with the bomb (R24, at the user's request).
 
 import { describe, expect, it } from 'vitest';
 import { cellIndex, FLAGS, GLYPH, overlayIndex, ROLE, TEXEL_BYTES, type CellView } from '../../src/core/cells/buffer.ts';
@@ -23,11 +24,15 @@ import { isClosed, Tag } from '../../src/core/render/contracts.ts';
 import { expandReplay, serializeReplay } from '../../src/core/replay/format.ts';
 import { runReplay } from '../../src/core/replay/run.ts';
 import type { Session } from '../../src/core/session.ts';
+import { CreatureState } from '../../src/core/sim/actors.ts';
 import type { TickIntent } from '../../src/core/sim/input.ts';
 import { createSim, stepSim } from '../../src/core/sim/state.ts';
 import { MoverPhase, useTarget } from '../../src/core/sim/world.ts';
 import {
   AMMO_DROP,
+  BOMB_AMMO,
+  BOMB_PERIOD_TICKS,
+  BOMB_RADIUS,
   DOOR_SPEED,
   FIST_DAMAGE,
   FIST_PERIOD_TICKS,
@@ -36,6 +41,7 @@ import {
   KEY_TURN_BAM_PER_TICK,
   LAUNCHER_AMMO,
   LIFT_SPEED,
+  NOISE_RANGE,
   PLAYER_MAX_HEALTH,
   PLAYER_RADIUS,
   PLAYER_START_AMMO,
@@ -92,7 +98,7 @@ const overlapsCell = (x: number, y: number, r: number, cx: number, cy: number): 
 };
 
 it('the replays are committed', () => {
-  expect(NAMES).toEqual(['crowd-alert', 'door-use', 'dry-run', 'key-doors', 'lift-ride', 'stress-arena', 'turn-sweep', 'walk-route', 'warn-at-tick-100', 'weapon-switch']);
+  expect(NAMES).toEqual(['bomb-throw', 'crowd-alert', 'door-use', 'dry-run', 'key-doors', 'lift-ride', 'stress-arena', 'turn-sweep', 'walk-route', 'warn-at-tick-100', 'weapon-switch']);
 });
 
 describe('stress-arena', () => {
@@ -970,6 +976,134 @@ describe('key-doors', () => {
     const after = signs.flatMap((n, t) => (t >= 955 && n > 0 ? [t] : []));
     expect(after, 'ticks from 955 that draw the `?` sign').toEqual([]);
     for (const [a, b] of [[1113, 1166], [1231, 1529], [1613, 1650]] as const) for (let t = a; t <= b; t++) expect(doors[t]!, `tick ${t}: door cells`).toBeGreaterThan(0);
+  }, REPLAY_TIMEOUT_MS);
+});
+
+// The bomb-throw run (the bomb, weapon 4; R24, at the user's request: "Design explosive weapon, when thrown it explodes
+// when hits the floor, and then it draws a baloon saying BOOM, and all creatures are wiped in a reasonable distance"):
+// the one committed stream that throws. The player stands at the start, facing east: 4, then Space, then Space again
+// 238 ticks later. Each bomb falls from the eye and bursts on the floor (sim/actors.ts stepProjectiles), and its blast
+// takes every live creature within BOMB_RADIUS of the burst, whatever stands between (blast). The blast runs before the
+// creatures step (sim/state.ts stepSim), so a creature stands, at a burst, where it stood on the tick before.
+describe('bomb-throw', () => {
+  /** Per tick, tick 0 included, from a bare sim stepping the stream on its level and seed. */
+  interface BombTick {
+    readonly weapon: number;
+    readonly ammo: number;
+    /** This tick's shot report: the weapon (4 a throw) and its aim target's creature index (−1 for none). */
+    readonly shot: number;
+    readonly target: number;
+    readonly cooldown: number;
+    readonly health: number;
+    readonly px: number;
+    readonly py: number;
+    /** The player's bombs in flight. */
+    readonly bombs: number;
+    /** This tick's stops of the player's bombs, its bursts: [x, y, z] (z in 1/16 cell). */
+    readonly bursts: readonly (readonly [number, number, number])[];
+    /** Per creature index: its state, health and place. */
+    readonly state: readonly number[];
+    readonly cHealth: readonly number[];
+    readonly x: readonly number[];
+    readonly y: readonly number[];
+  }
+  const RP = readReplay('bomb-throw');
+  const INTENTS = expandReplay(RP);
+  let ticks: BombTick[] | undefined;
+  const at = (t: number): BombTick => {
+    if (ticks === undefined) {
+      const lv = parseLevel(LEVEL);
+      if (!lv.ok) throw new Error(lv.reason);
+      const sim = createSim(lv.level, RP.header.seed);
+      const a = sim.act;
+      const out: BombTick[] = [];
+      const note = (): void => {
+        const bursts: [number, number, number][] = [];
+        for (let k = 0; k < a.endN; k++) if (a.pFromPlayer[a.endSlot[k]!] === 2) bursts.push([a.endAt[3 * k]!, a.endAt[3 * k + 1]!, a.endAt[3 * k + 2]!]);
+        let bombs = 0;
+        for (let k = 0; k < a.pAlive.length; k++) if (a.pAlive[k] === 1 && a.pFromPlayer[k] === 2) bombs++;
+        const p = sim.player.body;
+        out.push({ weapon: a.weapon, ammo: a.ammo, shot: a.shotWeapon, target: a.shotTarget, cooldown: a.fireCooldown, health: a.health, px: p.x, py: p.y, bombs, bursts, state: [...a.cState], cHealth: [...a.cHealth], x: a.cBody.map((b) => b.x), y: a.cBody.map((b) => b.y) });
+      };
+      note();
+      for (const x of INTENTS) {
+        stepSim(sim, x);
+        note();
+      }
+      ticks = out;
+    }
+    return ticks[t]!;
+  };
+  const all = (): number[] => Array.from({ length: RP.ticks + 1 }, (_, t) => t);
+  /** The lit room's gunner and spitter, and the dim room's: the level's first four creatures. */
+  const LIT = [0, 1];
+  const DIM = [2, 3];
+  /** Where both bombs burst: 7.9 cells east of the eye, which stands at the start, (3.5, 6.5). */
+  const BURST = [11.4, 6.5] as const;
+  /** The tick a creature first reads dead, or −1. */
+  const deathOf = (i: number): number => all().findIndex((t) => at(t).state[i] === CreatureState.dead);
+  const fromBurst = (t: number, i: number): number => Math.hypot(at(t).x[i]! - BURST[0], at(t).y[i]! - BURST[1]);
+
+  it('360 ticks on the test level, seed 42, pixel4a-landscape, written intent=v5 (it selects the bomb); its marks open the choice, each throw and each burst; every intent idle but 4 on the first and Space on the second and the 240th; the player stands at the start and lives, mortal, to the end', () => {
+    expect([RP.header.level, RP.header.seed, RP.header.layout, RP.ticks]).toEqual(['typesetter-test', 42, 'pixel4a-landscape', 360]);
+    expect(serializeReplay(RP).split('\n')[0]).toContain(' intent=v5 ');
+    expect(RP.marks.map((m) => m.tick)).toEqual([0, 1, 40, 239, 278]);
+    expect(INTENTS.flatMap((x, i) => (x.weapon !== 0 || x.fire !== 0 ? [[i, x.weapon, x.fire]] : []))).toEqual([
+      [0, 4, 0],
+      [1, 0, 1],
+      [239, 0, 1],
+    ]);
+    expect(INTENTS.every((x) => x.move === 0 && x.strafe === 0 && x.turnBam === 0 && x.use === 0 && (x.toggleImmortal ?? 0) === 0)).toBe(true);
+    for (const t of all()) expect([at(t).px, at(t).py, at(t).health > 0], `tick ${t}`).toEqual([3.5, 6.5, true]);
+  }, REPLAY_TIMEOUT_MS);
+
+  it('4 on the first tick: the bomb in hand from tick 1, at PLAYER_START_AMMO rounds; Space throws on ticks 2 and 240, BOMB_AMMO rounds each (50 to 30, then 10), the report weapon 4 and the cooldown BOMB_PERIOD_TICKS; no other shot, and the rounds move on the throws alone', () => {
+    expect([at(0).weapon, at(1).weapon, at(1).ammo]).toEqual([1, 4, PLAYER_START_AMMO]);
+    expect(all().filter((t) => at(t).shot !== 0)).toEqual([2, 240]);
+    for (const t of [2, 240]) expect([at(t).shot, at(t).cooldown, at(t - 1).ammo - at(t).ammo], `tick ${t}`).toEqual([4, BOMB_PERIOD_TICKS, BOMB_AMMO]);
+    expect([at(2).ammo, at(240).ammo]).toEqual([PLAYER_START_AMMO - BOMB_AMMO, PLAYER_START_AMMO - 2 * BOMB_AMMO]);
+    for (const t of all().slice(1)) if (t !== 2 && t !== 240) expect(at(t).ammo, `tick ${t}`).toBe(at(t - 1).ammo);
+  }, REPLAY_TIMEOUT_MS);
+
+  it('the second throw leaves 10 rounds, under BOMB_AMMO: the bomb is in hand to tick 240 and the rifle from 241 to the end, with no weapon pressed', () => {
+    expect(at(240).ammo).toBeLessThan(BOMB_AMMO);
+    expect(INTENTS.slice(240).every((x) => x.weapon === 0)).toBe(true);
+    for (const t of all()) expect(at(t).weapon, `tick ${t}`).toBe(t === 0 || t >= 241 ? 1 : 4);
+  }, REPLAY_TIMEOUT_MS);
+
+  it('each bomb bursts on the 40th tick of its flight, on 41 and 279, on the floor at (11.4, 6.5), 7.9 cells east of the eye: the first thrown with no aim target, the second at the dim room’s gunner in the doorway, past the toss’s reach; one bomb of the player’s flies on ticks 2-40 and 240-278 alone', () => {
+    expect(all().filter((t) => at(t).bursts.length > 0)).toEqual([41, 279]);
+    for (const t of [41, 279]) {
+      expect(at(t).bursts, `tick ${t}`).toHaveLength(1);
+      const [x, y, z] = at(t).bursts[0]!;
+      expect([x, y, z], `tick ${t}`).toEqual([expect.closeTo(BURST[0], 9), BURST[1], 0]);
+      expect(Math.hypot(x - at(t).px, y - at(t).py)).toBeCloseTo(7.9, 9);
+    }
+    for (const t of all()) expect(at(t).bombs, `tick ${t}`).toBe((t >= 2 && t <= 40) || (t >= 240 && t <= 278) ? 1 : 0);
+    expect([at(2).target, at(240).target]).toEqual([-1, DIM[0]]);
+    expect(Math.hypot(at(239).x[DIM[0]!]! - at(239).px, at(239).y[DIM[0]!]! - at(239).py), 'the aim target, past 7.9 cells').toBeGreaterThan(7.9);
+  }, REPLAY_TIMEOUT_MS);
+
+  it('each burst kills every live creature within BOMB_RADIUS of it, at its whole health, and none beyond: the lit room’s gunner and spitter on 41 (2.19 and 3.97 cells off), the dim room’s pair on 279 (2.65 and 3.06, in the doorway between the rooms); no other creature dies', () => {
+    expect([...LIT, ...DIM].map(deathOf)).toEqual([41, 41, 279, 279]);
+    const n = at(0).state.length;
+    for (let i = 0; i < n; i++) if (!LIT.includes(i) && !DIM.includes(i)) expect(deathOf(i), `creature ${i}`).toBe(-1);
+    for (const t of [41, 279]) {
+      for (let i = 0; i < n; i++) {
+        if (at(t - 1).state[i] === CreatureState.dead) continue;
+        const inside = fromBurst(t - 1, i) <= BOMB_RADIUS;
+        expect([at(t).state[i] === CreatureState.dead, at(t).cHealth[i]], `creature ${i}, ${fromBurst(t - 1, i).toFixed(2)} cells off on ${t}`).toEqual([inside, inside ? 0 : at(t - 1).cHealth[i]]);
+      }
+    }
+    expect([...LIT.map((i) => fromBurst(40, i)), ...DIM.map((i) => fromBurst(278, i))].map((d) => Math.round(d * 100) / 100)).toEqual([2.19, 3.97, 2.65, 3.06]);
+  }, REPLAY_TIMEOUT_MS);
+
+  it('the boom wakes the dim room’s pair: farther than NOISE_RANGE from the thrower, the throw’s own noise on tick 2 leaves them unaware, and the burst on 41, within NOISE_RANGE of both, alerts them on that tick', () => {
+    for (const i of DIM) {
+      expect(Math.hypot(at(1).x[i]! - at(1).px, at(1).y[i]! - at(1).py), `creature ${i} from the thrower`).toBeGreaterThan(NOISE_RANGE);
+      expect(fromBurst(40, i), `creature ${i} from the burst`).toBeLessThan(NOISE_RANGE);
+      expect(all().findIndex((t) => at(t).state[i] !== CreatureState.unaware), `creature ${i}`).toBe(41);
+    }
   }, REPLAY_TIMEOUT_MS);
 });
 

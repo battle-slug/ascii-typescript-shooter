@@ -452,12 +452,12 @@ describe('state().pickups lists the drops not yet taken', () => {
 });
 
 describe('in the committed replays', () => {
-  /** Kills per replay (the rifle's, but the dry run's shell kill and fist kill). */
-  const KILLS: Readonly<Record<string, number>> = { 'crowd-alert': 4, 'dry-run': 4, 'stress-arena': 12, 'weapon-switch': 1 };
+  /** Kills per replay (the rifle's, but the dry run's shell kill and fist kill, and bomb-throw's: each burst kills a pair). */
+  const KILLS: Readonly<Record<string, number>> = { 'bomb-throw': 4, 'crowd-alert': 4, 'dry-run': 4, 'stress-arena': 12, 'weapon-switch': 1 };
   /**
    * The drops taken, by creature index: the dry run's fist kill's alone (tools/bots/dry-run.ts walks the player on into
    * the dim-room gunner, its third creature, as the blows land). No other player comes within the take radius of a
-   * death point.
+   * death point: bomb-throw's stands at the start, more than 6 cells from each of its four.
    */
   const TAKEN: Readonly<Record<string, readonly number[]>> = { 'dry-run': [2] };
 

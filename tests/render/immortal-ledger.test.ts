@@ -752,7 +752,7 @@ describe('the oracles', () => {
     expect([imm.s.act.hurtN, box(imm.s, imm.r).hp, box(imm.s, imm.r).wouldArmor]).toEqual([3, -7, 0]);
   });
 
-  it('the committed replays toggled on tick 1 end at crowd-alert 5/70, door-use 12/22, lift-ride 8/48, stress-arena 19/−34 (19/4 toggled on tick 2), turn-sweep 9/38, walk-route 9/46, warn-at-tick-100 6/62 and weapon-switch 3/78', { timeout: REPLAY_TIMEOUT_MS }, () => {
+  it('the committed replays toggled on tick 1 end at bomb-throw 4/72, crowd-alert 5/70, door-use 12/22, lift-ride 8/48, stress-arena 19/−34 (19/4 toggled on tick 2), turn-sweep 9/38, walk-route 9/46, warn-at-tick-100 6/62 and weapon-switch 3/78', { timeout: REPLAY_TIMEOUT_MS }, () => {
     const end = (name: string, on: number): string => {
       const [lv, seed, xs] = toggled(name, [on]);
       const { step } = recorder(lv, seed);
@@ -763,6 +763,7 @@ describe('the oracles', () => {
     // The two streams that toggle the mode themselves, on their first tick, are not toggled here.
     const names = REPLAY_NAMES.filter((n) => n !== 'dry-run' && n !== 'key-doors');
     expect(Object.fromEntries(names.map((n) => [n, end(n, 1)]))).toEqual({
+      'bomb-throw': '4/72',
       'crowd-alert': '5/70',
       'door-use': '12/22',
       'lift-ride': '8/48',

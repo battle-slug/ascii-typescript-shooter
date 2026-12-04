@@ -245,7 +245,7 @@ describe('hurtN on the committed replays', () => {
    * call on a live player. The dry run's and the key-doors run's (tools/bots/dry-run.ts, tools/bots/key-doors.ts),
    * recorded with hurtN, land while immortal mode is on.
    */
-  const HITS: Readonly<Record<string, number>> = { 'crowd-alert': 5, 'door-use': 12, 'dry-run': 21, 'key-doors': 31, 'lift-ride': 8, 'stress-arena': 19, 'turn-sweep': 9, 'walk-route': 9, 'warn-at-tick-100': 6, 'weapon-switch': 3 };
+  const HITS: Readonly<Record<string, number>> = { 'bomb-throw': 4, 'crowd-alert': 5, 'door-use': 12, 'dry-run': 21, 'key-doors': 31, 'lift-ride': 8, 'stress-arena': 19, 'turn-sweep': 9, 'walk-route': 9, 'warn-at-tick-100': 6, 'weapon-switch': 3 };
 
   it.each(REPLAY_NAMES)('%s: non-zero on exactly the ticks health or armor fell, or immortal mode kept them, never below hitN, and the replay’s every hit counted', (name) => {
     const rp = replay(name);

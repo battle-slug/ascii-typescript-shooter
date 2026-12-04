@@ -84,6 +84,30 @@ describe('a mismatch against the committed set', () => {
     expect(await divergenceMessage(name, replay, LEVEL, hashes, take, false)).toBe(`${await engine()}: first divergence: tick 708, layer sim`);
   }, REPLAY_TIMEOUT_MS);
 
+  it('the bomb-throw set too (the bomb, weapon 4): a sim hash tampered on its first burst (tick 41) is named, before a glyph hash tampered on a tick its BOOM balloon is drawn (45); that one alone, as the glyph', async () => {
+    const name = 'bomb-throw';
+    const replay = readReplay(name);
+    let boomAt45 = 0;
+    const { hashes } = runReplay(replay, LEVEL, {
+      name,
+      to: 60,
+      onTick: (s, tick) => {
+        if (tick !== 45) return;
+        const ov = s.overlay;
+        for (let o = 0; o < ov.gpu.length; o += TEXEL_BYTES) if (ov.gpu[o + ROLE] === Role.boom) boomAt45++;
+      },
+    });
+    expect(boomAt45, 'balloon cells at tick 45').toBeGreaterThan(0);
+    const committed = HASHES.get(name)!;
+    const balloon = committed.replace(/^( {4}\[45, "[0-9a-f]{8}", )"[0-9a-f]{8}"/m, '$1"00000000"');
+    const tampered = balloon.replace(/^( {4}\[41, )"[0-9a-f]{8}"/m, '$1"00000000"');
+    expect(balloon).not.toBe(committed);
+    expect(tampered).not.toBe(balloon);
+    expect(await divergenceMessage(name, replay, LEVEL, hashes, committed, false)).toMatch(/first divergence: tick 61, layer length$/);
+    expect(await divergenceMessage(name, replay, LEVEL, hashes, tampered, false)).toBe(`${await engine()}: first divergence: tick 41, layer sim`);
+    expect(await divergenceMessage(name, replay, LEVEL, hashes, balloon, false)).toBe(`${await engine()}: first divergence: tick 45, layer glyph`);
+  }, REPLAY_TIMEOUT_MS);
+
   it('the map column is compared too: a map hash tampered on tick 50 is named, and a depth hash tampered on the same tick before it', async () => {
     const name = 'door-use';
     const replay = readReplay(name);

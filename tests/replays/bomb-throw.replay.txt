@@ -1,0 +1,21 @@
+#replay format=v1 intent=v5 level=typesetter-test seed=42 layout=pixel4a-landscape options=mono:0,reducedFlash:0,reducedMotion:0
+# move strafe turnBam fire use weapon [toggleImmortal]  [xN repeats]
+# The bomb, weapon 4 (R24, at the user's request), thrown twice from the start without a step or a turn. 4 selects
+# it; Space throws it east along the aim with no creature on the aim line, so it falls from the eye and bursts on the
+# floor 7.9 cells out, at (11.4, 6.5), 39 ticks after the throw. The burst kills the lit room's gunner and spitter
+# (the spitter 3.97 cells off, inside BOMB_RADIUS), and its boom wakes the dim room's pair, which comes to the doorway
+# between the rooms. The second throw is aimed at that gunner, past the toss's reach, so it falls short to the same
+# point; it takes 20 of the 30 rounds left, so the rifle is in hand from the next tick, and its burst kills the pair in
+# the doorway. The player stays mortal: four hits land.
+# mark 4 selects the bomb
+0 0 0 0 0 4
+# mark Space throws it east: 50 rounds to 30
+0 0 0 1 0 0
+0 0 0 0 0 0 x38
+# mark the burst: the lit room's pair dies, and the boom wakes the dim room's
+0 0 0 0 0 0 x199
+# mark the second throw: 30 rounds to 10, the rifle back in hand
+0 0 0 1 0 0
+0 0 0 0 0 0 x38
+# mark the second burst: the dim room's pair dies in the doorway
+0 0 0 0 0 0 x82

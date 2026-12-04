@@ -433,12 +433,13 @@ describe('every committed replay, every tick', () => {
       // The shut locked doors keep every pixel. A key loses one only under a creature's dot, stamped after it (the
       // key-doors run's chasers on the keys row: 4 frames, 1 px at most); the drops' `=` and the dots pay where they
       // meet. A locked door's mark is on 1,507 of the frames: the `?` door's, opened, never comes back (1,793 when
-      // that door shut again after its wait).
+      // that door shut again after its wait). bomb-throw adds 217 creature marks and 402 pickup marks, its drops among
+      // them, 41 of those clipped by a mark stamped after them.
       expect(Object.fromEntries(tally)).toEqual({
         'locked door': { frames: 1507, hit: 0, worst: 0 },
         key: { frames: 2170, hit: 4, worst: 1 },
-        pickup: { frames: 5692, hit: 668, worst: 5 },
-        creature: { frames: 8298, hit: 225, worst: 4 },
+        pickup: { frames: 6094, hit: 709, worst: 5 },
+        creature: { frames: 8515, hit: 225, worst: 4 },
       });
     },
     4 * REPLAY_TIMEOUT_MS,

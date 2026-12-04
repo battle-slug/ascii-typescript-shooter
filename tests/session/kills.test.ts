@@ -8,7 +8,7 @@
 // without the dev formats (the production page's) serves it the same.
 // state().player carries it for agents, with refill (the refill count,
 // sim/actors.ts stepRefill) and shot (this tick's shot: 0 none, 1 the rifle,
-// 2 the launcher).
+// 2 the launcher, 4 the bomb's throw).
 
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -28,8 +28,12 @@ const open = (name: string): Session => {
   return sessionForReplay(rp, level(rp.header.level), { name });
 };
 
-/** Each committed replay's kills: its kill ticks, in order (the rifle's, but the dry run's first two: a shell's and the fist's). */
+/**
+ * Each committed replay's kills: its kill ticks, in order, a tick once per kill on it (the rifle's, but the dry run's
+ * first two, a shell's and the fist's, and bomb-throw's, two to each burst).
+ */
 const KILLS: Readonly<Record<string, readonly number[]>> = {
+  'bomb-throw': [41, 41, 279, 279],
   'crowd-alert': [32, 56, 121, 497],
   'dry-run': [39, 600, 650, 993],
   'stress-arena': [31, 61, 97, 121, 157, 181, 205, 241, 289, 319, 355, 403],
@@ -37,7 +41,7 @@ const KILLS: Readonly<Record<string, readonly number[]>> = {
 };
 
 describe('Session.kills is the creatures in state dead', () => {
-  it.each(REPLAY_NAMES)('%s: on every tick, tick 0 included, the dead count in state(), and state().player.kills; it rises by one on each kill tick, and never falls', { timeout: REPLAY_TIMEOUT_MS }, (name) => {
+  it.each(REPLAY_NAMES)('%s: on every tick, tick 0 included, the dead count in state(), and state().player.kills; it rises on each kill tick by the kills of that tick, and never falls', { timeout: REPLAY_TIMEOUT_MS }, (name) => {
     const s = open(name);
     const rises: number[] = [];
     let last = 0;
