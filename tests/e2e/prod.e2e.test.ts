@@ -128,12 +128,29 @@
 // screenshot allowance. This is production evidence: the rule's own checks
 // are on the preview page (tests/e2e/fire-use.e2e.test.ts), where the agent's
 // clock reads the sim.
+//
+// The BOOM balloon (R9, at the user's request: "Design explosive weapon, when
+// thrown it explodes when hits the floor, and then it draws a baloon saying
+// BOOM, and all creatures are wiped in a reasonable distance"), in production,
+// on the pumped frame loop too: after Start and its primed frame, 4 and Space
+// by real keys, one tick a frame, then 39 frames more to the burst, in the
+// bomb's 40th tick of flight. On the burst's frame the balloon's region (its
+// cells in the Node twin's overlay at the canvas's backing-store size, a cell
+// wider: page.ts cellsRect) on screen is the CPU mirror of the twin's frame,
+// every pixel, its orange word and white edges among them, and a twin that
+// never threw differs there; the strip names 4 bomb. No agent hook, no page
+// error, and no CSP violation but WebKit's screenshot allowance. The
+// balloon's pass is page-only (render/boom-look.ts, beside the door look):
+// this is the production page drawing it.
 
 import { describe, expect, it } from 'vitest';
+import { ROLE, TEXEL_BYTES } from '../../src/core/cells/buffer.ts';
+import { Role } from '../../src/core/cells/roles.ts';
 import { createSession } from '../../src/core/dev-formats.ts';
 import { DIALOG_TEXT } from '../../src/core/input/dialog.ts';
 import { IMMORTAL_LABEL, immortalMessage } from '../../src/core/input/immortal.ts';
 import { healthText, killsText } from '../../src/core/input/status.ts';
+import { BOOM_FG } from '../../src/core/render/boom-look.ts';
 import { PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { MAP_ROWS_MIN } from '../../src/core/render/map-plate.ts';
 import type { Session, SimSummary } from '../../src/core/session.ts';
@@ -144,7 +161,8 @@ import { IMMORTAL_ID, IMMORTAL_STATS_ID, IMMORTAL_STATUS_ID } from '../../src/we
 import { AMMO_ID, AMMO_STATUS_ID, HEALTH_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 import { idle, intent } from './keys.ts';
 import { expectStatsLaidOut } from './labels.ts';
-import { cellsRect, ENGINE, expectArrowhead, expectMirrored, framesPass, LEVEL, lowestRow, mapSquare, mirrorRgb, postsOf, PUMP_POLL_MS, rgbDiff, sessionDoorCells, uiOver, useBrowser, type ProductionGame } from './page.ts';
+import { cellsRect, ENGINE, expectArrowhead, expectMirrored, framesPass, LEVEL, lowestRow, mapSquare, mirrorRgb, paletteRgb, postsOf, PUMP_POLL_MS, rgbDiff, sessionDoorCells, uiOver, useBrowser, type ProductionGame } from './page.ts';
+import { SHOT_FG } from '../../src/core/typeset/shots.ts';
 import { pieceOn } from './weapon-art.ts';
 
 /** The signal's lines, as the player reads them: low, and out with a gun in hand, `s` whole seconds to the refill. */
@@ -804,5 +822,61 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     expect((await p.pump(5)).ran, 'the frames run again').toBe(5);
     expect(p.pageErrors(), 'no page error').toEqual([]);
     expect(await p.csp(), 'no CSP violation').toEqual([]);
+  }, 120_000);
+
+  it("the production build draws the BOOM balloon: 4 and Space by real keys on the pumped frame loop, the bomb thrown on the second tick; on the burst's frame its region on screen is the CPU mirror of a Node twin's frame at the canvas's backing-store size, its orange word and white edges there, and a twin that never threw differs; the strip names 4 bomb; no agent hook, no page error, no CSP violation but WebKit's screenshot allowance", async () => {
+    const p = await browser.openProduction({ pump: true });
+    expect(await p.page.evaluate(() => window.__glyph === undefined), 'no agent hook, though the URL asks for one').toBe(true);
+    const size = await p.page.evaluate(() => {
+      const canvas = document.querySelector('#stage canvas');
+      if (!(canvas instanceof HTMLCanvasElement)) throw new Error('no canvas');
+      return { devW: canvas.width, devH: canvas.height };
+    });
+    const t = createSession({ level: LEVEL, seed: 0, layout: size });
+    await p.press('Enter');
+    await p.page.waitForFunction(
+      (id) => {
+        const d = document.getElementById(id);
+        return d !== null && getComputedStyle(d).display === 'none';
+      },
+      DIALOG_ID,
+      PUMP_WAIT,
+    );
+    expect(await p.pump(1), "Start's primed frame").toEqual({ ran: 1, frames: 1 });
+    /** `key` pressed, then one pumped frame of one tick; the twin steps `x`. */
+    const tick = async (key: string, x: TickIntent): Promise<void> => {
+      await p.press(key);
+      expect((await p.pump(1)).ran, `${key}: one frame`).toBe(1);
+      t.step(x, { render: 'every' });
+    };
+    await tick('Digit4', intent({ weapon: 4 }));
+    await tick('Space', intent({ fire: 1 }));
+    expect(t.state().player, "the twin: the throw's tick").toMatchObject({ weapon: 4, shot: 4 });
+    // To the burst, in the bomb's 40th tick of flight: 39 frames more, a tick each.
+    const toBurst = 39;
+    expect((await p.pump(toBurst)).ran, 'to the burst').toBe(toBurst);
+    t.step(idle(toBurst), { render: 'every' });
+    const ov = t.overlay;
+    const cells: { c: number; r: number }[] = [];
+    for (let i = 0; i < ov.cols * ov.rows; i++) if (ov.gpu[i * TEXEL_BYTES + ROLE] === Role.boom) cells.push({ c: i % ov.cols, r: Math.floor(i / ov.cols) });
+    expect(cells.length, "the twin's balloon on the burst's frame, every cell").toBe(118);
+    const region = cellsRect(t.layout, cells);
+    const screen = await expectMirrored(p, t, region, "the balloon's region");
+    const has = (entry: number): boolean => {
+      const [r, g, b] = paletteRgb(entry, PaletteRow.color);
+      for (let i = 0; i < screen.length; i += 3) if (screen[i] === r && screen[i + 1] === g && screen[i + 2] === b) return true;
+      return false;
+    };
+    expect([has(BOOM_FG), has(SHOT_FG)], 'the orange word and the white edges on screen').toEqual([true, true]);
+    const none = createSession({ level: LEVEL, seed: 0, layout: size });
+    none.step(idle(2 + toBurst), { render: 'every' });
+    expect(rgbDiff(screen, mirrorRgb(none, region), region).differ, 'the control: a twin that never threw differs there').toBeGreaterThan(0);
+    const strip = await p.page.evaluate(() =>
+      [...document.querySelectorAll('#legend li[data-group="player"]')].map((li) => ({ text: li.textContent ?? '', keys: [...li.querySelectorAll('kbd')].map((k) => k.textContent ?? '') })),
+    );
+    expect(strip.find((i) => i.text.endsWith(' bomb')), 'the strip: 4 bomb').toEqual({ text: '4 bomb', keys: ['4'] });
+    expect(1 + 2 + toBurst, "fewer frames than the pacing's measuring period and the degrade window take, so the latch never judges one").toBeLessThan((PACE_MEASURE_MS + DEGRADE_WINDOW_MS) / DT_MS);
+    expect(p.pageErrors(), 'no page error').toEqual([]);
+    expect(await p.csp(), "no CSP violation but WebKit's screenshot allowance, one a screenshot (page.ts rgbAt)").toEqual(ENGINE === 'webkit' ? [{ directive: 'style-src-elem', blocked: 'inline', sample: '' }] : []);
   }, 120_000);
 });
