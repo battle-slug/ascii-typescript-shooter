@@ -478,7 +478,7 @@ request).
 |---|---|---|
 | `tools/play.ts` | `play` | 0 ok; 1 bad replay or level; 2 usage, or a bad REPL command |
 | `tools/frame-diff.ts a b` | `frame-diff` | 0 equal; 1 different (side by side, `^` under changed cells); 2 |
-| `tools/size.ts` | `size` | 0 within budget; 1 over budget, a node_modules module, or a `src/core/render/map-*`, `src/core/render/door-look` or `src/core/render/boom-look` module in the typeset library (the map, the door look and the BOOM balloon are the page's; revised before Stage 2, on 2026-11-28 and on 2026-12-03, at the user's request); 2 |
+| `tools/size.ts` | `size` | 0 within budget; 1 over budget, a node_modules module, or a `src/core/render/map-*`, `src/core/render/door-look`, `src/core/render/boom-look` or `src/core/art/balloon` module in the typeset library (the map, the door look and the BOOM balloon are the page's; revised before Stage 2, on 2026-11-28 and on 2026-12-03, at the user's request); 2 |
 | `tools/dist-check.ts` | `dist-check` | 0 clean; 1 a dev-only string (the Session's dev formats among them, `DEV_FORMAT_MARKS`, and the snapshot codec's refusals, `SNAPSHOT_CODEC_MARKS`), a string no page may ship (pointer lock, `movementX`, a hidden cursor, or "doom" in any case), a missing font notice or label (`REQUIRED`: the kill counter's and the out-of-ammo signal's ids and words, immortal mode's stats and the start dialog's Shift sentence), or a CSP mismatch (the sha256 of every inline script and style, recomputed from the page, must be exactly its policy's, one policy meta before them, no `'unsafe-*'`); 2 |
 | `tools/bots/crowd-alert.ts`, `tools/bots/stress-arena.ts`, `tools/bots/dry-run.ts`, `tools/bots/key-doors.ts` `[--out f] [--check]` | | 0 written, or identical to the committed replay; 1 `--check` and different; 2 |
 | `tools/alloc-check.ts [--replay f] [--layout id] [--tier 60\|120\|30] [--warmup N] [--frames N]` | `alloc-check` (no `--replay`, `--tier` or `--layout`: the CI matrix) | 0 every case passes; 1 a minor GC or heap growth over 64 KB in a case; 2 (needs `--expose-gc`) |
@@ -1669,8 +1669,10 @@ saying BOOM for a second (R9, R14).
   there: it stands at the top, where the aim mark and the weapon art keep
   their cells, up to 4 of its 118 on 9 rows and 2 on 10, as many at the top
   centre (`tests/render/boom-look.test.ts` pins those two), and up to 1 on
-  11 or 12. A burst within `PLAYER_RADIUS` of the eye (thrown at the wall or the
-  shut door the player stands against) puts it at the top centre. Past
+  11 or 12; on 6 to 8 rows, which draw no weapon, the aim mark takes 2 in the
+  rows of its word, and under 6 rows the grid cuts its bottom rows. A burst
+  within `PLAYER_RADIUS` of the eye (thrown at the wall or the shut door the
+  player stands against) puts it at the top centre. Past
   `MAX_RANGE` none is drawn, as no impact mark is. It shows through walls, as
   a sound carries; every scene actor shows through it; it is written by the
   shot pass's rules (never in the edge columns, never on a kept cell, listed

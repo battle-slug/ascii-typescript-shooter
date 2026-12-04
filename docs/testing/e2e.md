@@ -184,7 +184,7 @@ Nine (revised before Stage 2, on 2026-12-03, at the user's request) break the bo
 
 ## In CI
 
-The chromium job runs `npm run test:e2e:chromium` right after its browser tests, and the webkit job runs `npm run test:e2e:webkit` after its own; the e2e-mutants job, a job of its own, runs `npm run e2e:mutants -- --json` in Chromium (`tests/build/ci-workflow.test.ts` requires the three steps). Firefox is in none of them, so Shift+I and its stats, the weapon, the aim mark, the trace, the hit cues, the labels, the fist, the two keyboard rates, the map and the doors are checked there by hand (`docs/testing/device-matrix.md`, "Firefox by hand").
+The chromium job runs `npm run test:e2e:chromium` right after its browser tests, and the webkit job runs `npm run test:e2e:webkit` after its own; the e2e-mutants job, a job of its own, runs `npm run e2e:mutants -- --json` in Chromium (`tests/build/ci-workflow.test.ts` requires the three steps). Firefox is in none of them, so Shift+I and its stats, the weapon, the aim mark, the trace, the hit cues, the labels, the fist, the two keyboard rates, the map and the doors, and (revised before Stage 2, on 2026-12-03, at the user's request) the dead card and the bomb, are checked there by hand (`docs/testing/device-matrix.md`, "Firefox by hand").
 
 ## When one fails
 
