@@ -23,12 +23,13 @@ export const Role = Object.freeze({
   aim: 16,
   shotTrace: 17,
   shotImpact: 18,
+  boom: 19,
 } as const);
 
 export type RoleName = keyof typeof Role;
 export type RoleId = (typeof Role)[RoleName];
 
-export const ROLE_COUNT = 19;
+export const ROLE_COUNT = 20;
 
 /** Texel flag bits (byte 3 of a texel). */
 export const Flag = Object.freeze({
@@ -184,7 +185,7 @@ const KEY_GLYPHS = '!?&';
 // trace the shared `'` (`.` where a far trace fades) and its impact mark `:`
 // over `"` (typeset/shots.ts), never a projectile trail's `-` strokes, which
 // R6 keeps for threats. All three are in the marker family's white and own
-// nothing.
+// nothing. A bomb's BOOM balloon (below) is in this tier too.
 export const ROLE_RULES = Object.freeze({
   empty: rule(Role.empty, PRIORITY_NONE, { glyphs: ' ' }),
   architecture: rule(Role.architecture, 11, { glyphs: SHARED_GLYPHS, families: [...SCENERY, 'floor', 'ceiling'] }),
@@ -215,6 +216,11 @@ export const ROLE_RULES = Object.freeze({
   aim: rule(Role.aim, 8, { glyphs: '-_', families: ['marker'] }),
   shotTrace: rule(Role.shotTrace, 8, { glyphs: "'.", families: ['marker'] }),
   shotImpact: rule(Role.shotImpact, 8, { glyphs: ':"', families: ['marker'] }),
+  // A bomb's BOOM balloon (R9), drawn by the page's pass after the typesetter (render/boom-look.ts, its art
+  // art/balloon.ts): shared glyphs, blanks included, owning nothing. Its word is strokes, so no letter is drawn and R3
+  // stands (letters are the creatures'). Its `.`, `-`, `'` and blanks are the marker family's white, the rest (the
+  // word, the sides and the tail) splatter's top shade, an orange.
+  boom: rule(Role.boom, 8, { glyphs: " .-'()|_/\\", families: ['marker', 'splatter'] }),
 } as const) satisfies { readonly [K in RoleName]: RoleRule };
 
 /** Role id → role name (index by role id). */

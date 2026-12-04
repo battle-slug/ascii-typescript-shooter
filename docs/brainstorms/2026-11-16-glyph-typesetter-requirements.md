@@ -98,12 +98,12 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
   5. The lock-on marker
   6. Creature art bodies
   7. Pickups
-  8. First-person weapon art, the aim mark and shot traces (the overlay: the mark over the shots; a shot covers the weapon art only at a rifle trace's muzzle cell) (revised before Stage 2)
+  8. First-person weapon art, the aim mark, shot traces and a bomb's BOOM balloon (the overlay: the mark over the shots; a shot covers the weapon art only at a rifle trace's muzzle cell; the balloon over the shots, never over the weapon art or the aim mark) (revised before Stage 2; the balloon *revised before Stage 2, on 2026-12-03, at the user's request*)
   9. Creature outlines
   10. Debris
   11. Splatter and surfaces
 
-  Projectiles, letters and pickups therefore always show through the weapon art, the aim mark and the shot traces. One exception to the order, R5's first: the aim mark (8) also wins over creature art bodies (6). Bodies still show through the weapon art and the shot traces (revised before Stage 2). The map (R25), R5's second exception, is no entry in this list: it is drawn over the whole composite in its square, but for warnings (1) and projectile heads (2), which show through it (revised before Stage 2, on 2026-11-28, at the user's request).
+  Projectiles, letters and pickups therefore always show through the weapon art, the aim mark and the shot traces. One exception to the order, R5's first: the aim mark (8) also wins over creature art bodies (6). Bodies still show through the weapon art and the shot traces (revised before Stage 2). A bomb's BOOM balloon (R9) is drawn in this tier by a page-only pass after the typeset frame, under every actor, creature bodies included, and over every surface, so it shows through walls (*revised before Stage 2, on 2026-12-03, at the user's request*). The map (R25), R5's second exception, is no entry in this list: it is drawn over the whole composite in its square, but for warnings (1) and projectile heads (2), which show through it (revised before Stage 2, on 2026-11-28, at the user's request).
 - **R6. Readable combat events.**
   - **Hitscan warnings.** An instant-hit attacker warns about 250 ms before firing. Only its identity letter cell inverts (reverse video), never its whole close-up art, and that cell is the brightest on screen in both color and monochrome. Simultaneous warnings are capped in number and area to respect R14. No hitscan attack ever lands without its warning: an attacker that would exceed the cap waits to fire until a warning slot frees. Warnings from off-screen attackers belong to #4's bearing ring.
     - *Revised before Stage 2, on 2026-11-24, at the user's request:* while its creature is hit (R9), a warning keeps its reverse video and its ink turns brick red, the hurt family's shade 1 (a darker grey in monochrome), so a hit on a far warning gunner shows too. The cell stays the brightest on screen.

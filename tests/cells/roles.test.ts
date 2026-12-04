@@ -31,7 +31,7 @@ describe('role ids', () => {
     expect(Role).toEqual({
       empty: 0, architecture: 1, door: 2, switch: 3, lift: 4, keyDoor: 5, creatureLetter: 6, creatureBody: 7,
       projectileHead: 8, projectileTrail: 9, pickup: 10, marker: 11, outline: 12, debris: 13, splatter: 14, weapon: 15,
-      aim: 16, shotTrace: 17, shotImpact: 18,
+      aim: 16, shotTrace: 17, shotImpact: 18, boom: 19,
     });
   });
 
@@ -83,7 +83,7 @@ describe('ROLE_RULES', () => {
       ['Creature art bodies', ['creatureBody']],
       ['Pickups', ['pickup']],
       // The overlay tier: never claimed, so never an actor.
-      ['First-person weapon art, the aim mark and shot traces', ['weapon', 'aim', 'shotTrace', 'shotImpact']],
+      ['First-person weapon art, the aim mark, shot traces and a bomb’s BOOM balloon', ['weapon', 'aim', 'shotTrace', 'shotImpact', 'boom']],
       ['Creature outlines', ['outline']],
       ['Debris', ['debris']],
       ['Splatter and surfaces', ['architecture', 'door', 'switch', 'lift', 'keyDoor', 'splatter']],
@@ -133,7 +133,7 @@ const sorted = (s: string): string => [...new Set(s)].sort().join('');
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 /** Origin R3: the roles a player must identify own exclusive glyphs; every other role shares the rest. */
 const RESERVED_ROLES: readonly RoleName[] = ['creatureLetter', 'projectileHead', 'pickup', 'marker', 'door', 'switch', 'lift', 'keyDoor'];
-const SHARED_ROLES: readonly RoleName[] = ['empty', 'architecture', 'creatureBody', 'weapon', 'aim', 'shotTrace', 'shotImpact', 'projectileTrail', 'splatter', 'debris', 'outline'];
+const SHARED_ROLES: readonly RoleName[] = ['empty', 'architecture', 'creatureBody', 'weapon', 'aim', 'shotTrace', 'shotImpact', 'boom', 'projectileTrail', 'splatter', 'debris', 'outline'];
 /** All reserved glyphs: the union of every row's `owns`. */
 const RESERVED = sorted(ROWS.map(([, r]) => r.owns).join(''));
 /**
@@ -237,6 +237,22 @@ describe('ROLE_RULES glyph allocation (origin R3)', () => {
       for (const g of r.glyphs) expect(sharedPool.includes(g) && !RESERVED.includes(g), `${name} '${g}'`).toBe(true);
     }
     for (const g of ROLE_RULES.projectileTrail.glyphs) expect(ROLE_RULES.shotTrace.glyphs.includes(g), `'${g}'`).toBe(false);
+  });
+
+  it('the BOOM balloon (R9; R5a’s overlay tier): ` .-\'()|_/\\`, blanks included, every one a shared glyph, so no letter, digit or reserved glyph (R3 stands); it owns nothing and draws in the marker family’s white and splatter’s orange', () => {
+    const sharedPool = GLYPH_POOLS.tone + GLYPH_POOLS.strokes + GLYPH_POOLS.helpers + GLYPH_POOLS.textures + GLYPH_POOLS.splatter;
+    const r = ROLE_RULES.boom;
+    expect(sorted(r.glyphs)).toBe(sorted(" .-'()|_/\\"));
+    expect(r.glyphs.includes(' '), 'its blanks are drawn, over the scene').toBe(true);
+    for (const g of r.glyphs) {
+      expect(sharedPool.includes(g), `'${g}' shared`).toBe(true);
+      expect(RESERVED.includes(g) || LETTERS.includes(g) || /[0-9]/.test(g), `'${g}'`).toBe(false);
+    }
+    expect(r.owns).toBe('');
+    expect(r.families).toEqual(['marker', 'splatter']);
+    expect(r.floor).toBe(Floor.none);
+    expect(r.priority).toBe(ROLE_RULES.weapon.priority); // the overlay tier: never claimed, never an actor
+    expect(isActorRole(r.id)).toBe(false);
   });
 
   it('identity letters: both cases of every candidate, none of the excluded c o s u v w x z l I', () => {
