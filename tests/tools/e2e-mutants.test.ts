@@ -26,8 +26,7 @@
 //   doorways deep, the heading, the shut door's fill, the square's share): the
 //   map e2e file catches each, on the test of the step it breaks; and the
 //   upload behind __DEV_TOOLS__ is built for production, where prod.e2e's map
-//   test alone catches it. Those four, the labels' mount, the stats', Shift's
-//   level and the map's upload, are the only mutants built for production;
+//   test alone catches it;
 // - the doors' mutants (the Session's door pass, a locked door's key entry,
 //   the posts' ray step, the open height taken from the live grid): the doors
 //   e2e file catches each in the preview, on the test of the step it breaks
@@ -44,6 +43,16 @@
 //   the degrade step not carried, and the HP counter never written; in the
 //   preview, each caught by the restart e2e file's case for it, the lockstep
 //   one by its lockstep case, which waits for the page's frames;
+// - the bomb's mutants (R9 and R24, at the user's request: a thrown bomb
+//   bursts on the floor, a balloon says BOOM, and the creatures near it die):
+//   4 unbound, the legend's entry gone, 4 refused at any ammo, a free throw,
+//   a harmless blast, the Session's balloon pass gone, the balloon's clamp
+//   over the aim mark's row gone, the bomb resting at its footprint's top;
+//   each caught in the preview by the bomb e2e file's case for it; and the
+//   balloon's pass behind __DEV_TOOLS__, built for production, by prod.e2e's
+//   balloon test alone. Those five, the labels' mount, the stats', Shift's
+//   level, the map's upload and the balloon's pass, are the only mutants
+//   built for production;
 // - a mutant's build reaches its test: the run gives the e2e globalSetup that
 //   build's URL, '' for the other, which it takes as given, building nothing;
 // - the transform plugin replaces the one occurrence in its module only, and
@@ -74,6 +83,8 @@ const DOORS = ['door-key-colour', 'door-off', 'door-posts', 'door-top'];
 const LATCH = ['door-closes', 'key-kept'];
 /** The dead card's mutants, by id: the check, its place, Space, Play again, the degrade step, the HP counter's write. */
 const DEATH = ['dead-space', 'death-check', 'death-lockstep', 'hp-unwritten', 'no-restart', 'step-dropped'];
+/** The bomb's mutants, by id: key 4, its legend entry, its refusal, its cost, the blast, the balloon's pass, its clamp, its rest, and the pass in production. */
+const BOMB = ['balloon-dev-only', 'balloon-low', 'bomb-refused', 'bomb-rest-top', 'digit4-unbound', 'free-throw', 'harmless-blast', 'no-balloon', 'no-bomb-entry'];
 
 /** The plugin hooks with a context whose error() throws, as the bundler's does (`root` and `paths`: the plugin's, ROOT and node:path by default). */
 function hooks(m: Mutant, root?: string, paths?: Pick<PlatformPath, 'relative' | 'sep'>): { transform: (code: string, id: string) => { code: string } | null; buildStart: () => void; buildEnd: (err?: Error) => void } {
@@ -129,9 +140,10 @@ describe('the e2e mutants', () => {
       mapRooms: count('src/core/render/map-rooms.ts'),
       mapPlate: count('src/core/render/map-plate.ts'),
       doorLook: count('src/core/render/door-look.ts'),
+      boomLook: count('src/core/render/boom-look.ts'),
     }).toEqual({
-      controls: 8,
-      actors: 8,
+      controls: 9,
+      actors: 11,
       hitRecord: 2,
       simState: 1,
       world: 2,
@@ -140,8 +152,8 @@ describe('the e2e mutants', () => {
       dialogRules: 3,
       dialogUi: 3,
       copy: 1,
-      weapon: 2,
-      session: 11,
+      weapon: 3,
+      session: 13,
       shotRecord: 2,
       typesetter: 1,
       immortalUi: 3,
@@ -149,13 +161,14 @@ describe('the e2e mutants', () => {
       actorPass: 3,
       statusRules: 1,
       statusUi: 1,
-      legend: 3,
+      legend: 4,
       simInput: 4,
       mapRooms: 1,
       mapPlate: 3,
       doorLook: 2,
+      boomLook: 1,
     });
-    expect(MUTANTS).toHaveLength(82);
+    expect(MUTANTS).toHaveLength(91);
     // frame()'s own first-tick flag, apart from the keyboard tick it shares with the agent's 'keys' (the rAF-loop test).
     expect(MUTANTS.find((m) => m.find === 'keyboardTick(i === 0)')).toMatchObject({ file: 'src/web/main.ts', replace: 'keyboardTick(false)', test: { file: 'frame-loop.e2e.test.ts' } });
   });
@@ -178,7 +191,7 @@ describe('the e2e mutants', () => {
 
   it("R24's mutants (the out-of-ammo signal, the refill, the switch, the fist, the drops and the kill counter): each of their five e2e files catches one at least, and the labels' mount behind __DEV_TOOLS__ is built for production", () => {
     const files = ['economy.e2e.test.ts', 'switch.e2e.test.ts', 'fist.e2e.test.ts', 'kills.e2e.test.ts', 'prod.e2e.test.ts'];
-    const ours = MUTANTS.filter((m) => files.includes(m.test.file) && !STATS.includes(m.id) && !RATES.includes(m.id) && !MAP.includes(m.id));
+    const ours = MUTANTS.filter((m) => files.includes(m.test.file) && !STATS.includes(m.id) && !RATES.includes(m.id) && !MAP.includes(m.id) && !BOMB.includes(m.id));
     expect(ours.map((m) => m.id).sort()).toEqual([
       'digit3-rifle',
       'drop-untaken',
@@ -195,16 +208,17 @@ describe('the e2e mutants', () => {
     ]);
     for (const f of files) expect(ours.filter((m) => m.test.file === f).length, `${f} catches one at least`).toBeGreaterThan(0);
     // A preview build keeps the mount (__DEV_TOOLS__ is true there): only the production build can catch it, and prod.e2e must.
-    expect(MUTANTS.filter((m) => buildOf(m) === 'production').map((m) => m.id), "the mutants built for production: the labels' mount, the stats', Shift's level and the map's upload").toEqual([
+    expect(MUTANTS.filter((m) => buildOf(m) === 'production').map((m) => m.id), "the mutants built for production: the labels' mount, the stats', Shift's level, the map's upload and the balloon's pass").toEqual([
       'labels-dev-only',
       'stats-dev-only',
       'fast-prod',
       'map-prod',
+      'balloon-dev-only',
     ]);
     const dev = ours.find((m) => m.id === 'labels-dev-only');
     expect(dev).toMatchObject({ file: 'src/web/main.ts', build: 'production', test: { file: 'prod.e2e.test.ts' } });
     expect(dev?.replace).toMatch(/^const statusUi = __DEV_TOOLS__ \? mountStatus\(view \?\? document\.body, hint\) : /);
-    expect(MUTANTS.filter((m) => m.build === undefined).length + 4, 'every other mutant is built in the preview, the default').toBe(MUTANTS.length);
+    expect(MUTANTS.filter((m) => m.build === undefined).length + 5, 'every other mutant is built in the preview, the default').toBe(MUTANTS.length);
   });
 
   it("R22's immortal-mode stats mutants: the sim's damage sum, the ledger's health and its reset at the switch-off, and the stats' write, each caught by the immortal e2e test's exact numbers; the stats' mount behind __DEV_TOOLS__, built for production, by prod.e2e's stats test, not the labels' one", () => {
@@ -347,6 +361,39 @@ describe('the e2e mutants', () => {
     // In lockstep, the frames waited for in the page: death.e2e's Escape, which met the card only when a frame ran first, let it survive in WebKit.
     expect(byId('death-lockstep')?.test.title).toMatch(/^in lockstep the death opens no card: /);
     expect(MUTANTS.filter((m) => m.test.file === 'restart.e2e.test.ts').map((m) => m.id).sort(), 'no other mutant names the restart e2e file').toEqual(restart.map((m) => m.id).sort());
+  });
+
+  it("the bomb's mutants: 4 unbound, the legend's entry gone, 4 refused, a free throw, a harmless blast, the Session's balloon pass gone, the balloon's clamp over the aim mark's row gone and the bomb at rest at its footprint's top, each caught in the preview by the bomb e2e file's case for it; the balloon's pass behind __DEV_TOOLS__, built for production, by prod.e2e's balloon test alone", () => {
+    const ours = MUTANTS.filter((m) => BOMB.includes(m.id));
+    expect(ours.map((m) => m.id).sort()).toEqual(BOMB);
+    const byId = (id: string): Mutant | undefined => ours.find((m) => m.id === id);
+    // The key and the legend (core/input/controls.ts, legend.ts); the sim's refusal, cost and blast (sim/actors.ts).
+    expect(byId('digit4-unbound')).toMatchObject({ file: 'src/core/input/controls.ts', find: "['Digit4', 4],", replace: '' });
+    expect(byId('no-bomb-entry')).toMatchObject({ file: 'src/core/input/legend.ts', find: "entry('bomb', weaponKeys(BOMB, BOMB)),", replace: '' });
+    expect(byId('bomb-refused')).toMatchObject({ file: 'src/core/sim/actors.ts', find: '(weapon === 4 && a.ammo >= BOMB_AMMO)', replace: 'false' });
+    expect(byId('free-throw')).toMatchObject({ file: 'src/core/sim/actors.ts', replace: 'const cost = rifle ? RIFLE_AMMO : bomb ? 0 : LAUNCHER_AMMO;' });
+    expect(byId('harmless-blast')).toMatchObject({ file: 'src/core/sim/actors.ts', find: 'damageCreature(a, i, a.cHealth[i] ?? 0, bodies);', replace: '{}' });
+    // The balloon: the Session's call (session.ts render), the clamp over the aim mark's row (render/boom-look.ts), and the bomb's rest row (typeset/weapon.ts).
+    expect(byId('no-balloon')).toMatchObject({ file: 'src/core/session.ts', find: 'drawBooms(typesetter.shots, typesetter.actors, caster, pose, ry, view.shots, overlay);', replace: '' });
+    expect(byId('balloon-low')).toMatchObject({ file: 'src/core/render/boom-look.ts', find: 'Math.min(((ov.rows - 1) >> 1) - BALLOON_H,', replace: 'Math.min(ov.rows - BALLOON_H,' });
+    expect(byId('bomb-rest-top')).toMatchObject({ file: 'src/core/typeset/weapon.ts', replace: 'export const WEAPON_REST: Uint8Array = Uint8Array.of(0, 0, 0, 1, 0);' });
+    expect(byId('bomb-rest-top')?.find, "the fist's rest mutant's table, the bomb's row changed").toBe(MUTANTS.find((m) => m.id === 'fist-rest-top')?.find);
+    // Each preview one by the bomb e2e file, in the preview: the pass, the sim and the art run in every build alike.
+    const preview = ours.filter((m) => m.id !== 'balloon-dev-only');
+    expect(preview.map((m) => [m.test.file, buildOf(m)]), 'the bomb e2e file, in the preview').toEqual(preview.map(() => ['bomb.e2e.test.ts', 'preview']));
+    const title = (id: string): string => byId(id)?.test.title ?? '';
+    expect(new Set(['digit4-unbound', 'bomb-refused', 'bomb-rest-top'].map(title)).size, "the key, the refusal and the rest: the case of 4's selection").toBe(1);
+    expect(title('harmless-blast'), 'the blast and the pass: the burst case').toBe(title('no-balloon'));
+    expect(title('balloon-low'), "the clamp: the platform case, the one whose burst projects under the aim mark's row").toMatch(/^thrown down from the mech room's platform/);
+    expect(new Set(preview.map((m) => m.test.title)).size, "the legend, the selection, the throw, the burst and the platform: a case each").toBe(5);
+    expect(MUTANTS.filter((m) => m.test.file === 'bomb.e2e.test.ts').map((m) => m.id).sort(), 'no other mutant names the bomb e2e file').toEqual(preview.map((m) => m.id).sort());
+    // The pass behind __DEV_TOOLS__: every preview build keeps it; production, where only prod.e2e's balloon test sees it gone.
+    const prod = byId('balloon-dev-only');
+    expect(prod).toMatchObject({ file: 'src/core/session.ts', find: byId('no-balloon')?.find, build: 'production', test: { file: 'prod.e2e.test.ts' } });
+    expect(prod?.replace).toBe(`if (__DEV_TOOLS__) ${prod?.find ?? ''}`);
+    expect(MUTANTS.filter((m) => m.test.title === prod?.test.title).map((m) => m.id), "prod.e2e's balloon test: the pass in production only").toEqual(['balloon-dev-only']);
+    const source = (file: string): string => readFileSync(join(ROOT, 'tests/e2e', file), 'utf8');
+    for (const m of ours) expect(source(m.test.file).includes(m.test.title), `${m.id}: its case's title, as written in the file`).toBe(true);
   });
 
   it("a mutant's build reaches its test: the run gives the e2e globalSetup that build's URL, '' for the other, which it takes as given (preview-server.ts givenPages), building nothing", () => {

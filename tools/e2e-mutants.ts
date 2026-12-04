@@ -61,6 +61,7 @@ const MAIN = 'src/web/main.ts';
 const MAP_PLATE = 'src/core/render/map-plate.ts';
 const DOOR_LOOK = 'src/core/render/door-look.ts';
 const WORLD = 'src/core/sim/world.ts';
+const BOOM_LOOK = 'src/core/render/boom-look.ts';
 
 /** The tests the mutants run (their exact titles in tests/e2e/). */
 const T = Object.freeze({
@@ -232,6 +233,28 @@ const T = Object.freeze({
   playAgain: {
     file: 'restart.e2e.test.ts',
     title: "Play again: Enter starts a new game at once, the fresh twin's at its tick, every door shut, KILLS 0 and HP 100 AR 0, the degrade step kept; idle, the player dies again, and a click on Play again does the same",
+  },
+  // The bomb (R9 and R24, at the user's request): key 4, its legend entry, the throw, the blast and the BOOM balloon.
+  bombLegend: { file: 'bomb.e2e.test.ts', title: "the key legend strip and the start dialog list 4 bomb right after 3 fist, the dialog's list the strip's" },
+  bomb: { file: 'bomb.e2e.test.ts', title: "4 selects the bomb: at rest, one row below its footprint's top, the twin's frame, the same on screen" },
+  bombThrow: {
+    file: 'bomb.e2e.test.ts',
+    title: "Space throws: BOMB_AMMO rounds, the cooldown, the report's weapon 4; the art at the footprint's top for 8 ticks, two rows below it for 4, then at rest; no trace",
+  },
+  burst: {
+    file: 'bomb.e2e.test.ts',
+    title:
+      'the burst on tick 41: the lit room’s pair dies, gunner 1 red; KILLS 2 from its frame, written once, no live region; the balloon’s 118 cells over the aim mark’s row for 60 frames, gone on the 61st; on screen the CPU mirror of the twin’s frame, its orange and its white there, and a twin that never threw differs',
+  },
+  ledgeThrow: {
+    file: 'bomb.e2e.test.ts',
+    title:
+      "thrown down from the mech room's platform (lift-ride's path, then a half turn south): the bomb falls over the ledge and bursts below; its balloon kept whole in the rows over the aim mark's row, its bottom row the one right over it, the twin's frame, its region on screen the twin's mirror",
+  },
+  prodBoom: {
+    file: 'prod.e2e.test.ts',
+    title:
+      "the production build draws the BOOM balloon: 4 and Space by real keys on the pumped frame loop, the bomb thrown on the second tick; on the burst's frame its region on screen is the CPU mirror of a Node twin's frame at the canvas's backing-store size, its orange word and white edges there, and a twin that never threw differs; the strip names 4 bomb; no agent hook, no page error, no CSP violation but WebKit's screenshot allowance",
   },
 });
 
@@ -528,6 +551,31 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
   { id: 'hp-unwritten', file: 'src/web/ui/status.ts', find: 'hp.textContent = healthText(h, a);', replace: '', breaks: 'the HP counter is never written', test: T.deadCard },
   { id: 'no-restart', file: MAIN, find: "if (state === 'dead' && !restart()) return;", replace: '', breaks: 'Play again resumes the dead game: no new game', test: T.playAgain },
   { id: 'step-dropped', file: MAIN, find: 'newGame(layout, o, degradeStep)', replace: 'newGame(layout, o, 0)', breaks: "Play again drops the degrade step: the new game's is 0", test: T.playAgain },
+  // The bomb (R9 and R24, at the user's request: "Design explosive weapon, when thrown it explodes when hits the floor, and then it draws a baloon saying BOOM, and all creatures are wiped in a reasonable distance").
+  { id: 'digit4-unbound', file: CONTROLS, find: "['Digit4', 4],", replace: '', breaks: '4 picks nothing: the bomb never in hand', test: T.bomb },
+  { id: 'no-bomb-entry', file: LEGEND, find: "entry('bomb', weaponKeys(BOMB, BOMB)),", replace: '', breaks: 'the legend never names the bomb', test: T.bombLegend },
+  { id: 'bomb-refused', file: ACTORS, find: '(weapon === 4 && a.ammo >= BOMB_AMMO)', replace: 'false', breaks: '4 refused at any ammo', test: T.bomb },
+  { id: 'free-throw', file: ACTORS, find: 'const cost = rifle ? RIFLE_AMMO : bomb ? BOMB_AMMO : LAUNCHER_AMMO;', replace: 'const cost = rifle ? RIFLE_AMMO : bomb ? 0 : LAUNCHER_AMMO;', breaks: 'a throw costs no rounds', test: T.bombThrow },
+  { id: 'harmless-blast', file: ACTORS, find: 'damageCreature(a, i, a.cHealth[i] ?? 0, bodies);', replace: '{}', breaks: "the blast kills nothing: the lit room's pair lives", test: T.burst },
+  { id: 'no-balloon', file: SESSION, find: 'drawBooms(typesetter.shots, typesetter.actors, caster, pose, ry, view.shots, overlay);', replace: '', breaks: 'the Session never draws the BOOM balloon', test: T.burst },
+  { id: 'balloon-low', file: BOOM_LOOK, find: 'Math.min(((ov.rows - 1) >> 1) - BALLOON_H,', replace: 'Math.min(ov.rows - BALLOON_H,', breaks: "the balloon kept in the grid only, not over the aim mark's row: a burst below that row sinks it into the weapon's rows", test: T.ledgeThrow },
+  {
+    id: 'bomb-rest-top',
+    file: 'src/core/typeset/weapon.ts',
+    find: 'export const WEAPON_REST: Uint8Array = Uint8Array.of(0, 0, 0, 1, 1);',
+    replace: 'export const WEAPON_REST: Uint8Array = Uint8Array.of(0, 0, 0, 1, 0);',
+    breaks: "the bomb rests at its footprint's top, where its throw's blow is",
+    test: T.bomb,
+  },
+  {
+    id: 'balloon-dev-only',
+    file: SESSION,
+    find: 'drawBooms(typesetter.shots, typesetter.actors, caster, pose, ry, view.shots, overlay);',
+    replace: 'if (__DEV_TOOLS__) drawBooms(typesetter.shots, typesetter.actors, caster, pose, ry, view.shots, overlay);',
+    breaks: 'the BOOM balloon drawn in dev and preview builds only, never in production',
+    test: T.prodBoom,
+    build: 'production' as const,
+  },
 ].map((m) => Object.freeze(m)));
 
 /** A mutant's build mode: Mutant.build, the preview by default. */
