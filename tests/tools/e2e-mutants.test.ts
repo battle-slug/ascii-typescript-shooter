@@ -50,7 +50,8 @@
 //   fails the build when the string occurs 0 or 2 times, or when the module was
 //   never transformed (not in the bundle);
 // - the test pattern selects the test by its exact title, and the tool rejects
-//   bad usage with exit 2 (the run itself builds the page: CI's chromium job).
+//   bad usage with exit 2 (the run itself, which builds the page, is CI's
+//   e2e-mutants job).
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';

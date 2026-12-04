@@ -1223,9 +1223,10 @@ runs them). They are Node tests that drive the built page through the
   WebKit, with other work running (340 s and 192 s for the 76: revised
   before Stage 2, on 2026-12-03, at the user's request; `docs/testing/e2e.md`).
 - **CI**: the chromium job runs `test:e2e:chromium` right after its browser
-  tests, then `e2e:mutants -- --json`; the webkit job runs `test:e2e:webkit`
-  after its own (`tests/build/ci-workflow.test.ts` requires the three steps).
-  Firefox is in neither.
+  tests, and the webkit job runs `test:e2e:webkit` after its own; the
+  e2e-mutants job, a job of its own, runs `e2e:mutants -- --json` in Chromium
+  (`tests/build/ci-workflow.test.ts` requires the three steps). Firefox is in
+  none of them.
 
 ## Allocation check
 
