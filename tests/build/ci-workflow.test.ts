@@ -7,7 +7,9 @@
 // their browser tests, with their engine installed. The e2e mutants
 // (tools/e2e-mutants.ts) run in a job of their own, e2e-mutants, set up as the
 // chromium job is (the same runner, steps and pins, through its Chromium
-// install), so their time adds to neither browser job's.
+// install), so their time adds to neither browser job's. Nothing in that job
+// has an if: or a continue-on-error:, so none of its steps can be skipped or
+// let fail.
 //
 // Every job has a time limit (timeout-minutes), none below its floor in
 // FLOORS: 45 minutes for the node and chromium jobs, which ran close to or
@@ -42,6 +44,15 @@ function job(name: string, text = TEXT): string[] {
 
 /** A job's `run:` commands, in order. */
 const runs = (name: string): string[] => job(name).filter((l) => /^\s*-?\s*run:/.test(l)).map((l) => l.replace(/^\s*-?\s*run:\s*/, '').trim());
+
+/** A line without its comment: a `#` at the start or after a space (no value here quotes one). */
+const code = (l: string): string => l.replace(/(^|\s)#.*$/, '').trimEnd();
+
+/** The lines (comments dropped) that set one of `keys`: a key or list entry at any depth, or a flow-mapping entry, quoted or not. */
+function setting(lines: readonly string[], ...keys: string[]): string[] {
+  const key = new RegExp(`(?:^\\s*(?:- )?|[{,]\\s*)["']?(?:${keys.join('|')})["']?\\s*:`);
+  return lines.map(code).filter((l) => key.test(l));
+}
 
 /** The jobs' names, in order: the keys at two spaces under the top-level `jobs:`. */
 function jobs(text = TEXT): string[] {
@@ -113,6 +124,10 @@ describe('ci.yml', () => {
     expect(setup).toEqual(chromiumSetup('chromium'));
   });
 
+  it('nothing in the e2e-mutants job can be skipped or let fail: no if: or continue-on-error: on the job or a step', () => {
+    expect(setting(job('e2e-mutants'), 'if', 'continue-on-error')).toEqual([]);
+  });
+
   it('the webkit job runs the e2e tests right after its browser tests', () => {
     const r = runs('webkit');
     const browser = r.indexOf('npm run test:browser -- --browser=webkit');
@@ -138,5 +153,10 @@ describe('ci.yml', () => {
     expect(belowFloor(edited('chromium', set('35')))).toEqual(['chromium']);
     expect(belowFloor(edited('e2e-mutants', (l) => (/^ {4}timeout-minutes:/.test(l) ? '' : l)))).toEqual(['e2e-mutants']);
     expect(belowFloor(edited('windows', (l) => l.replace(/^ {2}windows:$/, '  windows-arm:')))).toEqual(['windows-arm']);
+  });
+
+  it("negative control: the skip check finds the chromium job's `if: failure()` (not its `if-no-files-found:`) and the node job's `continue-on-error: true`", () => {
+    expect(setting(job('chromium'), 'if', 'continue-on-error')).toEqual(['      - if: failure()']);
+    expect(setting(job('node'), 'if', 'continue-on-error')).toEqual(['        continue-on-error: true']);
   });
 });
