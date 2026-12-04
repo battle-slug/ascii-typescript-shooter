@@ -5,7 +5,7 @@ import { FONT_CELL_W } from '../src/core/font/glyphs.gen.ts';
 import { createControls, dropControls, keyDown, keyUp } from '../src/core/input/controls.ts';
 import { LAYOUT_PRESET_IDS, presetLayout } from '../src/core/layout/presets.ts';
 import { fovFor, solveLayout, type Layout } from '../src/core/layout/solve.ts';
-import { parseLevel } from '../src/core/level/format.ts';
+import { HEIGHT_PER_DIGIT, LEVEL_MAX_DIGIT, parseLevel } from '../src/core/level/format.ts';
 import { BAM_TURN } from '../src/core/math/angle.ts';
 import { isClosed } from '../src/core/render/contracts.ts';
 import { columnsPerTurn } from '../src/core/render/projection.ts';
@@ -15,6 +15,7 @@ import { lineOfSight, LOS_SLOTS } from '../src/core/sim/los.ts';
 import { createSim } from '../src/core/sim/state.ts';
 import * as T from '../src/core/tuning.ts';
 import { aimMarkCells } from '../src/core/typeset/aim.ts';
+import { WEAPON_KICK } from '../src/core/typeset/weapon.ts';
 
 describe('tuning', () => {
   it('pins the cadence contract values from the plan', () => {
@@ -30,7 +31,7 @@ describe('tuning', () => {
   });
 
   it('keeps sim durations in whole ticks and BAM rates in whole units', () => {
-    for (const v of [T.WARN_TICKS, T.KEY_TURN_BAM_PER_TICK, T.MAX_TICKS_PER_FRAME, T.TIER30_MIN_TICKS, T.FIST_PERIOD_TICKS, T.REFILL_TICKS]) expect(Number.isInteger(v)).toBe(true);
+    for (const v of [T.WARN_TICKS, T.KEY_TURN_BAM_PER_TICK, T.MAX_TICKS_PER_FRAME, T.TIER30_MIN_TICKS, T.FIST_PERIOD_TICKS, T.REFILL_TICKS, T.BOMB_PERIOD_TICKS]) expect(Number.isInteger(v)).toBe(true);
   });
 
   it('pins the slow refill the user asked for: REFILL_AMMO 5 rounds once the player has been out of ammo for 5 s of sim time', () => {
@@ -41,6 +42,50 @@ describe('tuning', () => {
   it('pins the fist as settled for the playtest: a strike every 20 ticks, 10 a blow, a reach of 1 cell along the aim; so a gunner falls to 2 blows and a spitter to 3', () => {
     expect([T.FIST_PERIOD_TICKS, T.FIST_DAMAGE, T.FIST_REACH]).toEqual([20, 10, 1]);
     expect([Math.ceil(T.GUNNER_HEALTH / T.FIST_DAMAGE), Math.ceil(T.SPITTER_HEALTH / T.FIST_DAMAGE)]).toEqual([2, 3]);
+  });
+
+  it('pins the bomb as approved (R24, 2026-12-03): a throw every 60 ticks for 20 rounds, 0.2 cells a tick, falling faster by 0.0125 sixteenths of a cell a tick every tick, a 4-cell blast', () => {
+    expect([T.BOMB_PERIOD_TICKS, T.BOMB_AMMO, T.BOMB_SPEED, T.BOMB_FALL, T.BOMB_RADIUS]).toEqual([60, 20, 0.2, 0.0125, 4]);
+    expect(Number.isInteger(T.BOMB_AMMO), 'whole rounds').toBe(true);
+    expect(T.BOMB_SPEED * T.TICK_HZ, 'cells a second').toBeCloseTo(12, 9);
+  });
+
+  it('a throw costs one ammo pickup, so the start’s rounds give two throws and leave 10, under BOMB_AMMO', () => {
+    expect(T.BOMB_AMMO).toBe(T.AMMO_PICKUP);
+    expect(Math.floor(T.PLAYER_START_AMMO / T.BOMB_AMMO)).toBe(2);
+    expect(T.PLAYER_START_AMMO % T.BOMB_AMMO).toBe(10);
+    expect(T.PLAYER_START_AMMO % T.BOMB_AMMO).toBeLessThan(T.BOMB_AMMO);
+  });
+
+  it('the bomb’s period runs past every other weapon’s by at least the throw’s frames (the fist’s blow, WEAPON_KICK), so no other weapon’s cooldown plays a throw', () => {
+    // With the bomb in hand the overlay plays the throw at sinceShot = BOMB_PERIOD_TICKS − cooldown (session.ts
+    // overlayFrameInto); a cooldown another weapon left is at most its period, so it lands past the blow's last frame.
+    const blow = WEAPON_KICK[3] as Uint8Array;
+    expect(blow.length).toBe(12);
+    const others = Math.max(T.RIFLE_PERIOD_TICKS, T.LAUNCHER_PERIOD_TICKS, T.FIST_PERIOD_TICKS);
+    expect(T.BOMB_PERIOD_TICKS - others).toBeGreaterThanOrEqual(blow.length);
+  });
+
+  it('the toss from the eye on level ground lands after 40 ticks, about 8 cells out: the smallest n with BOMB_FALL·n(n + 1)/2 ≥ EYE_HEIGHT', () => {
+    const fall = (n: number): number => (T.BOMB_FALL * n * (n + 1)) / 2;
+    let n = 1;
+    while (fall(n) < T.EYE_HEIGHT) n++;
+    expect(n).toBe(40);
+    // It meets the floor inside its 40th tick of flight: past 39 ticks' flight, within 40's.
+    expect((n - 1) * T.BOMB_SPEED).toBeCloseTo(7.8, 9);
+    expect(n * T.BOMB_SPEED).toBeCloseTo(8, 9);
+  });
+
+  it('a bomb lands long before its projectile time runs out: from the eye over the deepest floor a level can hold, it falls for under 160 of PROJECTILE_TTL_TICKS', () => {
+    const deepest = T.EYE_HEIGHT + LEVEL_MAX_DIGIT * HEIGHT_PER_DIGIT;
+    let n = 1;
+    while ((T.BOMB_FALL * n * (n + 1)) / 2 < deepest) n++;
+    expect(n).toBeLessThan(160);
+    expect(n).toBeLessThan(T.PROJECTILE_TTL_TICKS);
+  });
+
+  it('the blast reaches less far than the boom is heard: BOMB_RADIUS < NOISE_RANGE, so creatures beyond it wake', () => {
+    expect(T.BOMB_RADIUS).toBeLessThan(T.NOISE_RANGE);
   });
 
   it('a refill brings at most a launcher shot of rounds, so the out-of-ammo signal never blinks off', () => {

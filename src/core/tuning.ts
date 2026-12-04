@@ -140,6 +140,18 @@ export const LAUNCHER_SPEED = 0.3;
 export const FIST_PERIOD_TICKS = 20;
 export const FIST_DAMAGE = 10;
 export const FIST_REACH = 1;
+/**
+ * Weapon 4, the bomb (R24, at the user's request, 2026-12-03): thrown from the eye along the aim at BOMB_SPEED cells a
+ * tick with no lift, it falls faster every tick by BOMB_FALL (in 1/16 cell per tick, added every tick) and bursts where
+ * it meets a floor: about 8 cells out on level ground, or at the aim target's feet. The burst kills every live creature
+ * within BOMB_RADIUS cells, whatever stands between. A throw takes BOMB_AMMO rounds from the one pool and runs the
+ * shared cooldown at BOMB_PERIOD_TICKS, longer than any other weapon's, so no other weapon's cooldown plays a throw.
+ */
+export const BOMB_PERIOD_TICKS = 60;
+export const BOMB_AMMO = 20;
+export const BOMB_SPEED = 0.2;
+export const BOMB_FALL = 0.0125;
+export const BOMB_RADIUS = 4;
 /** Projectiles: collision radius, substep length, lifetime and the pool size. */
 export const PROJECTILE_RADIUS = 0.1;
 export const PROJECTILE_STEP = 0.1;
@@ -382,6 +394,11 @@ export const TUNING = Object.freeze({
   FIST_PERIOD_TICKS,
   FIST_DAMAGE,
   FIST_REACH,
+  BOMB_PERIOD_TICKS,
+  BOMB_AMMO,
+  BOMB_SPEED,
+  BOMB_FALL,
+  BOMB_RADIUS,
   PROJECTILE_RADIUS,
   PROJECTILE_STEP,
   PROJECTILE_TTL_TICKS,
