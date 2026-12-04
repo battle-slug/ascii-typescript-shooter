@@ -4,18 +4,25 @@
 # owner's decision, and it needs Settings > Pages > Build and deployment >
 # Source set to "GitHub Actions".
 #
-# The build is one self-contained file with relative links only, so it works
-# under the /ascii-typescript-shooter/ sub-path without a Vite `base`. GitHub
-# Pages cannot send custom headers: the meta CSP stamped by tools/csp.ts still
+# The page is one self-contained file that loads and links to no other file
+# (tools/csp.ts fails any src or href but # and data:), so it works under the
+# /ascii-typescript-shooter/ sub-path without a Vite `base`. GitHub Pages
+# cannot send custom headers: the meta CSP stamped by tools/csp.ts still
 # applies, but public/_headers (frame-ancestors, COOP/COEP, HSTS, nosniff,
-# Permissions-Policy, X-Robots-Tag) does not, so the file is not published.
-# actions/configure-pages is left out: nothing here uses its outputs.
+# Referrer-Policy, Permissions-Policy, X-Robots-Tag) does not, so the file is
+# not published. actions/configure-pages is left out: nothing here uses its
+# outputs.
 name: pages
 
 on:
   workflow_dispatch:
 
 permissions: {}
+
+# As in ci.yml: an explicit bash runs with pipefail (no step here pipes yet).
+defaults:
+  run:
+    shell: bash
 
 concurrency:
   group: pages
@@ -39,6 +46,8 @@ jobs:
       - run: npm run build
       # The production page: dev tools compiled out, the Spleen notice present.
       - run: npm run dist-check
+      # R21: the typeset library build ≤ 20,480 B gzip -9; the whole page; no node_modules.
+      - run: npm run size
       # GitHub Pages reads no headers from _headers; it would only serve it as a file.
       - run: rm dist/_headers
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
