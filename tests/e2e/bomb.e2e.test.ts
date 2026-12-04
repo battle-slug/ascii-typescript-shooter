@@ -12,7 +12,8 @@
 //   BOMB_AMMO rounds, the cooldown BOMB_PERIOD_TICKS, the report's weapon 4;
 //   the art at the footprint's top on the throw's tick and the 7 after it, two
 //   rows below it on the next 4, then at rest again (the fist's blow, the bomb
-//   still in hand); no trace on any of them (page.ts checks every throw);
+//   still in hand); no trace on any of them (checked on each frame here;
+//   page.ts checks every throw's rounds and cooldown);
 // - the bomb falls and bursts on tick 41, 7.9 cells ahead: the lit room's
 //   gunner and spitter die on that tick, gunner 1 red on its frame; the
 //   counter reads KILLS 2 from that frame, written once, and no live region
