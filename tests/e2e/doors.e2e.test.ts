@@ -46,6 +46,7 @@ import type { Session, SimSummary } from '../../src/core/session.ts';
 import type { TickIntent } from '../../src/core/sim/input.ts';
 import { DOOR_SPEED } from '../../src/core/tuning.ts';
 import { Family } from '../../src/core/typeset/palette.gen.ts';
+import { e2eTimeout } from '../../tools/lib/e2e-timeout.ts';
 import { frames, idle, intent, press, runCase, runCaseEaten, runCaseWithQ, startAndSetup, type ControlCase } from './keys.ts';
 import { cellsRect, DOOR_ROLES, doorCells, expectMirrored, LEVEL, lowestRow, mapSquare, mirrorRgb, paletteRgb, postsOf, rgbDiff, stateOf, useBrowser, type DoorCell, type Game, type Look, type OpenOptions } from './page.ts';
 
@@ -233,7 +234,7 @@ describe('the doors on the wall, on the built page', () => {
     expectKeyDoors(v, `key-doors, tick ${KEYS_TICK}`);
     await g.expectTwinFrame('key-doors');
     expectBareTwinDiffers(g, v, g.twin(), `key-doors, tick ${KEYS_TICK}`);
-  }, 120_000);
+  }, e2eTimeout(120_000));
 
   it("door-use's path to tick 100, the mech-room door from the corridor's side: 40 = cells or more, door brown in role door, a [ column and a ] column either side, no lintel and no key's sign; the twin's frame; a twin without the door look differs, drawing no door cell", async () => {
     const g = await browser.open();
@@ -245,11 +246,11 @@ describe('the doors on the wall, on the built page', () => {
     expectCorridorDoor(v, `door-use, tick ${CORRIDOR_TICK}`);
     await g.expectTwinFrame('door-use');
     expectBareTwinDiffers(g, v, g.twin(), `door-use, tick ${CORRIDOR_TICK}`);
-  }, 120_000);
+  }, e2eTimeout(120_000));
 
-  it(OPEN.name, () => runCase(browser.open, OPEN), 120_000);
-  it(`KeyQ instead: the idle twin, and the door stays shut (${OPEN.name})`, () => runCaseWithQ(browser.open, OPEN), 120_000);
-  it(`its key eaten at the DOM: the door stays shut (${OPEN.name})`, () => runCaseEaten(browser.open, OPEN), 120_000);
+  it(OPEN.name, () => runCase(browser.open, OPEN), e2eTimeout(120_000));
+  it(`KeyQ instead: the idle twin, and the door stays shut (${OPEN.name})`, () => runCaseWithQ(browser.open, OPEN), e2eTimeout(120_000));
+  it(`its key eaten at the DOM: the door stays shut (${OPEN.name})`, () => runCaseEaten(browser.open, OPEN), e2eTimeout(120_000));
 
   for (const view of VIEWS) {
     it(`${view.name}, at key-doors' tick 680: the doors' region and the map's square on screen are the CPU mirror of the twin's frame with its map, every pixel; another row's mirror differs over the doors, and the mirror without the map in the map's square`, async () => {
@@ -278,6 +279,6 @@ describe('the doors on the wall, on the built page', () => {
       const square = mapSquare(t.layout, t.map.rect);
       const map = await expectMirrored(g, t, square, `${view.name}: the map's square`, view.row);
       expect(rgbDiff(map, mirrorRgb(t, square, view.row, { map: false }), square).differ, `${view.name}, the control: the mirror without the map differs in the map's square`).toBeGreaterThan(0);
-    }, 120_000);
+    }, e2eTimeout(120_000));
   }
 });

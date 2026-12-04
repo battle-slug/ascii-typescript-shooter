@@ -159,6 +159,7 @@ import { DEGRADE_WINDOW_MS, DOOR_SPEED, DT_MS, GUNNER_DAMAGE, KEY_STRAFE_SLOW, L
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { IMMORTAL_ID, IMMORTAL_STATS_ID, IMMORTAL_STATUS_ID } from '../../src/web/ui/immortal.ts';
 import { AMMO_ID, AMMO_STATUS_ID, HEALTH_ID, KILLS_ID } from '../../src/web/ui/status.ts';
+import { e2eTimeout } from '../../tools/lib/e2e-timeout.ts';
 import { idle, intent } from './keys.ts';
 import { expectStatsLaidOut } from './labels.ts';
 import { cellsRect, ENGINE, expectArrowhead, expectMirrored, framesPass, LEVEL, lowestRow, mapSquare, mirrorRgb, paletteRgb, postsOf, PUMP_POLL_MS, rgbDiff, sessionDoorCells, uiOver, useBrowser, type ProductionGame } from './page.ts';
@@ -518,7 +519,7 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     );
     expect(strip.find((i) => i.text.endsWith(' fist')), 'the strip: 3 fist').toEqual({ text: '3 fist', keys: ['3'] });
     expect(strip.find((i) => i.text.endsWith(' weapon')), 'the strip: 1/2 weapon').toEqual({ text: '1/2 weapon', keys: ['1', '2'] });
-  }, 120_000);
+  }, e2eTimeout(120_000));
 
   it("Shift+I: IMMORTAL over its stats, HITS n over HP n, the first reading the baseline whatever it reads; every later one more hits and 4 to 8 less health a hit since; Shift+I again hides the box, clears its stats and says so; no page error, no CSP violation", async () => {
     const p = await browser.openProduction();
@@ -591,7 +592,7 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     expect(off.said.slice(0, -1).every((t) => STATS.test(t)), 'every write while on was HITS n over HP n').toBe(true);
     expect(p.pageErrors(), 'no page error').toEqual([]);
     expect(await p.csp(), 'no CSP violation').toEqual([]);
-  }, 120_000);
+  }, e2eTimeout(120_000));
 
   it("the production build's own frame loop, pumped one 60 Hz tick a frame: ArrowLeft, ShiftLeft+ArrowLeft, D and ShiftRight+D held 30 frames, each copied frame the Node twin's at its rate, never the other rate's; no agent hook, no page error, no CSP violation", async () => {
     for (const c of PUMP_CASES) {
@@ -629,7 +630,7 @@ describe('the production build: no dev tools, its own rAF loop', () => {
       expect(p.pageErrors(), `${name}: no page error`).toEqual([]);
       expect(await p.csp(), `${name}: no CSP violation`).toEqual([]);
     }
-  }, 120_000);
+  }, e2eTimeout(120_000));
 
   it("the production build draws the map: after Start its square is the CPU mirror of a Node twin's frame at the canvas's backing-store size; ArrowLeft held 30 pumped frames, every frame the twin's as the plate turns, the arrowhead's pixels staying; no agent hook, no page error, no CSP violation but WebKit's screenshot allowance", async () => {
     const p = await browser.openProduction({ pump: true });
@@ -688,7 +689,7 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     expect(p.pageErrors(), 'no page error').toEqual([]);
     const shots = 1 + PUMP.held;
     expect(await p.csp(), "no CSP violation but WebKit's screenshot allowance, one a screenshot (page.ts rgbAt)").toEqual(ENGINE === 'webkit' ? Array.from({ length: shots }, () => ({ directive: 'style-src-elem', blocked: 'inline', sample: '' })) : []);
-  }, 120_000);
+  }, e2eTimeout(120_000));
 
   it("the production build draws the doors: the route to the mech-room door by real keys on the pumped frame loop, the door framed; its region and the map's square on screen the CPU mirror of a Node twin's frame with its map at the canvas's backing-store size; E opens it, every frame the twin's as the leaf rises out of the view and both posts stay; a twin that never pressed E differs; no agent hook, no page error, no CSP violation but WebKit's screenshot allowance", async () => {
     const p = await browser.openProduction({ pump: true });
@@ -746,7 +747,7 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     expect(frames, "fewer frames than the pacing's measuring period and the degrade window take, so the latch never judges one").toBeLessThan((PACE_MEASURE_MS + DEGRADE_WINDOW_MS) / DT_MS);
     expect(p.pageErrors(), 'no page error').toEqual([]);
     expect(await p.csp(), "no CSP violation but WebKit's screenshot allowance, one a screenshot (page.ts rgbAt)").toEqual(ENGINE === 'webkit' ? Array.from({ length: shots }, () => ({ directive: 'style-src-elem', blocked: 'inline', sample: '' })) : []);
-  }, 120_000);
+  }, e2eTimeout(120_000));
 
   it("the production build keeps an opened door open: the route to the mech-room door by real keys on the pumped frame loop, then E; 200 frames from E the door's region on screen still differs from its shut look, the frame before E, and is the CPU mirror of a Node twin's frame, its door open; no agent hook, no page error, no CSP violation but WebKit's screenshot allowance", async () => {
     const p = await browser.openProduction({ pump: true });
@@ -776,7 +777,7 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     expect(frames, "fewer frames than the pacing's measuring period and the degrade window take, so the latch never judges one").toBeLessThan((PACE_MEASURE_MS + DEGRADE_WINDOW_MS) / DT_MS);
     expect(p.pageErrors(), 'no page error').toEqual([]);
     expect(await p.csp(), "no CSP violation but WebKit's screenshot allowance, one a screenshot (page.ts rgbAt)").toEqual(ENGINE === 'webkit' ? Array.from({ length: 2 }, () => ({ directive: 'style-src-elem', blocked: 'inline', sample: '' })) : []);
-  }, 120_000);
+  }, e2eTimeout(120_000));
   // The dead card (R22, at the user's request: the player dies and the card says so), as a player meets it: idle from
   // Start, without Shift+I, on the pumped frame loop (a 60 Hz tick a frame), so the idle death on tick 683 comes in 683
   // frames of the page's time rather than 11.4 s of the clock.
@@ -822,7 +823,7 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     expect((await p.pump(5)).ran, 'the frames run again').toBe(5);
     expect(p.pageErrors(), 'no page error').toEqual([]);
     expect(await p.csp(), 'no CSP violation').toEqual([]);
-  }, 120_000);
+  }, e2eTimeout(120_000));
 
   it("the production build draws the BOOM balloon: 4 and Space by real keys on the pumped frame loop, the bomb thrown on the second tick; on the burst's frame its region on screen is the CPU mirror of a Node twin's frame at the canvas's backing-store size, its orange word and white edges there, and a twin that never threw differs; the strip names 4 bomb; no agent hook, no page error, no CSP violation but WebKit's screenshot allowance", async () => {
     const p = await browser.openProduction({ pump: true });
@@ -878,5 +879,5 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     expect(1 + 2 + toBurst, "fewer frames than the pacing's measuring period and the degrade window take, so the latch never judges one").toBeLessThan((PACE_MEASURE_MS + DEGRADE_WINDOW_MS) / DT_MS);
     expect(p.pageErrors(), 'no page error').toEqual([]);
     expect(await p.csp(), "no CSP violation but WebKit's screenshot allowance, one a screenshot (page.ts rgbAt)").toEqual(ENGINE === 'webkit' ? [{ directive: 'style-src-elem', blocked: 'inline', sample: '' }] : []);
-  }, 120_000);
+  }, e2eTimeout(120_000));
 });

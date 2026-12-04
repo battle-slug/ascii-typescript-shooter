@@ -22,6 +22,7 @@
 import { playwright } from '@vitest/browser-playwright';
 import { BaseSequencer, type TestSpecification } from 'vitest/node';
 import { defineConfig, type TestProjectInlineConfiguration } from 'vitest/config';
+import { e2eTimeout } from './tools/lib/e2e-timeout.ts';
 
 const SHARED = ['tests/determinism/*.shared.test.ts'];
 const BROWSER = ['tests/gl/*.browser.test.ts'];
@@ -38,7 +39,15 @@ const e2e = (engine: 'chromium' | 'webkit', groupOrder: number): TestProjectInli
     // One page at a time (each test boots its own), and one engine after the other.
     fileParallelism: false,
     sequence: { groupOrder },
-    testTimeout: 60_000,
+    // 60 s on a local run, and 5 minutes on GitHub's runners
+    // (tools/lib/e2e-timeout.ts): the chromium job's Linux runner draws WebGL in
+    // software (SwiftShader), about 5 to 6 times slower than a local run, and
+    // the six longest tests at 60 s (hurt-border's dead, fire-use's three
+    // key-door cases, economy's two drains), which take about 10 to 32 s
+    // locally, ran past 60 s there in CI runs 47258479318 and 47351632553. The
+    // webkit job's macos-15 runner, which draws on its GPU, gets 5 minutes too
+    // (revised before Stage 2, on 2026-12-04, at the user's request).
+    testTimeout: e2eTimeout(60_000),
     hookTimeout: 180_000,
     env: { GLYPH_E2E_ENGINE: engine },
   },

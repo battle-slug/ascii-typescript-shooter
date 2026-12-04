@@ -67,6 +67,7 @@ import type { Session, SimSummary } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
 import { DOOR_SPEED, KEY_TURN_BAM_PER_TICK as K } from '../../src/core/tuning.ts';
 import { WEAPON_SIZES, weaponSize } from '../../src/core/typeset/weapon.ts';
+import { e2eTimeout } from '../../tools/lib/e2e-timeout.ts';
 import { idle, intent, SHIFT, startAndSetup } from './keys.ts';
 import { expectArrowhead, LEVEL, mapSquare, mirrorRgb, paletteRgb, rgbDiff, sessionDoorCells, stateOf, uiOver, useBrowser, type DoorCell, type Game, type Rect } from './page.ts';
 
@@ -374,7 +375,7 @@ describe('the map in the lower-right corner, on the built page', () => {
     expect(turned.filter((d) => d < lit / 4), `the plate turned on every frame, a quarter of its ${lit} lit pixels or more changing (changed: ${turned.join(', ')})`).toEqual([]);
     expect(differs, 'the control: a twin that never turned differs on every frame').toBe(TURN_TICKS);
     await g.expectTwin('after the turn');
-  }, 120_000);
+  }, e2eTimeout(120_000));
 
   it("walk-route's path to the corridor: on the frame the player's cell crosses from the lit room into the corridor's mouth, the rooms drawn change as the twin's do, the dark room's cell drawn before and not after, the first closet's after and not before; the square the twin's there and after the quarter turns", async () => {
     const runs = runsOf('walk-route');
@@ -413,7 +414,7 @@ describe('the map in the lower-right corner, on the built page', () => {
     await play(g, slice(runs, mouth, faceEast));
     await expectSquare(g, `tick ${faceEast}, facing east down the corridor`);
     await g.expectTwin('in the corridor');
-  }, 120_000);
+  }, e2eTimeout(120_000));
 
   it("door-use's path: the mech-room door's block drawn ahead of the arrowhead while it is shut, gone on the frame its cell opens; a twin that never used it still draws it there", async () => {
     const runs = runsOf('door-use');
@@ -458,7 +459,7 @@ describe('the map in the lower-right corner, on the built page', () => {
     expect(rgbDiff(opened, mirrorRgb(unused, sq), sq).differ, 'the control: a twin that never used the door differs').toBeGreaterThan(0);
     expect(pixelsOf(mirrorRgb(unused, sq), sq, MAP_DOOR - 1).length, "the control's mirror: the block still there").toBeGreaterThan(0);
     await g.expectTwin('the door opening');
-  }, 120_000);
+  }, e2eTimeout(120_000));
 
   it("a walk to the keys room: on the way in, facing the locked doors, the wall draws each one's sign in its key's map entry between posts in the map's door brown, in the twin's cells and the page's frame; then each locked door's mark, its key's sign between two door bars, on screen where its cell is while shut, and key 1's sign where it lies; walking on to it, the sign's last pixel gone on the frame key 1 is taken, the doors still shut and marked", async () => {
     const g = await browser.open();
@@ -538,7 +539,7 @@ describe('the map in the lower-right corner, on the built page', () => {
     }
     expect(taken, 'key 1 taken on the walk north').toBeGreaterThan(0);
     await g.expectTwin('key 1 taken');
-  }, 120_000);
+  }, e2eTimeout(120_000));
 
   it("F6 (mono): the square is the twin's mirror in the mono palette row, which the colour row's mirror is not", async () => {
     const g = await browser.open();

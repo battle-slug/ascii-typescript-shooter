@@ -19,9 +19,11 @@ defaults:
     shell: bash
 
 jobs:
+  # 60 minutes: run 47258479318 took 43.0 of the former 45 here (npm test
+  # 31.1, flash 10.1).
   node:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -81,9 +83,13 @@ jobs:
   # the shared replay-hash tests against the one committed hash set. Then the
   # e2e tests: every control with real keys on the built preview page, under
   # its CSP (tests/e2e). The e2e mutants run in a job of their own, below.
+  # 60 minutes: runs 47258479318 and 47351632553 took 35.3 and 37.0 of the
+  # former 45 (test:browser 7.0, e2e 27.7 and 29.5) with six e2e tests
+  # stopped at 60 s, which need up to about 3 minutes each on this runner
+  # (vitest.config.ts).
   chromium:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:

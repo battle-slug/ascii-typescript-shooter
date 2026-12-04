@@ -12,19 +12,31 @@
 // let fail.
 //
 // Every job has a time limit (timeout-minutes), none below its floor in
-// FLOORS: 45 minutes for the node and chromium jobs, which ran close to or
-// past their former 30 and 35 on GitHub's runner, 50 for the e2e-mutants
-// job, and the other jobs' limits as they were.
+// FLOORS: 60 minutes for the node and chromium jobs (30 and 35, then 45,
+// before): in run 47258479318 they took 43.0 and 35.3 minutes, the chromium
+// job with six e2e tests stopped at 60 s that need up to about 3 minutes each
+// on its runner. 50 for the e2e-mutants job, and the other jobs' limits as
+// they were.
+//
+// The e2e tests' time limit (vitest.config.ts, tools/lib/e2e-timeout.ts) is
+// 60 s on a local run, or the 120 s a test sets, and at least 5 minutes on
+// GitHub's runners, which GITHUB_ACTIONS=true tells from a local run: CI=1
+// cannot, as tools/vitest-ci.ts sets it on every run. A test that sets its
+// own limit passes it through e2eTimeout: a bare number of ms would stay its
+// limit on GitHub's runners too.
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { ViteUserConfig } from 'vitest/config';
+import { e2eTimeout, GITHUB_E2E_TIMEOUT_MS } from '../../tools/lib/e2e-timeout.ts';
 
 const FILE = fileURLToPath(new URL('../../.github/workflows/ci.yml', import.meta.url));
 const TEXT = readFileSync(FILE, 'utf8');
 
 /** Each job's lowest allowed time limit, in minutes; every job in ci.yml must have one here. */
-const FLOORS: Readonly<Record<string, number>> = Object.freeze({ node: 45, 'gate-stage1': 45, chromium: 45, 'e2e-mutants': 50, webkit: 20, windows: 60 });
+const FLOORS: Readonly<Record<string, number>> = Object.freeze({ node: 60, 'gate-stage1': 45, chromium: 60, 'e2e-mutants': 50, webkit: 20, windows: 60 });
 
 /** The `run:` lines that pipe one command into another (a `|` that is not `||`), outside comments. */
 const pipedRuns = (text: string): string[] =>
@@ -95,6 +107,43 @@ function chromiumSetup(name: string): string[] {
   return lines.slice(1, install + 1);
 }
 
+/** vitest.config.ts loaded afresh with `env` set (undefined unsets one): the root's testTimeout, and each project's own, by name. */
+async function testTimeouts(env: Readonly<Record<string, string | undefined>>): Promise<Record<string, unknown>> {
+  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+  try {
+    vi.resetModules();
+    const { test }: ViteUserConfig = (await import('../../vitest.config.ts')).default;
+    const out: Record<string, unknown> = { root: test?.testTimeout };
+    const projects: readonly unknown[] = test?.projects ?? [];
+    for (const p of projects) {
+      const own = (p as { test?: { name?: unknown; testTimeout?: unknown } }).test;
+      if (typeof own?.name === 'string') out[own.name] = own.testTimeout;
+    }
+    return out;
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}
+
+/** tests/e2e/*.e2e.test.ts, each file's name and text, by name. */
+function e2eTests(): [string, string][] {
+  const dir = fileURLToPath(new URL('../e2e/', import.meta.url));
+  return readdirSync(dir)
+    .filter((f) => f.endsWith('.e2e.test.ts'))
+    .sort()
+    .map((f) => [f, readFileSync(join(dir, f), 'utf8')]);
+}
+
+/** A line that ends a test with a bare number of ms for its time limit, as `}, 120_000);` and `), 120_000);` did. */
+const RAW_LIMIT = /(?:\}|\)), [1-9][0-9_]{3,}\);\s*$/;
+
+/** The lines of `files` that end a test with a bare time limit, each as `file:line: text`. */
+const rawLimits = (files: readonly (readonly [string, string])[]): string[] =>
+  files.flatMap(([name, text]) => text.split('\n').flatMap((l, i) => (RAW_LIMIT.test(l) ? [`${name}:${i + 1}: ${l.trim()}`] : [])));
+
+/** A call of e2eTimeout with a number of ms, such as `e2eTimeout(120_000)`; the number is its first group. */
+const E2E_TIMEOUT_CALL = /\be2eTimeout\(([1-9][0-9_]*)\)/g;
+
 describe('ci.yml', () => {
   it('pipes the Stage 1 gate into tee (the case this guards)', () => {
     expect(pipedRuns(TEXT).some((l) => l.includes('gate:stage1') && l.includes('tee'))).toBe(true);
@@ -137,7 +186,7 @@ describe('ci.yml', () => {
     expect(r[browser + 1]).toBe('npm run test:e2e:webkit');
   });
 
-  it('every job has a time limit, none below its floor: node and chromium 45 minutes, e2e-mutants 50', () => {
+  it('every job has a time limit, none below its floor: node and chromium 60 minutes, e2e-mutants 50', () => {
     expect([...jobs()].sort()).toEqual(Object.keys(FLOORS).sort());
     expect(belowFloor()).toEqual([]);
   });
@@ -147,10 +196,12 @@ describe('ci.yml', () => {
     expect(() => job('no-such-job')).toThrow(/no job/);
   });
 
-  it('negative control: the floor check flags the former limits (node 30, chromium 35), a job without a limit, and a job without a floor', () => {
+  it('negative control: the floor check flags the former limits (node 30 and 45, chromium 35 and 45), a job without a limit, and a job without a floor', () => {
     const set = (minutes: string) => (l: string): string => l.replace(/^( {4}timeout-minutes:).*$/, `$1 ${minutes}`);
     expect(belowFloor(edited('node', set('30')))).toEqual(['node']);
+    expect(belowFloor(edited('node', set('45')))).toEqual(['node']);
     expect(belowFloor(edited('chromium', set('35')))).toEqual(['chromium']);
+    expect(belowFloor(edited('chromium', set('45')))).toEqual(['chromium']);
     expect(belowFloor(edited('e2e-mutants', (l) => (/^ {4}timeout-minutes:/.test(l) ? '' : l)))).toEqual(['e2e-mutants']);
     expect(belowFloor(edited('windows', (l) => l.replace(/^ {2}windows:$/, '  windows-arm:')))).toEqual(['windows-arm']);
   });
@@ -158,5 +209,47 @@ describe('ci.yml', () => {
   it("negative control: the skip check finds the chromium job's `if: failure()` (not its `if-no-files-found:`) and the node job's `continue-on-error: true`", () => {
     expect(setting(job('chromium'), 'if', 'continue-on-error')).toEqual(['      - if: failure()']);
     expect(setting(job('node'), 'if', 'continue-on-error')).toEqual(['        continue-on-error: true']);
+  });
+});
+
+describe("the e2e tests' time limit (vitest.config.ts, tools/lib/e2e-timeout.ts)", () => {
+  /** The limits other than the e2e projects'. */
+  const others = (t: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(t).filter(([name]) => !name.startsWith('e2e-')));
+
+  it("60 s with CI=1 alone, as on every run (tools/vitest-ci.ts), and 5 minutes with GITHUB_ACTIONS=true, as on GitHub's runners; no other limit changes", async () => {
+    const local = await testTimeouts({ CI: '1', GITHUB_ACTIONS: undefined });
+    expect([local['e2e-chromium'], local['e2e-webkit']], 'a local run').toEqual([60_000, 60_000]);
+    const github = await testTimeouts({ CI: '1', GITHUB_ACTIONS: 'true' });
+    expect([github['e2e-chromium'], github['e2e-webkit']], "GitHub's runners").toEqual([300_000, 300_000]);
+    expect(others(local), 'the root and the browser project').toMatchObject({ root: 60_000, browser: 60_000 });
+    expect(others(github), 'every other limit as on a local run').toEqual(others(local));
+  });
+
+  it("an e2e test's own longer limit (tests/e2e): kept on a local run, at least 5 minutes on GitHub's runners", () => {
+    expect(GITHUB_E2E_TIMEOUT_MS).toBe(300_000);
+    expect(e2eTimeout(120_000, { CI: '1' })).toBe(120_000);
+    expect(e2eTimeout(120_000, { CI: '1', GITHUB_ACTIONS: 'true' })).toBe(300_000);
+    expect(e2eTimeout(600_000, { CI: '1', GITHUB_ACTIONS: 'true' }), 'never shortened there').toBe(600_000);
+  });
+
+  it('no tests/e2e/*.e2e.test.ts ends a test with a bare time limit: each test that sets its own passes it through e2eTimeout', () => {
+    const files = e2eTests();
+    expect(files.length, 'the e2e test files').toBeGreaterThan(0);
+    expect(rawLimits(files)).toEqual([]);
+  });
+
+  it('negative control: with each e2eTimeout(n) put back to a bare n, the check flags every one of them, and no `}, 0);` line (a 0 ms timer, a sum from 0)', () => {
+    const files = e2eTests();
+    const calls = files.flatMap(([name, text]) => [...text.matchAll(E2E_TIMEOUT_CALL)].map(() => name));
+    expect(calls.length, 'the e2eTimeout calls in tests/e2e').toBeGreaterThan(0);
+    const bare = files.map(([name, text]): [string, string] => [name, text.replace(E2E_TIMEOUT_CALL, '$1')]);
+    // Each flagged line by its file and line (put back, no line moves); the lines flagged before are left out.
+    const at = (l: string): string => l.slice(0, l.indexOf(': '));
+    const before = new Set(rawLimits(files).map(at));
+    const flagged = rawLimits(bare).map(at).filter((l) => !before.has(l));
+    expect(flagged.map((l) => l.slice(0, l.indexOf(':'))), 'the files of the lines put back').toEqual(calls);
+    const zeros = files.flatMap(([, text]) => text.split('\n').filter((l) => /(?:\}|\)), 0\);\s*$/.test(l)));
+    expect(zeros.length, 'the `}, 0);` lines in tests/e2e').toBeGreaterThan(0);
+    expect(zeros.filter((l) => RAW_LIMIT.test(l))).toEqual([]);
   });
 });

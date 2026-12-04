@@ -186,9 +186,11 @@ Nine (revised before Stage 2, on 2026-12-03, at the user's request) break the bo
 
 The chromium job runs `npm run test:e2e:chromium` right after its browser tests, and the webkit job runs `npm run test:e2e:webkit` after its own; the e2e-mutants job, a job of its own, runs `npm run e2e:mutants -- --json` in Chromium (`tests/build/ci-workflow.test.ts` requires the three steps). Firefox is in none of them, so Shift+I and its stats, the weapon, the aim mark, the trace, the hit cues, the labels, the fist, the two keyboard rates, the map and the doors, and (revised before Stage 2, on 2026-12-03, at the user's request) the dead card and the bomb, are checked there by hand (`docs/testing/device-matrix.md`, "Firefox by hand").
 
+On GitHub's runners every e2e test has at least 5 minutes, where a local run gives it 60 s or the 120 s it sets (revised before Stage 2, on 2026-12-04, at the user's request): the chromium job's Linux runner draws WebGL in software (SwiftShader), about 5 to 6 times slower than a local run, and six tests that take about 10 to 32 s locally ran past 60 s there (runs 47258479318 and 47351632553: `hurt-border`'s dead, `fire-use`'s three key-door cases at 943 ticks, `economy`'s two drains). The webkit job's macos-15 runner, which draws on its GPU, gets 5 minutes too. `tools/lib/e2e-timeout.ts` tells a runner from a local run by `GITHUB_ACTIONS=true`, since `tools/vitest-ci.ts` sets `CI=1` on every run, and a test that sets its own limit passes it through `e2eTimeout`. `tests/build/ci-workflow.test.ts` checks both limits, and that no e2e test sets a bare one. The chromium job's own limit is 60 minutes.
+
 ## When one fails
 
 - The message names the step, and the twin comparison prints both values. A frame mismatch compares `frameText()` with the twin's frame text.
 - A test that times out waiting for the page usually means the build or the page's boot failed: run `npm run build:preview` and look for its error, and read the uncaught page errors the test reports.
-- On a loaded machine a test can hit its 60 s timeout; rerun that file alone before treating it as a failure.
+- On a loaded machine a test can hit its time limit, 60 s or the 120 s some tests set (5 minutes on GitHub's runners: In CI, above); rerun that file alone before treating it as a failure.
 - The tests are typechecked by `tsconfig.tests-e2e.json` (DOM and Node types), apart from the other tests.

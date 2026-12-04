@@ -45,6 +45,7 @@ import type { TickIntent } from '../../src/core/sim/input.ts';
 import { BOMB_AMMO, BOMB_PERIOD_TICKS, PLAYER_START_AMMO } from '../../src/core/tuning.ts';
 import { SHOT_FG } from '../../src/core/typeset/shots.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
+import { e2eTimeout } from '../../tools/lib/e2e-timeout.ts';
 import { expectRed } from './creature.ts';
 import { idle, intent, startAndSetup } from './keys.ts';
 import { watchWrites, writes } from './labels.ts';
@@ -189,7 +190,7 @@ describe('the bomb, on the built page', () => {
       expect(cells.every(([, r]) => r < (v.rows - 1) >> 1), `tick ${t}: over the aim mark's row`).toBe(true);
     }
     await g.expectTwinFrame('the balloon gone');
-  }, 120_000);
+  }, e2eTimeout(120_000));
 
   it('a second throw, after the cooldown, leaves 10 rounds: the rifle in hand on the next tick; a third 4 does nothing', async () => {
     const g = await browser.open();
@@ -208,7 +209,7 @@ describe('the bomb, on the built page', () => {
     expect(stateOf(third).player, '4 refused at 10 rounds').toMatchObject({ weapon: 1, ammo: PLAYER_START_AMMO - 2 * BOMB_AMMO });
     await g.expectTwin('the third 4');
     await g.expectTwinFrame('the third 4');
-  }, 120_000);
+  }, e2eTimeout(120_000));
 
   it("thrown down from the mech room's platform (lift-ride's path, then a half turn south): the bomb falls over the ledge and bursts below; its balloon kept whole in the rows over the aim mark's row, its bottom row the one right over it, the twin's frame, its region on screen the twin's mirror", async () => {
     const g = await browser.open();
@@ -231,5 +232,5 @@ describe('the bomb, on the built page', () => {
     expect(Math.max(...cells.map(([, r]) => r)), "its bottom row the one right over the aim mark's").toBe(aimRow - 1);
     await g.expectTwinFrame("the balloon over the aim mark's row");
     await expectMirrored(g, g.twin(), cellsRect(g.layout, cells.map(([c, r]) => ({ c, r }))), 'the balloon’s region');
-  }, 120_000);
+  }, e2eTimeout(120_000));
 });
