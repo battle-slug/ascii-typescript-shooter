@@ -210,6 +210,28 @@ describe('play.ts --repl', () => {
     expect(runReplay(parsed.replay, LEVEL).session.state()).toEqual(out[4]!['state']);
   });
 
+  it('a step takes weapon 4, the bomb: --record writes it as intent=v5 with the v2 columns comment, and the recording replays to the same state', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'play-'));
+    const rec = join(dir, 'bomb.replay.txt');
+    const cmds = [
+      { cmd: 'step', intent: { weapon: 4 } },
+      { cmd: 'step', intent: { fire: 1 } },
+      { cmd: 'step', intent: {}, repeat: 50 },
+      { cmd: 'state' },
+    ];
+    const r = play(['--repl', '--level', 'typesetter-test', '--record', rec], cmds.map((c) => JSON.stringify(c)).join('\n'));
+    expect(r.code).toBe(0);
+    const out = lines(r.out);
+    expect(out.map((o) => o['ok'])).toEqual([true, true, true, true]);
+    expect((out[3]!['state'] as { player: { weapon: number; ammo: number; kills: number } }).player).toMatchObject({ weapon: 4, ammo: 30, kills: 2 });
+    const text = readFileSync(rec, 'utf8');
+    expect(text.split('\n').slice(0, 2)).toEqual([expect.stringMatching(/^#replay format=v1 intent=v5 /), REPLAY_COLUMNS_COMMENT_V2]);
+    const parsed = parseReplay(text);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    expect(parsed.replay.ticks).toBe(52);
+    expect(runReplay(parsed.replay, LEVEL).session.state()).toEqual(out[3]!['state']);
+  });
+
   it('a step takes weapon 3, the fist: weapon 5 is a bad command, and --record writes the fist as intent=v3 with the v2 columns comment', () => {
     const dir = mkdtempSync(join(tmpdir(), 'play-'));
     const rec = join(dir, 'fist.replay.txt');

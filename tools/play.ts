@@ -20,11 +20,11 @@
 //     {"cmd":"state"}
 //   Answers are { ok: true, tick, ... } or { ok: false, error }. A bad command does
 //   not end the REPL. --record writes every tick taken (from tick 0) as a replay
-//   when stdin closes (intent=v4 if some tick strafes a fraction of a walk; else
-//   v3 if one selects weapon 3, the fist; else v2 if one toggles immortal mode;
-//   else v1); a restore takes the recording back to
-//   the intents taken up to its snapshot (across branches), and with --record only
-//   a snapshot this REPL took can be restored.
+//   when stdin closes (intent=v5 if some tick selects weapon 4, the bomb; else
+//   v4 if one strafes a fraction of a walk; else v3 if one selects weapon 3, the
+//   fist; else v2 if one toggles immortal mode; else v1); a restore takes the
+//   recording back to the intents taken up to its snapshot (across branches),
+//   and with --record only a snapshot this REPL took can be restored.
 //
 // Exit codes: 0 success; 1 an unreadable or invalid replay or level; 2 usage,
 // or (REPL) at least one bad command. Errors are JSON with --json or in the

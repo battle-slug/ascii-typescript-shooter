@@ -5,8 +5,8 @@
 // core/dev-formats.ts, which hold the sim hash); marks land at their tick; a
 // full recorder keeps the start (a replay always runs from tick 0) and counts
 // what it dropped. The text is the lowest intent= version that holds the run:
-// v4 with a fractional strafe, v3 with the fist, v2 with an immortal toggle,
-// else v1.
+// v5 with the bomb, v4 with a fractional strafe, v3 with the fist, v2 with an
+// immortal toggle, else v1.
 
 import { describe, expect, it } from 'vitest';
 import { createSession } from '../../src/core/dev-formats.ts';
@@ -121,6 +121,34 @@ describe('the intent recorder', () => {
     // The control: with each fractional strafe made whole the replay is another run (the sim steps the amount).
     const whole = { ...parsed.replay, runs: parsed.replay.runs.map((r) => ({ ...r, intent: { ...r.intent, strafe: Math.sign(r.intent.strafe) } })) };
     expect(runReplay(whole, LEVEL).hashes.ticks.map((h) => h.sim)).not.toEqual(sims);
+  }, REPLAY_TIMEOUT_MS);
+
+  it('records the bomb: a run that selects weapon 4 is intent=v5 text with the v2 columns comment, every field kept (the toggle, the fist and a half strafe too), and replaying it gives every simHash of the live run', () => {
+    // The bomb on tick 10, thrown while fire is held (the start's rounds allow two throws), the fist on 150, the bomb
+    // again on 300 (refused: fewer than BOMB_AMMO rounds are left by then), a half strafe on every fourth tick.
+    const live = createSession({ level: LEVEL, seed: 0, layout: 'pixel4a-portrait' });
+    const rec = createIntentRecorder();
+    const sims = [live.simHash()];
+    const taken: TickIntent[] = [];
+    const thrown: number[] = [];
+    for (let t = 0; t < 400; t++) {
+      const x: TickIntent = { ...intent(t), weapon: t === 10 || t === 300 ? 4 : t === 150 ? 3 : intent(t).weapon, strafe: t % 4 === 0 ? 0.5 : intent(t).strafe, toggleImmortal: t === 1 ? 1 : 0 };
+      rec.record(x);
+      taken.push(x);
+      live.step(x, { render: 'none' });
+      sims.push(live.simHash());
+      if (live.state().player.shot === 4) thrown.push(t);
+    }
+    expect(thrown.length, 'it threw').toBeGreaterThan(0);
+    const text = rec.text(HEADER);
+    expect(text.split('\n').slice(0, 2)).toEqual([expect.stringMatching(/^#replay format=v1 intent=v5 /), REPLAY_COLUMNS_COMMENT_V2]);
+    const parsed = parseReplay(text);
+    if (!parsed.ok) throw new Error(`${parsed.line}: ${parsed.reason}`);
+    expect(expandReplay(parsed.replay)).toEqual(taken);
+    expect(runReplay(parsed.replay, LEVEL).hashes.ticks.map((h) => h.sim)).toEqual(sims);
+    // The control: with weapon 4 left out the replay is another run (the rifle fires where the bomb was thrown).
+    const rifle = { ...parsed.replay, runs: parsed.replay.runs.map((r) => ({ ...r, intent: { ...r.intent, weapon: r.intent.weapon === 4 ? (0 as const) : r.intent.weapon } })) };
+    expect(runReplay(rifle, LEVEL).hashes.ticks.map((h) => h.sim)).not.toEqual(sims);
   }, REPLAY_TIMEOUT_MS);
 
   it('a recording whose strafes are all whole keeps its version: v1, v2 or v3 as before', () => {

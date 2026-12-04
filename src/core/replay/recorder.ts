@@ -10,11 +10,11 @@
 //   and a run that toggles them replays the same sim.
 // - mark() puts a `# mark <note>` at the current tick; notes are printable
 //   ASCII, at most MARK_NOTE_MAX characters.
-// - Every TickIntent field is kept, the immortal toggle, weapon 3 and a
-//   fractional strafe too (in eighths of a walk, in its byte): a run that
-//   strafes a fraction of a walk is offered as intent=v4 text; else one that
-//   selects the fist as v3; else one that toggles as v2; any other as v1
-//   (replay/format.ts).
+// - Every TickIntent field is kept, the immortal toggle, weapons 3 and 4 and
+//   a fractional strafe too (in eighths of a walk, in its byte): a run that
+//   selects the bomb is offered as intent=v5 text; else one that strafes a
+//   fraction of a walk as v4; else one that selects the fist as v3; else one
+//   that toggles as v2; any other as v1 (replay/format.ts).
 
 import { optionPairs, type RenderOptions } from '../options.ts';
 import type { TickIntent } from '../sim/input.ts';
@@ -96,7 +96,7 @@ export function createIntentRecorder(capacity: number = REPLAY_MAX_TICKS): Inten
           turnBam: turn[t] ?? 0,
           fire: small[o + 2] as 0 | 1,
           use: small[o + 3] as 0 | 1,
-          weapon: small[o + 4] as 0 | 1 | 2 | 3,
+          weapon: small[o + 4] as 0 | 1 | 2 | 3 | 4,
           toggleImmortal: small[o + 5] as 0 | 1,
         });
       }

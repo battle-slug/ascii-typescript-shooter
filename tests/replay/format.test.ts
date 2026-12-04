@@ -40,9 +40,13 @@ const withBodyV3 = (...lines: string[]): string => [HEADER_V3, ...lines, ''].joi
 /** The same header at intent=v4: v3 plus a fractional strafe, a multiple of 1/8 of a walk. */
 const HEADER_V4 = HEADER.replace('intent=v1', 'intent=v4');
 const withBodyV4 = (...lines: string[]): string => [HEADER_V4, ...lines, ''].join('\n');
+/** The same header at intent=v5: v4 plus weapon 4, the bomb. */
+const HEADER_V5 = HEADER.replace('intent=v1', 'intent=v5');
+const withBodyV5 = (...lines: string[]): string => [HEADER_V5, ...lines, ''].join('\n');
 const TOGGLE: TickIntent = { ...IDLE_INTENT, toggleImmortal: 1 };
 const FIST: TickIntent = { ...IDLE_INTENT, weapon: 3 };
-/** A body line's rejection: under v1; under v2 and v3 (which take the seventh field); under v4 (whose strafe may be a decimal eighth). */
+const BOMB: TickIntent = { ...IDLE_INTENT, weapon: 4 };
+/** A body line's rejection: under v1; under v2 and v3 (which take the seventh field); under v4 and v5 (whose strafe may be a decimal eighth). */
 const V1_LINE = 'expected 6 integers and an optional xN';
 const V2_LINE = 'expected 6 integers, an optional 1 (toggleImmortal) and an optional xN';
 const V4_LINE = 'expected 6 fields (the strafe an integer or a decimal eighth), an optional 1 (toggleImmortal) and an optional xN';
@@ -55,16 +59,29 @@ const VERSIONS = [
   ['v2', withBodyV2, V2_LINE],
   ['v3', withBodyV3, V2_LINE],
   ['v4', withBodyV4, V4_LINE],
+  ['v5', withBodyV5, V4_LINE],
 ] as const;
+/** The versions that take a fractional strafe: v4 and the one after it. */
+const FRACTION: readonly string[] = ['v4', 'v5'];
 /** Every multiple of 1/8 strictly between −1 and 1 but 0, as the writer prints it (canonically: `${x}`). */
 const EIGHTHS = [-7, -6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6, 7].map((k) => k / 8);
 /** A v3 stream a scripted run might write: immortal mode on at tick 1, rifle shots, the launcher, then the fist striking. */
 const V3_RUN = [HEADER_V3, REPLAY_COLUMNS_COMMENT_V2, '0 0 0 0 0 0 1', '0 0 0 1 0 0 x18', '0 0 0 0 0 2', '0 0 4194304 1 0 0 x360', '0 0 0 0 0 3', '1 0 -4194304 1 0 0 x40', '# mark struck', '0 0 0 0 0 0 x300', ''].join('\n');
-/** The intent= version the writer must pick: the lowest that holds the stream (v4 with a fractional strafe, else v3 with weapon 3, else v2 with a toggle, else v1). */
+/** The intent= version the writer must pick: the lowest that holds the stream (v5 with weapon 4, else v4 with a fractional strafe, else v3 with weapon 3, else v2 with a toggle, else v1). */
 const lowest = (r: Replay): string =>
-  r.runs.some((x) => !Number.isInteger(x.intent.strafe)) ? 'v4' : r.runs.some((x) => x.intent.weapon === 3) ? 'v3' : r.runs.some((x) => x.intent.toggleImmortal === 1) ? 'v2' : 'v1';
+  r.runs.some((x) => x.intent.weapon === 4)
+    ? 'v5'
+    : r.runs.some((x) => !Number.isInteger(x.intent.strafe))
+      ? 'v4'
+      : r.runs.some((x) => x.intent.weapon === 3)
+        ? 'v3'
+        : r.runs.some((x) => x.intent.toggleImmortal === 1)
+          ? 'v2'
+          : 'v1';
 /** A v4 stream a keyboard run might record: immortal mode on at tick 1, slow strafes both ways, the fist, Shift's whole strafe. */
 const V4_RUN = [HEADER_V4, REPLAY_COLUMNS_COMMENT_V2, '0 0 0 0 0 0 1', '0 0.5 -795364 0 0 0 x8', '1 -0.5 0 1 0 3 x20', '# mark whole', '1 1 23860929 1 0 0 x4', '0 -0.125 0 0 1 2 1', '0 0 0 0 0 1 x30', ''].join('\n');
+/** A v5 stream a keyboard run might record: immortal mode on at tick 1, the bomb thrown, a slow strafe, the fist, the bomb again. */
+const V5_RUN = [HEADER_V5, REPLAY_COLUMNS_COMMENT_V2, '0 0 0 0 0 0 1', '0 0 0 0 0 4', '0 0 0 1 0 0', '# mark thrown', '0 0 0 0 0 0 x39', '# mark burst', '0 -0.5 -795364 0 0 0 x8', '1 0 0 1 0 3 x20', '0 0 0 1 0 4 1 x2', '0 0 0 0 0 0 x60', ''].join('\n');
 
 describe('parseReplay', () => {
   it('parses the plan example', () => {
@@ -108,19 +125,45 @@ describe('parseReplay', () => {
     expect(r.ticks).toBe(REPLAY_MAX_TICKS);
   });
 
-  it('rejects a format= or intent= version mismatch: intent= is v1, v2, v3 or v4', () => {
-    expect(INTENT_VERSIONS).toEqual(['v1', 'v2', 'v3', 'v4']);
-    expect(INTENT_VERSION).toBe('v4');
+  it('rejects a format= or intent= version mismatch: intent= is v1, v2, v3, v4 or v5', () => {
+    expect(INTENT_VERSIONS).toEqual(['v1', 'v2', 'v3', 'v4', 'v5']);
+    expect(INTENT_VERSION).toBe('v5');
     expect(fails(PLAN_EXAMPLE.replace('format=v1', 'format=v2'))).toEqual({ line: 1, reason: 'unsupported format version' });
-    for (const v of ['v0', 'v5', 'V4', 'v', '', '4', 'v4 ', 'v1,v4', 'v3,v4']) expect(fails(PLAN_EXAMPLE.replace('intent=v1', `intent=${v}`)), v).toMatchObject({ line: 1 });
-    for (const v of ['v0', 'v5', 'V4', 'v10', 'v40']) expect(fails(PLAN_EXAMPLE.replace('intent=v1', `intent=${v}`)).reason, v).toBe('unsupported intent version');
-    for (const v of ['v2', 'v3', 'v4']) expect(ok(PLAN_EXAMPLE.replace('intent=v1', `intent=${v}`)).runs, v).toEqual(ok(PLAN_EXAMPLE).runs);
+    for (const v of ['v0', 'v6', 'V5', 'v', '', '5', 'v5 ', 'v1,v5', 'v4,v5']) expect(fails(PLAN_EXAMPLE.replace('intent=v1', `intent=${v}`)), v).toMatchObject({ line: 1 });
+    for (const v of ['v0', 'v6', 'V5', 'v10', 'v50']) expect(fails(PLAN_EXAMPLE.replace('intent=v1', `intent=${v}`)).reason, v).toBe('unsupported intent version');
+    for (const v of ['v2', 'v3', 'v4', 'v5']) expect(ok(PLAN_EXAMPLE.replace('intent=v1', `intent=${v}`)).runs, v).toEqual(ok(PLAN_EXAMPLE).runs);
   });
 
-  it('an intent= version this build does not read is refused at line 1, the header, before any body line: a v5 file whose body would parse under v4', () => {
-    const body = ['0 0 0 0 0 0 1', '0 0.5 0 1 0 3 x20', '0 0 0 0 0 2'];
-    expect(ok(withBodyV4(...body)).ticks).toBe(22);
-    expect(fails(withBodyV4(...body).replace('intent=v4', 'intent=v5'))).toEqual({ line: 1, reason: 'unsupported intent version' });
+  it('an intent= version this build does not read is refused at line 1, the header, before any body line: a v6 file whose body would parse under v5', () => {
+    const body = ['0 0 0 0 0 0 1', '0 0.5 0 1 0 3 x20', '0 0 0 0 0 4', '0 0 0 1 0 0'];
+    expect(ok(withBodyV5(...body)).ticks).toBe(23);
+    expect(fails(withBodyV5(...body).replace('intent=v5', 'intent=v6'))).toEqual({ line: 1, reason: 'unsupported intent version' });
+  });
+
+  it('a build that reads only v1 to v4 refuses a v5 file at line 1, never at a body line; it still reads v1 to v4 (the control)', async () => {
+    vi.resetModules();
+    vi.doMock('../../src/core/sim/input.ts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/core/sim/input.ts')>()), INTENT_VERSIONS: Object.freeze(['v1', 'v2', 'v3', 'v4'] as const), INTENT_VERSION: 'v4' }));
+    try {
+      const older = await import('../../src/core/replay/format.ts');
+      expect(older.parseReplay(V5_RUN)).toEqual({ ok: false, line: 1, reason: 'unsupported intent version' });
+      expect(older.parseReplay(withBodyV5('0 0 0 0 0 0'))).toEqual({ ok: false, line: 1, reason: 'unsupported intent version' });
+      for (const text of [PLAN_EXAMPLE, withBodyV2('0 0 0 0 0 0 1', '0 0 0 1 0 2 x3'), V3_RUN, V4_RUN]) expect(older.parseReplay(text)).toEqual(parseReplay(text));
+    } finally {
+      vi.doUnmock('../../src/core/sim/input.ts');
+      vi.resetModules();
+    }
+  });
+
+  it('intent=v5 is v4 plus weapon 4, the bomb: a line may select it, with a toggle and a fractional strafe as under v4; v5 reads every v4 body as v4 does', () => {
+    const r = ok(withBodyV5('0 0 0 0 0 4', '0 0 0 1 0 4 1 x2', '1 -0.5 -7 1 1 4 x5', '0 0 0 0 0 3'));
+    expect(r.runs).toEqual([
+      { intent: BOMB, count: 1 },
+      { intent: { ...BOMB, fire: 1, toggleImmortal: 1 }, count: 2 },
+      { intent: { move: 1, strafe: -0.5, turnBam: -7, fire: 1, use: 1, weapon: 4, toggleImmortal: 0 }, count: 5 },
+      { intent: FIST, count: 1 },
+    ]);
+    const body = ['0 0 0 0 0 0 1', '0 0.5 0 0 0 3', '0 0 0 1 0 3 1 x2', '1 -0.125 0 1 0 0 x20', '-1 1 -2147483648 1 1 3 1', '0 -1 0 0 0 2'];
+    expect(ok(withBodyV5(...body)).runs).toEqual(ok(withBodyV4(...body)).runs);
   });
 
   it('a build that reads only v1, v2 and v3 refuses a v4 file at line 1, never at a body line; it still reads v1, v2 and v3 (the control)', async () => {
@@ -152,7 +195,7 @@ describe('parseReplay', () => {
   });
 
   it('a fractional strafe needs intent=v4: under v1, v2 and v3 a line with a decimal strafe fails at its line, with that reason', () => {
-    for (const [v, body] of VERSIONS.filter(([v]) => v !== 'v4')) {
+    for (const [v, body] of VERSIONS.filter(([v]) => !FRACTION.includes(v))) {
       expect(fails(body('0 0 0 0 0 0', '0 0.5 0 0 0 0')), v).toEqual({ line: 3, reason: NEEDS_V4 });
       expect(fails(body('1 -0.125 23860929 1 0 0 x9')), v).toEqual({ line: 2, reason: NEEDS_V4 });
       for (const x of EIGHTHS) expect(fails(body(`0 ${x} 0 0 0 0`)), `${v} ${x}`).toEqual({ line: 2, reason: NEEDS_V4 });
@@ -160,12 +203,12 @@ describe('parseReplay', () => {
   });
 
   it('a decimal strafe is refused by its form under every version: only the canonical decimal of an eighth is one, so 0.0, -0.0, 0.000, 0.50, .5, 0.3 and 1.5 never parse, nor 1/16 or a decimal in another column', () => {
-    // A decimal of the column's form, -?0.[0-9]{1,3}: outside v4 it needs v4; inside it, it must be an eighth written as `${x}` writes it.
+    // A decimal of the column's form, -?0.[0-9]{1,3}: outside v4 and v5 it needs v4; inside them, it must be an eighth written as `${x}` writes it.
     const shaped = ['0.0', '-0.0', '0.000', '0.50', '0.3', '0.1', '0.05', '0.12', '0.120', '0.250', '-0.500', '0.999', '-0.001'];
     // Any other decimal fails the line's grammar in every version.
     const unshaped = ['.5', '-.5', '1.5', '-1.5', '1.0', '-1.0', '0.0625', '-0.0625', '0.', '00.5', '+0.5', '0.5e0', '5e-1', '0,5', '0.5.', '0x1', 'NaN', 'Infinity', ' 0.5'];
     for (const [v, body, lineReason] of VERSIONS) {
-      for (const x of shaped) expect(fails(body('0 0 0 0 0 0', `0 ${x} 0 0 0 0`)), `${v} ${x}`).toEqual({ line: 3, reason: v === 'v4' ? NOT_EIGHTH : NEEDS_V4 });
+      for (const x of shaped) expect(fails(body('0 0 0 0 0 0', `0 ${x} 0 0 0 0`)), `${v} ${x}`).toEqual({ line: 3, reason: FRACTION.includes(v) ? NOT_EIGHTH : NEEDS_V4 });
       for (const x of unshaped) expect(fails(body('0 0 0 0 0 0', `0 ${x} 0 0 0 0`)), `${v} ${JSON.stringify(x)}`).toEqual({ line: 3, reason: lineReason });
       // Only the strafe column takes a decimal.
       for (const line of ['0.5 0 0 0 0 0', '0 0 0.5 0 0 0', '0 0 0 0.5 0 0', '0 0 0 0 0.5 0', '0 0 0 0 0 0.5', '0 0.5 0 0 0 0 0.5', '0 0.5 0 0 0 0 x0.5']) expect(fails(body('0 0 0 0 0 0', line)), `${v} ${line}`).toEqual({ line: 3, reason: lineReason });
@@ -210,7 +253,17 @@ describe('parseReplay', () => {
     expect(r.ticks).toBe(30);
   });
 
-  it("weapon 3 needs intent=v3: under v1 and v2 a line that selects it fails, at its line, with that reason; a weapon past 3 fails every version's grammar", () => {
+  it('weapon 4 needs intent=v5: under v1 to v4 a line that selects the bomb fails, at its line, with that reason', () => {
+    for (const [v, body] of VERSIONS.filter(([v]) => v !== 'v5')) {
+      expect(fails(body('0 0 0 0 0 0', '0 0 0 0 0 4')), v).toEqual({ line: 3, reason: 'weapon 4 needs intent=v5' });
+      expect(fails(body('0 0 0 1 0 4 x5')), v).toEqual({ line: 2, reason: 'weapon 4 needs intent=v5' });
+    }
+    // Under v2 to v4 with a toggle too; under v1 a seventh field fails the line first, as it always did.
+    for (const body of [withBodyV2, withBodyV3, withBodyV4]) expect(fails(body('0 0 0 0 0 4 1'))).toEqual({ line: 2, reason: 'weapon 4 needs intent=v5' });
+    expect(fails(withBody('0 0 0 0 0 4 1'))).toEqual({ line: 2, reason: V1_LINE });
+  });
+
+  it("weapon 3 needs intent=v3: under v1 and v2 a line that selects it fails, at its line, with that reason; a weapon past 4 fails every version's grammar", () => {
     for (const [body, v] of [[withBody, 'v1'], [withBodyV2, 'v2']] as const) {
       expect(fails(body('0 0 0 0 0 0', '0 0 0 0 0 3')), v).toEqual({ line: 3, reason: 'weapon 3 needs intent=v3' });
       expect(fails(body('0 0 0 1 0 3 x5')), v).toEqual({ line: 2, reason: 'weapon 3 needs intent=v3' });
@@ -219,8 +272,8 @@ describe('parseReplay', () => {
     expect(fails(withBodyV2('0 0 0 0 0 3 1'))).toEqual({ line: 2, reason: 'weapon 3 needs intent=v3' });
     // Under v1 a seventh field fails the line first, as it always did.
     expect(fails(withBody('0 0 0 0 0 3 1'))).toEqual({ line: 2, reason: V1_LINE });
-    for (const [body, reason] of [[withBody, V1_LINE], [withBodyV2, V2_LINE], [withBodyV3, V2_LINE]] as const) {
-      for (const w of ['4', '9', '-1', '03', '33', '3.0']) expect(fails(body('0 0 0 0 0 0', `0 0 0 0 0 ${w}`)), `${reason}: weapon ${w}`).toEqual({ line: 3, reason });
+    for (const [v, body, reason] of VERSIONS) {
+      for (const w of ['5', '9', '-1', '03', '33', '44', '3.0', '4.0']) expect(fails(body('0 0 0 0 0 0', `0 0 0 0 0 ${w}`)), `${v}: weapon ${w}`).toEqual({ line: 3, reason });
     }
   });
 
@@ -277,7 +330,8 @@ describe('parseReplay', () => {
       '0 0 -2147483649 0 0 0',
       '0 0 0 2 0 0',
       '0 0 0 0 0 3', // weapon 3 under intent=v1 (it needs v3)
-      '0 0 0 0 0 4', // weapon past 3
+      '0 0 0 0 0 4', // weapon 4 under intent=v1 (it needs v5)
+      '0 0 0 0 0 5', // weapon past 4
       '0 0 0 0 0', // 5 fields
       '0 0 0 0 0 0 0',
       '0 0 0 0 0 0 x0',
@@ -346,8 +400,8 @@ describe('serializeReplay', () => {
   it('writes intent=v1 and the v1 columns comment when no tick toggles or selects weapon 3, so every v1 stream is unchanged byte for byte', () => {
     const text = serializeReplay(ok(PLAN_EXAMPLE));
     expect(text.split('\n').slice(0, 2)).toEqual([HEADER, REPLAY_COLUMNS_COMMENT]);
-    // A v2, v3 or v4 file with neither in it, and whole strafes, is written as v1, the lowest version that holds it.
-    for (const v of ['v2', 'v3', 'v4']) expect(serializeReplay(ok(PLAN_EXAMPLE.replace('intent=v1', `intent=${v}`))), v).toBe(PLAN_EXAMPLE);
+    // A v2 to v5 file with neither in it, whole strafes and no bomb, is written as v1, the lowest version that holds it.
+    for (const v of ['v2', 'v3', 'v4', 'v5']) expect(serializeReplay(ok(PLAN_EXAMPLE.replace('intent=v1', `intent=${v}`))), v).toBe(PLAN_EXAMPLE);
   });
 
   it('writes intent=v2 for a v3 file that toggles but never selects weapon 3, byte for byte as for the same stream read as v2', () => {
@@ -356,6 +410,7 @@ describe('serializeReplay', () => {
     expect(serializeReplay(ok(withBodyV2(...body)))).toBe(want);
     expect(serializeReplay(ok(withBodyV3(...body)))).toBe(want);
     expect(serializeReplay(ok(withBodyV4(...body)))).toBe(want);
+    expect(serializeReplay(ok(withBodyV5(...body)))).toBe(want);
   });
 
   it('writes intent=v3, with the v2 columns comment, when a tick selects weapon 3, toggling or not; it round-trips', () => {
@@ -390,6 +445,38 @@ describe('serializeReplay', () => {
     expect(serializeReplay({ header, runs: one, marks: [], ticks: 6 }).split('\n')[0]).toBe(HEADER_V4);
     const negZero = serializeReplay({ header, runs: [{ intent: { ...IDLE_INTENT, strafe: -0, move: 1 }, count: 3 }], marks: [], ticks: 3 });
     expect(negZero).toBe([HEADER, REPLAY_COLUMNS_COMMENT, '1 0 0 0 0 0 x3', ''].join('\n'));
+  });
+
+  it('writes intent=v5, with the v2 columns comment, exactly when a tick selects weapon 4, the bomb; it round-trips; a v5 file without it is written at the lowest version that holds it', () => {
+    const body = ['0 0 0 0 0 0 x10', '# mark bomb', '0 0 0 0 0 4', '0 0 0 1 0 0 x40', '0 0 0 0 0 1'];
+    const text = serializeReplay(ok(withBodyV5(...body)));
+    expect(text).toBe([HEADER_V5, REPLAY_COLUMNS_COMMENT_V2, ...body, ''].join('\n'));
+    expect(ok(text)).toEqual(ok(withBodyV5(...body)));
+    // Built in code (no toggleImmortal field), a single tick of weapon 4 among others is enough.
+    const header = ok(PLAN_EXAMPLE).header;
+    const { toggleImmortal: _, ...old } = BOMB;
+    expect(serializeReplay({ header, runs: [{ intent: IDLE_INTENT, count: 5 }, { intent: old as TickIntent, count: 1 }], marks: [], ticks: 6 })).toBe([HEADER_V5, REPLAY_COLUMNS_COMMENT_V2, '0 0 0 0 0 0 x5', '0 0 0 0 0 4', ''].join('\n'));
+    // A v5 file with no weapon 4 in it is written v4, v3, v2 or v1, as the same stream read at that version is.
+    for (const [v, lines] of [
+      ['v4', ['0 0.5 0 0 0 3 1']],
+      ['v3', ['0 0 0 0 0 3']],
+      ['v2', ['0 0 0 0 0 2 1']],
+      ['v1', ['0 0 0 1 0 2']],
+    ] as const) expect(serializeReplay(ok(withBodyV5(...lines))).split('\n')[0], v).toContain(` intent=${v} `);
+  });
+
+  it('a v5 file with the bomb, the fist, the toggle, a half strafe and marks parses and round-trips byte for byte', () => {
+    const r = ok(V5_RUN);
+    expect(r.runs[0]).toEqual({ intent: TOGGLE, count: 1 });
+    expect(r.runs[1]).toEqual({ intent: BOMB, count: 1 });
+    expect(r.runs.at(-2)).toEqual({ intent: { ...BOMB, fire: 1, toggleImmortal: 1 }, count: 2 });
+    expect(r.marks).toEqual([
+      { tick: 3, note: 'thrown' },
+      { tick: 42, note: 'burst' },
+    ]);
+    expect(r.ticks).toBe(132);
+    expect(serializeReplay(r)).toBe(V5_RUN);
+    expect(ok(serializeReplay(r))).toEqual(r);
   });
 
   it('a v4 file with weapon 3, the toggle and half and eighth strafes parses and round-trips byte for byte', () => {
@@ -427,17 +514,18 @@ describe('serializeReplay', () => {
 
 describe('parseReplay fuzz (seeded, 10,000 inputs)', () => {
   const TOKENS = [
-    '#replay', ' ', 'format=v1', 'intent=v1', 'intent=v2', 'intent=v3', 'intent=v4', 'level=a', 'seed=7', 'layout=b', 'options=mono:1', 'build=z', '\n', '\r', '#', '# mark ', ' 1',
-    '0', '1', '-1', '2', '3', ' 3', '-', 'x', 'x9', 'x216000', '2147483647', '-2147483648', '99999999999', '=', ':', ',', 'é', '\0', '.', 'e', '__proto__',
+    '#replay', ' ', 'format=v1', 'intent=v1', 'intent=v2', 'intent=v3', 'intent=v4', 'intent=v5', 'level=a', 'seed=7', 'layout=b', 'options=mono:1', 'build=z', '\n', '\r', '#', '# mark ', ' 1',
+    '0', '1', '-1', '2', '3', ' 3', '4', ' 4', '-', 'x', 'x9', 'x216000', '2147483647', '-2147483648', '99999999999', '=', ':', ',', 'é', '\0', '.', 'e', '__proto__',
     '0.5', ' 0.5', '-0.125', '0.0', '0.', '.5', '0.50',
   ];
 
-  /** The valid streams the mutator starts from, in turn: v1; v2, which toggles; v3, which toggles and selects the fist; v4, which also strafes a fraction of a walk. */
+  /** The valid streams the mutator starts from, in turn: v1; v2, which toggles; v3, which toggles and selects the fist; v4, which also strafes a fraction of a walk; v5, which also selects the bomb. */
   const VALID = [
     `${HEADER}\n0 0 0 0 0 0 x3\n1 -1 12 1 0 2\n# mark m\n`,
     `${HEADER_V2}\n0 0 0 0 0 0 1 x3\n1 -1 12 1 0 2\n0 0 0 0 0 0 1\n# mark m\n`,
     `${HEADER_V3}\n0 0 0 0 0 0 1 x3\n1 -1 12 1 0 3\n0 0 0 0 0 0 1\n# mark m\n0 0 0 1 0 3 x2\n`,
     `${HEADER_V4}\n0 0.5 0 0 0 0 1 x3\n1 -0.125 12 1 0 3\n0 0 0 0 0 0 1\n# mark m\n0 0.75 0 1 0 3 x2\n`,
+    `${HEADER_V5}\n0 0.5 0 0 0 0 1 x3\n1 -0.125 12 1 0 4\n0 0 0 0 0 0 1\n# mark m\n0 0.75 0 1 0 3 x2\n0 0 0 1 0 4\n`,
   ];
 
   function fuzzCase(i: number, r: ReturnType<typeof stream>): string {
@@ -475,7 +563,7 @@ describe('parseReplay fuzz (seeded, 10,000 inputs)', () => {
     }
   }
 
-  it('never throws, stays under 50 ms per input, and every accepted input round-trips: written at the lowest version that holds it, v1, v2 and v3 streams with their own header and columns comment and whole fields as before, and the text is a fixed point', () => {
+  it('never throws, stays under 50 ms per input, and every accepted input round-trips: written at the lowest version that holds it, v1, v2 and v3 streams with their own header and columns comment and whole fields as before, v4 and v5 with theirs, and the text is a fixed point', () => {
     const r = stream(20261116, 'test/replay-fuzz');
     const accepted = new Map<string, number>();
     let worstMs = 0;
@@ -493,7 +581,7 @@ describe('parseReplay fuzz (seeded, 10,000 inputs)', () => {
         expect(head, JSON.stringify(text)).toMatch(new RegExp(`^#replay format=v1 intent=${version} `));
         expect(columns, JSON.stringify(text)).toBe(version === 'v1' ? REPLAY_COLUMNS_COMMENT : REPLAY_COLUMNS_COMMENT_V2);
         // A stream without a fractional strafe is written with whole fields only, as before v4.
-        if (version !== 'v4') expect(written.split('\n').filter((l) => !l.startsWith('#') && l.includes('.')), JSON.stringify(text)).toEqual([]);
+        if (!res.replay.runs.some((x) => !Number.isInteger(x.intent.strafe))) expect(written.split('\n').filter((l) => !l.startsWith('#') && l.includes('.')), JSON.stringify(text)).toEqual([]);
         expect(serializeReplay(ok(written))).toBe(written);
       } else {
         expect(res.line).toBeGreaterThanOrEqual(1);
@@ -502,7 +590,7 @@ describe('parseReplay fuzz (seeded, 10,000 inputs)', () => {
     }
     expect(worstMs).toBeLessThan(50);
     // The mutator keeps some inputs valid, of every version.
-    for (const v of ['v1', 'v2', 'v3', 'v4']) expect(accepted.get(v) ?? 0, v).toBeGreaterThan(0);
+    for (const v of ['v1', 'v2', 'v3', 'v4', 'v5']) expect(accepted.get(v) ?? 0, v).toBeGreaterThan(0);
   });
 
   it('rejects a huge input quickly', () => {

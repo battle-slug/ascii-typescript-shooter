@@ -7,10 +7,10 @@
 //   0 1 4194304 1 0 0 x30
 //
 // Grammar (fixed): line 1 is the header (keys in any order, each once; format=
-// must match this build, intent= is one it reads, v1, v2, v3 or v4; build= is
+// must match this build, intent= is one it reads, v1 to v5; build= is
 // informational). Every later line is either a `#` comment, a `# mark <note>`
 // (recorded at the current tick), or 6 canonical integers separated by single
-// spaces (the second, the strafe, may be a decimal under v4) with an optional
+// spaces (the second, the strafe, may be a decimal under v4 and v5) with an optional
 // ` xN` repeat (1 ≤ N ≤ REPLAY_MAX_TICKS). Only
 // printable ASCII; no blank lines except one final newline. Limits:
 // REPLAY_MAX_LINE characters per body line, REPLAY_MAX_HEADER for the header,
@@ -18,27 +18,30 @@
 //
 // intent=v2 adds a seventh field, toggleImmortal, before the xN: written ` 1`
 // on a toggling tick's line and left out at 0 (so `0` is no valid seventh
-// field), and accepted under v2, v3 and v4: under v1 a seventh field fails its
+// field), and accepted under v2 to v5: under v1 a seventh field fails its
 // line. intent=v3 is v2 plus weapon 3, the fist: the weapon field takes 0 to
 // 3, and under v1 and v2 a line that selects 3 fails ('weapon 3 needs
 // intent=v3'). intent=v4 is v3 plus a fractional strafe: the strafe field is
 // an amount (TickIntent.strafe, a multiple of 1/8 of a walk), written as an
 // integer, -1, 0 or 1 as before, or as the canonical decimal of an eighth
 // strictly between -1 and 1, the one a number prints as (0.5, -0.125). A
-// decimal of that form (-?0.[0-9]{1,3}) fails its line outside v4 ('a
-// fractional strafe needs intent=v4'), and inside it unless it is canonical
+// decimal of that form (-?0.[0-9]{1,3}) fails its line outside v4 and v5 ('a
+// fractional strafe needs intent=v4'), and inside them unless it is canonical
 // and an eighth ('strafe must be a multiple of 1/8, written canonically'), so
 // 0.0, -0.0, 0.000, 0.50 and 0.3 never parse; any other decimal (.5, 1.5)
-// fails the line's grammar, as does a decimal in another field. The writer
-// says the lowest version that holds the stream: v4, with
-// REPLAY_COLUMNS_COMMENT_V2 (its columns are v2's), only when some tick
+// fails the line's grammar, as does a decimal in another field. intent=v5 is
+// v4 plus weapon 4, the bomb (R24, at the user's request): the weapon field
+// takes 0 to 4, and under v1 to v4 a line that selects 4 fails ('weapon 4
+// needs intent=v5'). The writer says the lowest version that holds the stream:
+// v5, with REPLAY_COLUMNS_COMMENT_V2 (its columns are v2's), only when some
+// tick selects weapon 4; else v4, with that comment, only when some tick
 // strafes a fraction of a walk; else v3, with that comment, only when some
 // tick selects weapon 3; else v2, with that comment, only when some tick
 // toggles; every other stream is written v1, byte for byte as before. So a
 // build that reads only v1 rejects a toggling file at line 1, one that reads
-// only v1 and v2 a file with the fist in it, and one that reads only v1 to v3
-// a file with a fractional strafe, never silently; and a `#` comment never
-// carries a toggle.
+// only v1 and v2 a file with the fist in it, one that reads only v1 to v3 a
+// file with a fractional strafe, and one that reads only v1 to v4 a file with
+// the bomb in it, never silently; and a `#` comment never carries a toggle.
 //
 // The parser is a trust boundary: it returns { ok: false, line, reason } and
 // never throws, never evaluates input, and never keys an object by an input string.
@@ -55,7 +58,7 @@ export const REPLAY_MAX_HEADER = 256;
 export const REPLAY_MAX_CHARS = 8 * 1024 * 1024;
 
 export const REPLAY_COLUMNS_COMMENT = '# move strafe turnBam fire use weapon  [xN repeats]';
-/** The columns comment of a stream that toggles immortal mode (intent=v2), selects the fist (intent=v3) or strafes a fraction of a walk (intent=v4), whose columns are v2's. */
+/** The columns comment of a stream that toggles immortal mode (intent=v2), selects the fist (intent=v3), strafes a fraction of a walk (intent=v4) or selects the bomb (intent=v5), whose columns are v2's. */
 export const REPLAY_COLUMNS_COMMENT_V2 = '# move strafe turnBam fire use weapon [toggleImmortal]  [xN repeats]';
 
 export interface ReplayOption {
@@ -107,7 +110,7 @@ const RE_OPTION = /^([A-Za-z][A-Za-z0-9]{0,31}):(0|[1-9][0-9]{0,5})$/;
 const RE_INT = '(0|-?[1-9][0-9]{0,9})';
 /** The strafe field: an integer, or a decimal of an eighth's form, which parseTickLine takes only under v4 and only canonical. */
 const RE_STRAFE = '(0|-?[1-9][0-9]{0,9}|-?0\\.[0-9]{1,3})';
-const RE_TICK = new RegExp(`^${RE_INT} ${RE_STRAFE} ${RE_INT} ([01]) ([01]) ([0-3])(?: (1))?(?: x([1-9][0-9]{0,5}))?$`);
+const RE_TICK = new RegExp(`^${RE_INT} ${RE_STRAFE} ${RE_INT} ([01]) ([01]) ([0-4])(?: (1))?(?: x([1-9][0-9]{0,5}))?$`);
 const RE_MARK = /^# mark(?: (.*))?$/;
 
 const HEADER_KEYS = ['format', 'intent', 'level', 'seed', 'layout', 'options', 'build'] as const;
@@ -126,12 +129,13 @@ function parseOptions(value: string): ReplayOption[] {
   return options;
 }
 
-/** The header, and what its intent= allows in the body: the seventh field, toggleImmortal (v2 to v4), weapon 3, the fist (v3 and v4), and a fractional strafe (v4). */
+/** The header, and what its intent= allows in the body: the seventh field, toggleImmortal (v2 on), weapon 3, the fist (v3 on), a fractional strafe (v4 on), and weapon 4, the bomb (v5). */
 interface ParsedHeader {
   readonly header: ReplayHeader;
   readonly toggle: boolean;
   readonly fist: boolean;
   readonly fraction: boolean;
+  readonly bomb: boolean;
 }
 
 function parseHeader(line: string): ParsedHeader {
@@ -162,8 +166,9 @@ function parseHeader(line: string): ParsedHeader {
   const buildText = values.get('build');
   if (buildText !== undefined && !RE_BUILD.test(buildText)) throw new Reject(1, 'bad build id');
   const header = { level, seed, layout, options: optionsText === undefined ? [] : parseOptions(optionsText), build: buildText ?? null };
-  // Each version is the one before it plus one thing: v2 the seventh field, v3 weapon 3, v4 a fractional strafe.
-  return { header, toggle: intent !== 'v1', fist: intent === 'v3' || intent === 'v4', fraction: intent === 'v4' };
+  // Each version is the one before it plus one thing: v2 the seventh field, v3 weapon 3, v4 a fractional strafe, v5
+  // weapon 4.
+  return { header, toggle: intent !== 'v1', fist: intent === 'v3' || intent === 'v4' || intent === 'v5', fraction: intent === 'v4' || intent === 'v5', bomb: intent === 'v5' };
 }
 
 function inRange(v: number, lo: number, hi: number): boolean {
@@ -194,6 +199,7 @@ function parseTickLine(line: string, lineNo: number, h: ParsedHeader): ReplayRun
   } else if (!inRange(strafe, -1, 1)) throw new Reject(lineNo, 'strafe must be -1, 0 or 1');
   if (!inRange(turnBam, INT32_MIN, INT32_MAX)) throw new Reject(lineNo, 'turnBam must be an Int32');
   if (weapon === 3 && !h.fist) throw new Reject(lineNo, 'weapon 3 needs intent=v3');
+  if (weapon === 4 && !h.bomb) throw new Reject(lineNo, 'weapon 4 needs intent=v5');
   if (count > REPLAY_MAX_TICKS) throw new Reject(lineNo, `xN must be at most ${REPLAY_MAX_TICKS}`);
   const intent: TickIntent = {
     move: move as -1 | 0 | 1,
@@ -201,7 +207,7 @@ function parseTickLine(line: string, lineNo: number, h: ParsedHeader): ReplayRun
     turnBam,
     fire: Number(m[4]) as 0 | 1,
     use: Number(m[5]) as 0 | 1,
-    weapon: weapon as 0 | 1 | 2 | 3,
+    weapon: weapon as 0 | 1 | 2 | 3 | 4,
     // Always set, as takeIntent sets it: 1 on a toggling line, else 0.
     toggleImmortal: m[7] === undefined ? 0 : 1,
   };
@@ -249,10 +255,11 @@ export function parseReplay(text: string): ReplayParse {
 const intentLine = (x: TickIntent): string => `${x.move} ${x.strafe} ${x.turnBam} ${x.fire} ${x.use} ${x.weapon}${x.toggleImmortal === 1 ? ' 1' : ''}`;
 
 /**
- * The lowest intent= version that holds the runs: v4 when a tick strafes a fraction of a walk; else v3 when one selects
- * weapon 3, the fist; else v2 when one toggles immortal mode; else v1.
+ * The lowest intent= version that holds the runs: v5 when a tick selects weapon 4, the bomb; else v4 when one strafes a
+ * fraction of a walk; else v3 when one selects weapon 3, the fist; else v2 when one toggles immortal mode; else v1.
  */
 function intentVersion(runs: readonly ReplayRun[]): IntentVersion {
+  if (runs.some((run) => run.intent.weapon === 4)) return 'v5';
   if (runs.some((run) => !Number.isInteger(run.intent.strafe))) return 'v4';
   if (runs.some((run) => run.intent.weapon === 3)) return 'v3';
   return runs.some((run) => run.intent.toggleImmortal === 1) ? 'v2' : 'v1';
@@ -260,9 +267,9 @@ function intentVersion(runs: readonly ReplayRun[]): IntentVersion {
 
 /**
  * Writes the canonical text: header, the columns comment, runs, with marks at their ticks, at the lowest intent= version
- * that holds the stream: v4 when it strafes a fraction of a walk, v3 when it selects the fist, v2 when it toggles immortal
- * mode (each with v2's columns comment), any other v1. A strafe prints as its number does, the canonical decimal of an
- * eighth (0.5, -0.125), and −0 as 0.
+ * that holds the stream: v5 when it selects the bomb, v4 when it strafes a fraction of a walk, v3 when it selects the
+ * fist, v2 when it toggles immortal mode (each with v2's columns comment), any other v1. A strafe prints as its number
+ * does, the canonical decimal of an eighth (0.5, -0.125), and −0 as 0.
  */
 export function serializeReplay(r: Replay): string {
   const h = r.header;

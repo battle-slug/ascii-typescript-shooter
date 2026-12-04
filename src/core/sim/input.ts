@@ -29,14 +29,15 @@ import { KEY_FINE_TURN_BAM_PER_TICK, KEY_FINE_TURN_TICKS, KEY_SLOW_TURN_BAM_PER_
 
 /**
  * The TickIntent schema versions (`intent=` in replay headers, replay/format.ts), each the one before it plus one thing:
- * v1 the six fields; v2 added toggleImmortal; v3 added weapon 3, the fist; v4 a fractional strafe, an eighth of a walk.
- * A replay is written at the lowest version that holds it: v4 only when some tick strafes a fraction of a walk, v3 only
- * when some tick selects the fist, v2 only when some tick toggles, so every other stream stays v1.
+ * v1 the six fields; v2 added toggleImmortal; v3 added weapon 3, the fist; v4 a fractional strafe, an eighth of a walk;
+ * v5 weapon 4, the bomb. A replay is written at the lowest version that holds it: v5 only when some tick selects the
+ * bomb, v4 only when some tick strafes a fraction of a walk, v3 only when some tick selects the fist, v2 only when some
+ * tick toggles, so every other stream stays v1.
  */
-export const INTENT_VERSIONS = Object.freeze(['v1', 'v2', 'v3', 'v4'] as const);
+export const INTENT_VERSIONS = Object.freeze(['v1', 'v2', 'v3', 'v4', 'v5'] as const);
 export type IntentVersion = (typeof INTENT_VERSIONS)[number];
 /** The current TickIntent schema version. */
-export const INTENT_VERSION = 'v4';
+export const INTENT_VERSION = 'v5';
 
 export interface TickIntent {
   readonly move: -1 | 0 | 1;
