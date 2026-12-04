@@ -4,8 +4,9 @@
 //    barrel (src/core/typeset/index.ts) to dist-size/typeset.js; gzip -9 of it
 //    must be at most LIBRARY_LIMIT_GZIP (20,480 B, origin R21).
 // 2. Page: dist/index.html (run `npm run build` first), gzip -9 and brotli 11,
-//    against the provisional whole-page budget for Stage 1 (#6, 61.5 KB
-//    gzipped: 60 KB until a page would cross it, raised at the user's answer).
+//    against the provisional whole-page budget for Stage 1 (#6, 62 KB
+//    gzipped: 60 KB, then 61.5 KB, each raised at the user's answer when a
+//    page would cross it).
 // 3. Neither bundle may include a module from node_modules (module lists written
 //    by tools/vite-modules.ts during both builds).
 // 4. The library may include no module of the map in the view's lower-right
@@ -28,10 +29,11 @@ import { ROOT } from './lib/files.ts';
 
 export const LIBRARY_LIMIT_GZIP = 20_480;
 /**
- * Provisional (#6): 61.5 KB gzipped (62,976 B) for the Stage 1 page. It was 60 KB (61,440 B) until a page would
- * cross it; the user's answer was to raise it to 61.5 KB then. The library's limit is never raised.
+ * Provisional (#6): 62 KB gzipped (63,488 B) for the Stage 1 page. It was 60 KB (61,440 B), then 61.5 KB (62,976 B),
+ * each until a page would cross it, and each raised at the user's answer then: to 61.5 KB for the keyboard's Shift,
+ * to 62 KB for the bomb (R9). The library's limit is never raised.
  */
-export const PAGE_LIMIT_GZIP = 62_976;
+export const PAGE_LIMIT_GZIP = 63_488;
 
 export interface SizeInput {
   readonly library: string;

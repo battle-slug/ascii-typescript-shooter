@@ -211,7 +211,7 @@ You start in room A, facing the door. Behind it, a gunner faces the door, and ke
 | **Lamps light through walls.** | Skipping a shadow test keeps lighting cheap. |
 | **Fixed caps.** You see at most 40 cells away. Only the 8 nearest lights shine, and at most 64 projectiles fly at once. If the game falls behind, a frame runs at most 3 ticks, and a slow device lowers detail. | Buffers have a fixed size, made at load or resize. The 3-tick cap means a gunner's warning always shows on at least 5 frames before its shot. |
 | **Flash limits are always on.** Some lamp flickers and muzzle flashes do not show. | Designed to stay within the web accessibility flash limit (WCAG 2.3.1), as `npm run flash` checks. No external flash test has been done yet. |
-| **A tight size budget.** The gzipped page must fit in 62,976 bytes. | The code, the level and the font all ship inside the page. Every feature must fit or make room. |
+| **A tight size budget.** The gzipped page must fit in 63,488 bytes. | The code, the level and the font all ship inside the page. Every feature must fit or make room. |
 | **Missing pieces.** No ammo counter in production, no sound and no settings screen. Immortal mode shows only its hit count and a would-be health. | Stage 1 scope. |
 
 Also planned: a website for the game.

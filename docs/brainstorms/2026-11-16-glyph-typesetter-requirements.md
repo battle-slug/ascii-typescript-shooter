@@ -232,6 +232,7 @@ _|__/ .  .  .  .  .  .  .  .  .\__|_
 
     R3–R6, R12 and the column count never drop.
 - **R21. Weight.** The typesetter, its font, the glyph textures and the weapon art add no asset files. Together they add at most about 20 KB gzipped, enforced by #6's size gate. That figure is provisional; #6 sets the final budget.
+  - *Revised before Stage 2, on 2026-12-03, at the user's request:* the same gate holds the whole page, which ships the game in one file, to a provisional limit of its own: 62 KB gzipped (63,488 B), raised from 61.5 KB (62,976 B) at the user's answer for the bomb (R9), whose page would cross it, as it was raised from 60 KB before (R22's fourth revision). The library's 20 KB (20,480 B) is never raised.
 
 ### Delivery
 

@@ -45,15 +45,15 @@ describe('measureSize', () => {
     expect(r.pass).toBe(false);
   });
 
-  it("the page's provisional budget is 61.5 KB, 62,976 B, raised from 60 KB at the user's answer for a page that would cross it: a page between the two passes; the library's limit is never raised", () => {
-    expect(PAGE_LIMIT_GZIP).toBe(62_976);
+  it("the page's provisional budget is 62 KB, 63,488 B, raised from 61.5 KB at the user's answer for the bomb, a page that would cross it: a page between the two passes; the library's limit is never raised", () => {
+    expect(PAGE_LIMIT_GZIP).toBe(63_488);
     expect(LIBRARY_LIMIT_GZIP).toBe(20_480);
-    // About 62,150 B gzipped, with room either side: over the old 61,440 B and under the new limit.
-    const page = noise(40_000).slice(0, 75_900);
+    // About 63,215 B gzipped, with room either side: over the old 62,976 B and under the new limit.
+    const page = noise(40_000).slice(0, 77_200);
     const r = measureSize({ library: '', libraryModules: [], page, pageModules: [] });
-    expect(r.page.gzip9, 'over the old 60 KB').toBeGreaterThan(60 * 1024);
-    expect(r.page.gzip9, 'under 61.5 KB').toBeLessThanOrEqual(62_976);
-    expect(r.page).toMatchObject({ limit: 62_976, pass: true });
+    expect(r.page.gzip9, 'over the old 61.5 KB').toBeGreaterThan(62_976);
+    expect(r.page.gzip9, 'under 62 KB').toBeLessThanOrEqual(62 * 1024);
+    expect(r.page).toMatchObject({ limit: 63_488, pass: true });
     expect(r.pass).toBe(true);
   });
 
