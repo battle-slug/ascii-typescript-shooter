@@ -8,11 +8,11 @@
 //   hitBeforeTick copies the creatures' health, and recordHits then stamps each
 //   creature whose health fell, and the player when the sim counted a landed hit
 //   (sim/actors.ts hurtN), with the tick: sim.tick after the step, mod 2^32.
-//   Only the player's rifle, shells and fist lower a creature's health, nothing
-//   raises it, and a dead creature takes no more damage, so a dead creature's
-//   stamp is its kill. 0 is never a hit (the first step ends on tick 1); a hit
-//   on a tick that is a multiple of 2^32 is stamped a tick early, its cue one
-//   tick short.
+//   Only the player's rifle, shells, fist and bombs' blasts lower a creature's
+//   health, nothing raises it, and a dead creature takes no more damage, so a
+//   dead creature's stamp is its kill. 0 is never a hit (the first step ends on
+//   tick 1); a hit on a tick that is a multiple of 2^32 is stamped a tick
+//   early, its cue one tick short.
 //   The health copy is scratch: a restore needs none, since the next tick takes
 //   it again first.
 // - fillHurtView, before every typeset: each live creature's ticks since its

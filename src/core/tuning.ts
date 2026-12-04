@@ -110,7 +110,7 @@ export const PLAYER_MAX_HEALTH = 100;
 export const ARMOR_MAX = 100;
 /** Armor takes 1/ARMOR_ABSORB_DIVISOR of each hit (floored), while it lasts. */
 export const ARMOR_ABSORB_DIVISOR = 3;
-/** Ammo at the start and its cap (both weapons draw on the one pool). */
+/** Ammo at the start and its cap (the rifle, the launcher and the bomb draw on the one pool; the fist needs none). */
 export const PLAYER_START_AMMO = 50;
 export const AMMO_MAX = 200;
 /** What a pickup gives (up to the cap; a pickup the player cannot use stays). */
