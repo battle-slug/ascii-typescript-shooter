@@ -237,8 +237,8 @@ request; origin R24; `sim/world.ts`, step 2 of `sim/state.ts`'s tick,
 `weapon` row's, above):
 - **Every creature that dies leaves `AMMO_DROP` (10) rounds where it fell,**
   whoever killed it: the rifle, a shell (one that lands after the player
-  died included) or the fist. Only the player's weapons lower a creature's
-  health (`tests/sim/only-the-player-kills.test.ts`). The drop can be taken
+  died included), the fist or a bomb's blast. Only the player's weapons
+  lower a creature's health (`tests/sim/only-the-player-kills.test.ts`). The drop can be taken
   from the kill's own tick, never expires and is taken as an ammo pickup is:
   within 0.5 cells of the player's centre (its radius plus `PICKUP_RADIUS`),
   in 2D, after the level's pickups and in creature order, left on the floor
@@ -250,11 +250,14 @@ request; origin R24; `sim/world.ts`, step 2 of `sim/state.ts`'s tick,
   exists while the creature is dead and its taken byte is 0, at the death
   point (`ActorState.dX`, `dY`, derived from the body and never encoded). It
   joins `state().pickups` and the `PickupView` (entity `pickupId(a, nPickups +
-  k)` for creature k), drawn as level ammo is. On the shipped level 19 of the
-  26 creatures can die, so drops add at most 190 rounds there: the crowd
-  pen's 7 stand behind a sill no shot crosses, and
+  k)` for creature k), drawn as level ammo is. On the shipped level all 26
+  creatures can die, so drops add at most 260 rounds there, but the crowd
+  pen's 7 stand behind a sill no shot and no thrown bomb crosses: only a
+  bomb's blast, which reaches through walls within `BOMB_RADIUS`, kills
+  them, and their 70 rounds lie where the player can never go.
   `tests/level/drop-reach.test.ts` keeps every creature the player can hurt
-  dying where its drop can be taken, on every level.
+  along a line of fire dying where its drop can be taken, and every thrown
+  bomb bursting where the player can walk, on every level.
 - **The slow refill** (`stepRefill`, after the pickups): a live player out of
   ammo counts the ticks, the last round's own tick counting 1, and
   `REFILL_TICKS` (300, 5 s of sim time) ticks after ammo first read 0 gets

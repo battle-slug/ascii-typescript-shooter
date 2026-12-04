@@ -92,8 +92,11 @@ const NAMED = 'tests/render/map-rooms.test.ts';
 const LEVEL_TESTS: readonly LevelTest[] = [
   {
     file: 'tests/level/drop-reach.test.ts',
-    holds: ['no line of fire reaches a cell a creature can stand in and the player cannot'],
-    says: [['every creature you can shoot', 'where you can walk']],
+    holds: ['no line of fire reaches a cell a creature can stand in and the player cannot', 'the bomb bursts on a floor the player can reach'],
+    says: [
+      ['every creature you can shoot', 'where you can walk'],
+      ['a bomb thrown from anywhere you can walk', 'burst where you can walk'],
+    ],
   },
   {
     file: 'tests/level/format.test.ts',
@@ -176,7 +179,11 @@ describe("README.md's how-to for a new level: what every level is held to", () =
       '',
       '   A wrong value fails with a diff that shows the right one. Then create its expected map file, `tests/golden/map/rooms-example.txt`, with `npx vitest run --project unit tests/render/map-rooms.test.ts --update`, and review it. Two more tests read every level. Every creature you can shoot must stand where you can walk, so you can pick up the ammo it drops. And in your level, no creature may be in sight from more than 31.24 cells away.',
     ].join('\n');
-    expect(unsaid(before)).toEqual(['tests/level/keys.test.ts: every key / where you can walk / while the locked doors are shut', 'tests/level/keys.test.ts: each locked door / a key of its own']);
+    expect(unsaid(before)).toEqual([
+      'tests/level/drop-reach.test.ts: a bomb thrown from anywhere you can walk / burst where you can walk',
+      'tests/level/keys.test.ts: every key / where you can walk / while the locked doors are shut',
+      'tests/level/keys.test.ts: each locked door / a key of its own',
+    ]);
     expect(counts(before)).toEqual([2]);
     expect(LEVEL_TESTS.filter((t) => t.file !== NAMED)).toHaveLength(4);
     const lists = ["const DIR = fileURLToPath(new URL('../../levels/', import.meta.url));", 'const FILES = readdirSync(DIR).sort();'].join('\n');

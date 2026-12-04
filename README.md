@@ -180,7 +180,7 @@ You start in room A, facing the door. Behind it, a gunner faces the door, and ke
    example: { cells: [40, 33, 0, 2], rooms: 3, corridors: 0, doorways: 2, links: ['A-B', 'B-C'] },
    ```
 
-   A wrong value fails with a diff that shows the right one. Then create its expected map file, `tests/golden/map/rooms-example.txt`, with `npx vitest run --project unit tests/render/map-rooms.test.ts --update`, and review it. Other tests read every level too. Every creature you can shoot must stand where you can walk, so you can pick up the ammo it drops. Every key must lie where you can walk while the locked doors are shut, and each locked door needs a key of its own. And in your level, no creature may be in sight from more than 31.24 cells away.
+   A wrong value fails with a diff that shows the right one. Then create its expected map file, `tests/golden/map/rooms-example.txt`, with `npx vitest run --project unit tests/render/map-rooms.test.ts --update`, and review it. Other tests read every level too. Every creature you can shoot must stand where you can walk, so you can pick up the ammo it drops. A bomb thrown from anywhere you can walk must burst where you can walk. Every key must lie where you can walk while the locked doors are shut, and each locked door needs a key of its own. And in your level, no creature may be in sight from more than 31.24 cells away.
 
 ## Technologies, languages and libraries
 
@@ -202,7 +202,7 @@ You start in room A, facing the door. Behind it, a gunner faces the door, and ke
 
 | Limit | Why |
 |---|---|
-| **One test level.** No level picker, exit or saving. After a death, Play again starts the level over. Its 7 creatures in a pen and 20 hidden turrets cannot be killed, and an idle player dies in about 11 seconds. | Its rooms are fixtures for every case the renderer must handle, and tests cover it end to end. Real levels are planned. |
+| **One test level.** No level picker, exit or saving. After a death, Play again starts the level over. Its 7 creatures in a pen die only to a bomb that bursts beside it, and their ammo is out of reach. Its 20 hidden turrets cannot be killed, and an idle player dies in about 11 seconds. | Its rooms are fixtures for every case the renderer must handle, and tests cover it end to end. Real levels are planned. |
 | **Two kinds of creature, three weapons, one ammo pool.** | Placeholders to build the renderer against, with less art to fit in the size budget. |
 | **A 2.5D grid.** One floor and one ceiling height per cell: no room above a room, no slopes, no diagonal walls. | One grid drives drawing, collision, line of sight, creature paths and the map, and levels stay plain text. |
 | **ASCII and one 6 × 12 font.** It is drawn at whole-number scales, so a bigger screen gets bigger glyphs, not a wider view. | Crisp glyphs on every device, frames cheap enough to build on the CPU, and frames you can copy as text. |
