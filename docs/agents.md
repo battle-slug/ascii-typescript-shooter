@@ -1093,8 +1093,9 @@ runs them). They are Node tests that drive the built page through the
   builds nothing and tests those URLs ('' for one not given, so give both:
   `prod`'s tests fail without the second). `tests/e2e/page.ts
   openProduction()` opens the production page, which has no dev tools, so its
-  tests read only the DOM and the clipboard, with real keys, while main.ts's
-  own loop runs the ticks; with `{ pump: true }` the page's animation frames
+  tests read only the DOM, copy as text (Shift+C's clipboard write, or, for
+  the fist's blow, the page's copy event) and screenshots, with real keys,
+  while main.ts's own loop runs the ticks; with `{ pump: true }` the page's animation frames
   are pumped one 60 Hz tick a frame, so a Node twin matches them exactly. The
   key-eater's `eatUp` form stops a key's keyup alone, as a Shift keyup lost
   to the OS.

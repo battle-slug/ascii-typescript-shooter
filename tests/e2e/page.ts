@@ -21,8 +21,9 @@
 //   dev tools, so no window.__glyph and no lockstep clock, and main.ts's own
 //   rAF loop runs the ticks from Start, as in play. It waits for the boot on
 //   the DOM (the first layout's canvas, the start dialog's focused button);
-//   a test reads only the DOM, the clipboard (copy as text) and screenshots
-//   (rgbAt), with real keys (tests/e2e/prod.e2e.test.ts).
+//   a test reads only the DOM, copy as text (Shift+C's clipboard write, or
+//   the page's copy event) and screenshots (rgbAt), with real keys
+//   (tests/e2e/prod.e2e.test.ts).
 //   openProduction({ pump: true }) adds the frame pump to its init scripts:
 //   the page's requestAnimationFrame only queues its callback, and pump(n)
 //   runs the queued callbacks n times, each frame 1000/60 ms of the page's
@@ -844,7 +845,7 @@ export interface Game {
 /**
  * The production build, as players get it (useBrowser().openProduction(), tests/e2e/prod.e2e.test.ts): no dev tools,
  * so no window.__glyph and no lockstep clock, and main.ts's own rAF loop runs the ticks from Start. A test reads its DOM,
- * its clipboard writes (copy as text) and its screenshots (rgbAt), and plays it with real keys.
+ * copy as text (its clipboard writes, or its copy event) and its screenshots (rgbAt), and plays it with real keys.
  */
 export interface ProductionGame {
   readonly page: Page;
