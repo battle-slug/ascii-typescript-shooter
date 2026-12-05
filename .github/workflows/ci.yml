@@ -57,9 +57,11 @@ jobs:
   # size, alloc, letter-screen, gen:check, and bench (advisory). Exit 0 means
   # the scriptable checks pass, never that the gate passed: gate.json lists the
   # pending human sign-offs.
+  # 60 minutes: runs 47258479318, 47351632553 and 47389345091 took 25.9, 42.1
+  # and 42.5 of the former 45 (the gate step 25.6, 41.9 and 42.3).
   gate-stage1:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:

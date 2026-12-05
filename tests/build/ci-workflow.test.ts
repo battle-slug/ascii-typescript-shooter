@@ -15,8 +15,9 @@
 // FLOORS: 60 minutes for the node and chromium jobs (30 and 35, then 45,
 // before): in run 47258479318 they took 43.0 and 35.3 minutes, the chromium
 // job with six e2e tests stopped at 60 s that need up to about 3 minutes each
-// on its runner. 50 for the e2e-mutants job, and the other jobs' limits as
-// they were.
+// on its runner. 60 for the gate-stage1 job (45 before): in runs 47258479318,
+// 47351632553 and 47389345091 it took 25.9, 42.1 and 42.5 minutes. 50 for the
+// e2e-mutants job, and the other jobs' limits as they were.
 //
 // The e2e tests' time limit (vitest.config.ts, tools/lib/e2e-timeout.ts) is
 // 60 s on a local run, or the 120 s a test sets, and at least 5 minutes on
@@ -36,7 +37,7 @@ const FILE = fileURLToPath(new URL('../../.github/workflows/ci.yml', import.meta
 const TEXT = readFileSync(FILE, 'utf8');
 
 /** Each job's lowest allowed time limit, in minutes; every job in ci.yml must have one here. */
-const FLOORS: Readonly<Record<string, number>> = Object.freeze({ node: 60, 'gate-stage1': 45, chromium: 60, 'e2e-mutants': 50, webkit: 20, windows: 60 });
+const FLOORS: Readonly<Record<string, number>> = Object.freeze({ node: 60, 'gate-stage1': 60, chromium: 60, 'e2e-mutants': 50, webkit: 20, windows: 60 });
 
 /** The `run:` lines that pipe one command into another (a `|` that is not `||`), outside comments. */
 const pipedRuns = (text: string): string[] =>
@@ -186,7 +187,7 @@ describe('ci.yml', () => {
     expect(r[browser + 1]).toBe('npm run test:e2e:webkit');
   });
 
-  it('every job has a time limit, none below its floor: node and chromium 60 minutes, e2e-mutants 50', () => {
+  it('every job has a time limit, none below its floor: node, gate-stage1 and chromium 60 minutes, e2e-mutants 50', () => {
     expect([...jobs()].sort()).toEqual(Object.keys(FLOORS).sort());
     expect(belowFloor()).toEqual([]);
   });
@@ -196,10 +197,11 @@ describe('ci.yml', () => {
     expect(() => job('no-such-job')).toThrow(/no job/);
   });
 
-  it('negative control: the floor check flags the former limits (node 30 and 45, chromium 35 and 45), a job without a limit, and a job without a floor', () => {
+  it('negative control: the floor check flags the former limits (node 30 and 45, gate-stage1 45, chromium 35 and 45), a job without a limit, and a job without a floor', () => {
     const set = (minutes: string) => (l: string): string => l.replace(/^( {4}timeout-minutes:).*$/, `$1 ${minutes}`);
     expect(belowFloor(edited('node', set('30')))).toEqual(['node']);
     expect(belowFloor(edited('node', set('45')))).toEqual(['node']);
+    expect(belowFloor(edited('gate-stage1', set('45')))).toEqual(['gate-stage1']);
     expect(belowFloor(edited('chromium', set('35')))).toEqual(['chromium']);
     expect(belowFloor(edited('chromium', set('45')))).toEqual(['chromium']);
     expect(belowFloor(edited('e2e-mutants', (l) => (/^ {4}timeout-minutes:/.test(l) ? '' : l)))).toEqual(['e2e-mutants']);
