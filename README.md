@@ -33,7 +33,7 @@ Open the address Vite prints, usually <http://localhost:5173/>, and press Enter 
 | Shift+I | Immortal mode on or off |
 | Shift+C | Copy the view as plain text |
 
-Add `?mono=1` to the address for a greyscale palette. The dev page also has a debug line and dev keys (F6 to F10, Shift+L).
+Add `?mono=1` to the address for a greyscale palette. The line at the top left shows your health, armor, ammo, weapon and keys (`HP 100 AR 0 AM 50 W1 K---` at the start). The dev page also has dev keys (F6 to F10, Shift+L).
 
 `npm run build` writes the game, without the dev tools, into one file: `dist/index.html`, which opens straight from disk. `npm run preview` serves it at <http://localhost:4173/>.
 

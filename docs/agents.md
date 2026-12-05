@@ -28,6 +28,9 @@ s.immortal;            // immortal mode is on (a getter that allocates nothing, 
 s.hurtBorder;          // the frame border shows a player hit (BORDER_TICKS from the last; allocates nothing)
 s.kills;               // the creatures killed, every one the player's (allocates nothing)
 s.ammoState;           // the out-of-ammo signal's state (core/input/status.ts; allocates nothing)
+s.health; s.armor;     // the top line's health, never below 0, and armor, frozen while immortal (allocate nothing)
+s.ammo; s.weapon;      // its rounds, 0 to 200, and the weapon in hand, 1 to 4 (allocate nothing)
+s.keys;                // its keys: the Tag.key1..3 bits held, 8, 16 and 32 (allocates nothing)
 s.immortalHits;        // immortal mode's hits since the switch-on, 0 while off (allocates nothing)
 s.wouldHealth;         // the health at the switch-on less what those hits would have taken (allocates nothing)
 s.map;                 // the map in the view's lower-right corner: its plate, its square and the room kinds (below, The map)
@@ -222,9 +225,12 @@ request; origin R24; `sim/world.ts`, step 2 of `sim/state.ts`'s tick,
   takes the pickups. So the state after that tick holds the key gone from
   `state().player.keys` (`Tag.key1` 8, `key2` 16, `key3` 32) and the door
   `active` at `DOOR_SPEED`. A refused press, a press at a door already rising
-  or open, a plain door, a lift and a switch take no key. Production shows no
-  held key; dev and preview builds show a used key in the debug line
-  (`web/debug-hud.ts`: `K-2-` becomes `K---`, refreshed every 6 ticks).
+  or open, a plain door, a lift and a switch take no key. Every build shows
+  the keys held on the top line (below, Input and pause; `Session.keys`):
+  `K-2-` becomes `K---` on the frame of the press's own tick (revised before
+  Stage 2, on 2026-12-04, at the user's request: production showed no held
+  key, and dev and preview builds a used key in their debug line,
+  `web/debug-hud.ts`, within 6 ticks).
 - **A key of a kind already held stays on the floor** (`takePickups`), in
   normal and in immortal mode, until the held one has been used; it is taken
   then, so no key is lost and each key pickup opens one door. Every committed
@@ -492,6 +498,12 @@ request).
 | `tools/vitest-ci.ts [vitest run arguments]` | `test`, `test:browser`, `test:e2e`, `test:e2e:chromium`, `test:e2e:webkit` (below, Browser tests) | Vitest's, 130 and 143 among them: its own after a SIGINT or a SIGTERM (Ctrl+C reaches Vitest itself; on POSIX the tool passes on a signal sent to it alone, as npm passes its own); 1 a signal ended Vitest; 2 Vitest cannot start |
 | `tools/e2e-mutants.ts [--only id,id] [--engine chromium\|webkit]` | `e2e:mutants` (below, End-to-end tests; `--json` gives JSON lines) | 0 the baseline passed and every mutant was killed; 1 a mutant survived or the baseline failed; 2 usage, a failed build, or a test that did not run as named |
 
+`tools/dist-check.ts`'s `REQUIRED` also holds `DEATH_MARKS`, the dead card's
+title and the top line's id (`You died`, `glyph-health`): a production page
+without them, the dead state or the line's mount left behind
+`__DEV_TOOLS__`, fails (revised before Stage 2, on 2026-12-04, at the user's
+request).
+
 `gate:stage2` and `gate:stage3` still print "not yet implemented" (exit 3).
 
 ## The replay-recording bots (tools/bots/)
@@ -598,9 +610,13 @@ controls). To change one of these replays, change its bot and re-record.
   follows the sim, never the keydown: a toggle dropped at a resume, cancelled
   by a second press, or pressed by a dead player shows nothing. It is page
   DOM, never cells: not in the copy text, the goldens or the hashes. At the
-  top right it never meets the dev HUD (top left) from 320 CSS px wide, the
-  widest stats included (21.7 CSS px apart in Chromium and 13.7 in WebKit at
-  320 px, against the longest readout); it is under the dialog, the bottom
+  top right it never meets the top line (top left, below) from 254 CSS px
+  wide, both at their widest (73.3 CSS px apart in Chromium and 67.0 in
+  WebKit at 320 px, 33.3 and 27.0 on the folded Fold, 280 px wide); under
+  254 px, while the mode is on, the widest line may reach into it, the
+  measured exception R22 records (revised before Stage 2, on 2026-12-04, at
+  the user's request: this read the dev HUD, from 320 CSS px wide, 21.7 and
+  13.7 px apart there); it is under the dialog, the bottom
   dev bars and the copy fallback, and a `?perf=1` run's bar, one row of two
   buttons, covers its first line, so the stats show below the bar in a perf
   run with the mode on.
@@ -656,6 +672,36 @@ controls). To change one of these replays, change its bot and re-record.
     cells; the signal shows only in the dry run, over bodies and in 10 cells
     a letter (16), only on the scale-1 9- and 10-row grids and a 39-column
     view; never a warning, the weapon, the aim mark or an edge mark.
+- **The top line** (`src/web/ui/status.ts`, its text `src/core/input/status.ts
+  lineText`; revised before Stage 2, on 2026-12-04, at the user's request: it
+  replaced the `HP n AR n` counter and the dev and preview builds' debug line,
+  `web/debug-hud.ts`), in every build: `#glyph-health` at the 3D view's top
+  left, 4 px in and 4 px down, `HP h AR a AM m Wn K123` from
+  `Session.health` (never below 0), `.armor`, `.ammo`, `.weapon` (1 rifle, 2
+  launcher, 3 fist, 4 bomb) and `.keys`, each key's number while it is held,
+  else `-`: `HP 100 AR 0 AM 50 W1 K---` behind the start dialog and after
+  Play again, `HP 0 AR 0 AM 50 W1 K---` at an idle death, and at most
+  `HP 100 AR 100 AM 200 W4 K123`, 28 characters. The kill counter's look
+  (`#ccc` on black in a 1 px `#ccc` border, so never red), the same in every
+  palette row; `--status-font` up to 16 px, where it stops, as the `IMMORTAL`
+  box's stats do (9 px under 360 CSS px wide, 10 px under 600, 12 px, and 16
+  px from 1600). main.ts shows the five numbers on every frame it uploads, and
+  `showLine()` writes the text only when one changed, so a change shows on
+  its own tick's frame. A plain element, read on demand and never announced.
+  While immortal mode is on it keeps the real health and armor, frozen,
+  beside the box's would-be `HP`. At its widest it is one line at every
+  preset and pin and meets no map, weapon, aim mark, centre, edge mark,
+  `#hint`, counter, signal or `IMMORTAL` box (`tests/gl/status.browser.test.ts`),
+  but under 254 CSS px wide with the mode on, where it may reach into the box:
+  by 16.98 px in WebKit and 10.66 in Chromium at 236x420 (39 columns), a
+  measured exception the user accepted (R22), the test allowing 17 px at
+  most. Narrower than 236 px, where `#hint` asks to rotate or enlarge, the
+  reach grows by 1 px for each CSS px narrower (about 23 px in WebKit and
+  16.7 in Chromium at 230x420), and from 234 px wide in WebKit (about 228 in
+  Chromium) even the start text meets the box. Its box is up to 216 × 17
+  CSS px at 12 px and 283 × 22 at 16 px (Chromium; WebKit about 3% wider),
+  and can lie over the top edge of a near burst's BOOM balloon (below, The
+  BOOM balloon).
 - **Game keys count only while the game runs:** while the pause mask
   (`src/core/sim/pause.ts`) is 0, and for keys not aimed at a form field or a
   button. Otherwise a key latches nothing and keeps its default, so the copy
@@ -838,8 +884,10 @@ production build compiles it out (`tests/build/dist.test.ts` checks).
   click plays again, and Space and Esc do nothing there. It never opens in
   lockstep: an agent's clock sees a dead player as before. Play again makes
   a new Session at the layout, the options and the degrade step in force, so
-  read `__glyph.session` again after it; the `HP n AR n` counter
-  (`#glyph-health`) reads `Session.health` and `.armor`.
+  read `__glyph.session` again after it; the top line (`#glyph-health`)
+  reads `Session.health`, `.armor`, `.ammo`, `.weapon` and `.keys` (revised
+  before Stage 2, on 2026-12-04, at the user's request: this was the
+  `HP n AR n` counter, which read `.health` and `.armor`).
 - `?agent=1&lockstep=1&layout=<preset>`, then `__glyph.start()`: the rAF loop
   runs no ticks; only `__glyph.clock.advance()` does, one typeset per tick,
   and the frames are byte-equal to a Node Session with the same level, seed
@@ -1029,9 +1077,13 @@ one; `npx playwright install chromium webkit` once):
   counter and left-aligned with it (revised before Stage 2, on 2026-11-28, at
   the user's request), lifted above `#hint` (a re-wrap included), their text
   written once a change, never red in any palette or CVD row, and the box
-  shown through a refill with fire held; each view's rects, the cells under
-  them and each font step's worst 10° window go to
-  `tests/.out/status-geometry.<engine>.json`.
+  shown through a refill with fire held; and (revised before Stage 2, on
+  2026-12-04, at the user's request) the top line, 4 px in and 4 px down in
+  every build, written once a change of any of its five numbers, its font
+  stopping at 16 px, at its widest one line and clear of all of those and of
+  `IMMORTAL` at every view, but for the measured exception under 254 px
+  wide, which it pins; each view's rects, the cells under them and each font
+  step's worst 10° window go to `tests/.out/status-geometry.<engine>.json`.
 - `tests/gl/map-sink.browser.test.ts` (revised before Stage 2, on 2026-11-28,
   at the user's request): the real shader equals the mirror byte for byte
   with the map's plate, over Session frames on three grids, both margins,
@@ -1129,9 +1181,10 @@ runs them). They are Node tests that drive the built page through the
   at the user's request, the doors' rule: E at the mech-room door and 200
   idle ticks, the door open at its full travel from its 16th tick to the
   last and its leaf never back in the view; E at the `?` door holding key 2,
-  `state().player.keys` from 16 to 0 on that tick, the debug line `K-2-`
-  before and `K---` within 6 ticks, and E again at the open door changing
-  nothing), `chords`, `weapon` (1 and 2; the rifle
+  `state().player.keys` from 16 to 0 on that tick, the top line `K-2-`
+  before and `K---` from E's own frame on (revised before Stage 2, on
+  2026-12-04, at the user's request: the debug line's, within 6 ticks), and
+  E again at the open door changing nothing), `chords`, `weapon` (1 and 2; the rifle
   lowered after a launcher shot, rising to rest, firing 40 ticks after it: the
   shared cooldown), `immortal` (Shift+I, its label and status line, one DOM
   write a toggle, and its stats: `HITS 1` / `HP 94` at gunner 1's hit,
@@ -1154,14 +1207,18 @@ runs them). They are Node tests that drive the built page through the
   mirror; the rifle back after a second throw; a throw down from the mech
   room's platform, its balloon kept over the aim mark's row) and `prod` (the
   production page: the labels, the signal and the refill, the fist, the stats
-  as relations, both rates through the pump, and the BOOM balloon). `move`,
+  as relations, both rates through the pump, the BOOM balloon, and the top
+  line through a death and Play again, revised before Stage 2, on 2026-12-04,
+  at the user's request). `move`,
   `chords`, `fire-use`, `hurt-creature` and `kills` hold Shift where they rely
   on the full turn or strafe, and `pause` checks that Shift+Esc pauses.
 - **The hit cues on screen** (revised before Stage 2, on 2026-11-24):
   `hurt-border` holds the canvas's edge strips to the CPU mirror of the twin's
   frame drawn with the border off, so the band reads red only on its black
   pixels while `hurtBorder` holds (idle, immortal mode, paused under the
-  dialog, and dead), with ink kept and nothing else changed; `hurt-creature`
+  dialog, and dead), with ink kept and nothing else changed, and the top line,
+  whose box reaches into the band, grey on screen while the band around it is
+  red (revised before Stage 2, on 2026-12-04, at the user's request); `hurt-creature`
   checks gunner 1, hit on tick 8, red and in its attack then pain pose for
   `HURT_TICKS`, its pixels redder on screen (darker in mono), and killed on
   tick 26, held in its last live typeset's cells (tick 25's) until M (40).
@@ -1242,8 +1299,9 @@ runs them). They are Node tests that drive the built page through the
   opened door turning back at its full travel, and the use that opens a
   locked door keeping its key, both in `sim/world.ts`), and the dead card
   (main.ts's death check removed or also run in lockstep, Space closing the
-  card, Play again resuming the dead game, the degrade step dropped, the HP
-  counter never written); and, revised before
+  card, Play again resuming the dead game, the degrade step dropped, the top
+  line never written: revised before Stage 2, on 2026-12-04, at the user's
+  request, this was the HP counter); and, revised before
   Stage 2, on 2026-12-03, at the user's request, the bomb (4 unbound, the
   legend without the bomb, 4 refused at any ammo, a free throw, a harmless
   blast, the balloon never drawn, the balloon without its clamp over the aim
@@ -1300,7 +1358,9 @@ openings' `tests/sim/door-open-calls.ts`, above); and `stress-arena`
 with a layout change to the tallest preset during the warm-up. The refill puts rifle shots
 into stress-arena's windows too (dry from tick 1,004 of the looped stream).
 Per typeset the tool reads what main.ts reads, `hurtBorder`, `immortal`,
-`kills`, `ammoState`, `immortalHits` and `wouldHealth` among them, and the map
+`kills`, `ammoState`, `immortalHits`, `wouldHealth` and the top line's
+`health`, `armor`, `ammo`, `weapon` and `keys` among them (the line's revised
+before Stage 2, on 2026-12-04, at the user's request), and the map
 the Session draws on every typeset, `session.map`'s plate (revised before Stage
 2, on 2026-11-28, at the user's request; `tests/tools/bench-alloc.test.ts` pins
 the list). Each case runs 4,500 warm-up typesets,
@@ -1356,8 +1416,11 @@ weapons (revised before Stage 2, on 2026-11-26, at the user's request: the fist 
 request: the bomb is the fourth): the rifle, the launcher and the bomb draw
 on one ammo pool, and the fist needs none.
 
-Dev and preview builds show a debug health readout over the stage
-(`src/web/debug-hud.ts`, compiled out of production).
+Every build shows the player's health, armor, ammo, weapon and keys on the
+top line at the view's top left (`src/web/ui/status.ts`, `#glyph-health`;
+above, Input and pause). (Revised before Stage 2, on 2026-12-04, at the
+user's request: dev and preview builds showed a debug health readout over the
+stage, `src/web/debug-hud.ts`, compiled out of production, which is gone.)
 
 ## The creatures' art and the hit cues (revised before Stage 2)
 
@@ -1678,7 +1741,12 @@ saying BOOM for a second (R9, R14).
   a sound carries; every scene actor shows through it; it is written by the
   shot pass's rules (never in the edge columns, never on a kept cell, listed
   in the shot pass's written list) and cleared with the shot marks before the
-  next frame. It allocates nothing per frame.
+  next frame. It allocates nothing per frame. Kept at the grid's top left
+  after a near burst out of view to the left, its top edge can lie partly
+  under the top line, page text over the view (above, Input and pause;
+  revised before Stage 2, on 2026-12-04, at the user's request): up to 17 of
+  its 118 cells at 1536x864 and 15 at 1920x1080, never its word (the plan's
+  bomb follow-ups).
 - **Light and motion:** the burst has no light, flash or shake; only the
   burst's floor mark, the balloon and the creatures turning red as they die.
   Each balloon cell is under `FLASH_DELTA` in every palette row (below, Flash
@@ -1939,18 +2007,24 @@ copy, the frame goldens, the plane hashes and the R3 lint never see it.
   struck every 20 ticks at 15360×8640 at DPR 1 in all 8 palette rows PASSes
   with 0 transitions, and its dark-red control WARNs at 6 a second (3 blows a
   second, each an onset and an end, so it cannot FAIL).
-- **The labels over the view** (`IMMORTAL` and its stats, the kill counter
-  and the out-of-ammo signal; revised before Stage 2, on 2026-11-26, at the
-  user's request) are page DOM, so the checker never sees them, and neutral
-  (R = G = B), so never red. They are bounded by area: their largest summed
-  area in any 341 × 256 CSS px window stays under 21,824 CSS px² at every
-  breakpoint (`tests/gl/status.browser.test.ts`; at most 15,724, 72.0%, in
-  WebKit, 15,313 in Chromium, the signal stacked above the counter at 20 px;
-  revised before Stage 2, on 2026-11-28, at the user's request: with the
-  signal at the bottom right it was 20,801, both one-line boxes of a view
-  2560 or 3840 px wide and under 300 px tall, a pair no window holds now),
-  and a label appears or goes only on an edge-triggered event (Shift+I, a dry
-  spell's start or end). The flash solution's gap 8 has the steps and the
+- **The labels over the view** (`IMMORTAL` and its stats, the kill counter,
+  the out-of-ammo signal and the top line; revised before Stage 2, on
+  2026-11-26, and for the top line on 2026-12-04, at the user's request) are
+  page DOM, so the checker never sees them, and neutral (R = G = B), so never
+  red. They are bounded by area: their largest summed area in any 341 × 256
+  CSS px window stays under 21,824 CSS px² at every breakpoint
+  (`tests/gl/status.browser.test.ts`; at most 20,006, 91.7%, in WebKit and
+  19,703 in Chromium, at 2560 × 262 with the top line, which stops at 16 px
+  for this bound; revised before Stage 2, on 2026-12-04, at the user's
+  request: with the `HP n AR n` counter, at 20 px, it was 20,442 (WebKit,
+  2400 × 300), and before that counter 15,724 in WebKit and 15,313 in
+  Chromium, the signal stacked above the kill counter at 20 px; revised before Stage 2, on
+  2026-11-28, at the user's request: with the signal at the bottom right it
+  was 20,801, both one-line boxes of a view 2560 or 3840 px wide and under
+  300 px tall, a pair no window holds now), and a label appears or goes only
+  on an edge-triggered event (Shift+I, a dry spell's start or end); the top
+  line never does, and a change of its numbers rewrites a few grey glyphs.
+  The flash solution's gap 8 has the steps and the
   accepted gap: the bound reserves nothing for the cells' own flashes.
 - **The map is flash-safe by construction** (revised before Stage 2, on
   2026-11-28, at the user's request; above, The map): its cap keeps every
@@ -2054,8 +2128,9 @@ copy, the frame goldens, the plane hashes and the R3 lint never see it.
   opens nothing, so a slow write that succeeds never pauses the game.
   `__glyph.copy()` takes the same path.
 - **Copy as text never includes the key legend** or the labels over the view
-  (IMMORTAL, the kill counter and the out-of-ammo signal): the text is the
-  frame, and they are page DOM outside it. Nor the map in the view's
+  (IMMORTAL, the kill counter, the out-of-ammo signal and the top line, the
+  last revised before Stage 2, on 2026-12-04, at the user's request): the
+  text is the frame, and they are page DOM outside it. Nor the map in the view's
   lower-right corner (revised before Stage 2, on 2026-11-28, at the user's
   request; above, The map): the sink draws it over the cells, so in its corner
   the copy holds the 3D view's cells under it. The legend is `user-select: none`, so a

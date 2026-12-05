@@ -83,7 +83,7 @@ Floor device calibration (plan: Performance, closure rule):
 
 ## Firefox by hand: the start and pause dialog
 
-Browser CI runs Chromium and WebKit only, where `tests/gl/dialog.browser.test.ts` presses the dialog's keys for real. In Firefox they are checked by hand, before each stage gate and after any change to `src/web/ui/dialog.ts` or `src/core/input/dialog.ts`. Use a dev or preview build on the desktop, so the debug readout at the top left shows the ammo (`AM`).
+Browser CI runs Chromium and WebKit only, where `tests/gl/dialog.browser.test.ts` presses the dialog's keys for real. In Firefox they are checked by hand, before each stage gate and after any change to `src/web/ui/dialog.ts` or `src/core/input/dialog.ts`. Any build on the desktop will do: the top line at the view's top left shows the ammo (`AM`) in every build (revised before Stage 2, on 2026-12-04, at the user's request: this asked for a dev or preview build, whose debug readout showed it).
 
 - [ ] The page opens on the start dialog (title `glyph`, the key list, Start), and nothing moves behind it. Esc does nothing, and Tab or Shift+Tab never moves the focus off Start.
 - [ ] Enter starts the game. Reload: Space starts it without firing (`AM` does not drop). Reload: a click on Start starts it.
@@ -94,11 +94,11 @@ Browser CI runs Chromium and WebKit only, where `tests/gl/dialog.browser.test.ts
 
 ## Firefox by hand: immortal mode, the weapon, the aim mark, the trace and the hit cues
 
-Browser and e2e CI run Chromium and WebKit only (`tests/e2e/`, `docs/testing/e2e.md`). In Firefox these are checked by hand, before each stage gate and after any change to `src/core/input/controls.ts`, `src/web/ui/immortal.ts` or the overlay passes (`src/core/typeset/weapon.ts`, `aim.ts`, `shots.ts`). Use a dev or preview build on the desktop, as above.
+Browser and e2e CI run Chromium and WebKit only (`tests/e2e/`, `docs/testing/e2e.md`). In Firefox these are checked by hand, before each stage gate and after any change to `src/core/input/controls.ts`, `src/web/ui/immortal.ts` or the overlay passes (`src/core/typeset/weapon.ts`, `aim.ts`, `shots.ts`). Any build on the desktop, as above.
 
-- [ ] Shift+I while playing shows `IMMORTAL` at the top right of the 3D view, clear of the debug readout; Shift+I again hides it. Plain I does nothing, and Ctrl+Shift+I opens the browser's DevTools, not the mode. Behind the pause dialog Shift+I does nothing.
-- [ ] With immortal mode on, the lit-room gunner's shots land and the debug readout's `HP` stays put while the box's `HP` falls by 6 at its hit; with it off, the next hit lowers the readout's.
-- [ ] Immortal mode's stats (revised before Stage 2, on 2026-11-26, at the user's request): the box holds three lines (`IMMORTAL`, `HITS n`, `HP n`), one line in a window under 300 px tall; `HP -n` shows in the same grey below 0; the box stays clear of the debug readout; Shift+I hides it. A health pack walked over in immortal mode stays on the floor and is taken at the switch-off (the playtest protocol's route: a hit, Shift+I, key1, the `!` door, the pack, Shift+I).
+- [ ] Shift+I while playing shows `IMMORTAL` at the top right of the 3D view, clear of the top line at the top left (revised before Stage 2, on 2026-12-04, at the user's request: it was the debug readout); Shift+I again hides it. Plain I does nothing, and Ctrl+Shift+I opens the browser's DevTools, not the mode. Behind the pause dialog Shift+I does nothing.
+- [ ] With immortal mode on, the lit-room gunner's shots land and the top line's `HP` stays put while the box's `HP` falls by 6 at its hit; with it off, the next hit lowers the line's.
+- [ ] Immortal mode's stats (revised before Stage 2, on 2026-11-26, at the user's request): the box holds three lines (`IMMORTAL`, `HITS n`, `HP n`), one line in a window under 300 px tall; `HP -n` shows in the same grey below 0; the box stays clear of the top line; Shift+I hides it. A health pack walked over in immortal mode stays on the floor and is taken at the switch-off (the playtest protocol's route: a hit, Shift+I, key1, the `!` door, the pack, Shift+I).
 - [ ] The rifle is at the bottom centre from the first frame, behind the start dialog too. 2 shows the launcher on the next frame, and 1 the rifle again.
 - [ ] Each Space press kicks the weapon once; after a launcher shot, 1 shows the rifle lowered, rising to rest, and held Space fires it only once it is at rest.
 - [ ] The aim mark's two cells sit either side of the view's centre on every frame, playing, paused, behind the dialog and after the player dies, and a creature's body passing behind them never hides them (a creature's letter, a projectile or a pickup on a mark cell still shows there).
@@ -109,7 +109,7 @@ Revised before Stage 2, on 2026-11-24, at the user's request: the creatures' art
 
 - [ ] Walking up to the lit-room gunner, it grows from its letter alone into a figure with a head (its letter), arms and legs, and its legs alternate while it walks.
 - [ ] A rifle hit turns the creature red for a moment, in its pain pose, near and far (a far one's letter turns red); a launcher kill stays where it fell, red, for a moment, then vanishes.
-- [ ] With immortal mode on, each hit the player takes turns the black edge of the view and the margins dark red for a moment, never over a glyph; `HP` stays put.
+- [ ] With immortal mode on, each hit the player takes turns the black edge of the view and the margins dark red for a moment, never over a glyph; the top line's `HP` stays put, and the line stays grey where the red band runs under it.
 
 Revised before Stage 2, on 2026-11-26, at the user's request: ammo's look, the drops, the out-of-ammo signal, the switch, the refill, the fist and the kill counter, also checked in Firefox by hand, and after any change to `src/web/ui/status.ts`, `src/core/input/status.ts`, `src/core/sim/actors.ts` or `src/core/typeset/weapon.ts`:
 
@@ -142,12 +142,13 @@ Revised before Stage 2, on 2026-11-28, at the user's request (origin R25). Brows
 
 ## Firefox by hand: the dead card and Play again
 
-Revised before Stage 2, on 2026-12-03, at the user's request: the friend's report, "My friend says the game freezes at certain point: the enemies don't advance, the player doesn't move.", was a death that nothing on screen showed; the user answered "ok" to the dead card, its keys, the `HP n AR n` counter and Play again in the page. Browser and e2e CI run Chromium and WebKit only (`tests/gl/restart.browser.test.ts`, `tests/e2e/restart.e2e.test.ts`); in Firefox, on the production build, by hand, before each stage gate and after any change to the dialog, the counter or `main.ts`'s restart:
+Revised before Stage 2, on 2026-12-03, at the user's request: the friend's report, "My friend says the game freezes at certain point: the enemies don't advance, the player doesn't move.", was a death that nothing on screen showed; the user answered "ok" to the dead card, its keys, the `HP n AR n` counter and Play again in the page (the counter is the top line since 2026-12-04, `HP h AR a AM m Wn K123`: revised before Stage 2, on 2026-12-04, at the user's request). Browser and e2e CI run Chromium and WebKit only (`tests/gl/restart.browser.test.ts`, `tests/e2e/restart.e2e.test.ts`); in Firefox, on the production build, by hand, before each stage gate and after any change to the dialog, the top line or `main.ts`'s restart:
 
-- [ ] Idle from Start, without Shift+I: `HP 100 AR 0` at the view's top left falls with the hits, and the card (`You died`, the line, the keys, `Press Enter, or click Play again.`, the focused `Play again` button) opens about 11 s in, over the frame of the death, with `HP 0 AR 0`.
+- [ ] Idle from Start, without Shift+I: the top line, `HP 100 AR 0 AM 50 W1 K---` at the view's top left, falls with the hits, and the card (`You died`, the line, the keys, `Press Enter, or click Play again.`, the focused `Play again` button) opens about 11 s in, over the frame of the death, with `HP 0 AR 0 AM 50 W1 K---` on the top line.
 - [ ] On the card, Space and Esc do nothing, held or tapped; releasing Space over the focused button does not play again (Firefox may activate a focused button on Space's keyup).
-- [ ] Enter plays again at once, with no start dialog: `HP 100 AR 0`, `KILLS 0`, the creatures at their spawn points, the mech-room door shut again after it was opened.
+- [ ] Enter plays again at once, with no start dialog: `HP 100 AR 0 AM 50 W1 K---`, `KILLS 0`, the creatures at their spawn points, the mech-room door shut again after it was opened.
 - [ ] After a second death, a click on Play again does the same.
+- [ ] The top line (revised before Stage 2, on 2026-12-04, at the user's request) is one line, grey on black in a grey border, in a window 1366 px wide and in one 1920 px wide: each rifle shot lowers `AM` by 1, 1 to 4 show `W1` to `W4`, key 2 taken shows `K-2-`, and E at the `?` door shows `K---` on the frame the door starts to rise.
 
 ## Firefox by hand: the bomb and its BOOM balloon
 
