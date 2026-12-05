@@ -37,6 +37,12 @@
 //    the count runs on: black on tick 32.
 // 4. Dead (tick 683, the idle stream's death by a spit): the killing hit shows
 //    red, black BORDER_TICKS ticks later, and no later tick turns it red.
+// 5. The top line over the band (R22's stand-in, one full line at the view's
+//    top left in every build, never red): on tick 16's frame it reads
+//    HP 94 AR 0 AM 50 W1 K---, its box reaches into the band's top rows, and
+//    while the band around it is red its computed colours and every pixel of
+//    its box on screen are greys (labels.ts expectNeutralOnScreen, as for
+//    IMMORTAL and the signal): the line is never part of the red cue.
 
 import { describe, expect, it } from 'vitest';
 import { createSession } from '../../src/core/dev-formats.ts';
@@ -46,12 +52,14 @@ import { buildAtlas, PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { BORDER_TICKS } from '../../src/core/render/hit-record.ts';
 import { BORDER_FONT_PX, panPxFor } from '../../src/core/render/pixel-map.ts';
 import { IDLE_INTENT } from '../../src/core/sim/input.ts';
-import { PLAYER_MAX_HEALTH } from '../../src/core/tuning.ts';
+import { lineText } from '../../src/core/input/status.ts';
+import { GUNNER_DAMAGE, PLAYER_MAX_HEALTH, PLAYER_START_AMMO } from '../../src/core/tuning.ts';
 import { paletteTexture } from '../../src/core/typeset/palette.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { IMMORTAL_ID } from '../../src/web/ui/immortal.ts';
-import { AMMO_ID, KILLS_ID } from '../../src/web/ui/status.ts';
+import { AMMO_ID, HEALTH_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 import { idle, intent, startAndSetup } from './keys.ts';
+import { boxOf, expectNeutralColours, expectNeutralOnScreen } from './labels.ts';
 import { framesPass, LEVEL, stateOf, useBrowser, type Game, type Look } from './page.ts';
 
 const TOGGLE = intent({ toggleImmortal: 1 });
@@ -374,6 +382,24 @@ describe('the frame border on a player hit, on the built page', () => {
       const v = await idleTick(g, t);
       if (t === 31 || t === 32) await expectBand(g, v.hurtBorder, `resumed, tick ${t}`);
     }
+  });
+
+  it("the top line over the band: on tick 16's frame, gunner 1's hit, it reads HP 94 AR 0 AM 50 W1 K---, its box reaches into the band, and while the band around it is red every pixel of it on screen is a grey", async () => {
+    const g = await browser.open();
+    await startAndSetup(g);
+    let v = await idleTick(g, 1);
+    for (let t = 2; t <= 16; t++) v = await idleTick(g, t);
+    expect(stateOf(v).hits, "tick 16: gunner 1's hit lands").toEqual([1]);
+    expect(v.line, "tick 16's frame: the hit's health").toBe(lineText(PLAYER_MAX_HEALTH - GUNNER_DAMAGE, 0, PLAYER_START_AMMO, 1, 0));
+    await expectBand(g, true, 'tick 16, around the top line');
+    const b = await boxOf(g, HEALTH_ID);
+    if (b === null) throw new Error('no top line');
+    const L = g.layout;
+    let over = 0;
+    for (let y = Math.ceil(b.top); y < Math.floor(b.bottom); y++) for (let x = Math.ceil(b.left); x < Math.floor(b.right); x++) if (inBand(L, x, y)) over++;
+    expect(over, `the top line ${JSON.stringify(b)}: its pixels in the band`).toBeGreaterThan(0);
+    await expectNeutralColours(g, HEALTH_ID, 'tick 16');
+    await expectNeutralOnScreen(g, HEALTH_ID, 'tick 16, the band red');
   });
 
   it(`dead (the idle stream's death, by a spit): the killing hit turns the band red, black BORDER_TICKS ticks later, and no later tick turns it red`, async () => {
