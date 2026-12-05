@@ -18,10 +18,10 @@
 //   frames, the plane hashes, state()'s summary and the snapshot codec behind
 //   snapshot(), restore() and simHash()) are passed only behind __DEV_TOOLS__.
 //   The page reads its frame as 'cells' and copy reads 'text'; state()'s
-//   readers, the agent hook and the debug health readout, are dev-only; and
-//   nothing here snapshots, restores or hashes the sim. So a production build
-//   bundles none of the formats' code (the plan's page-size follow-up), and
-//   its Session throws SessionError for each.
+//   reader, the agent hook, is dev-only; and nothing here snapshots, restores
+//   or hashes the sim. So a production build bundles none of the formats'
+//   code (the plan's page-size follow-up), and its Session throws
+//   SessionError for each.
 // - One rAF chain, owned here and gated by core/sim/pause.ts: only setPause()
 //   cancels or requests it, and every resume primes the pacing loop.
 // - The start and pause dialog (ui/dialog.ts) owns Pause.user. It opens at
@@ -76,11 +76,14 @@
 //   in every build; the counter reads KILLS 0 from the mount, and
 //   uploadCurrent shows the Session's kills and ammo state on every frame
 //   uploaded. They lift above #hint while it shows (its ResizeObserver), and
-//   the text screen hides them with the shell. The HP counter (R22's
-//   stand-in, at the user's request: the player dies and the card says so)
-//   mounts with them, at the view's top left, and uploadCurrent shows the
-//   Session's health and armor (Session.health, .armor) with every frame
-//   uploaded, so it reads HP 100 AR 0 behind the start dialog.
+//   the text screen hides them with the shell. The top line (R22's
+//   stand-in, at the user's request: the player dies and the card says so;
+//   one full line in every build, at the user's request of 2026-12-03, in
+//   place of the HP counter and the dev-only debug line) mounts with them, at
+//   the view's top left, and uploadCurrent shows the Session's health, armor,
+//   ammo, weapon and keys (Session.health, .armor, .ammo, .weapon, .keys) with
+//   every frame uploaded, so it reads HP 100 AR 0 AM 50 W1 K--- behind the
+//   start dialog.
 // - The frame border (R15's margins turn red for a moment when the player is
 //   hit): uploadCurrent gives the renderer the Session's hurtBorder with every
 //   frame uploaded, so the rAF frame, a layout or option change, a degrade
@@ -130,8 +133,7 @@
 //   pause reason set mid-run, the dialog, the copy fallback, a lost context or
 //   a hidden page, logs a `pause` valued by its bit, which voids the run; its
 //   key legend is production's); Shift+L loses the WebGL context and N marks
-//   a ?record=1 tick (dev-keys.ts, which the legend lists too); a debug health
-//   readout (debug-hud.ts) sits over the stage, except in a ?perf=1 run.
+//   a ?record=1 tick (dev-keys.ts, which the legend lists too).
 // - The degradation latch (core/perf/degrade.ts): each typeset frame's work
 //   time feeds it once P is measured; when it engages a lever the Session's
 //   degrade step follows, and when it is exhausted the pacing drops to the
@@ -157,10 +159,8 @@ import { createLoopState, medianPeriod, pace, resume, selectTier, type PacingTie
 import { createPauseMask, frameStarted, kick, Pause, setPause, type FrameScheduler, type PauseBit } from '../core/sim/pause.ts';
 import { createBakeoff, type Bakeoff } from '../core/trial/bakeoff.ts';
 import { DEFAULT_TRIAL_SEED } from '../core/trial/trials.ts';
-import { debugHudWanted } from '../core/url-params.ts';
 import { PACE_MEASURE_MS, WARN_MAX } from '../core/tuning.ts';
 import { installAgentHook, readPage } from './agent-hook.ts';
-import { mountDebugHud } from './debug-hud.ts';
 import { CONTEXT_LOSS_KEY, MARK_KEY, pressesKey } from './dev-keys.ts';
 import { mountCredits } from './credits.ts';
 import { mountTrialUi } from './font-trial.ts';
@@ -252,7 +252,7 @@ function boot(): void {
   if (legend !== null) mountLegend(legend, keyGroups);
   // Immortal mode's label and status line, over the 3D view: uploadCurrent shows the Session's mode and, while it is on, its hits and would-be health.
   const immortalUi = mountImmortal(view ?? document.body);
-  // The HP counter at the view's top left, and the kill counter and the out-of-ammo signal over it in its bottom left (above #hint while it shows): uploadCurrent shows the Session's health, armor, kills and ammo state.
+  // The top line at the view's top left, and the kill counter and the out-of-ammo signal over it in its bottom left (above #hint while it shows): uploadCurrent shows the Session's health, armor, ammo, weapon, keys, kills and ammo state.
   const statusUi = mountStatus(view ?? document.body, hint);
 
   // ---------------------------------------------------------------------------
@@ -262,8 +262,6 @@ function boot(): void {
   /** Start happened (the dialog's first close; an agent's __glyph.start() may come before the first layout). */
   let started = false;
   let recorder: Recorder | null = null;
-  /** The debug health readout (dev and preview only). */
-  let hud: ((s: Session) => void) | null = null;
   let layout: Layout | null = null;
   const hysteresis = createRowHysteresis();
   let measured: [number, number] | null = null;
@@ -274,8 +272,8 @@ function boot(): void {
 
   /**
    * Uploads the Session's current frame with its map, and shows its frame border (no DOM), its immortal mode with the
-   * mode's hits and would-be health, its kills, its ammo state, and its health and armor (each a DOM write only when it
-   * changed).
+   * mode's hits and would-be health, its kills, its ammo state, and the top line's health, armor, ammo, weapon and keys
+   * (each a DOM write only when it changed).
    */
   function uploadCurrent(): void {
     if (session === null) return;
@@ -284,8 +282,7 @@ function boot(): void {
     renderer.setBorder(session.hurtBorder);
     immortalUi.show(session.immortal, session.immortalHits, session.wouldHealth);
     statusUi.show(session.kills, session.ammoState);
-    statusUi.showHealth(session.health, session.armor);
-    if (__DEV_TOOLS__ && hud !== null) hud(session);
+    statusUi.showLine(session.health, session.armor, session.ammo, session.weapon, session.keys);
   }
 
   // ---------------------------------------------------------------------------
@@ -358,7 +355,6 @@ function boot(): void {
     disturbed = true;
     if (session === null) {
       if (!newGame(next, options, 0)) return;
-      if (__DEV_TOOLS__ && debugHudWanted(url)) hud = mountDebugHud(document);
       if (__DEV_TOOLS__ && rec !== null) {
         const parsed = parseLevel(level);
         const levelId = parsed.ok ? parsed.level.id : 'typesetter-test';

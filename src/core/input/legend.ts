@@ -169,7 +169,7 @@ export interface LegendRun {
  * The strip's groups for a run, given the dev entries of its build (src/web/ui/legend.ts; none in production): the player's
  * keys (copy and pause only under ?bakeoff=1), then the dev entries. Never in a ?perf=1 run: its strip is production's, so
  * the grid R20's work gates measure is production's too (the dev group costs a portrait phone 1 or 2 rows, about 1 to 4% of
- * its cells: tests/gl/legend.browser.test.ts), as the debug readout is kept out of it (url-params.ts debugHudWanted).
+ * its cells: tests/gl/legend.browser.test.ts).
  */
 export function legendGroupsWith(run: LegendRun, dev: readonly LegendEntry[]): readonly LegendGroup[] {
   const player: LegendGroup = { kind: 'player', entries: playerLegend({ gameKeys: !run.bakeoff }) };

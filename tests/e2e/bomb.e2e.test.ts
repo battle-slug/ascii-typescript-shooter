@@ -49,7 +49,7 @@ import { e2eTimeout } from '../../tools/lib/e2e-timeout.ts';
 import { expectRed } from './creature.ts';
 import { idle, intent, startAndSetup } from './keys.ts';
 import { watchWrites, writes } from './labels.ts';
-import { cellsOf, cellsRect, expectMirrored, LEVEL, mirrorRgb, paletteRgb, rgbDiff, stateOf, useBrowser, type Game, type Look } from './page.ts';
+import { blackOut, cellsOf, cellsRect, expectMirrored, LEVEL, lineBox, mirrorRgb, paletteRgb, rgbDiff, stateOf, useBrowser, type Game, type Look } from './page.ts';
 import { expectWeaponAtRest, expectWeaponDrawn, REST_DOWN, weaponOnScreen } from './weapon-art.ts';
 
 const BOMB = intent({ weapon: 4 });
@@ -171,7 +171,7 @@ describe('the bomb, on the built page', () => {
         // The control: a twin that never threw (the same ticks, no 4 and no Space).
         const none = createSession({ level: LEVEL, seed: 0, layout: t1.layout });
         none.step(idle(t), { render: 'every' });
-        expect(rgbDiff(screen, mirrorRgb(none, region), region).differ, 'the control: a twin that never threw differs there').toBeGreaterThan(0);
+        expect(rgbDiff(screen, blackOut(mirrorRgb(none, region), region, await lineBox(g.page)), region).differ, 'the control: a twin that never threw differs there').toBeGreaterThan(0);
       }
     }
     const at = (t: number): Look => looks.get(t) as Look;

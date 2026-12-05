@@ -8,26 +8,27 @@
 // - The check at the end of frame(), after lockstep's return, opens the dialog
 //   in 'dead' on the frame of the death: on tick 683 to 685 (a frame runs at
 //   most MAX_TICKS_PER_FRAME ticks), with Pause.user set, the button focused
-//   and its words in order, and no tick runs while it is up. The HP counter
-//   reads HP 0 AR 0 (the health is -4). The frame under the card is checked
-//   against a twin, and through Shift+C, in tests/e2e/restart.e2e.test.ts.
+//   and its words in order, and no tick runs while it is up. The top line
+//   reads HP 0 AR 0 AM 50 W1 K--- (the health is -4). The frame under the
+//   card is checked against a twin, and through Shift+C, in
+//   tests/e2e/restart.e2e.test.ts.
 // - Space (the fire key) and Escape do nothing there, and a window blur
 //   leaves it up.
 // - Play again (Enter): a new Session (main.ts restart(), as boot makes one)
 //   at the page's layout, options and degrade step, running at once with no
 //   start dialog: its sim hash at its tick is a fresh twin's on idle ticks,
-//   KILLS 0 and HP 100 AR 0, the mask 0, and its ticks run on.
+//   KILLS 0 and HP 100 AR 0 AM 50 W1 K---, the mask 0, and its ticks run on.
 
 import levelText from '../../levels/typesetter-test.txt?raw';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import { DEV_FORMATS } from '../../src/core/dev-formats.ts';
 import { DIALOG_TEXT } from '../../src/core/input/dialog.ts';
-import { healthText, killsText } from '../../src/core/input/status.ts';
+import { killsText, lineText } from '../../src/core/input/status.ts';
 import { createSession } from '../../src/core/session.ts';
 import { IDLE_INTENT } from '../../src/core/sim/input.ts';
 import { Pause } from '../../src/core/sim/pause.ts';
-import { MAX_TICKS_PER_FRAME } from '../../src/core/tuning.ts';
+import { MAX_TICKS_PER_FRAME, PLAYER_MAX_HEALTH, PLAYER_START_AMMO } from '../../src/core/tuning.ts';
 import type { GlyphHook } from '../../src/web/agent-hook.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { HEALTH_ID, KILLS_ID } from '../../src/web/ui/status.ts';
@@ -70,7 +71,7 @@ beforeAll(async () => {
 });
 
 describe('the dead card on the real loop (?agent=1, no lockstep)', () => {
-  it(`opens in dead on the frame of the death (tick ${DEATH_TICK} to ${DEATH_TICK + MAX_TICKS_PER_FRAME - 1}), with Pause.user set and its words in order; HP 0 AR 0; no tick runs while it is up`, async () => {
+  it(`opens in dead on the frame of the death (tick ${DEATH_TICK} to ${DEATH_TICK + MAX_TICKS_PER_FRAME - 1}), with Pause.user set and its words in order; HP 0 AR 0 AM 50 W1 K---; no tick runs while it is up`, async () => {
     const s = hook().session;
     if (s == null) throw new Error('no Session');
     s.step(Array.from({ length: DEATH_TICK - 3 }, () => IDLE_INTENT), { render: 'last' });
@@ -85,7 +86,7 @@ describe('the dead card on the real loop (?agent=1, no lockstep)', () => {
     const t = DIALOG_TEXT.dead;
     expect([box().querySelector('h2')?.textContent, box().querySelector('#glyph-dialog-text')?.textContent, box().querySelector('#glyph-dialog-prompt')?.textContent, box().querySelector('button')?.textContent]).toEqual([t.title, t.intro.join(''), t.prompt, t.button]);
     expect(document.activeElement).toBe(box().querySelector('button'));
-    expect(hpText()).toBe(healthText(0, 0));
+    expect(hpText()).toBe(lineText(0, 0, PLAYER_START_AMMO, 1, 0));
     await new Promise((res) => setTimeout(res, 200));
     expect(hook().read().tick, 'paused: no tick').toBe(r.tick);
   });
@@ -98,7 +99,7 @@ describe('the dead card on the real loop (?agent=1, no lockstep)', () => {
     expect(hook().read()).toMatchObject({ dialog: 'dead', tick, controls: { keys: [], pressed: 0 } });
   });
 
-  it('Enter plays again: a new Session at the layout, options and degrade step in force, a fresh game, running at once with no start dialog; KILLS 0 and HP 100 AR 0', async () => {
+  it('Enter plays again: a new Session at the layout, options and degrade step in force, a fresh game, running at once with no start dialog; KILLS 0 and HP 100 AR 0 AM 50 W1 K---', async () => {
     const dead = hook().session;
     if (dead == null) throw new Error('no Session');
     dead.setOptions({ degradeStep: 1 });
@@ -114,7 +115,7 @@ describe('the dead card on the real loop (?agent=1, no lockstep)', () => {
     expect(tick).toBeLessThan(120);
     expect(s.state().player).toMatchObject({ alive: true, health: 100, armor: 0, immortal: false });
     expect([s.options.degradeStep, hook().layout()], 'the degrade step and the layout kept').toEqual([1, layout]);
-    expect([document.getElementById(HEALTH_ID)?.textContent, document.getElementById(KILLS_ID)?.textContent]).toEqual([healthText(100, 0), killsText(0)]);
+    expect([document.getElementById(HEALTH_ID)?.textContent, document.getElementById(KILLS_ID)?.textContent]).toEqual([lineText(PLAYER_MAX_HEALTH, 0, PLAYER_START_AMMO, 1, 0), killsText(0)]);
     if (layout === null) throw new Error('no layout');
     const twin = createSession({ level: levelText, seed: 0, layout, devFormats: DEV_FORMATS });
     twin.step(Array.from({ length: tick }, () => IDLE_INTENT), { render: 'none' });

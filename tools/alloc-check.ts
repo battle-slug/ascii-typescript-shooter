@@ -12,8 +12,9 @@
 // (Session.map, which the Session draws on every typeset and the page uploads
 // with the cells), the getters the page reads on every upload (the frame
 // border, immortal mode and its ledger's hits taken and would-be health, the
-// kill count and the ammo signal's state) and the degrade latch fed; per present the pan read (the
-// draw); and every frame the warning ids (the ?perf=1 warning log). Intents
+// kill count, the ammo signal's state, and the top line's health, armor,
+// ammo, weapon and keys) and the degrade latch fed; per present the pan read
+// (the draw); and every frame the warning ids (the ?perf=1 warning log). Intents
 // come from a replay, looped. No clock is injected (main.ts passes one only
 // with ?perf=1).
 //
@@ -228,9 +229,9 @@ async function runCase(file: string, tier: 60 | 120 | 30, layouts: readonly stri
       // The map's plate, as the page uploads it.
       sink[0] = (sink[0] ?? 0) + session.map.plate.size + (session.map.plate.px[0] ?? 0);
       // The page's per-upload getters: the frame border, immortal mode's label and its ledger (the hits taken and the
-      // would-be health), the kill counter, the ammo signal and the HP counter.
+      // would-be health), the kill counter, the ammo signal and the top line.
       sink[0] = (sink[0] ?? 0) + (session.hurtBorder ? 1 : 0) + (session.immortal ? 1 : 0) + session.immortalHits + session.wouldHealth + session.kills + session.ammoState;
-      sink[0] = (sink[0] ?? 0) + session.health + session.armor;
+      sink[0] = (sink[0] ?? 0) + session.health + session.armor + session.ammo + session.weapon + session.keys;
       feedWork(latch, t, 1, budget, false, session.activeWarnings > 0);
       if (inject > 0) junk[0] = new Array<number>(inject >> 3).fill(0);
     }

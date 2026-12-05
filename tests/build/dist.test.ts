@@ -19,7 +19,7 @@
 // compiled out.
 // dist-check requires the counter's and the signal's ids and words, the
 // stats' id and word, the start dialog's sentence on Shift, and the dead
-// card's title and the HP counter's id (R22's stand-ins, at the user's
+// card's title and the top line's id (R22's stand-ins, at the user's
 // request: the player dies and the card says so) (REQUIRED), so a production
 // page built without them fails it, as it fails one without the font notice.
 // It forbids location.reload: Play again reloads the page only under
@@ -46,7 +46,7 @@ import { BANNED, checkCsp, checkDist, DEATH_MARKS, DEV_FORMAT_MARKS, FAST_HINT_M
 /** The ?cvd= rows' creature entries under each simulation, as the minifier prints them (dev and preview only). */
 const CVD_MARKS = [0, 1, 2].map((k) => [...CVD_RGB.subarray((k * ENTRIES + 28) * 3, (k * ENTRIES + 40) * 3)].join(','));
 
-/** src/web/debug-hud.ts DEBUG_HUD_ID: the debug health readout's element id (dev and preview only). */
+/** The removed debug health readout's element id (src/web/debug-hud.ts, until the top line took its place): in no build. */
 const DEBUG_HUD_ID = 'glyph-debug-hud';
 /** src/web/replay-ui.ts REPLAY_UI_ID: the ?record=1 export bar's element id (dev and preview only). */
 const REPLAY_UI_ID = 'glyph-replay-ui';
@@ -54,7 +54,7 @@ const REPLAY_UI_ID = 'glyph-replay-ui';
 const TRIAL_MARKS = ['glyph-trial-ui', 'font-trial-v1', 'id=bakeoff'];
 /** src/web/ui/dialog.ts DIALOG_ID: the start and pause dialog's element id (production UI). */
 const DIALOG_ID = 'glyph-dialog';
-/** src/web/ui/status.ts HEALTH_ID: the HP counter's element id (production UI). */
+/** src/web/ui/status.ts HEALTH_ID: the top line's element id (production UI). */
 const HEALTH_ID = 'glyph-health';
 /** src/web/main.ts restart(): Play again reloads the page under ?record=1 (dev and preview only). */
 const RELOAD_MARK = 'location.reload';
@@ -140,7 +140,7 @@ describe('checkCsp', () => {
 
 describe('checkDist', () => {
   it('forbids the dev-only strings and requires the font notice', () => {
-    expect(FORBIDDEN).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK, ...DEV_FORMAT_MARKS, ...SNAPSHOT_CODEC_MARKS]));
+    expect(FORBIDDEN).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK, ...DEV_FORMAT_MARKS, ...SNAPSHOT_CODEC_MARKS]));
     expect(NOTICE).toEqual(expect.arrayContaining(['Frederic Cambus', 'THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS']));
     for (const r of NOTICE) expect(FONT_CREDITS.replace(/\s+/g, ' ')).toContain(r);
   });
@@ -171,7 +171,7 @@ describe('checkDist', () => {
     expect(checkDist(`<script>${rest} ${FAST_HINT_MARKS.join(' ')}</script>`).ok).toBe(true);
   });
 
-  it("requires the dead card's title and the HP counter's id too (R22's stand-ins), which production UI ships in every build (none a dev-only string): a page without them fails; it forbids location.reload, Play again's ?record=1 reload", () => {
+  it("requires the dead card's title and the top line's id too (R22's stand-ins), which production UI ships in every build (none a dev-only string): a page without them fails; it forbids location.reload, Play again's ?record=1 reload", () => {
     expect(DEATH_MARKS).toEqual([DIALOG_TEXT.dead.title, HEALTH_ID]);
     expect(FORBIDDEN.filter((f) => DEATH_MARKS.some((m: string) => m.includes(f)))).toEqual([]);
     const rest = [...NOTICE, ...STATUS_MARKS, ...IMMORTAL_STATS_MARKS, ...FAST_HINT_MARKS].join(' ');
@@ -280,7 +280,7 @@ describe('the built page', () => {
     preview = build('preview');
   }, 60_000);
 
-  it('production: no agent hook, perf recorder, debug context loss, debug health readout or font-trial harness; nothing banned; the BSD-2 notice ships', () => {
+  it('production: no agent hook, perf recorder, debug context loss or font-trial harness; nothing banned; the BSD-2 notice ships', () => {
     expect(checkDist(production)).toEqual({ ok: true, forbidden: [], banned: [], missing: [] });
   });
 
@@ -326,9 +326,9 @@ describe('the built page', () => {
     expect(FORBIDDEN.filter((f) => [...IMMORTAL_IDS, IMMORTAL_STATS_ID].some((id) => id.includes(f)) || [IMMORTAL_LABEL, ...STATS_WORDS, immortalMessage(true), immortalMessage(false)].some((t) => t.includes(f)))).toEqual([]);
   });
 
-  it("production ships the kill counter, the out-of-ammo signal and its status line: their ids, KILLS, OUT OF AMMO, LOW AMMO and the status messages' words, and the labels' font steps; the dev HUD's id is absent", () => {
+  it("production ships the kill counter, the out-of-ammo signal and its status line: their ids, KILLS, OUT OF AMMO, LOW AMMO and the status messages' words, and the labels' font steps; the removed dev HUD's id is in neither build", () => {
     for (const t of [...STATUS_IDS, 'KILLS ', 'OUT OF AMMO', 'LOW AMMO', ' fist', ' needs ', AMMO_BACK_MESSAGE, 'Low ammo: ', 'Out of ammo. ', ' is the fist; kills drop ammo.']) expect(production, t).toContain(t);
-    expect(production.includes(DEBUG_HUD_ID)).toBe(false);
+    expect([production.includes(DEBUG_HUD_ID), preview.includes(DEBUG_HUD_ID)]).toEqual([false, false]);
     // index.html's --status-font steps (the minifier may write each query as (min-width:Npx) or (width>=Npx)) and the short view's one line.
     expect(production).toMatch(/@media[^{]*\b599px\)\s*\{[^@]*#view\s*\{[^}]*--status-font:\s*10px\s*[;}]/);
     expect(production).toMatch(/@media[^{]*\b359px\)\s*\{[^@]*#view\s*\{[^}]*--status-font:\s*9px\s*[;}]/);
@@ -351,7 +351,7 @@ describe('the built page', () => {
     expect(checkDist(stripped)).toEqual({ ok: false, forbidden: [], banned: [], missing: [...IMMORTAL_STATS_MARKS] });
   });
 
-  it("dist-check fails a production page without the dead card's title and the HP counter's id (as the counter mounted behind __DEV_TOOLS__, or the dead state left out, would build): both are reported missing, and nothing else", () => {
+  it("dist-check fails a production page without the dead card's title and the top line's id (as the line mounted behind __DEV_TOOLS__, or the dead state left out, would build): both are reported missing, and nothing else", () => {
     let stripped = production;
     for (const m of DEATH_MARKS) stripped = stripped.replaceAll(m, '');
     expect(stripped.includes('glyph-kills'), "the kill counter's id stays").toBe(true);
@@ -403,7 +403,7 @@ describe('the built page', () => {
 
   it('preview (the control): the dev tools are in the bundle, and still nothing banned', () => {
     const r = checkDist(preview);
-    expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', DEBUG_HUD_ID, REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK, ...DEV_FORMAT_MARKS, ...SNAPSHOT_CODEC_MARKS, RELOAD_MARK]));
+    expect(r.forbidden).toEqual(expect.arrayContaining(['__glyph', 'WEBGL_lose_context', REPLAY_UI_ID, ...TRIAL_MARKS, DEV_LEGEND_MARK, ...DEV_FORMAT_MARKS, ...SNAPSHOT_CODEC_MARKS, RELOAD_MARK]));
     expect(r.banned).toEqual([]);
     expect(r.missing).toEqual([]);
   });

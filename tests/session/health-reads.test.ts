@@ -1,5 +1,5 @@
-// The HP counter's numbers (R22's stand-in for #4's HUD, at the user's
-// request: the player dies and the card says so, and the counter shows the
+// The top line's health and armor (R22's stand-in for #4's HUD, at the user's
+// request: the player dies and the card says so, and the line shows the
 // health falling first): Session.health and Session.armor read the encoded
 // player, with no state of their own, so every restore restores them. Health
 // never reads below 0 (the killing hit can take it under: -4 at the idle

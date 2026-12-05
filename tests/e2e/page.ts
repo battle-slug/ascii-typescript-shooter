@@ -48,9 +48,9 @@
 // - It reads only through read(), frameText(), layout() and the Session's
 //   getters (overlay, frame('cells'), hurtBorder, map, simHash(),
 //   planeHashes()), and the DOM (a Look carries the labels' text over the
-//   view, and the debug readout's line: web/debug-hud.ts, which a dev or
-//   preview page shows over the stage), never the Session's mutators; it
-//   steps only through the agent's clock.
+//   view, the top line's among them: web/ui/status.ts, at the view's top left
+//   in every build), never the Session's mutators; it steps only through the
+//   agent's clock.
 // - Screenshots (rgbAt, and inkAt over it, on either page): a region of the
 //   composited page, the canvas with whatever the page's UI paints over it,
 //   decoded in the page to R, G and B per pixel.
@@ -61,15 +61,19 @@
 //   with its map over a rectangle (render/frag-mirror.ts: the twin's map, as
 //   the shader draws it, in the palette the page builds for the twin's
 //   options, its ?cvd= row included), arrowheadBox() the player's fixed mark
-//   with its halo, and uiOver() the page's own elements painted over a
-//   rectangle.
+//   with its halo, uiOver() the page's own elements painted over a
+//   rectangle, and lineBox() the top line's box among them.
 // - The doors on the wall (core/render/door-look.ts, origin R7): doorCells()
 //   and sessionDoorCells() list a frame's cells of the door roles (a door, a
 //   locked door, a switch, a lift: posts and lintels are door cells too),
 //   postsOf() a door's posts among them and lowestRow() its leaf's lowest
 //   row, cellsRect() the rectangle on the canvas that holds a list of cells,
 //   and expectMirrored() holds a rectangle on screen to the mirror of a
-//   Session's frame with its map, every pixel, nothing of the page over it.
+//   Session's frame with its map, every pixel but those under the top line,
+//   nothing else of the page over it: the line's box (at the view's top left,
+//   over the canvas's top rows) is black in both (blackOut), so a test's
+//   control compares the screen it returns with another mirror blacked out
+//   in the same box.
 // - The aim mark at every step: in 'start' and 'paused' (expectDialog) and after
 //   every advance, both cells of the mark hold Role.aim with its glyph, and the
 //   frame text shows that glyph wherever the composite gives the mark the cell
@@ -116,9 +120,8 @@ import { cvdRow, paletteTexture } from '../../src/core/typeset/palette.ts';
 import { SHOT_TRACE_GLYPH } from '../../src/core/typeset/shots.ts';
 import { muzzleRow } from '../../src/core/typeset/weapon.ts';
 import type { AgentRead } from '../../src/web/agent-hook.ts';
-import { DEBUG_HUD_ID } from '../../src/web/debug-hud.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
-import { AMMO_ID, AMMO_STATUS_ID, KILLS_ID } from '../../src/web/ui/status.ts';
+import { AMMO_ID, AMMO_STATUS_ID, HEALTH_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 
 export type Engine = 'chromium' | 'webkit';
 
@@ -298,7 +301,7 @@ export interface Labels {
 /** The labels' ids, handed to the page. */
 const LABEL_IDS = Object.freeze({ kills: KILLS_ID, ammo: AMMO_ID, status: AMMO_STATUS_ID });
 
-/** One look at the page's current frame, in one round trip: read(), the overlay and scene texels, the copy text, the labels and the debug line. */
+/** One look at the page's current frame, in one round trip: read(), the overlay and scene texels, the copy text, the labels and the top line. */
 export interface Look {
   readonly read: AgentRead;
   readonly cols: number;
@@ -316,11 +319,11 @@ export interface Look {
   /** The labels over the view, as this frame's upload left them. */
   readonly labels: Labels;
   /**
-   * The debug readout's line (web/debug-hud.ts hudText: HP n AR n AM n Wn K123, DEAD n once dead, each key's number
-   * while it is held, else `-`), as this frame's upload left it: it refreshes once every few ticks. Null when the page
-   * mounts none.
+   * The top line (web/ui/status.ts, core/input/status.ts lineText: HP n AR n AM n Wn K123, the health never below 0,
+   * each key's number while it is held, else `-`), as this frame's upload left it: written on the upload of the frame
+   * whose tick changed one of its numbers. Null when the page mounts none.
    */
-  readonly hud: string | null;
+  readonly line: string | null;
 }
 
 /** A Look as the page hands it over: its planes' bytes in base64 (an array of numbers crosses the protocol about ten times slower). */
@@ -332,7 +335,7 @@ interface LookData {
 }
 
 /** In the page: optionally advances the clock, then takes a Look. Self-contained (it is serialized into the page). */
-function lookInPage(step: { readonly ticks: number; readonly intent: TickIntent | 'keys' | null; readonly ids: typeof LABEL_IDS; readonly hud: string }): LookData {
+function lookInPage(step: { readonly ticks: number; readonly intent: TickIntent | 'keys' | null; readonly ids: typeof LABEL_IDS; readonly line: string }): LookData {
   const g = window.__glyph;
   if (g === undefined) throw new Error('no window.__glyph');
   const ran = step.intent === null ? 0 : g.clock.advance(step.ticks, step.intent);
@@ -365,7 +368,7 @@ function lookInPage(step: { readonly ticks: number; readonly intent: TickIntent 
       text: g.frameText(),
       hurtBorder: s.hurtBorder,
       labels: { kills: label(step.ids.kills).textContent ?? '', ammo: signal.hidden ? null : (signal.textContent ?? ''), status: label(step.ids.status).textContent ?? '' },
-      hud: document.getElementById(step.hud)?.textContent ?? null,
+      line: document.getElementById(step.line)?.textContent ?? null,
     },
   };
 }
@@ -739,9 +742,33 @@ export function cellsRect(L: Layout, cells: readonly Pick<DoorCell, 'c' | 'r'>[]
   return { x: L.marginX + c0 * L.cellW, y: L.marginY + r0 * L.cellH, w: (c1 - c0 + 1) * L.cellW, h: (r1 - r0 + 1) * L.cellH };
 }
 
+/** The top line's box (web/ui/status.ts HEALTH_ID, at the view's top left in every build) as uiOver gives boxes, or null while the page shows none. */
+export function lineBox(page: Page): Promise<Rect | null> {
+  return page.evaluate((id) => {
+    const b = document.getElementById(id)?.getClientRects()[0];
+    return b === undefined ? null : { x: Math.floor(b.left), y: Math.floor(b.top), w: Math.ceil(b.right) - Math.floor(b.left), h: Math.ceil(b.bottom) - Math.floor(b.top) };
+  }, HEALTH_ID);
+}
+
+/** `px` (R, G and B per pixel over `r`), in a copy, with every pixel inside any of `boxes` black. */
+export function blackOut(px: Uint8Array, r: Rect, ...boxes: readonly (Rect | null)[]): Uint8Array {
+  const out = Uint8Array.from(px);
+  for (const b of boxes) {
+    if (b === null) continue;
+    for (let y = Math.max(r.y, b.y); y < Math.min(r.y + r.h, b.y + b.h); y++) {
+      for (let x = Math.max(r.x, b.x); x < Math.min(r.x + r.w, b.x + b.w); x++) out.fill(0, ((y - r.y) * r.w + (x - r.x)) * 3, ((y - r.y) * r.w + (x - r.x) + 1) * 3);
+    }
+  }
+  return out;
+}
+
 /**
  * Rectangle `r` of the canvas on screen (rgbAt, on either page) is the CPU mirror of Session `t`'s current frame with
- * its map (mirrorRgb) in palette row `row`, every pixel, with nothing of the page painted over it. The screenshot.
+ * its map (mirrorRgb) in palette row `row`, every pixel but the top line's: nothing of the page is painted over it but
+ * that line (at the view's top left in every build, over the canvas's top rows: at 1280x720 it covers part of the
+ * mech-room door's region at the end of prod.e2e's route), whose box (lineBox) is black in both the screenshot and the
+ * mirror. The screenshot, that box black: a control that compares it with another mirror blacks out the same box in
+ * that mirror (blackOut).
  */
 export async function expectMirrored(
   g: { readonly page: Page; rgbAt(x: number, y: number, w: number, h: number): Promise<Uint8Array> },
@@ -750,10 +777,12 @@ export async function expectMirrored(
   what: string,
   row: number = PaletteRow.color,
 ): Promise<Uint8Array> {
-  expect(await uiOver(g.page, r), `${what}: nothing of the page over it`).toEqual([]);
-  const screen = await g.rgbAt(r.x, r.y, r.w, r.h);
-  const d = rgbDiff(screen, mirrorRgb(t, r, row), r);
-  expect(d.differ, `${what}: every pixel is the twin's mirror with its map (screen against mirror): ${d.examples.join('; ')}`).toBe(0);
+  const line = await lineBox(g.page);
+  const same = (b: Rect): boolean => line !== null && b.x === line.x && b.y === line.y && b.w === line.w && b.h === line.h;
+  expect((await uiOver(g.page, r)).filter((b) => !same(b)), `${what}: nothing of the page over it but the top line`).toEqual([]);
+  const screen = blackOut(await g.rgbAt(r.x, r.y, r.w, r.h), r, line);
+  const d = rgbDiff(screen, blackOut(mirrorRgb(t, r, row), r, line), r);
+  expect(d.differ, `${what}: every pixel but the top line's is the twin's mirror with its map (screen against mirror): ${d.examples.join('; ')}`).toBe(0);
   return screen;
 }
 
@@ -1097,7 +1126,7 @@ class GamePage extends OpenedPage implements Game {
   }
 
   private async step(ticks: number, intent: TickIntent | 'keys' | null): Promise<{ readonly ran: number; readonly look: Look }> {
-    const { ran, look } = await this.page.evaluate(lookInPage, { ticks, intent, ids: LABEL_IDS, hud: DEBUG_HUD_ID });
+    const { ran, look } = await this.page.evaluate(lookInPage, { ticks, intent, ids: LABEL_IDS, line: HEALTH_ID });
     return { ran, look: unwire(look) };
   }
 

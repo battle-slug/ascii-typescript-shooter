@@ -47,15 +47,6 @@ export interface UrlParams extends DevParams {
 }
 
 /** What a production build reads for every dev and preview param. */
-/**
- * Whether main.ts mounts the debug health readout (web/debug-hud.ts, dev and
- * preview builds): never in a ?perf=1 run, whose numbers must not carry its
- * allocating Session.state() reads and DOM writes.
- */
-export function debugHudWanted(p: Pick<DevParams, 'perf'>): boolean {
-  return !p.perf;
-}
-
 export const NO_DEV_PARAMS: DevParams = Object.freeze({ layout: null, forceTier30: false, record: false, agent: false, lockstep: false, perf: false, font: null, bakeoff: false, trialSeed: null });
 
 /** A uint32 in plain decimal: no sign, exponent or leading zero. */

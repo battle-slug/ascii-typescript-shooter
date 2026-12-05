@@ -7,7 +7,7 @@
 //
 // Each check screenshots four strips along the canvas's edges (each side's
 // letterbox and band, and one cell further in; page.ts rgbAt) and holds every
-// pixel that the page's own UI does not cover (the dev HUD, the IMMORTAL
+// pixel that the page's own UI does not cover (the top line, the IMMORTAL
 // label, the kill counter, the out-of-ammo signal while it shows, the
 // dialog's box) to the CPU mirror of the twin's frame
 // (render/frag-mirror.ts), with its map in the view's lower-right corner
@@ -121,7 +121,7 @@ interface Box {
 }
 
 /**
- * The boxes of every element painted over the canvas (the dev HUD, the IMMORTAL label, the dialog's box): their
+ * The boxes of every element painted over the canvas (the top line, the IMMORTAL label, the dialog's box): their
  * pixels are not the canvas's. The dialog's backdrop, a translucent layer over the whole view, is not one: it dims
  * what it covers.
  */
@@ -263,7 +263,7 @@ async function expectBand(g: Game, on: boolean, what: string): Promise<void> {
   for (const [id, b] of Object.entries(labels)) expect(ui.some((u) => sameBox(u, b)), `${what}: #${id}'s box ${JSON.stringify(b)} left out`).toBe(true);
   const c = await checkBand(g, on, ui);
   expect(c.bad, `${what}: the band ${on ? 'red over its black pixels only' : 'black'}, ink kept, nothing else changed (${c.ground} band pixels black without the border, ${c.ink} ink, ${c.outside} outside): ${c.examples.join('; ')}`).toBe(0);
-  // Not vacuous: most of the band is seen (the HUD and the labels cover a little of it), and so is ink inside it.
+  // Not vacuous: most of the band is seen (the labels, the top line among them, cover a little of it), and so is ink inside it.
   const band = strips(L).reduce((n, r) => {
     let k = 0;
     for (let j = 0; j < r.h; j++) for (let i = 0; i < r.w; i++) if (inBand(L, r.x + i, r.y + j)) k++;
@@ -345,7 +345,7 @@ describe('the frame border on a player hit, on the built page', () => {
         continue;
       }
       first = shots;
-      // The band's pixels that are black without the border, outside the dialog's box (and the HUD): red, dimmed by the backdrop.
+      // The band's pixels that are black without the border, outside the dialog's box (and the top line): red, dimmed by the backdrop.
       let seen = 0;
       let dim = 0;
       const examples: string[] = [];

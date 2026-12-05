@@ -31,9 +31,10 @@
          lines (line-height 1.1, no row gap, 1 px vertical padding, key boxes with side borders only; ui/legend.ts reads the
          properties), so production's strip takes at most three lines, 36 CSS px and 3 grid rows on every layout preset (a dev or
          preview build's, with its dev keys, at most 5: tests/gl/legend.browser.test.ts), and two lines, 24 CSS px, at 568x320. */
-      /* The kill counter's and the out-of-ammo signal's text over the view (ui/status.ts reads --status-font, and ui/immortal.ts too:
-         IMMORTAL from 1600 px, its stats at every width, up to 16 px): 12 px by default, 10 px under 600 px wide, 9 px under 360, and
-         on large views 16 px from 1600 and 20 px from 2400, the share of the view a 12 px label has on a 1366 px desktop. */
+      /* The kill counter's, the out-of-ammo signal's and the top line's text over the view (ui/status.ts reads --status-font, the top
+         line up to 16 px, and ui/immortal.ts too: IMMORTAL from 1600 px, its stats at every width, up to 16 px): 12 px by default,
+         10 px under 600 px wide, 9 px under 360, and on large views 16 px from 1600 and 20 px from 2400, the share of the view a 12 px
+         label has on a 1366 px desktop. */
       @media (max-width: 599px) { #legend { font-size: 10px; line-height: 1.1; --legend-gap: 0 1ch; --legend-pad: 1px 4px; --legend-key-border: 0 1px; } #view { --status-font: 10px; } }
       /* Narrower than the device matrix (a 320 px iPhone): 9 px keys in tight boxes (ui/legend.ts reads --legend-key-pad), still three compact lines. */
       @media (max-width: 359px) { #legend { font-size: 9px; --legend-key-pad: 0; } #view { --status-font: 9px; } }

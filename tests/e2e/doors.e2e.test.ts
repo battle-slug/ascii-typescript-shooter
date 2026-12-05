@@ -48,7 +48,7 @@ import { DOOR_SPEED } from '../../src/core/tuning.ts';
 import { Family } from '../../src/core/typeset/palette.gen.ts';
 import { e2eTimeout } from '../../tools/lib/e2e-timeout.ts';
 import { frames, idle, intent, press, runCase, runCaseEaten, runCaseWithQ, startAndSetup, type ControlCase } from './keys.ts';
-import { cellsRect, DOOR_ROLES, doorCells, expectMirrored, LEVEL, lowestRow, mapSquare, mirrorRgb, paletteRgb, postsOf, rgbDiff, stateOf, useBrowser, type DoorCell, type Game, type Look, type OpenOptions } from './page.ts';
+import { blackOut, cellsRect, DOOR_ROLES, doorCells, expectMirrored, LEVEL, lineBox, lowestRow, mapSquare, mirrorRgb, paletteRgb, postsOf, rgbDiff, stateOf, useBrowser, type DoorCell, type Game, type Look, type OpenOptions } from './page.ts';
 
 /** key-doors' tick where the ? door, about 9.6 cells ahead, is framed with its lintel, no key yet held. */
 const KEYS_TICK = 680;
@@ -275,10 +275,10 @@ describe('the doors on the wall, on the built page', () => {
         inks.map((n) => n > 0),
         `${view.name}: each locked door's sign on screen in its key's entry, in this row (pixels: ${inks.join(', ')})`,
       ).toEqual([true, true, true]);
-      expect(rgbDiff(screen, mirrorRgb(t, doors, view.other), doors).differ, `${view.name}, the control: another palette row's mirror differs over the doors`).toBeGreaterThan(0);
+      expect(rgbDiff(screen, blackOut(mirrorRgb(t, doors, view.other), doors, await lineBox(g.page)), doors).differ, `${view.name}, the control: another palette row's mirror differs over the doors`).toBeGreaterThan(0);
       const square = mapSquare(t.layout, t.map.rect);
       const map = await expectMirrored(g, t, square, `${view.name}: the map's square`, view.row);
-      expect(rgbDiff(map, mirrorRgb(t, square, view.row, { map: false }), square).differ, `${view.name}, the control: the mirror without the map differs in the map's square`).toBeGreaterThan(0);
+      expect(rgbDiff(map, blackOut(mirrorRgb(t, square, view.row, { map: false }), square, await lineBox(g.page)), square).differ, `${view.name}, the control: the mirror without the map differs in the map's square`).toBeGreaterThan(0);
     }, e2eTimeout(120_000));
   }
 });

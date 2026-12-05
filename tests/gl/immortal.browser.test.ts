@@ -29,9 +29,10 @@
 //   cleared, at the switch-off; nothing while off, and nothing for a call that
 //   changes nothing (negative controls: writing the same text again counts).
 // - On a phone 320 to 414 CSS px wide the box with the widest stats never meets
-//   the dev HUD, fixed at the top left with the longest readout it can show,
-//   and stays more than 8 px clear (negative control: at the top centre it
-//   would meet it).
+//   the top line (ui/status.ts, at the view's top left in every build) with
+//   the longest text it can show, and keeps PHONE_CLEAR px from it, as
+//   measured and accepted (negative control: at the top centre it would meet
+//   it).
 // - Geometry, with the widest stats (the ledger's cap, LEDGER_MAX hits, and
 //   the health 1 less it) and the kill counter and the out-of-ammo signal at
 //   their longest, at every layout preset, the pins, the 9- and 10-row grids,
@@ -60,7 +61,7 @@ import { AMMO_OUT } from '../../src/core/input/status.ts';
 import { LAYOUT_PRESETS } from '../../src/core/layout/presets.ts';
 import { solveLayout, type Layout } from '../../src/core/layout/solve.ts';
 import { LEVEL_MAX_THINGS } from '../../src/core/level/format.ts';
-import { Tag } from '../../src/core/render/contracts.ts';
+import { KEY_MASK } from '../../src/core/render/contracts.ts';
 import { LEDGER_MAX } from '../../src/core/render/hit-record.ts';
 import type { Session } from '../../src/core/session.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
@@ -69,12 +70,11 @@ import { aimMarkCells } from '../../src/core/typeset/aim.ts';
 import { edgeMarkRow } from '../../src/core/typeset/edge-mark.ts';
 import { WEAPON_PIECES, weaponSize } from '../../src/core/typeset/weapon.ts';
 import type { GlyphHook } from '../../src/web/agent-hook.ts';
-import { DEBUG_HUD_ID, hudText, mountDebugHud } from '../../src/web/debug-hud.ts';
 import { COPY_FALLBACK_ID, mountCopy } from '../../src/web/ui/copy.ts';
 import { DIALOG_ID, mountDialog } from '../../src/web/ui/dialog.ts';
 import { IMMORTAL_ID, IMMORTAL_STATS_ID, IMMORTAL_STATUS_ID, mountImmortal, type ImmortalUi } from '../../src/web/ui/immortal.ts';
 import { mountLegend } from '../../src/web/ui/legend.ts';
-import { AMMO_ID, KILLS_ID, mountStatus } from '../../src/web/ui/status.ts';
+import { AMMO_ID, HEALTH_ID, KILLS_ID, mountStatus } from '../../src/web/ui/status.ts';
 import { mountPage, restoreFrame, type PageLayout } from './page.ts';
 
 interface Box {
@@ -187,12 +187,13 @@ function writes(): { take(): Writes; stop(): void } {
   };
 }
 
+/** The top line's longest text: full health, armor and ammo, a weapon (one digit, the bomb's 4 as any) and all three keys. */
+const LONGEST_LINE = [PLAYER_MAX_HEALTH, ARMOR_MAX, AMMO_MAX, 4, KEY_MASK] as const;
 /**
- * The longest readout the dev HUD shows: a dead player (health no lower than 1 less the largest hit, a spit: a dead player
- * takes no more damage), full armor and ammo, the launcher and all three keys; immortal mode off, so its ledger reads 0
- * hits and the real health and armor.
+ * The least room between the top line and the box, both at their widest, on a phone 320 to 414 CSS px wide, in CSS px:
+ * as measured (WebKit at 320 px wide; Chromium 73 there) and accepted by the user on 2026-12-04.
  */
-const LONGEST_HUD = hudText({ x: 0, y: 0, z: 0, yaw: 0, yawDeg: 0, health: 1 - SPIT_DAMAGE, armor: ARMOR_MAX, ammo: AMMO_MAX, weapon: 2, keys: Tag.key1 | Tag.key2 | Tag.key3, alive: false, immortal: false, fireCooldown: 0, refill: 0, shot: 0, struck: false, kills: 0, immortalHits: 0, wouldHealth: 1 - SPIT_DAMAGE, wouldArmor: ARMOR_MAX });
+const PHONE_CLEAR = 67;
 
 /** The measurements written to tests/.out/immortal-geometry.<browser>.json. */
 const report: Record<string, unknown>[] = [];
@@ -393,22 +394,22 @@ describe('the label, its stats and its announcement', () => {
     expect([shown(byId(IMMORTAL_ID)), shown(byId(IMMORTAL_STATS_ID))]).toEqual([false, false]);
   });
 
-  it('on a phone 320 to 414 CSS px wide the box with the widest stats never meets the dev HUD at the top left, more than 8 px clear, even with the longest readout; at the top centre it would (the negative control)', async () => {
-    expect(LONGEST_HUD).toBe('DEAD -7 AR 100 AM 200 W2 K123');
+  it(`on a phone 320 to 414 CSS px wide the box with the widest stats never meets the top line at the top left, ${PHONE_CLEAR} px clear or more, even with its longest text; at the top centre it would (the negative control)`, async () => {
     for (const w of [320, 360, 375, 390, 393, 412, 414]) {
-      const { ui } = await mount(w, 640);
-      mountDebugHud(document);
-      cleanups.push(() => document.getElementById(DEBUG_HUD_ID)?.remove());
-      const el = byId(DEBUG_HUD_ID);
-      el.textContent = LONGEST_HUD;
+      const { page, ui } = await mount(w, 640);
+      const st = mountStatus(page.view, page.hint);
+      cleanups.push(() => st.dispose());
+      st.showLine(...LONGEST_LINE);
+      const el = byId(HEALTH_ID);
+      expect(el.textContent).toBe('HP 100 AR 100 AM 200 W4 K123');
       ui.show(true, ...WIDEST);
       const label = byId(IMMORTAL_ID);
       expect(label.textContent).toBe(boxText(...WIDEST));
-      const what = `${w} px: the HUD ${JSON.stringify(rect(el))}, the box ${JSON.stringify(rect(label))}`;
+      const what = `${w} px: the top line ${JSON.stringify(rect(el))}, the box ${JSON.stringify(rect(label))}`;
       expect(meets(rect(el), rect(label)), what).toBe(false);
       const clear = rect(label).left - rect(el).right;
-      expect(clear, what).toBeGreaterThan(8);
-      report.push({ id: `the dev HUD at ${w}x640`, hud: round(rect(el)), box: round(rect(label)), clear: tenth(clear) });
+      expect(clear, what).toBeGreaterThanOrEqual(PHONE_CLEAR);
+      report.push({ id: `the top line at ${w}x640`, line: round(rect(el)), box: round(rect(label)), clear: tenth(clear) });
       // The control: the same box centred at the top.
       Object.assign(label.style, { right: 'auto', left: '50%', transform: 'translateX(-50%)' });
       expect(meets(rect(el), rect(label)), `${what}, centred`).toBe(true);
@@ -676,12 +677,12 @@ describe('main.ts shows the sim state, never the keydown (?agent=1&lockstep=1)',
     await until(() => window.__glyph?.session != null, 'the Session');
   });
 
-  it('it is mounted in #view at boot, hidden, its stats and its status line empty; the dev HUD is clear of it', () => {
+  it('it is mounted in #view at boot, hidden, its stats and its status line empty; the top line is clear of it', () => {
     const label = byId(IMMORTAL_ID);
     expect([label.parentElement, byId(IMMORTAL_STATS_ID).parentElement, byId(IMMORTAL_STATUS_ID).parentElement]).toEqual([page.view, label, page.view]);
     expect([label.hidden, byId(IMMORTAL_STATS_ID).textContent, byId(IMMORTAL_STATUS_ID).textContent]).toEqual([true, '', '']);
     label.hidden = false;
-    expect(meets(rect(byId(DEBUG_HUD_ID)), rect(label))).toBe(false);
+    expect(meets(rect(byId(HEALTH_ID)), rect(label))).toBe(false);
     label.hidden = true;
   });
 

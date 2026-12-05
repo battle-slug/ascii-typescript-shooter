@@ -11,10 +11,11 @@
 // for the fist's blow, the page's copy event on every animation frame, which
 // gives the same text Shift+C writes.
 // - Start: KILLS 0 at the view's bottom left, and no signal.
-// - The dead card (R22, at the user's request): HP 100 AR 0 at the view's top
-//   left, 4 px in; idle from Start on the pumped loop, the death on tick 683
-//   opens You died, HP 0 AR 0, and stops the frames; Space and Escape do
-//   nothing; Enter plays again at once, HP 100 AR 0 and KILLS 0.
+// - The dead card (R22, at the user's request): the top line, HP 100 AR 0
+//   AM 50 W1 K---, at the view's top left, 4 px in and 4 px down; idle from
+//   Start on the pumped loop, the death on tick 683 opens You died, HP 0 AR 0
+//   AM 50 W1 K---, and stops the frames; Space and Escape do nothing; Enter
+//   plays again at once, HP 100 AR 0 AM 50 W1 K--- and KILLS 0.
 // - Shift+I: the IMMORTAL label (so the player, who dies at idle on tick 683,
 //   lives through the refill's wait).
 // - Space held: LOW AMMO / 2 needs 5, then OUT OF AMMO / +5 in 5s / 3 fist at
@@ -152,20 +153,20 @@ import { Role } from '../../src/core/cells/roles.ts';
 import { createSession } from '../../src/core/dev-formats.ts';
 import { DIALOG_TEXT } from '../../src/core/input/dialog.ts';
 import { IMMORTAL_LABEL, immortalMessage } from '../../src/core/input/immortal.ts';
-import { healthText, killsText } from '../../src/core/input/status.ts';
+import { killsText, lineText } from '../../src/core/input/status.ts';
 import { BOOM_FG } from '../../src/core/render/boom-look.ts';
 import { PaletteRow } from '../../src/core/render/gpu-layout.ts';
 import { MAP_ROWS_MIN } from '../../src/core/render/map-plate.ts';
 import type { Session, SimSummary } from '../../src/core/session.ts';
 import { keyTurnBam, type TickIntent } from '../../src/core/sim/input.ts';
-import { DEGRADE_WINDOW_MS, DOOR_SPEED, DT_MS, GUNNER_DAMAGE, KEY_STRAFE_SLOW, LAUNCHER_AMMO, PACE_MEASURE_MS, PLAYER_MAX_HEALTH, REFILL_AMMO, REFILL_TICKS, SPAWNER_DAMAGE, SPIT_DAMAGE, TICK_HZ } from '../../src/core/tuning.ts';
+import { DEGRADE_WINDOW_MS, DOOR_SPEED, DT_MS, GUNNER_DAMAGE, KEY_STRAFE_SLOW, LAUNCHER_AMMO, PACE_MEASURE_MS, PLAYER_MAX_HEALTH, PLAYER_START_AMMO, REFILL_AMMO, REFILL_TICKS, SPAWNER_DAMAGE, SPIT_DAMAGE, TICK_HZ } from '../../src/core/tuning.ts';
 import { DIALOG_ID } from '../../src/web/ui/dialog.ts';
 import { IMMORTAL_ID, IMMORTAL_STATS_ID, IMMORTAL_STATUS_ID } from '../../src/web/ui/immortal.ts';
 import { AMMO_ID, AMMO_STATUS_ID, HEALTH_ID, KILLS_ID } from '../../src/web/ui/status.ts';
 import { e2eTimeout } from '../../tools/lib/e2e-timeout.ts';
 import { idle, intent } from './keys.ts';
 import { expectStatsLaidOut } from './labels.ts';
-import { cellsRect, ENGINE, expectArrowhead, expectMirrored, framesPass, LEVEL, lowestRow, mapSquare, mirrorRgb, paletteRgb, postsOf, PUMP_POLL_MS, rgbDiff, sessionDoorCells, uiOver, useBrowser, type ProductionGame } from './page.ts';
+import { blackOut, cellsRect, ENGINE, expectArrowhead, expectMirrored, framesPass, LEVEL, lineBox, lowestRow, mapSquare, mirrorRgb, paletteRgb, postsOf, PUMP_POLL_MS, rgbDiff, sessionDoorCells, uiOver, useBrowser, type ProductionGame } from './page.ts';
 import { SHOT_FG } from '../../src/core/typeset/shots.ts';
 import { pieceOn } from './weapon-art.ts';
 
@@ -756,7 +757,7 @@ describe('the production build: no dev tools, its own rAF loop', () => {
       const screen = await expectMirrored(p, t, region, `${what}: the door's region`);
       const map = await expectMirrored(p, t, square, `${what}: the map's square`);
       shots += 2;
-      expect(rgbDiff(map, mirrorRgb(t, square, PaletteRow.color, { map: false }), square).differ, `${what}, the control: the mirror without the map differs in the map's square`).toBeGreaterThan(0);
+      expect(rgbDiff(map, blackOut(mirrorRgb(t, square, PaletteRow.color, { map: false }), square, await lineBox(p.page)), square).differ, `${what}, the control: the mirror without the map differs in the map's square`).toBeGreaterThan(0);
       return screen;
     };
     await look('at the door, shut');
@@ -781,7 +782,7 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     // The control: a twin that never pressed E.
     const shut = createSession({ level: LEVEL, seed: 0, layout: size });
     shut.step([...route, ...idle(DOOR_ROUTE.opening)], { render: 'every' });
-    expect(rgbDiff(last, mirrorRgb(shut, region), region).differ, 'the control: a twin that never pressed E differs').toBeGreaterThan(0);
+    expect(rgbDiff(last, blackOut(mirrorRgb(shut, region), region, await lineBox(p.page)), region).differ, 'the control: a twin that never pressed E differs').toBeGreaterThan(0);
     const frames = 1 + DOOR_ROUTE.east + DOOR_ROUTE.turn + DOOR_ROUTE.south + DOOR_ROUTE.opening;
     expect(frames, "fewer frames than the pacing's measuring period and the degrade window take, so the latch never judges one").toBeLessThan((PACE_MEASURE_MS + DEGRADE_WINDOW_MS) / DT_MS);
     expect(p.pageErrors(), 'no page error').toEqual([]);
@@ -803,6 +804,7 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     const region = cellsRect(t.layout, sessionDoorCells(t));
     // Its shut look: the frame before E, on screen the twin's.
     const shut = await expectMirrored(p, t, region, "the frame before E: the door's region");
+    const shutLine = await lineBox(p.page);
 
     // E, its own frame first, then the rest of the frames, one tick each.
     await p.press('KeyE');
@@ -811,7 +813,8 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     expect(mechDoor(t.state()), `${STAYS_OPEN_FRAMES} frames from E: the twin's door open at its full travel`).toEqual({ phase: 'open', travel: mechSpan(t.state()) });
     const open = await expectMirrored(p, t, region, `${STAYS_OPEN_FRAMES} frames from E: the door's region`);
     expect(lowestRow(sessionDoorCells(t), '='), `${STAYS_OPEN_FRAMES} frames from E: in the twin's frame, which the screen shows, the door's leaf out of the view`).toBe(-1);
-    expect(rgbDiff(open, shut, region).differ, `${STAYS_OPEN_FRAMES} frames from E: the door's region still differs from its shut look`).toBeGreaterThan(0);
+    // Each look blacked out where the other's top line was too, so only pixels both screenshots hold of the canvas count.
+    expect(rgbDiff(blackOut(open, region, shutLine), blackOut(shut, region, await lineBox(p.page)), region).differ, `${STAYS_OPEN_FRAMES} frames from E: the door's region still differs from its shut look`).toBeGreaterThan(0);
     const frames = 1 + DOOR_ROUTE.east + DOOR_ROUTE.turn + DOOR_ROUTE.south + STAYS_OPEN_FRAMES;
     expect(frames, "fewer frames than the pacing's measuring period and the degrade window take, so the latch never judges one").toBeLessThan((PACE_MEASURE_MS + DEGRADE_WINDOW_MS) / DT_MS);
     expect(p.pageErrors(), 'no page error').toEqual([]);
@@ -820,7 +823,7 @@ describe('the production build: no dev tools, its own rAF loop', () => {
   // The dead card (R22, at the user's request: the player dies and the card says so), as a player meets it: idle from
   // Start, without Shift+I, on the pumped frame loop (a 60 Hz tick a frame), so the idle death on tick 683 comes in 683
   // frames of the page's time rather than 11.4 s of the clock.
-  it("the production build's dead card: HP 100 AR 0 at the view's top left, 4 px in, behind the start dialog; idle from Start, the death opens You died over its frame, focused, with HP 0 AR 0, and no frame runs; Space and Escape do nothing; Enter plays again at once: HP 100 AR 0, KILLS 0, the frames running; no agent hook, no page error, no CSP violation", async () => {
+  it("the production build's dead card: HP 100 AR 0 AM 50 W1 K--- at the view's top left, 4 px in and 4 px down, behind the start dialog; idle from Start, the death opens You died over its frame, focused, with HP 0 AR 0 AM 50 W1 K---, and no frame runs; Space and Escape do nothing; Enter plays again at once: HP 100 AR 0 AM 50 W1 K---, KILLS 0, the frames running; no agent hook, no page error, no CSP violation", async () => {
     const p = await browser.openProduction({ pump: true });
     expect(await p.page.evaluate(() => window.__glyph === undefined), 'no agent hook, though the URL asks for one').toBe(true);
     const hp = (): Promise<{ text: string; left: number; top: number } | null> =>
@@ -836,7 +839,7 @@ describe('the production build: no dev tools, its own rAF loop', () => {
         const q = (sel: string): string => d?.querySelector(sel)?.textContent ?? '';
         return { shown: d !== null && getComputedStyle(d).display !== 'none', title: q('h2'), line: q('#glyph-dialog-text'), prompt: q('#glyph-dialog-prompt'), button: q('button'), focused: d?.querySelector('button') === document.activeElement };
       }, DIALOG_ID);
-    expect(await hp(), "behind the start dialog: the view's top left, 4 px in").toEqual({ text: healthText(PLAYER_MAX_HEALTH, 0), left: 4, top: 4 });
+    expect(await hp(), "behind the start dialog: the view's top left, 4 px in and 4 px down").toEqual({ text: lineText(PLAYER_MAX_HEALTH, 0, PLAYER_START_AMMO, 1, 0), left: 4, top: 4 });
     await p.press('Enter');
     await p.page.waitForFunction(
       (id) => {
@@ -850,14 +853,14 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     await p.pump(DEATH_TICK + 30);
     const t = DIALOG_TEXT.dead;
     expect(await card(), 'the death opens the dead card, its button focused').toEqual({ shown: true, title: t.title, line: t.intro.join(''), prompt: t.prompt, button: t.button, focused: true });
-    expect((await hp())?.text, 'the health ran out').toBe(healthText(0, 0));
+    expect((await hp())?.text, 'the health ran out').toBe(lineText(0, 0, PLAYER_START_AMMO, 1, 0));
     expect((await p.pump(5)).ran, 'paused: no frame runs behind the card').toBe(0);
     await p.press('Space');
     await p.press('Escape');
     expect((await card()).shown, 'Space and Escape do nothing').toBe(true);
     await p.press('Enter');
     expect((await card()).shown, 'Enter plays again at once').toBe(false);
-    expect(await hp(), 'a new game').toEqual({ text: healthText(PLAYER_MAX_HEALTH, 0), left: 4, top: 4 });
+    expect(await hp(), 'a new game').toEqual({ text: lineText(PLAYER_MAX_HEALTH, 0, PLAYER_START_AMMO, 1, 0), left: 4, top: 4 });
     expect(await placed(p, KILLS_ID)).toMatchObject({ text: killsText(0), corner: 'bottom left' });
     expect((await p.pump(5)).ran, 'the frames run again').toBe(5);
     expect(p.pageErrors(), 'no page error').toEqual([]);
@@ -910,7 +913,7 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     expect([has(BOOM_FG), has(SHOT_FG)], 'the orange word and the white edges on screen').toEqual([true, true]);
     const none = createSession({ level: LEVEL, seed: 0, layout: size });
     none.step(idle(2 + toBurst), { render: 'every' });
-    expect(rgbDiff(screen, mirrorRgb(none, region), region).differ, 'the control: a twin that never threw differs there').toBeGreaterThan(0);
+    expect(rgbDiff(screen, blackOut(mirrorRgb(none, region), region, await lineBox(p.page)), region).differ, 'the control: a twin that never threw differs there').toBeGreaterThan(0);
     const strip = await p.page.evaluate(() =>
       [...document.querySelectorAll('#legend li[data-group="player"]')].map((li) => ({ text: li.textContent ?? '', keys: [...li.querySelectorAll('kbd')].map((k) => k.textContent ?? '') })),
     );

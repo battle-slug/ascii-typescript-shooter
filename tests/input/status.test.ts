@@ -13,8 +13,11 @@
 //   ticks each, to the tick before the rounds land (REFILL_TICKS); 5 too for a
 //   count of 0 at 0 rounds, clamped (a state from before the count; unclamped
 //   it would read 6).
-// - The HP counter's text (R22's stand-in, at the user's request: the player
-//   dies and the card says so): HP h AR a, from Session.health and .armor.
+// - The top line's text (R22's stand-in, at the user's request: the player
+//   dies and the card says so; one full line in every build, at the user's
+//   request of 2026-12-03): HP h AR a AM m Wn K123, from Session.health,
+//   .armor, .ammo, .weapon and .keys, each key's number while it is held,
+//   else '-'.
 // - The texts: KILLS n; OUT OF AMMO, +5 in Ns and, with a gun in hand, 3 fist;
 //   LOW AMMO and 2 needs 5; nothing while off or dead. The keys are the
 //   bindings' (controls.ts KEY_WEAPONS through legend.ts keyLabel) and the
@@ -43,8 +46,8 @@ import {
   ammoShown,
   ammoStateOf,
   ammoText,
-  healthText,
   killsText,
+  lineText,
   refillSeconds,
   SAID_LOW,
   SAID_NONE,
@@ -52,7 +55,8 @@ import {
   statusSaid,
   statusSays,
 } from '../../src/core/input/status.ts';
-import { AMMO_MAX, LAUNCHER_AMMO, REFILL_AMMO, REFILL_TICKS, TICK_HZ } from '../../src/core/tuning.ts';
+import { KEY_MASK, Tag } from '../../src/core/render/contracts.ts';
+import { AMMO_MAX, ARMOR_MAX, LAUNCHER_AMMO, PLAYER_MAX_HEALTH, PLAYER_START_AMMO, REFILL_AMMO, REFILL_TICKS, TICK_HZ } from '../../src/core/tuning.ts';
 
 const PRINTABLE = /^[\x20-\x7E]+$/;
 const SECONDS = REFILL_TICKS / TICK_HZ;
@@ -121,8 +125,18 @@ describe("the signal's and the counter's text", () => {
     expect([0, 1, 26, 999, 1024].map(killsText)).toEqual(['KILLS 0', 'KILLS 1', 'KILLS 26', 'KILLS 999', 'KILLS 1024']);
   });
 
-  it('the HP counter: HP h AR a', () => {
-    expect([healthText(100, 0), healthText(92, 0), healthText(4, 50), healthText(0, 0), healthText(100, 100)]).toEqual(['HP 100 AR 0', 'HP 92 AR 0', 'HP 4 AR 50', 'HP 0 AR 0', 'HP 100 AR 100']);
+  it("the top line: HP h AR a AM m Wn K123, each key's number while it is held, else '-'", () => {
+    expect(lineText(PLAYER_MAX_HEALTH, 0, PLAYER_START_AMMO, 1, 0), 'the start').toBe('HP 100 AR 0 AM 50 W1 K---');
+    expect(lineText(80, 0, 22, 1, 0), "the user's example").toBe('HP 80 AR 0 AM 22 W1 K---');
+    expect([lineText(94, 0, 50, 1, 0), lineText(58, 0, 5, 1, 0), lineText(58, 0, 0, 3, 0)], 'the first hit, 5 rounds left, none left with the fist').toEqual(['HP 94 AR 0 AM 50 W1 K---', 'HP 58 AR 0 AM 5 W1 K---', 'HP 58 AR 0 AM 0 W3 K---']);
+    expect(lineText(0, 0, 50, 1, 0), 'dead: the health never below 0').toBe('HP 0 AR 0 AM 50 W1 K---');
+    expect([Tag.key1, Tag.key2, Tag.key3, Tag.key1 | Tag.key3, KEY_MASK].map((k) => lineText(4, 50, 5, 2, k))).toEqual(['HP 4 AR 50 AM 5 W2 K1--', 'HP 4 AR 50 AM 5 W2 K-2-', 'HP 4 AR 50 AM 5 W2 K--3', 'HP 4 AR 50 AM 5 W2 K1-3', 'HP 4 AR 50 AM 5 W2 K123']);
+    expect([1, 2, 3, 4].map((w) => lineText(92, 0, 0, w, 0))).toEqual(['HP 92 AR 0 AM 0 W1 K---', 'HP 92 AR 0 AM 0 W2 K---', 'HP 92 AR 0 AM 0 W3 K---', 'HP 92 AR 0 AM 0 W4 K---']);
+    expect([lineText(100, 0, 30, 4, 0), lineText(100, 0, 10, 1, 0)], 'a throw, then the rifle back under its cost').toEqual(['HP 100 AR 0 AM 30 W4 K---', 'HP 100 AR 0 AM 10 W1 K---']);
+    const widest = lineText(PLAYER_MAX_HEALTH, ARMOR_MAX, AMMO_MAX, 4, KEY_MASK);
+    expect([widest, widest.length], 'the widest: 28 characters').toEqual(['HP 100 AR 100 AM 200 W4 K123', 28]);
+    // Bits other than the keys' (the tags' door, switch and lift flags) never show.
+    expect(lineText(100, 0, 50, 1, ~KEY_MASK & 0xff)).toBe('HP 100 AR 0 AM 50 W1 K---');
   });
 
   it('the keys come from the bindings (KEY_WEAPONS, keyLabel) and the numbers from tuning.ts: 2 needs LAUNCHER_AMMO, +REFILL_AMMO, 3 fist', () => {
@@ -143,7 +157,7 @@ describe("the signal's and the counter's text", () => {
   });
 
   it('every line of every text and message is printable ASCII and names no game (negative control: an arrow or a curly quote is not printable ASCII)', () => {
-    const all = [...STATES.map(ammoText).filter((t) => t !== ''), killsText(0), killsText(1024), healthText(100, 0), healthText(0, 100), AMMO_LOW_MESSAGE, AMMO_OUT_MESSAGE, AMMO_BACK_MESSAGE];
+    const all = [...STATES.map(ammoText).filter((t) => t !== ''), killsText(0), killsText(1024), lineText(100, 0, 50, 1, 0), lineText(0, 100, 200, 4, KEY_MASK), AMMO_LOW_MESSAGE, AMMO_OUT_MESSAGE, AMMO_BACK_MESSAGE];
     for (const t of all) {
       for (const line of t.split('\n')) expect(line, JSON.stringify(t)).toMatch(PRINTABLE);
       expect(t.toLowerCase()).not.toContain('doom');

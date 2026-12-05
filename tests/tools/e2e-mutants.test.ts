@@ -40,7 +40,7 @@
 // - the dead card's mutants (R22, at the user's request: the player dies and
 //   the card says so): the death's check removed, the check also run in
 //   lockstep, Space closing the card, Play again not starting a new game,
-//   the degrade step not carried, and the HP counter never written; in the
+//   the degrade step not carried, and the top line never written; in the
 //   preview, each caught by the restart e2e file's case for it, the lockstep
 //   one by its lockstep case, which waits for the page's frames;
 // - the bomb's mutants (R9 and R24, at the user's request: a thrown bomb
@@ -82,7 +82,7 @@ const MAP = ['map-depth', 'map-door', 'map-heading', 'map-off', 'map-prod', 'map
 const DOORS = ['door-key-colour', 'door-off', 'door-posts', 'door-top'];
 /** The doors' rule's mutants, by id: an opened door's latch, and the key a locked door's use takes. */
 const LATCH = ['door-closes', 'key-kept'];
-/** The dead card's mutants, by id: the check, its place, Space, Play again, the degrade step, the HP counter's write. */
+/** The dead card's mutants, by id: the check, its place, Space, Play again, the degrade step, the top line's write. */
 const DEATH = ['dead-space', 'death-check', 'death-lockstep', 'hp-unwritten', 'no-restart', 'step-dropped'];
 /** The bomb's mutants, by id: key 4, its legend entry, its refusal, its cost, the blast, the balloon's pass, its clamp, its rest, and the pass in production. */
 const BOMB = ['balloon-dev-only', 'balloon-low', 'bomb-refused', 'bomb-rest-top', 'digit4-unbound', 'free-throw', 'harmless-blast', 'no-balloon', 'no-bomb-entry'];
@@ -335,7 +335,7 @@ describe('the e2e mutants', () => {
     expect(MUTANTS.filter((m) => titles.has(m.test.title)).map((m) => m.id).sort(), 'no other mutant names either case').toEqual(LATCH);
   });
 
-  it("the dead card's mutants: the death's check removed or also run in lockstep, Space closing the card, Play again not starting a new game, the degrade step not carried, the HP counter never written; each caught in the preview by the restart e2e file's case for it, the lockstep one by death.e2e", () => {
+  it("the dead card's mutants: the death's check removed or also run in lockstep, Space closing the card, Play again not starting a new game, the degrade step not carried, the top line never written; each caught in the preview by the restart e2e file's case for it, the lockstep one by death.e2e", () => {
     const ours = MUTANTS.filter((m) => DEATH.includes(m.id));
     expect(ours.map((m) => m.id).sort()).toEqual(DEATH);
     const byId = (id: string): Mutant | undefined => ours.find((m) => m.id === id);
@@ -348,7 +348,7 @@ describe('the e2e mutants', () => {
     expect(byId('dead-space')?.find).toContain("state === 'dead' && k.code === 'Space'");
     expect(byId('no-restart')).toMatchObject({ file: 'src/web/main.ts', find: "if (state === 'dead' && !restart()) return;", replace: '' });
     expect(byId('step-dropped')).toMatchObject({ file: 'src/web/main.ts', find: 'newGame(layout, o, degradeStep)', replace: 'newGame(layout, o, 0)' });
-    expect(byId('hp-unwritten')).toMatchObject({ file: 'src/web/ui/status.ts', find: 'hp.textContent = healthText(h, a);', replace: '' });
+    expect(byId('hp-unwritten')).toMatchObject({ file: 'src/web/ui/status.ts', find: 'hp.textContent = lineText(h, a, m, w, k);', replace: '' });
     expect(ours.map((m) => buildOf(m)), 'all in the preview').toEqual(ours.map(() => 'preview'));
     const restart = ours;
     expect(restart.map((m) => m.test.file), 'the restart e2e file').toEqual(restart.map(() => 'restart.e2e.test.ts'));

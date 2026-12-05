@@ -82,7 +82,7 @@ const T = Object.freeze({
   keyUsed: {
     file: 'fire-use.e2e.test.ts',
     title:
-      "E at the ? door holding key 2 (key-doors' first 943 ticks): on that tick state().player.keys goes from 16 to 0 and the door rises by DOOR_SPEED; the debug line reads K-2- before and K--- within 6 ticks; E again at the open door changes nothing; the frames the twin's",
+      "E at the ? door holding key 2 (key-doors' first 943 ticks): on that tick state().player.keys goes from 16 to 0 and the door rises by DOOR_SPEED; the top line reads K-2- before and K--- from E's frame on; E again at the open door changes nothing; the frames the twin's",
   },
   launcher: { file: 'weapon.e2e.test.ts', title: 'the rifle at Start, then 2: the launcher at rest at the bottom centre, the twin frame, the same on screen; Space fires it' },
   lowered: { file: 'weapon.e2e.test.ts', title: 'after a launcher shot, 1 with Space held: the rifle lowered by the cooldown left, rising a row a tick to rest, its first shot 40 ticks after the launcher (the shared cooldown)' },
@@ -224,7 +224,7 @@ const T = Object.freeze({
   // The dead card (R22, at the user's request: the player dies and the card says so), on the page's own loop.
   deadCard: {
     file: 'restart.e2e.test.ts',
-    title: "the death opens the card on its frame: You died, the line, the prompt and Play again, focused; HP 0 AR 0; the frame the twin's, which Shift+C copies; Space and Escape do nothing",
+    title: "the death opens the card on its frame: You died, the line, the prompt and Play again, focused; HP 0 AR 0 AM 50 W1 K---; the frame the twin's, which Shift+C copies; Space and Escape do nothing",
   },
   deadLockstep: {
     file: 'restart.e2e.test.ts',
@@ -232,7 +232,7 @@ const T = Object.freeze({
   },
   playAgain: {
     file: 'restart.e2e.test.ts',
-    title: "Play again: Enter starts a new game at once, the fresh twin's at its tick, every door shut, KILLS 0 and HP 100 AR 0, the degrade step kept; idle, the player dies again, and a click on Play again does the same",
+    title: "Play again: Enter starts a new game at once, the fresh twin's at its tick, every door shut, KILLS 0 and HP 100 AR 0 AM 50 W1 K---, the degrade step kept; idle, the player dies again, and a click on Play again does the same",
   },
   // The bomb (R9 and R24, at the user's request): key 4, its legend entry, the throw, the blast and the BOOM balloon.
   bombLegend: { file: 'bomb.e2e.test.ts', title: "the key legend strip and the start dialog list 4 bomb right after 3 fist, the dialog's list the strip's" },
@@ -537,7 +537,7 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
     test: T.doorStays,
   },
   { id: 'key-kept', file: WORLD, find: 'keys & ~m.key', replace: 'keys', breaks: 'the use that opens a locked door keeps its key', test: T.keyUsed },
-  // The dead card: the death's check (after lockstep's return), Space in 'dead', Play again's new game and its step, the HP counter.
+  // The dead card: the death's check (after lockstep's return), Space in 'dead', Play again's new game and its step, the top line.
   { id: 'death-check', file: MAIN, find: 'if (s.ammoState === AMMO_DEAD) dialog?.die();', replace: '', breaks: 'a death opens no card: the game freezes behind nothing', test: T.deadCard },
   {
     id: 'death-lockstep',
@@ -548,7 +548,7 @@ export const MUTANTS: readonly Mutant[] = Object.freeze([
     test: T.deadLockstep,
   },
   { id: 'dead-space', file: 'src/core/input/dialog.ts', find: " || (state === 'dead' && k.code === 'Space')", replace: '', breaks: 'Space closes the dead card: a player firing as they die skips it', test: T.deadCard },
-  { id: 'hp-unwritten', file: 'src/web/ui/status.ts', find: 'hp.textContent = healthText(h, a);', replace: '', breaks: 'the HP counter is never written', test: T.deadCard },
+  { id: 'hp-unwritten', file: 'src/web/ui/status.ts', find: 'hp.textContent = lineText(h, a, m, w, k);', replace: '', breaks: 'the top line is never written', test: T.deadCard },
   { id: 'no-restart', file: MAIN, find: "if (state === 'dead' && !restart()) return;", replace: '', breaks: 'Play again resumes the dead game: no new game', test: T.playAgain },
   { id: 'step-dropped', file: MAIN, find: 'newGame(layout, o, degradeStep)', replace: 'newGame(layout, o, 0)', breaks: "Play again drops the degrade step: the new game's is 0", test: T.playAgain },
   // The bomb (R9 and R24, at the user's request: "Design explosive weapon, when thrown it explodes when hits the floor, and then it draws a baloon saying BOOM, and all creatures are wiped in a reasonable distance").

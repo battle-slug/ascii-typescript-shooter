@@ -1,10 +1,10 @@
 // The dist checks on a production build (plan: "Size (origin R21) and build").
 // dist/index.html must not contain the dev and preview tools (window.__glyph,
-// WEBGL_lose_context, the perf recorder's export format, the debug health
-// readout's and the ?record=1 export bar's element ids, the font-trial
-// harness's bar id, log format and bakeoff level, the key legend's dev group
-// (its Shift+L action, 'context loss'), an unreplaced __DEV_TOOLS__, and
-// location.reload, which Play again calls only under ?record=1), nor the
+// WEBGL_lose_context, the perf recorder's export format, the ?record=1 export
+// bar's element id, the font-trial harness's bar id, log format and bakeoff
+// level, the key legend's dev group (its Shift+L action, 'context loss'), an
+// unreplaced __DEV_TOOLS__, and location.reload, which Play again calls only
+// under ?record=1), nor the
 // Session's dev-only formats (DEV_FORMAT_MARKS: the golden frame, the
 // annotated frame and the sim summary, which production never reads; and
 // SNAPSHOT_CODEC_MARKS: the snapshot codec behind snapshot(), restore() and
@@ -15,7 +15,7 @@
 // so a single-file distribution keeps it, and the kill counter and the
 // out-of-ammo signal (STATUS_MARKS), immortal mode's stats in the IMMORTAL
 // label (IMMORTAL_STATS_MARKS), the start dialog's sentence on Shift
-// (FAST_HINT_MARKS), and the dead card's title and the HP counter's id
+// (FAST_HINT_MARKS), and the dead card's title and the top line's id
 // (DEATH_MARKS), production UI. Its CSP (stamped by tools/csp.ts) is
 // checked from the page itself: the hashes recomputed from every inline script
 // and style are exactly the policy's, one policy meta precedes them all, and
@@ -60,7 +60,7 @@ export const SNAPSHOT_CODEC_MARKS = Object.freeze([
 ]);
 
 /** The dev and preview tools, and the Session's dev formats and snapshot codec: never in production (the preview build, the control, carries them). */
-export const FORBIDDEN = Object.freeze(['__glyph', 'WEBGL_lose_context', '__DEV_TOOLS__', 'perf-v1', 'glyph-debug-hud', 'glyph-replay-ui', 'glyph-trial-ui', 'font-trial-v1', 'id=bakeoff', 'context loss', 'location.reload', ...DEV_FORMAT_MARKS, ...SNAPSHOT_CODEC_MARKS]);
+export const FORBIDDEN = Object.freeze(['__glyph', 'WEBGL_lose_context', '__DEV_TOOLS__', 'perf-v1', 'glyph-replay-ui', 'glyph-trial-ui', 'font-trial-v1', 'id=bakeoff', 'context loss', 'location.reload', ...DEV_FORMAT_MARKS, ...SNAPSHOT_CODEC_MARKS]);
 
 /** A string no page may ship, in any build, by the name a report gives it. */
 export interface Banned {
@@ -117,14 +117,14 @@ export const IMMORTAL_STATS_MARKS = Object.freeze(['glyph-immortal-stats', 'HITS
 export const FAST_HINT_MARKS = Object.freeze(['Hold Shift to turn and strafe fast.']);
 
 /**
- * The dead card and the HP counter, production UI in every build (R22's stand-ins, at the user's request: the player
- * dies and the card says so): the card's title (core/input/dialog.ts DIALOG_TEXT.dead) and the counter's id
- * (src/web/ui/status.ts HEALTH_ID). A production page without them, the dead state or the counter's mount left behind
- * __DEV_TOOLS__, fails here as well as in the browser.
+ * The dead card and the top line, production UI in every build (R22's stand-ins, at the user's request: the player
+ * dies and the card says so, and one full line shows the health, armor, ammo, weapon and keys): the card's title
+ * (core/input/dialog.ts DIALOG_TEXT.dead) and the line's id (src/web/ui/status.ts HEALTH_ID). A production page without
+ * them, the dead state or the line's mount left behind __DEV_TOOLS__, fails here as well as in the browser.
  */
 export const DEATH_MARKS = Object.freeze(['You died', 'glyph-health']);
 
-/** What every production page must carry: the font notice, the labels, immortal mode's stats, the start dialog's Shift sentence, the dead card and the HP counter. */
+/** What every production page must carry: the font notice, the labels, immortal mode's stats, the start dialog's Shift sentence, the dead card and the top line. */
 export const REQUIRED = Object.freeze([...NOTICE, ...STATUS_MARKS, ...IMMORTAL_STATS_MARKS, ...FAST_HINT_MARKS, ...DEATH_MARKS]);
 
 export interface DistCheck {
@@ -205,7 +205,7 @@ function main(argv: readonly string[]): number {
     args.json,
     { ok: true, file, clean, forbidden: r.forbidden, banned: r.banned, missing: r.missing, csp: csp.errors },
     clean
-      ? `dist-check: ${file} is clean, carries the font notice, the labels, immortal mode's stats, the start dialog's Shift sentence, the dead card and the HP counter, and its CSP hashes match the page`
+      ? `dist-check: ${file} is clean, carries the font notice, the labels, immortal mode's stats, the start dialog's Shift sentence, the dead card and the top line, and its CSP hashes match the page`
       : [
           `dist-check: ${file}`,
           ...r.forbidden.map((s) => `  forbidden: ${s}`),

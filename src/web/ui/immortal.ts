@@ -27,10 +27,16 @@
 //   (#glyph-immortal-status, role=status, visually hidden but read) says each
 //   change of the mode. `hidden` takes the box out of the accessibility tree
 //   while the mode is off. It is in every build, production included.
-// - Top right, not top centre: #shell is a stacking context (index.html), so
-//   the dev HUD (fixed at the top left of the page, dev and preview builds)
-//   paints over anything in the view where they meet; at the top right they
-//   never meet from 320 CSS px wide up, the widest stats included. z-index 15:
+// - Top right, not top centre: the top line (ui/status.ts) holds the view's
+//   top left, and at the top right they never meet from 254 CSS px wide up,
+//   both at their widest (under it, narrower than every phone in the device
+//   matrix, the widest line may reach into the box: a measured exception the
+//   user accepted on 2026-12-04, tests/gl/status.browser.test.ts, by up to
+//   17 px in WebKit and 10.6 px in Chromium at 236x420; narrower still, where
+//   #hint already asks to rotate or enlarge, the reach grows by 1 px for each
+//   CSS px narrower, about 23 px in WebKit and 16.7 in Chromium at 230x420,
+//   and from 234 px wide in WebKit, about 228 in Chromium, even the start
+//   text meets the box). z-index 15:
 //   over the stage and #hint, under the start and pause dialog (20), the bottom
 //   dev bars (25), the copy fallback (30) and the copy status line (40, which
 //   covers it for a moment after a copy on a narrow screen). A ?perf=1 run's
@@ -57,7 +63,7 @@ export const IMMORTAL_STATUS_ID = 'glyph-immortal-status';
 export const IMMORTAL_STATS_ID = 'glyph-immortal-stats';
 
 /**
- * The labels over the 3D view (this one, and ui/status.ts's kill counter and out-of-ammo signal): #ccc on black in a
+ * The labels over the 3D view (this one, and ui/status.ts's top line, kill counter and out-of-ammo signal): #ccc on black in a
  * 1 px border, monospace, no pointer events, no selection; z-index 15. Each places itself and sets its font size.
  */
 export const LABEL_STYLE = Object.freeze({

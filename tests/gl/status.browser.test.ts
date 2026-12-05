@@ -80,18 +80,34 @@
 //   beside the signal put back at the bottom right, the pair the stats' cap
 //   was made for, put more than 21,824 in one window at 2560x300; and two
 //   labels a window apart are seen together, one pixel further apart not.
-// - The HP counter (R22's stand-in for #4's HUD, at the user's request: the
-//   player dies and the card says so): #glyph-health, HP h AR a, styled as the
-//   kill counter, at the view's top left, 4 px in, and 24 px down in dev and
-//   preview builds (under the debug line, debug-hud.ts) where production has
-//   it 4 px down. A plain element, never announced (negative control:
-//   role=status is caught); neutral colours (negative control: #f00 is
-//   caught); showHealth(h, a) writes only on a change. With its widest text
-//   (HP 100 AR 100) at production's place, on every view above, it meets no
-//   map, weapon, aim mark, centre, edge mark, #hint, other label or IMMORTAL
-//   at its widest; at the dev place the same, but on the 9- and 10-row grids
-//   at scale 1, where it reaches at most 3 px into slot 0's edge-mark cell in
-//   column 0. The flash bound counts it with the three.
+// - The top line (R22's stand-in for #4's HUD, at the user's request: the
+//   player dies and the card says so; one full line in every build, at the
+//   user's request of 2026-12-03, in place of the HP counter and the dev-only
+//   debug line): #glyph-health, HP h AR a AM m Wn K123, styled as the kill
+//   counter, its font the labels' up to 16 px (9, 10, 12 and 16 px, and 16
+//   from 2400 px wide, where the others' is 20), at the view's top left, 4 px
+//   in and 4 px down in every build. A plain element, never announced
+//   (negative control: role=status is caught); neutral colours (negative
+//   control: #f00 is caught), through every palette row too; showLine() writes
+//   only on a change of any of its five numbers. With its widest text (HP 100
+//   AR 100 AM 200 W4 K123), on every view above, it is one line and meets no
+//   map, weapon, aim mark, centre, edge mark, #hint or other label, nor
+//   IMMORTAL at its widest, with one measured exception the user accepted on
+//   2026-12-04: under NARROW_LINE_W CSS px wide (narrower than every phone in
+//   the device matrix; the 39-column view, 236x420, where #hint asks to rotate
+//   or enlarge), while immortal mode is on, it may reach into IMMORTAL's box,
+//   at most LINE_REACH px at their widest texts (16.98 px in WebKit, 10.66 in
+//   Chromium; 17 and 10.6 on the design page, from boxes rounded to a tenth),
+//   and at the start text it does not meet it (1.56 px apart in WebKit).
+//   Narrower than 236 px, where #hint still asks to rotate or enlarge, the
+//   line stays and the box moves left with the view's right edge, so the reach
+//   grows by 1 px for each CSS px narrower (about 23 px in WebKit and 16.7 in
+//   Chromium at 230x420, 6 px more than at 236x420, which the test pins), and
+//   from 234 px wide in WebKit (about 228 in Chromium) even the start text
+//   meets the box. From NARROW_LINE_W px wide it keeps clear by as much as
+//   measured: the folded Fold 27 px or more, phones from 320 to 414 px 67 px
+//   or more (tests/gl/immortal.browser.test.ts). The flash bound counts it
+//   with the three.
 // - main.ts mounts them in #view at boot, after IMMORTAL, and shows the
 //   Session's kills and ammo state on every frame it uploads: with
 //   ?agent=1&lockstep=1, a scripted kill shows on that tick's frame, LOW AMMO at
@@ -112,8 +128,8 @@ import {
   AMMO_OUT_FIST,
   ammoShown,
   ammoText,
-  healthText,
   killsText,
+  lineText,
   SAID_NONE,
   statusSaid,
   statusSays,
@@ -121,11 +137,12 @@ import {
 import { LAYOUT_PRESETS } from '../../src/core/layout/presets.ts';
 import { solveLayout, type Layout } from '../../src/core/layout/solve.ts';
 import { LEVEL_MAX_THINGS } from '../../src/core/level/format.ts';
+import { KEY_MASK } from '../../src/core/render/contracts.ts';
 import { LEDGER_MAX } from '../../src/core/render/hit-record.ts';
 import { createMapRect, mapRect } from '../../src/core/render/map-plate.ts';
 import { createIntentRecorder } from '../../src/core/replay/recorder.ts';
 import { IDLE_INTENT, type TickIntent } from '../../src/core/sim/input.ts';
-import { ARMOR_MAX, FLASH_AREA_CSS_PX2, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, KEY_TURN_BAM_PER_TICK, PLAYER_MAX_HEALTH, WARN_MAX } from '../../src/core/tuning.ts';
+import { AMMO_MAX, ARMOR_MAX, FLASH_AREA_CSS_PX2, FLASH_WINDOW_CSS_H, FLASH_WINDOW_CSS_W, KEY_TURN_BAM_PER_TICK, PLAYER_MAX_HEALTH, PLAYER_START_AMMO, WARN_MAX } from '../../src/core/tuning.ts';
 import { aimMarkCells } from '../../src/core/typeset/aim.ts';
 import { edgeMarkRow } from '../../src/core/typeset/edge-mark.ts';
 import { WEAPON_PIECES, WEAPON_SIZES, weaponSize } from '../../src/core/typeset/weapon.ts';
@@ -196,6 +213,25 @@ const MOST_KILLS = LEVEL_MAX_THINGS - 1;
 const G176_AREA = FLASH_AREA_CSS_PX2;
 /** IMMORTAL's widest stats: immortal mode's hits at the ledger's cap, and the health 1 (the least while alive) less it. */
 const WIDEST_STATS = [LEDGER_MAX, 1 - LEDGER_MAX] as const;
+/** The top line's widest numbers: full health, armor and ammo, the bomb (one digit, as every weapon) and all three keys. */
+const WIDEST_LINE = [PLAYER_MAX_HEALTH, ARMOR_MAX, AMMO_MAX, 4, KEY_MASK] as const;
+/** The top line at the start: full health, no armor, the starting rounds, the rifle, no key. */
+const START_LINE = [PLAYER_MAX_HEALTH, 0, PLAYER_START_AMMO, 1, 0] as const;
+/**
+ * The measured exception the user accepted on 2026-12-04: under this many CSS px wide (narrower than every phone in the
+ * device matrix), and only while immortal mode is on, the widest top line may reach into IMMORTAL's widest box.
+ */
+const NARROW_LINE_W = 254;
+/**
+ * How far, in CSS px, at most, on the views the cases hold (236 px wide and up): the reach the user accepted, the most
+ * measured, at 236x420 (16.98 px in WebKit and 10.66 in Chromium, to the layout's 1/64 px; 17 and 10.6 on the design
+ * page, from boxes rounded to a tenth). Narrower than 236 px, where #hint still asks to rotate or enlarge, the reach
+ * grows by 1 px for each CSS px narrower (about 23 px in WebKit and 16.7 in Chromium at 230x420), and from 234 px wide
+ * in WebKit (about 228 in Chromium) even the start text meets the box.
+ */
+const LINE_REACH = 17;
+/** The least room the widest top line keeps from IMMORTAL's widest box on the folded Fold (280 px wide; Chromium 33.3), as measured and accepted. */
+const FOLD_CLEAR = 27;
 /** Every state the signal can be in. */
 const STATES: readonly number[] = [AMMO_OFF, AMMO_LOW, AMMO_DEAD, ...[1, 2, 3, 4, 5].flatMap((s) => [AMMO_OUT + s, AMMO_OUT_FIST + s])];
 
@@ -524,26 +560,27 @@ describe('the counter, the signal and the status line', () => {
     expect(rect(byId(KILLS_ID)).bottom).toBeCloseTo(rect(page.view).bottom - 4, 1);
   });
 
-  it("the font's steps: 9 px under 360 CSS px wide, 10 px to 599, 12 px to 1599, 16 px to 2399, 20 px from 2400; IMMORTAL's font is the labels' from 1600 px wide and 12 px below that", async () => {
-    for (const [w, h, labels, imm] of [
-      [320, 568, '9px', '12px'],
-      [359, 640, '9px', '12px'],
-      [360, 640, '10px', '12px'],
-      [599, 900, '10px', '12px'],
-      [600, 900, '12px', '12px'],
-      [1366, 768, '12px', '12px'],
-      [1599, 900, '12px', '12px'],
-      [1600, 900, '16px', '16px'],
-      [1920, 1080, '16px', '16px'],
-      [2399, 1440, '16px', '16px'],
-      [2400, 1440, '20px', '20px'],
-      [2560, 1440, '20px', '20px'],
+  it("the font's steps: 9 px under 360 CSS px wide, 10 px to 599, 12 px to 1599, 16 px to 2399, 20 px from 2400; IMMORTAL's font is the labels' from 1600 px wide and 12 px below that; the top line's the labels' up to 16 px, where it stops", async () => {
+    for (const [w, h, labels, imm, line] of [
+      [320, 568, '9px', '12px', '9px'],
+      [359, 640, '9px', '12px', '9px'],
+      [360, 640, '10px', '12px', '10px'],
+      [599, 900, '10px', '12px', '10px'],
+      [600, 900, '12px', '12px', '12px'],
+      [1366, 768, '12px', '12px', '12px'],
+      [1599, 900, '12px', '12px', '12px'],
+      [1600, 900, '16px', '16px', '16px'],
+      [1920, 1080, '16px', '16px', '16px'],
+      [2399, 1440, '16px', '16px', '16px'],
+      [2400, 1440, '20px', '20px', '16px'],
+      [2560, 1440, '20px', '20px', '16px'],
     ] as const) {
       const { ui, immortal } = await mount(w, h);
       ui.show(1, AMMO_LOW);
+      ui.showLine(...WIDEST_LINE);
       immortal.show(true, ...WIDEST_STATS);
-      const fonts = [KILLS_ID, AMMO_ID, IMMORTAL_ID].map((id) => getComputedStyle(byId(id)).fontSize);
-      expect(fonts, `${w} px wide`).toEqual([labels, labels, imm]);
+      const fonts = [KILLS_ID, AMMO_ID, IMMORTAL_ID, HEALTH_ID].map((id) => getComputedStyle(byId(id)).fontSize);
+      expect(fonts, `${w} px wide`).toEqual([labels, labels, imm, line]);
       if (w < 1600) expect(getComputedStyle(byId(IMMORTAL_ID)).lineHeight, `${w} px wide: IMMORTAL's 18 px line`).toBe('18px');
       for (const f of cleanups.splice(0).reverse()) f();
     }
@@ -559,7 +596,7 @@ describe('the counter, the signal and the status line', () => {
   });
 });
 
-describe('the HP counter (#glyph-health)', () => {
+describe('the top line (#glyph-health)', () => {
   it('its id; mounted in #view, before the kill counter, a plain element: no role, no aria-live, not aria-hidden; role=status is caught (the control)', async () => {
     const { page, ui } = await mount();
     const hp = byId(HEALTH_ID);
@@ -567,19 +604,19 @@ describe('the HP counter (#glyph-health)', () => {
     expect(hp.parentElement).toBe(page.view);
     const kids = [...page.view.children];
     expect(kids.indexOf(hp)).toBeLessThan(kids.indexOf(byId(KILLS_ID)));
-    ui.showHealth(PLAYER_MAX_HEALTH, 0);
-    expect([hp.textContent, shown(hp)]).toEqual(['HP 100 AR 0', true]);
+    ui.showLine(...START_LINE);
+    expect([hp.textContent, shown(hp)]).toEqual(['HP 100 AR 0 AM 50 W1 K---', true]);
     expect([hp.getAttribute('role'), hp.getAttribute('aria-live'), hp.getAttribute('aria-hidden'), liveRegion(hp)]).toEqual([null, null, null, false]);
     hp.setAttribute('role', 'status');
     expect(liveRegion(hp), 'the control').toBe(true);
   });
 
-  it("at the view's top left, 4 px in and 24 px down in this dev build (under the debug line; production's is 4 px down, prod.e2e), over the stage; the kill counter's box and font", async () => {
+  it("at the view's top left, 4 px in and 4 px down in this dev build as in production (prod.e2e), over the stage; the kill counter's box and font", async () => {
     const { page, ui } = await mount();
-    ui.showHealth(PLAYER_MAX_HEALTH, ARMOR_MAX);
+    ui.showLine(...WIDEST_LINE);
     const v = rect(page.view);
     const h = rect(byId(HEALTH_ID));
-    expect([h.left - v.left, h.top - v.top].map(Math.round)).toEqual([4, 24]);
+    expect([h.left - v.left, h.top - v.top].map(Math.round)).toEqual([4, 4]);
     const hc = getComputedStyle(byId(HEALTH_ID));
     const kc = getComputedStyle(byId(KILLS_ID));
     const look = (c: CSSStyleDeclaration): string[] => [c.position, c.zIndex, c.fontSize, c.lineHeight, c.fontFamily, c.color, c.backgroundColor, c.borderTopWidth, c.borderTopStyle, c.borderTopColor, c.paddingLeft, c.paddingRight, c.pointerEvents, c.userSelect, c.whiteSpace];
@@ -589,24 +626,24 @@ describe('the HP counter (#glyph-health)', () => {
     expect(document.elementFromPoint(h.left + h.width / 2, h.top + h.height / 2)).toBe(byId(HEALTH_ID));
   });
 
-  it('showHealth(h, a) reads HP h AR a and writes only on a change: one text write a change, none however often it is called with the same; writing the same text again counts (the control)', async () => {
+  it('showLine(h, a, m, w, k) reads HP h AR a AM m Wn K123 and writes only on a change: one text write a change of any of the five, none however often it is called with the same; writing the same text again counts (the control)', async () => {
     const { ui } = await mount();
     const w = writes([HEALTH_ID]);
     cleanups.push(() => w.stop());
-    ui.showHealth(100, 0);
-    for (let i = 0; i < 100; i++) ui.showHealth(100, 0);
+    ui.showLine(...START_LINE);
+    for (let i = 0; i < 100; i++) ui.showLine(...START_LINE);
     expect(w.take()[HEALTH_ID], 'the first: one write').toEqual({ text: 1, attr: 0 });
-    for (const [h, a] of [[92, 0], [92, 50], [4, 50], [0, 0]] as const) {
-      for (let i = 0; i < 60; i++) ui.showHealth(h, a);
-      expect([w.take()[HEALTH_ID], byId(HEALTH_ID).textContent], `${h}, ${a}`).toEqual([{ text: 1, attr: 0 }, healthText(h, a)]);
+    for (const [h, a, m, wp, k] of [[92, 0, 50, 1, 0], [92, 50, 50, 1, 0], [92, 50, 49, 1, 0], [92, 50, 49, 4, 0], [92, 50, 49, 4, KEY_MASK], [4, 50, 29, 4, KEY_MASK], [0, 0, 29, 4, 0]] as const) {
+      for (let i = 0; i < 60; i++) ui.showLine(h, a, m, wp, k);
+      expect([w.take()[HEALTH_ID], byId(HEALTH_ID).textContent], `${h}, ${a}, ${m}, ${wp}, ${k}`).toEqual([{ text: 1, attr: 0 }, lineText(h, a, m, wp, k)]);
     }
-    byId(HEALTH_ID).textContent = healthText(0, 0);
+    byId(HEALTH_ID).textContent = lineText(0, 0, 29, 4, 0);
     expect(w.take()[HEALTH_ID], 'the control: the same text again is a write').toEqual({ text: 1, attr: 0 });
   });
 
   it('every colour it draws is neutral; a counter styled #f00 is caught (the control); dispose() removes it', async () => {
     const { ui } = await mount();
-    ui.showHealth(4, 50);
+    ui.showLine(4, 50, 22, 2, KEY_MASK);
     for (const c of coloursOf(byId(HEALTH_ID))) expect(neutral(c), c).toBe(true);
     byId(HEALTH_ID).style.color = '#f00';
     expect(coloursOf(byId(HEALTH_ID)).every(neutral), 'the control').toBe(false);
@@ -628,8 +665,10 @@ interface Measured {
   readonly kills: readonly number[];
   readonly ammo: readonly number[];
   readonly immortal: readonly number[];
-  /** The HP counter at its widest, in this dev build's place (24 px down) and production's (4 px down). */
-  readonly health?: readonly (readonly number[])[];
+  /** The top line at its widest, 4 px down in every build. */
+  readonly health?: readonly number[];
+  /** The CSS px from the top line's right to IMMORTAL's left, both at their widest (negative: how far the line reaches into the box). */
+  readonly lineClear?: number;
   /** Columns c0..c1 and rows r0..r1 of the grid each label covers (part of a cell counts). */
   readonly killsCells: readonly number[];
   readonly ammoCells: readonly number[];
@@ -644,7 +683,7 @@ interface Measured {
   readonly markReach?: number;
   /** The ?record=1 bar's box as the labels' (dev and preview builds). */
   readonly recordBar?: readonly number[];
-  /** The labels' summed area, CSS px² (the HP counter's included). */
+  /** The labels' summed area, CSS px² (the top line's included). */
   readonly area: number;
   /** The most of it inside one 341x256 CSS px window, CSS px². */
   readonly window: number;
@@ -811,18 +850,18 @@ function expectLines(c: Case, what: string): void {
 }
 
 /** The page at `c`'s size with the longest texts, IMMORTAL shown with its widest stats, #hint as main.ts would set it; its scene and the labels' boxes. */
-async function measure(c: Case, style: Readonly<Record<string, string>> = {}): Promise<{ sc: Scene; kills: Box; ammo: Box; imm: Box; hp: Box; hint: Box | null; page: PageLayout; ui: StatusUi }> {
+async function measure(c: Case, style: Readonly<Record<string, string>> = {}): Promise<{ sc: Scene; kills: Box; ammo: Box; imm: Box; hp: Box; hint: Box | null; page: PageLayout; ui: StatusUi; immortal: ImmortalUi }> {
   const { page, ui, immortal } = await mount(c.w, c.h);
   for (const [k, v] of Object.entries(style)) page.view.style.setProperty(k, v);
   ui.show(MOST_KILLS, LONGEST);
-  ui.showHealth(PLAYER_MAX_HEALTH, ARMOR_MAX);
+  ui.showLine(...WIDEST_LINE);
   immortal.show(true, ...WIDEST_STATS);
   const sc = sceneOf(page, c.dpr);
   if (sc.L.hint) {
     page.hint.hidden = false;
     await until(() => page.view.style.getPropertyValue('--status-bottom') === `${rect(page.hint).height + 4}px`, `${c.id}: the hint measured`);
   } else await frames();
-  return { sc, kills: box(rect(byId(KILLS_ID))), ammo: box(rect(byId(AMMO_ID))), imm: box(rect(byId(IMMORTAL_ID))), hp: box(rect(byId(HEALTH_ID))), hint: sc.L.hint ? box(rect(page.hint)) : null, page, ui };
+  return { sc, kills: box(rect(byId(KILLS_ID))), ammo: box(rect(byId(AMMO_ID))), imm: box(rect(byId(IMMORTAL_ID))), hp: box(rect(byId(HEALTH_ID))), hint: sc.L.hint ? box(rect(page.hint)) : null, page, ui, immortal };
 }
 
 describe("geometry: with the longest texts and IMMORTAL's widest stats, neither label meets the map, the weapon, the aim mark, the centre, an edge mark, #hint, the other label or IMMORTAL, the signal sits over the counter, and no 341x256 CSS px window holds 21,824 CSS px² of the three", () => {
@@ -839,22 +878,18 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
       const { sc, kills, ammo, imm, hp, hint, page, ui } = await measure(c);
       const grid = `${sc.L.cols}x${sc.L.rows}`;
       if (c.grid !== undefined) expect(grid, 'the grid').toBe(c.grid);
-      // The HP counter at its widest, in production's place (4 px down): clear of all of it. In this dev build's place,
-      // 24 px down under the debug line, the same, but on the 9- and 10-row grids at scale 1 (640x150, 680x160), where it
-      // reaches at most 3 px into slot 0's edge-mark cell in column 0 (dev and preview builds only).
+      // The top line at its widest, 4 px down in every build: one line, clear of all of it, IMMORTAL's widest box by as
+      // much as measured; under NARROW_LINE_W CSS px wide, the measured exception, into that box by LINE_REACH px at most.
       const hpEl = byId(HEALTH_ID);
-      expect(hpEl.textContent).toBe(healthText(PLAYER_MAX_HEALTH, ARMOR_MAX));
-      hpEl.style.top = '4px';
-      const hpProd = box(rect(hpEl));
-      hpEl.style.top = '24px';
-      const devMark = sc.L.s === 1 && sc.L.rows <= 10 ? markName(sc, 0, 0) : null;
-      for (const [place, b, allowed] of [['dev, 24 px down', hp, devMark], ['production, 4 px down', hpProd, null]] as const) {
-        const where = `${c.id} (${grid}, scale ${sc.L.s}): the HP counter, ${place}, ${JSON.stringify(round(b))}`;
-        const met = [...clashes(sc, b, kills, imm, hint), ...(meets(b, ammo) ? ['the signal'] : [])];
-        expect(met.filter((x) => x !== allowed), where).toEqual([]);
-        if (allowed !== null) expect(markReach(sc, b), `${where}: into ${allowed}`).toBeLessThanOrEqual(3);
-        expect(b.left >= rect(page.view).left && b.right <= rect(page.view).right && b.top >= rect(page.view).top, `${where}: inside the view`).toBe(true);
-      }
+      expect(hpEl.textContent).toBe(lineText(...WIDEST_LINE));
+      const where = `${c.id} (${grid}, scale ${sc.L.s}): the top line ${JSON.stringify(round(hp))}, IMMORTAL ${JSON.stringify(round(imm))}`;
+      const met = [...clashes(sc, hp, kills, imm, hint), ...(meets(hp, ammo) ? ['the signal'] : [])];
+      const narrow = c.w < NARROW_LINE_W;
+      expect(met.filter((x) => !(narrow && x === 'IMMORTAL')), where).toEqual([]);
+      const lineClear = imm.left - hp.right;
+      expect(lineClear, `${where}: from IMMORTAL`).toBeGreaterThanOrEqual(narrow ? -LINE_REACH : c.w < 320 ? FOLD_CLEAR : 0);
+      expect(hp.left >= rect(page.view).left && hp.right <= rect(page.view).right && hp.top >= rect(page.view).top, `${where}: inside the view`).toBe(true);
+      expect(linesIn(HEALTH_ID), `${where}: one line`).toBe(1);
       const what = `${c.id} (${grid}, scale ${sc.L.s}): kills ${JSON.stringify(round(kills))}, ammo ${JSON.stringify(round(ammo))}`;
       expect(clashes(sc, kills, ammo, imm, hint), `${what}: the counter`).toEqual([]);
       // The signal in every state it shows (the longest last, as measured): clear of all of it, or on the one measured
@@ -882,8 +917,8 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
       }
       expect(byId(IMMORTAL_ID).textContent, `${what}: IMMORTAL with its widest stats`).toBe(`${IMMORTAL_LABEL}\n${immortalStats(...WIDEST_STATS)}`);
       const total = area(kills) + area(ammo) + area(imm) + area(hp);
-      const most = Math.max(windowArea([kills, ammo, imm, hp]), windowArea([kills, ammo, imm, hpProd]));
-      expect(most, `${what}: the labels' largest area in a 10° window, the HP counter's included`).toBeLessThan(G176_AREA);
+      const most = windowArea([kills, ammo, imm, hp]);
+      expect(most, `${what}: the labels' largest area in a 10° window, the top line's included`).toBeLessThan(G176_AREA);
       // The ?record=1 bar (dev and preview builds), mounted in #view as main.ts mounts it: at the bottom right, over the
       // map's corner while a recording runs, and over neither label.
       const unmount = mountReplayUi(createIntentRecorder(0), () => {
@@ -905,7 +940,8 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
         kills: rel(kills),
         ammo: rel(ammo),
         immortal: rel(imm),
-        health: [rel(hp), rel(hpProd)],
+        health: rel(hp),
+        lineClear: Math.round(lineClear * 10) / 10,
         killsCells: cellsUnder(sc, c.dpr, kills),
         ammoCells: cellsUnder(sc, c.dpr, ammo),
         weaponGap: sc.weapons.length === 0 ? [] : [kills, ammo].map((b) => Math.round(Math.min(...sc.weapons.map((w) => gap(b, w.box))) * 10) / 10),
@@ -920,7 +956,37 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
     });
   }
 
-  // The one measured exception, on every 9-row grid at scale 1: at ten widths across both font steps, from the device
+  // The top line's measured exception (the user's answer of 2026-12-04): at the 39-column view, narrower than every phone
+  // in the device matrix, the widest line reaches into IMMORTAL's widest box, by no more than LINE_REACH px in either
+  // engine (the cases above hold every view to it); the start's line and the switch-on's box (HITS 0 over HP 100,
+  // IMMORTAL's own width) do not meet there, and from NARROW_LINE_W px wide the widest pair neither. Narrower than 236 px
+  // the line stays where it is and the box keeps to the view's right edge, so the reach grows by 1 px for each CSS px
+  // narrower: 6 px more at 230x420 than at 236x420.
+  it(`the top line's measured exception: at 236x420 the widest line reaches at most ${LINE_REACH} px into IMMORTAL's widest box, the start's line and the switch-on's box do not meet; at ${NARROW_LINE_W} px wide the widest pair does not meet; at 230x420 the widest line reaches 6 px further than at 236x420`, async () => {
+    const view = CASES.find((k) => k.grid === '39x31');
+    if (view === undefined) throw new Error('no 39-column view');
+    const { hp, imm, ui, immortal } = await measure(view);
+    const reach = hp.right - imm.left;
+    const widest = `the widest line ${JSON.stringify(round(hp))}, IMMORTAL's widest box ${JSON.stringify(round(imm))}`;
+    expect(reach, `${widest}: into the box by at most ${LINE_REACH} px`).toBeLessThanOrEqual(LINE_REACH);
+    ui.showLine(...START_LINE);
+    immortal.show(true, 0, PLAYER_MAX_HEALTH);
+    expect([byId(HEALTH_ID).textContent, byId(IMMORTAL_ID).textContent]).toEqual(['HP 100 AR 0 AM 50 W1 K---', `${IMMORTAL_LABEL}\n${immortalStats(0, PLAYER_MAX_HEALTH)}`]);
+    const line = box(rect(byId(HEALTH_ID)));
+    const on = box(rect(byId(IMMORTAL_ID)));
+    const apart = on.left - line.right;
+    const start = `the start's line ${JSON.stringify(round(line))}, the switch-on's box ${JSON.stringify(round(on))}`;
+    expect([meets(line, on), apart > 0], `${start}: apart`).toEqual([false, true]);
+    for (const f of cleanups.splice(0).reverse()) f();
+    const at = await measure({ id: `${NARROW_LINE_W}x420`, w: NARROW_LINE_W, h: 420, dpr: 1 });
+    expect([meets(at.hp, at.imm), at.imm.left - at.hp.right > 0], `${NARROW_LINE_W} px wide: the widest line ${JSON.stringify(round(at.hp))}, IMMORTAL's widest box ${JSON.stringify(round(at.imm))}`).toEqual([false, true]);
+    for (const f of cleanups.splice(0).reverse()) f();
+    const tiny = await measure({ id: '230x420', w: 230, h: 420, dpr: 1 });
+    const further = tiny.hp.right - tiny.imm.left - reach;
+    expect(further, `230 px wide: the widest line ${JSON.stringify(round(tiny.hp))}, IMMORTAL's widest box ${JSON.stringify(round(tiny.imm))}, against ${reach} px into it at 236 px`).toBeCloseTo(236 - 230, 1);
+  });
+
+  // The signal's measured exception, on every 9-row grid at scale 1: at ten widths across both font steps, from the device
   // matrix's narrowest (360 px) to the widest at scale 1 (1199 px; from 1200 the grid takes scale 2), and at every
   // height that gives the 9-row grid there (stages 108 to 119 px tall, whatever the strip takes), the signal meets no
   // edge-mark cell but slot 2's in column 0, and reaches into it at most 8 px with 12 px text (on a stage 108 px tall,
@@ -966,7 +1032,7 @@ describe("geometry: with the longest texts and IMMORTAL's widest stats, neither 
       const what = `${c.id} (${grid}, scale ${sc.L.s}): kills ${JSON.stringify(round(kills))}, ammo ${JSON.stringify(round(ammo))}, IMMORTAL ${JSON.stringify(round(imm))}`;
       expect(byId(IMMORTAL_ID).textContent, `${what}: IMMORTAL with its widest stats`).toBe(`${IMMORTAL_LABEL}\n${immortalStats(...WIDEST_STATS)}`);
       const most = windowArea([kills, ammo, imm, hp]);
-      expect(most, `${what}: the labels' largest area in a 10° window, the HP counter's included`).toBeLessThan(G176_AREA);
+      expect(most, `${what}: the labels' largest area in a 10° window, the top line's included`).toBeLessThan(G176_AREA);
       expect(windowArea([ammo, imm]), `${what}: IMMORTAL's box and the signal never in one window`).toBe(Math.max(windowArea([ammo]), windowArea([imm])));
       expectStacked(ammo, kills, what);
       expectLines(c, what);
@@ -1083,12 +1149,13 @@ describe("main.ts shows the Session's kills and ammo state (?agent=1&lockstep=1)
     expect(hook().read().dialog, 'behind the start dialog').toBe('start');
   });
 
-  it("the HP counter, mounted in #view at boot after IMMORTAL, reads the Session's health and armor behind the start dialog: HP 100 AR 0, from the first layout's upload", () => {
+  it("the top line, mounted in #view at boot after IMMORTAL, reads the Session's health, armor, ammo, weapon and keys behind the start dialog: HP 100 AR 0 AM 50 W1 K---, from the first layout's upload; no debug line", () => {
     const kids = [...page.view.children];
     expect(kids.indexOf(byId(HEALTH_ID)), 'after IMMORTAL').toBeGreaterThan(kids.indexOf(byId(IMMORTAL_ID)));
     const s = hook().session;
-    expect([s?.health, s?.armor]).toEqual([PLAYER_MAX_HEALTH, 0]);
-    expect(byId(HEALTH_ID).textContent).toBe(healthText(PLAYER_MAX_HEALTH, 0));
+    expect([s?.health, s?.armor, s?.ammo, s?.weapon, s?.keys]).toEqual([...START_LINE]);
+    expect(byId(HEALTH_ID).textContent).toBe(lineText(...START_LINE));
+    expect(document.getElementById('glyph-debug-hud'), 'no debug line').toBeNull();
     expect(hook().read().dialog, 'behind the start dialog').toBe('start');
   });
 
@@ -1166,7 +1233,7 @@ describe("main.ts shows the Session's kills and ammo state (?agent=1&lockstep=1)
 
   it("no palette row reaches them: through mono, every threat preset and every ?cvd= simulation (F6, F9, F10: main.ts's option path) the labels keep the same neutral colours", () => {
     const key = (code: string): boolean => window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true, cancelable: true }));
-    const colours = (): string[][] => [KILLS_ID, AMMO_ID, IMMORTAL_ID, IMMORTAL_STATS_ID].map((id) => coloursOf(byId(id)));
+    const colours = (): string[][] => [KILLS_ID, AMMO_ID, IMMORTAL_ID, IMMORTAL_STATS_ID, HEALTH_ID].map((id) => coloursOf(byId(id)));
     expect(shown(byId(AMMO_ID)), 'the signal shows').toBe(true);
     const before = colours();
     for (const c of before.flat()) expect(neutral(c), c).toBe(true);

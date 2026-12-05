@@ -23,10 +23,10 @@
 //   the key should not be with the player anymore"): E at the ? door holding
 //   key 2 (key-doors' first 943 ticks put the player there, facing it), and on
 //   that tick state().player.keys goes from 16 to 0 and the door rises by
-//   DOOR_SPEED; the debug line (web/debug-hud.ts, what a dev or preview page
-//   shows over the stage) reads K-2- before E, and K--- from its first refresh
-//   after E on, within 6 ticks; E again at the door, open since its 16th tick
-//   and its key gone, changes nothing: the state is a run's without that E;
+//   DOOR_SPEED; the top line (web/ui/status.ts, at the view's top left in
+//   every build) reads K-2- before E, and K--- from E's own frame on; E again
+//   at the door, open since its 16th tick and its key gone, changes nothing:
+//   the state is a run's without that E;
 // - the trace's controls: Space latched, then dropped by a pause and its resume,
 //   fires nothing and leaves no trace; nor does Space with no ammo left, a
 //   tick inside the refill's wait (REFILL_TICKS from the last round), where the
@@ -99,10 +99,8 @@ const mechSpan = (s: SimSummary): number => s.movers.find((x) => x.at[0] === 7 &
 const RISE_TICKS = 16;
 /** The idle ticks after E at the mech-room door that the door is watched for. */
 const STAY_TICKS = 200;
-/** The debug line's refresh (web/debug-hud.ts HUD_EVERY_TICKS): a key's use shows there within as many ticks. */
-const HUD_TICKS = 6;
-/** The debug line's keys: its last field, K and each key's number while it is held, else `-` (web/debug-hud.ts hudText). */
-const hudKeys = (v: Look): string => v.hud?.split(' ').at(-1) ?? 'no debug line';
+/** The top line's keys: its last field, K and each key's number while it is held, else `-` (core/input/status.ts lineText). */
+const lineKeys = (v: Look): string => v.line?.split(' ').at(-1) ?? 'no top line';
 
 /** The sim's state after `runs` from tick 0, at seed 0 on the page's level: a Node Session's, no frame drawn (the sim reads no layout). */
 function simAfter(runs: readonly (readonly [number, TickIntent])[]): SimSummary {
@@ -184,7 +182,7 @@ const CASES: readonly ControlCase[] = [
     },
   },
   {
-    name: "E at the ? door holding key 2 (key-doors' first 943 ticks): on that tick state().player.keys goes from 16 to 0 and the door rises by DOOR_SPEED; the debug line reads K-2- before and K--- within 6 ticks; E again at the open door changes nothing; the frames the twin's",
+    name: "E at the ? door holding key 2 (key-doors' first 943 ticks): on that tick state().player.keys goes from 16 to 0 and the door rises by DOOR_SPEED; the top line reads K-2- before and K--- from E's frame on; E again at the open door changes nothing; the frames the twin's",
     setup: AT_KEY_DOOR,
     // A look before E (a frame of no tick), E's tick and the 15 after it to the door's 16th, then E again.
     steps: [frame(0), press('KeyE'), ...frames(RISE_TICKS), press('KeyE'), frame()],
@@ -196,13 +194,9 @@ const CASES: readonly ControlCase[] = [
       const used = at(looks, 1);
       expect({ keys: used.player.keys, door: keyDoor(used) }, "E's tick: key 2 used up, and the door rises by DOOR_SPEED").toEqual({ keys: 0, door: { phase: 'active', travel: DOOR_SPEED, span } });
       expect(keyDoor(at(looks, RISE_TICKS)), `open at its full travel on its ${RISE_TICKS}th tick`).toEqual({ phase: 'open', travel: span, span });
-      expect(hudKeys(looks[0] as Look), 'the debug line before E: key 2 held').toBe('K-2-');
-      const after = looks.slice(1).map(hudKeys);
-      const dropped = after.indexOf('K---');
-      expect(
-        dropped >= 0 && dropped < HUD_TICKS && after.every((k, i) => k === (i < dropped ? 'K-2-' : 'K---')),
-        `the debug line drops key 2 within ${HUD_TICKS} ticks of E, and for good (by tick from E's: ${after.join(' ')})`,
-      ).toBe(true);
+      expect(lineKeys(looks[0] as Look), 'the top line before E: key 2 held').toBe('K-2-');
+      const after = looks.slice(1).map(lineKeys);
+      expect(after, `the top line drops key 2 on E's own frame, and for good (by tick from E's: ${after.join(' ')})`).toEqual(after.map(() => 'K---'));
       const again = at(looks, RISE_TICKS + 1);
       expect({ keys: again.player.keys, door: keyDoor(again) }, 'E again at the open door, its key gone: no key, the door open').toEqual({ keys: 0, door: { phase: 'open', travel: span, span } });
       expect(again, 'E again changes nothing: the state is a run\'s without that E').toEqual(simAfter([...AT_KEY_DOOR, [1, USE], [RISE_TICKS, IDLE_INTENT]]));

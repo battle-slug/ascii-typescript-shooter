@@ -36,23 +36,26 @@
 //   changes, never per frame, and so also follows a re-wrap of its text at a
 //   width that keeps the grid. Their places are set once, at mount: no frame
 //   writes a label's style.
-// - The HP counter (#glyph-health; R22's stand-in for #4's HUD, at the user's
-//   request: the player dies and the card says so): HP h AR a, the Session's
-//   health (never below 0) and armor, so the player sees the health fall
-//   before the dead card says it ran out. The kill counter's style, at the
-//   view's top left, 4 px in; in dev and preview builds 24 px down, under the
-//   debug line (debug-hud.ts, fixed at the page's top left), 4 px down in
-//   production. A plain element, never announced, like the kill counter.
-//   showHealth() compares two integers and writes the text only when one
-//   changed; main.ts shows it with the first frame, at the first layout.
+// - The top line (#glyph-health; R22's stand-in for #4's HUD, at the user's
+//   request: the player dies and the card says so; one full line in every
+//   build, at the user's request of 2026-12-03, "I prefer to have the top line
+//   only with all data", in place of the HP counter and the dev-only debug
+//   line): HP h AR a AM m Wn K123, the Session's health (never below 0),
+//   armor, ammo, weapon in hand and keys held, so the player sees the health
+//   fall before the dead card says it ran out, and the rounds a throw needs.
+//   The kill counter's style, at the view's top left, 4 px in and 4 px down,
+//   in every build; its size the labels' up to 16 px, where it stops, as
+//   IMMORTAL's stats do (the flash bound on the short views at 20 px). A
+//   plain element, never announced, like the kill counter. showLine()
+//   compares five integers and writes the text only when one changed;
+//   main.ts shows it with the first frame, at the first layout.
 // - z-index 15, IMMORTAL's layer: over the stage and #hint, under the start
 //   and pause dialog (20), the bottom dev bars (25, dev and preview builds) and
-//   the copy UI (30 and 40). The dev HUD's line keeps the top left's first
-//   24 px.
+//   the copy UI (30 and 40).
 // - Built with createElement and textContent and styled through the CSSOM, as
 //   the CSP requires (no style attributes, no HTML strings).
 
-import { AMMO_OFF, ammoShown, ammoText, healthText, killsText, SAID_NONE, statusSaid, statusSays } from '../../core/input/status.ts';
+import { AMMO_OFF, ammoShown, ammoText, killsText, lineText, SAID_NONE, statusSaid, statusSays } from '../../core/input/status.ts';
 import { LABEL_STYLE, STATUS_STYLE } from './immortal.ts';
 
 export const KILLS_ID = 'glyph-kills';
@@ -70,12 +73,12 @@ const BORDER = 1;
 export interface StatusUi {
   /** Shows the kill count and the signal's state (Session.kills, Session.ammoState); writes only what changed. */
   show(kills: number, ammoState: number): void;
-  /** Shows the HP counter (Session.health, Session.armor); writes only when one changed. */
-  showHealth(health: number, armor: number): void;
+  /** Shows the top line (Session.health, .armor, .ammo, .weapon, .keys); writes only when one changed. */
+  showLine(health: number, armor: number, ammo: number, weapon: number, keys: number): void;
   dispose(): void;
 }
 
-/** Mounts the HP counter, the kill counter (KILLS 0), the signal (hidden) and its status line into `host` (main.ts: #view), and lifts the bottom labels above `hint` while it shows. */
+/** Mounts the top line, the kill counter (KILLS 0), the signal (hidden) and its status line into `host` (main.ts: #view), and lifts the bottom labels above `hint` while it shows. */
 export function mountStatus(host: HTMLElement, hint: HTMLElement | null): StatusUi {
   const doc = host.ownerDocument;
   const label = (id: string): HTMLElement => {
@@ -84,9 +87,10 @@ export function mountStatus(host: HTMLElement, hint: HTMLElement | null): Status
     Object.assign(el.style, LABEL_STYLE, { bottom: `var(--status-bottom, ${INSET}px)`, fontSize: 'var(--status-font, 12px)', lineHeight: `${LINE}` });
     return el;
   };
-  // The HP counter, top left: under the debug line in dev and preview builds.
+  // The top line, top left, in every build: the labels' size up to 16 px, where it stops, as IMMORTAL's stats do, so the
+  // labels together stay under WCAG's flash area in any 10° window on the short views at 20 px.
   const hp = label(HEALTH_ID);
-  Object.assign(hp.style, { left: `${INSET}px`, top: __DEV_TOOLS__ ? '24px' : `${INSET}px`, bottom: '' });
+  Object.assign(hp.style, { left: `${INSET}px`, top: `${INSET}px`, bottom: '', fontSize: 'min(var(--status-font, 12px), 16px)' });
   const counter = label(KILLS_ID);
   counter.style.left = `${INSET}px`;
   counter.textContent = killsText(0);
@@ -117,12 +121,18 @@ export function mountStatus(host: HTMLElement, hint: HTMLElement | null): Status
   let said = SAID_NONE;
   let health = -1;
   let armor = -1;
+  let ammo = -1;
+  let weapon = -1;
+  let keys = -1;
   return {
-    showHealth(h, a) {
-      if (h === health && a === armor) return;
+    showLine(h, a, m, w, k) {
+      if (h === health && a === armor && m === ammo && w === weapon && k === keys) return;
       health = h;
       armor = a;
-      hp.textContent = healthText(h, a);
+      ammo = m;
+      weapon = w;
+      keys = k;
+      hp.textContent = lineText(h, a, m, w, k);
     },
     show(k, s) {
       if (k !== kills) {

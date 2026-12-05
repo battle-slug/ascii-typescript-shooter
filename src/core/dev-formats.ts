@@ -9,8 +9,8 @@
 //
 // - Tests, tools, the browser harness and the dev and preview builds read
 //   them. The production page never does: main.ts reads the frame as 'cells',
-//   the copy path reads 'text', state()'s readers (the debug HUD and the agent
-//   hook) are dev-only, and nothing in the page snapshots, restores or hashes
+//   the copy path reads 'text', state()'s reader (the agent hook) is
+//   dev-only, and nothing in the page snapshots, restores or hashes
 //   the sim (the replay hashes, the twin restores, tools/play.ts and agents
 //   through the hook do). So main.ts passes DEV_FORMATS only behind
 //   __DEV_TOOLS__, and a production build bundles none of this module and
