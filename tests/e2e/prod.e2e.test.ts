@@ -7,7 +7,9 @@
 // tests/e2e/frame-loop.e2e.test.ts. 1280x720 CSS px at dpr 1, real keys.
 // Every wait is on the page's DOM (page.waitForFunction, polled on its
 // animation frames), never a sleep; the frame is read as copy as text gives it
-// to the player (Shift+C, whose clipboard write the init script records).
+// to the player: Shift+C, whose clipboard write the init script records, and,
+// for the fist's blow, the page's copy event on every animation frame, which
+// gives the same text Shift+C writes.
 // - Start: KILLS 0 at the view's bottom left, and no signal.
 // - The dead card (R22, at the user's request): HP 100 AR 0 at the view's top
 //   left, 4 px in; idle from Start on the pumped loop, the death on tick 683
@@ -22,8 +24,9 @@
 //   rounds turn the box to LOW AMMO in place: never hidden, nothing more said.
 // - 3: the fist (the rifle's frame before it shows no knuckles), its knuckles
 //   centred one row below its footprint's top; Space held: its blow raises
-//   them to the top; the box still LOW AMMO, and no page error (the check
-//   after every test makes sure of it too).
+//   them to the top, seen on a frame read through the copy event (blowUntil);
+//   the box still LOW AMMO, and no page error (the check after every test
+//   makes sure of it too).
 // - The key legend strip names 3 fist beside 1/2 weapon.
 // The control is tools/e2e-mutants.ts's labels-dev-only mutant, built for
 // production: ui/status.ts mounted only behind __DEV_TOOLS__, so every
@@ -190,6 +193,8 @@ declare global {
     __prodSignal?: SignalLog;
     /** The texts the IMMORTAL label's stats were given, in order, one a write ('' for the clear at the switch-off). */
     __prodStats?: string[];
+    /** The frame text blowUntil read last. */
+    __prodBlow?: string;
   }
 }
 
@@ -265,7 +270,7 @@ function knuckles(text: string): { readonly cols: number; readonly rows: number;
   return { cols, rows: lines.length, at: lines.flatMap((line, r) => (line.slice(c, c + KNUCKLES.length) === KNUCKLES ? [r] : [])) };
 }
 
-/** Copies the frame, a frame of the page's apart, until `want` holds for the rows its knuckles show on; that copy. */
+/** Copies the frame, a frame of the page's apart, until `want` holds for the rows its knuckles show on; that copy. For a pose that stays, as the fist's at rest: a pose of the blow passes in a few frames (blowUntil). */
 async function copyUntil(p: ProductionGame, want: (at: readonly number[]) => boolean, what: string): Promise<string> {
   const t0 = performance.now();
   for (;;) {
@@ -274,6 +279,40 @@ async function copyUntil(p: ProductionGame, want: (at: readonly number[]) => boo
     if (want(at)) return text;
     if (performance.now() - t0 > WAIT.timeout) throw new Error(`${what}: not within ${WAIT.timeout} ms; the last frame's knuckles on rows [${at.join(', ')}]:\n${text}`);
     await framesPass(p, 1, 0);
+  }
+}
+
+/**
+ * Reads the frame on screen on every animation frame, as copy as text gives it, until its knuckles show on row `top`
+ * alone; fails naming `what` and the knuckles of the last frame read. Each read dispatches the page's own copy event
+ * with a DataTransfer of the test's, into which ui/copy.ts puts the text Shift+C writes. So every frame presented is
+ * read, the blow's top among them: each pose of the blow lasts more than MAX_TICKS_PER_FRAME ticks of its
+ * FIST_PERIOD_TICKS (typeset/weapon.ts), so a frame of every strike shows it. copyUntil cannot promise that: on a
+ * slow page its copies, each a Shift+C's round trips and a frame after the one before, come about ten of the page's
+ * frames apart, 10, 20 or 30 ticks at 1, 2 or 3 ticks a frame, and can meet the 20-tick blow at the same one or two
+ * phases off its top every time (CI run 47351632553: no copy in 30 s had the knuckles at the top, and the last had
+ * them on row 22, at rest).
+ */
+async function blowUntil(p: ProductionGame, top: number, what: string): Promise<void> {
+  try {
+    await p.page.waitForFunction(
+      ({ top, glyphs }) => {
+        const data = new DataTransfer();
+        document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }));
+        const text = data.getData('text/plain');
+        window.__prodBlow = text;
+        // knuckles(text).at, in the page.
+        const lines = text.split('\n');
+        const c = ((lines[0]?.length ?? 0) - glyphs.length) >> 1;
+        const at = lines.flatMap((line, r) => (line.slice(c, c + glyphs.length) === glyphs ? [r] : []));
+        return at.length === 1 && at[0] === top;
+      },
+      { top, glyphs: KNUCKLES },
+      WAIT,
+    );
+  } catch (err) {
+    const text = await p.page.evaluate(() => window.__prodBlow ?? '');
+    throw new Error(`${what}: not within ${WAIT.timeout} ms (${err instanceof Error ? (err.message.split('\n')[0] ?? '') : String(err)}); the last frame's knuckles on rows [${knuckles(text).at.join(', ')}]:\n${text}`);
   }
 }
 
@@ -509,7 +548,7 @@ describe('the production build: no dev tools, its own rAF loop', () => {
     const rest = knuckles(await copyUntil(p, (at) => at.length > 0, '3: the fist'));
     expect(rest.at, "3: the fist at rest, its knuckles one row below its footprint's top").toEqual([top + 1]);
     await p.down('Space');
-    await copyUntil(p, (at) => at.length === 1 && at[0] === top, "Space held: the blow, the knuckles at the footprint's top");
+    await blowUntil(p, top, "Space held: the blow, the knuckles at the footprint's top");
     await p.up('Space');
     expect(await placed(p, AMMO_ID), 'the signal after the strike').toMatchObject({ text: LOW_TEXT });
     expect(p.pageErrors(), 'no page error').toEqual([]);
